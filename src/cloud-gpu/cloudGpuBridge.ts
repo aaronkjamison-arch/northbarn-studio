@@ -1,0 +1,1276 @@
+/**
+ * 48 GB Cloud GPU & Headless ComfyUI Bridge (RunPod / Vast.ai Creative Sweet Spot)
+ *
+ * Compiles deterministic, 48 GB-safe ComfyUI API node graphs (zero node spaghetti):
+ *  1. wan22_vace_48gb     — Stage 5 Cinema Video (Wan 2.2 VACE 14B BF16 Dual High/Low Noise + TeaRideSampler 0.55–0.85)
+ *  2. trellis2_glb_48gb   — Stage 3 3D Mesh Forge (TRELLIS.2 / Pixal3D -> Remesh 768 -> PBR Bake -> SaveGLB; TorchCompile stripped)
+ *  3. wan22_s2v_48gb      — Stage 5 Singing & Dialogue Lip-Sync (Wan 2.2 S2V 14B + wav2vec2)
+ *  4. seedvr2_4k_48gb     — Stage 7 Native 4K Master (SeedVR2 7B Sharp FP16, 17-frame 48 GB safe temporal chunks)
+ *
+ * Enforces strict HTTPS allowlist & private-IP blocking for outbound Cloud GPU requests.
+ */
+
+export type CloudGpuCardId = 'a40_48gb' | 'l40s_48gb' | 'rtx6000_ada_48gb';
+
+export type ZeroApiStyleEngineId =
+  | 'qwen_image_edit_style_48gb'
+  | 'flux_kontext_style_48gb';
+
+export type CloudPipelineId =
+  | 'wan22_vace_48gb'
+  | 'trellis2_glb_48gb'
+  | 'wan22_s2v_48gb'
+  | 'seedvr2_4k_48gb'
+  | ZeroApiStyleEngineId;
+
+export type VaceMotionPresetId = 'closeup_acting' | 'balanced_stage' | 'wide_crane';
+
+export interface CloudGpuCardSpec {
+  id: CloudGpuCardId;
+  label: string;
+  shortLabel: string;
+  architecture: string;
+  vramGb: number;
+  hourlyUsd: number;
+  providerNote: string;
+  /** Relative throughput multiplier for BF16/FP8 video & 3D diffusion */
+  diffusionSpeedMult: number;
+  bestFor: string;
+}
+
+export const CLOUD_GPU_CARDS: CloudGpuCardSpec[] = [
+  {
+    id: 'a40_48gb',
+    label: 'NVIDIA A40 · 48 GB',
+    shortLabel: 'A40 48GB',
+    architecture: 'Ampere · 48 GB GDDR6',
+    vramGb: 48,
+    hourlyUsd: 0.34,
+    providerNote: 'RunPod Community / Vast.ai (~$0.33–$0.35/hr)',
+    diffusionSpeedMult: 1.0,
+    bestFor: 'All-day 3D forging, Blender 5.2 staging, 6-stem audio & budget video takes',
+  },
+  {
+    id: 'l40s_48gb',
+    label: 'NVIDIA L40S · 48 GB',
+    shortLabel: 'L40S 48GB',
+    architecture: 'Ada Lovelace · 48 GB GDDR6 + FP8',
+    vramGb: 48,
+    hourlyUsd: 0.79,
+    providerNote: 'RunPod Secure / Community (~$0.74–$0.89/hr)',
+    diffusionSpeedMult: 2.15,
+    bestFor: 'Heavy Wan 2.2 14B video shoots & SeedVR2 4K mastering (~2.2× faster)',
+  },
+  {
+    id: 'rtx6000_ada_48gb',
+    label: 'RTX 6000 Ada · 48 GB',
+    shortLabel: '6000 Ada 48GB',
+    architecture: 'Ada Lovelace · 48 GB ECC',
+    vramGb: 48,
+    hourlyUsd: 0.99,
+    providerNote: 'RunPod Secure (~$0.89–$1.09/hr)',
+    diffusionSpeedMult: 2.25,
+    bestFor: 'Peak interactive turnaround on multi-take Cinema + 4K mastering',
+  },
+];
+
+export interface VaceMotionPreset {
+  id: VaceMotionPresetId;
+  label: string;
+  vaceStrength: number;
+  sd3Shift: number;
+  cfgScale: number;
+  summary: string;
+}
+
+export const VACE_MOTION_PRESETS: VaceMotionPreset[] = [
+  {
+    id: 'closeup_acting',
+    label: 'Micro-Acting (0.62)',
+    vaceStrength: 0.62,
+    sd3Shift: 5.0,
+    cfgScale: 4.5,
+    summary: 'Frees facial expression and cloth motion while keeping head & lens framing locked.',
+  },
+  {
+    id: 'balanced_stage',
+    label: 'Balanced Blocking (0.72)',
+    vaceStrength: 0.72,
+    sd3Shift: 6.0,
+    cfgScale: 5.2,
+    summary: 'Default Stage 5 balance between 3D Depth/Normal guide geometry and natural physics.',
+  },
+  {
+    id: 'wide_crane',
+    label: 'Wide Crane Rail (0.82)',
+    vaceStrength: 0.82,
+    sd3Shift: 6.8,
+    cfgScale: 5.8,
+    summary: 'Locks sweeping 3D camera parallax and architectural lines without stiff 0.96 polygon lock.',
+  },
+];
+
+export interface CloudPipelineSpec {
+  id: CloudPipelineId;
+  title: string;
+  stageLabel: string;
+  peakVramGb: number;
+  baseSecondsOnA40: number;
+  summary: string;
+  modelsUsed: string[];
+  vramNote48Gb: string;
+  outputKind: 'video_mp4' | 'mesh_glb' | 'image_png';
+}
+
+export const CLOUD_PIPELINES: CloudPipelineSpec[] = [
+  {
+    id: 'wan22_vace_48gb',
+    title: 'Cinema Blocking → Wan 2.2 VACE',
+    stageLabel: 'Stage 5 Video',
+    peakVramGb: 36.4,
+    baseSecondsOnA40: 185,
+    summary:
+      'Turns your live 3D Cinema or Game viewport blocking into a 1280×720 24fps shot using dual High/Low-Noise 14B BF16 samplers.',
+    modelsUsed: [
+      'wan2.2_fun_vace_high_noise_14B_bf16.safetensors',
+      'wan2.2_fun_vace_low_noise_14B_bf16.safetensors',
+      'umt5_xxl_fp16.safetensors',
+      'wan_2.1_vae.safetensors',
+    ],
+    vramNote48Gb:
+      'Smart VRAM swap unloads High-Noise 14B before Low-Noise 14B (36.4 GB peak vs 67 GB pinned).',
+    outputKind: 'video_mp4',
+  },
+  {
+    id: 'trellis2_glb_48gb',
+    title: '3D Hero Mesh Forge → Textured Asset',
+    stageLabel: 'Stage 3 & Game 3D',
+    peakVramGb: 29.8,
+    baseSecondsOnA40: 95,
+    summary:
+      'Runs 3-stage TRELLIS.2 structure, high-res shape, and 4K voxel PBR texture/AO/normal baking into a ready-to-mount 3D asset.',
+    modelsUsed: [
+      'trellis_2_int8_convrot.safetensors',
+      'dino_v3_L_naf_fp32.safetensors',
+      'trellis_2_shape_vae_bf16.safetensors',
+      'trellis_2_texture_vae_bf16.safetensors',
+    ],
+    vramNote48Gb:
+      'TorchCompile automatically stripped on sparse-voxel 3D nodes to prevent Inductor stalls.',
+    outputKind: 'mesh_glb',
+  },
+  {
+    id: 'wan22_s2v_48gb',
+    title: 'Vocal & Dialogue Performance',
+    stageLabel: 'Stage 5 Lip-Sync',
+    peakVramGb: 33.2,
+    baseSecondsOnA40: 150,
+    summary:
+      'Drives expressive singing or character dialogue lip-sync from an isolated 16 kHz vocal stem and reference frame.',
+    modelsUsed: [
+      'wan2.2_s2v_14B_bf16.safetensors',
+      'wav2vec2_large_english_fp16.safetensors',
+      'umt5_xxl_fp16.safetensors',
+      'wan_2.1_vae.safetensors',
+    ],
+    vramNote48Gb: 'Fits comfortably in 33.2 GB BF16 with SageAttention2 enabled.',
+    outputKind: 'video_mp4',
+  },
+  {
+    id: 'seedvr2_4k_48gb',
+    title: 'Native 4K Cinema Master (3840×2160)',
+    stageLabel: 'Stage 7 Master',
+    peakVramGb: 38.6,
+    baseSecondsOnA40: 130,
+    summary:
+      '1-step diffusion temporal upscale from 720p take to razor-sharp 3840×2160 4K with wavelet color lock.',
+    modelsUsed: [
+      'seedvr2_7b_sharp_fp16.safetensors',
+      'seedvr2_ema_vae_fp16.safetensors',
+    ],
+    vramNote48Gb:
+      'Uses 17-frame temporal chunks (4-frame overlap) tuned so 4K VAE decode stays under 39 GB.',
+    outputKind: 'video_mp4',
+  },
+  {
+    id: 'qwen_image_edit_style_48gb',
+    title: 'Zero-API Auto Style Switch · Qwen-Image-Edit 2511 (20B)',
+    stageLabel: 'Stage 1 & 3 Style Switch',
+    peakVramGb: 34.8,
+    baseSecondsOnA40: 26,
+    summary:
+      'Zero-API ComfyUI replacement for Nano Banana Pro: natural-language style switching, multi-reference character/wardrobe stitching, and crisp typography in 2048px.',
+    modelsUsed: [
+      'qwen_image_edit_2511_20b_bf16.safetensors',
+      'qwen_2.5_vl_7b_bf16.safetensors',
+      'qwen_image_vae_fp16.safetensors',
+    ],
+    vramNote48Gb:
+      'Runs full 20B BF16 in 34.8 GB VRAM on A40/L40S/6000 Ada with zero cloud API fees.',
+    outputKind: 'image_png',
+  },
+  {
+    id: 'flux_kontext_style_48gb',
+    title: 'Zero-API Auto Style Switch · FLUX.1 Kontext Dev',
+    stageLabel: 'Stage 1 & 3 Style Switch',
+    peakVramGb: 26.4,
+    baseSecondsOnA40: 21,
+    summary:
+      'Locks 3D viewport geometry, camera framing, and character pose while restyling lighting, foliage, and surface materials to the active Art Style Pack.',
+    modelsUsed: [
+      'flux1-kontext-dev-bf16.safetensors',
+      't5xxl_fp16.safetensors',
+      'clip_l.safetensors',
+      'ae.safetensors',
+    ],
+    vramNote48Gb:
+      '26.4 GB BF16 footprint leaves >21 GB headroom on 48 GB pods for instant batch turns.',
+    outputKind: 'image_png',
+  },
+];
+
+export interface CloudPipelineEstimate {
+  card: CloudGpuCardSpec;
+  pipeline: CloudPipelineSpec;
+  estimatedSeconds: number;
+  estimatedCostUsd: number;
+  vramUtilizationPct: number;
+  fitsIn48Gb: boolean;
+  headroomGb: number;
+}
+
+export function estimate48GbJobRun(
+  cardId: CloudGpuCardId,
+  pipelineId: CloudPipelineId
+): CloudPipelineEstimate {
+  const card =
+    CLOUD_GPU_CARDS.find((c) => c.id === cardId) ?? CLOUD_GPU_CARDS[0];
+  const pipeline =
+    CLOUD_PIPELINES.find((p) => p.id === pipelineId) ?? CLOUD_PIPELINES[0];
+
+  const estimatedSeconds = Math.max(
+    18,
+    Math.round(pipeline.baseSecondsOnA40 / card.diffusionSpeedMult)
+  );
+  const estimatedCostUsd = Number(
+    ((estimatedSeconds / 3600) * card.hourlyUsd).toFixed(4)
+  );
+  const vramUtilizationPct = Math.min(
+    100,
+    Math.round((pipeline.peakVramGb / card.vramGb) * 100)
+  );
+  const headroomGb = Number((card.vramGb - pipeline.peakVramGb).toFixed(1));
+
+  return {
+    card,
+    pipeline,
+    estimatedSeconds,
+    estimatedCostUsd,
+    vramUtilizationPct,
+    fitsIn48Gb: pipeline.peakVramGb <= 44.5,
+    headroomGb,
+  };
+}
+
+/**
+ * Trusted Cloud GPU HTTPS hostname suffixes for RunPod, Vast.ai, and dedicated cloud GPU tunnels.
+ */
+const ALLOWED_CLOUD_GPU_HOST_SUFFIXES = [
+  '.proxy.runpod.net',
+  '.runpod.net',
+  '.runpod.ai',
+  '.vast.ai',
+  '.trycloudflare.com',
+  '.modal.run',
+  '.lambdalabs.com',
+] as const;
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const cleaned = ip.trim().toLowerCase();
+  if (!cleaned) return true;
+
+  // Unwrap IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
+  const v4Mapped = cleaned.startsWith('::ffff:') ? cleaned.slice(7) : cleaned;
+
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v4Mapped)) {
+    const parts = v4Mapped.split('.').map((n) => Number(n));
+    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // Cloud metadata 169.254.169.254
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // Multicast / reserved
+    return false;
+  }
+
+  // IPv6 loopback, unspecified, unique-local (fc00::/7), link-local (fe80::/10)
+  if (
+    cleaned === '::1' ||
+    cleaned === '::' ||
+    cleaned.startsWith('fc') ||
+    cleaned.startsWith('fd') ||
+    cleaned.startsWith('fe8') ||
+    cleaned.startsWith('fe9') ||
+    cleaned.startsWith('fea') ||
+    cleaned.startsWith('feb')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export interface EndpointValidationResult {
+  ok: boolean;
+  normalizedOrigin?: string;
+  hostname?: string;
+  error?: string;
+}
+
+export function validateCloudGpuEndpoint(
+  rawUrl: string,
+  configuredEnvUrl?: string
+): EndpointValidationResult {
+  const candidate = (rawUrl || configuredEnvUrl || '').trim();
+  if (!candidate) {
+    return {
+      ok: false,
+      error:
+        'Enter your RunPod or Vast.ai HTTPS Pod URL (for example https://<pod-id>-8188.proxy.runpod.net).',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return {
+      ok: false,
+      error: 'Invalid URL format. Include https:// and your pod proxy hostname.',
+    };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      error: 'Cloud GPU endpoint must use https:// (RunPod proxy or Cloudflare tunnel).',
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      error: 'Do not embed credentials inside the URL. Configure tokens in server environment variables.',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    isPrivateOrReservedIp(host.replace(/^\[|\]$/g, ''))
+  ) {
+    return {
+      ok: false,
+      error: 'Loopback, local network, and private metadata addresses are blocked.',
+    };
+  }
+
+  if (parsed.port && !['443', '8188', '8443'].includes(parsed.port)) {
+    return {
+      ok: false,
+      error: 'Unsupported port. Use standard HTTPS (443) or ComfyUI proxy port (8188 / 8443).',
+    };
+  }
+
+  let envAllowedHost: string | null = null;
+  if (configuredEnvUrl && configuredEnvUrl.trim()) {
+    try {
+      const envParsed = new URL(configuredEnvUrl.trim());
+      const envH = envParsed.hostname.toLowerCase();
+      if (
+        envParsed.protocol === 'https:' &&
+        !isPrivateOrReservedIp(envH.replace(/^\[|\]$/g, '')) &&
+        envH !== 'localhost'
+      ) {
+        envAllowedHost = envH;
+      }
+    } catch {
+      envAllowedHost = null;
+    }
+  }
+
+  const matchesTrustedSuffix = ALLOWED_CLOUD_GPU_HOST_SUFFIXES.some((suffix) =>
+    host.endsWith(suffix)
+  );
+  const matchesEnvHost = envAllowedHost !== null && host === envAllowedHost;
+
+  if (!matchesTrustedSuffix && !matchesEnvHost) {
+    return {
+      ok: false,
+      error:
+        'Host must be an approved GPU cloud proxy (*.proxy.runpod.net, *.vast.ai, *.trycloudflare.com) or match CLOUD_GPU_COMFY_URL.',
+    };
+  }
+
+  return {
+    ok: true,
+    normalizedOrigin: parsed.origin,
+    hostname: host,
+  };
+}
+
+export interface NormalizedGpuTelemetry {
+  connected: boolean;
+  comfyVersion: string;
+  gpuName: string;
+  vramTotalGiB: number;
+  vramFreeGiB: number;
+  vramTotalMiB: number;
+  vramFreeMiB: number;
+  queueRunning: number;
+  queuePending: number;
+  tierVerdict: 'sweet_spot_48gb' | 'ultra_80gb_plus' | 'under_48gb_warning';
+  tierSummary: string;
+}
+
+export function parseComfySystemStats(
+  statsJson: unknown,
+  queueJson?: unknown
+): NormalizedGpuTelemetry {
+  const root =
+    statsJson && typeof statsJson === 'object'
+      ? (statsJson as Record<string, unknown>)
+      : {};
+  const sys =
+    root.system && typeof root.system === 'object'
+      ? (root.system as Record<string, unknown>)
+      : {};
+  const devices = Array.isArray(root.devices) ? root.devices : [];
+  const dev0 =
+    devices[0] && typeof devices[0] === 'object'
+      ? (devices[0] as Record<string, unknown>)
+      : {};
+
+  const comfyVersion =
+    typeof sys.comfyui_version === 'string' ? sys.comfyui_version : 'unknown';
+  const rawName =
+    typeof dev0.name === 'string' ? dev0.name : 'Cloud CUDA Device';
+  const gpuName = rawName.replace(/^cuda:\d+\s*/i, '').split(':')[0].trim() || rawName;
+
+  const vramTotalBytes = Number(dev0.vram_total) || 0;
+  const vramFreeBytes = Number(dev0.vram_free) || 0;
+
+  const vramTotalMiB = Math.round(vramTotalBytes / (1024 * 1024));
+  const vramFreeMiB = Math.round(vramFreeBytes / (1024 * 1024));
+  const vramTotalGiB = Number((vramTotalBytes / 1024 ** 3).toFixed(1));
+  const vramFreeGiB = Number((vramFreeBytes / 1024 ** 3).toFixed(1));
+
+  let queueRunning = 0;
+  let queuePending = 0;
+  if (queueJson && typeof queueJson === 'object') {
+    const q = queueJson as Record<string, unknown>;
+    if (Array.isArray(q.queue_running)) queueRunning = q.queue_running.length;
+    if (Array.isArray(q.queue_pending)) queuePending = q.queue_pending.length;
+  }
+
+  let tierVerdict: NormalizedGpuTelemetry['tierVerdict'] = 'sweet_spot_48gb';
+  let tierSummary = '48 GB Creative Sweet Spot verified — ready for Wan 2.2 14B, TRELLIS.2 & SeedVR2 4K.';
+
+  if (vramTotalMiB > 0 && vramTotalMiB < 43000) {
+    tierVerdict = 'under_48gb_warning';
+    tierSummary = `Detected ${vramTotalGiB} GiB VRAM (< 44 GiB target). Switch pod to A40, L40S, or RTX 6000 Ada 48 GB.`;
+  } else if (vramTotalMiB >= 78000) {
+    tierVerdict = 'ultra_80gb_plus';
+    tierSummary = `Detected ${vramTotalGiB} GiB VRAM — supports all 14B video & 3D pipelines with extra headroom.`;
+  }
+
+  return {
+    connected: true,
+    comfyVersion,
+    gpuName,
+    vramTotalGiB,
+    vramFreeGiB,
+    vramTotalMiB,
+    vramFreeMiB,
+    queueRunning,
+    queuePending,
+    tierVerdict,
+    tierSummary,
+  };
+}
+
+export interface Build48GbWorkflowOptions {
+  pipelineId: CloudPipelineId;
+  prompt: string;
+  negativePrompt?: string;
+  seed?: number;
+  inputImageName?: string;
+  referenceImageNames?: string[];
+  controlVideoName?: string;
+  vocalAudioName?: string;
+  vacePresetId?: VaceMotionPresetId;
+  vaceStrengthOverride?: number;
+  frameCount?: number;
+  slug?: string;
+  enableTorchCompile?: boolean;
+}
+
+export interface CompiledComfyWorkflowBundle {
+  pipelineId: CloudPipelineId;
+  clientId: string;
+  vramProfile: 'northbarn-48gb-smart-swap';
+  clampedVaceStrength?: number;
+  torchCompileApplied: boolean;
+  outputNodeId: string;
+  promptGraph: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+}
+
+export function clampVaceStrength(raw: number): number {
+  if (!Number.isFinite(raw)) return 0.72;
+  return Number(Math.min(0.85, Math.max(0.55, raw)).toFixed(2));
+}
+
+export function build48GbComfyWorkflow(
+  opts: Build48GbWorkflowOptions
+): CompiledComfyWorkflowBundle {
+  const seed =
+    typeof opts.seed === 'number' && Number.isFinite(opts.seed)
+      ? Math.max(1, Math.floor(opts.seed))
+      : 482026;
+  const cleanPrompt =
+    (opts.prompt || '').trim() ||
+    'Cinematic anamorphic studio lighting, rich physical materials, crisp motion';
+  const negativePrompt =
+    (opts.negativePrompt || '').trim() ||
+    'blurry, warped anatomy, watermark, overexposed glare, compression artifacts';
+  const inputImage = (opts.inputImageName || 'loom3d_stage_capture.png').trim();
+  const slug =
+    (opts.slug || 'northbarn_take')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .slice(0, 48) || 'northbarn_take';
+
+  if (opts.pipelineId === 'trellis2_glb_48gb') {
+    // Safety Guard: NEVER inject TorchCompileModel into TRELLIS.2 / Pixal3D sparse-voxel 3D graphs
+    const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
+      '1': {
+        class_type: 'LoadImage',
+        inputs: { image: inputImage },
+      },
+      '2': {
+        class_type: 'CLIPVisionLoader',
+        inputs: { clip_name: 'dino_v3_L_naf_fp32.safetensors' },
+      },
+      '3': {
+        class_type: 'Trellis2ModelLoader',
+        inputs: {
+          model_name: 'trellis_2_int8_convrot.safetensors',
+          shape_vae: 'trellis_2_shape_vae_bf16.safetensors',
+          texture_vae: 'trellis_2_texture_vae_bf16.safetensors',
+        },
+      },
+      '4': {
+        class_type: 'Trellis2Conditioning',
+        inputs: {
+          image: ['1', 0],
+          clip_vision: ['2', 0],
+        },
+      },
+      '5': {
+        class_type: 'Trellis2StructureAndShapeSampler',
+        inputs: {
+          model: ['3', 0],
+          conditioning: ['4', 0],
+          seed,
+          steps: 24,
+          cfg: 5.5,
+        },
+      },
+      '6': {
+        class_type: 'Trellis2TextureStage',
+        inputs: {
+          model: ['3', 0],
+          shape_latent: ['5', 0],
+          conditioning: ['4', 0],
+          seed: seed + 1,
+          steps: 20,
+          texture_resolution: 2048,
+        },
+      },
+      '7': {
+        class_type: 'RemeshAndBakePBR',
+        inputs: {
+          voxel_mesh: ['6', 0],
+          remesh_resolution: 768,
+          target_faces: 180000,
+          bake_ao: true,
+          bake_normal: true,
+        },
+      },
+      '8': {
+        class_type: 'SaveGLB',
+        inputs: {
+          mesh: ['7', 0],
+          filename_prefix: `assets3d/${slug}`,
+        },
+      },
+    };
+
+    return {
+      pipelineId: opts.pipelineId,
+      clientId: 'loom3d-northbarn-48gb',
+      vramProfile: 'northbarn-48gb-smart-swap',
+      torchCompileApplied: false,
+      outputNodeId: '8',
+      promptGraph,
+    };
+  }
+
+  if (opts.pipelineId === 'wan22_s2v_48gb') {
+    const vocalFile = (opts.vocalAudioName || 'lead_vocal_16k.wav').trim();
+    const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
+      '1': {
+        class_type: 'CLIPLoader',
+        inputs: { clip_name: 'umt5_xxl_fp16.safetensors', type: 'wan' },
+      },
+      '2': {
+        class_type: 'VAELoader',
+        inputs: { vae_name: 'wan_2.1_vae.safetensors' },
+      },
+      '3': {
+        class_type: 'UNETLoader',
+        inputs: {
+          unet_name: 'wan2.2_s2v_14B_bf16.safetensors',
+          weight_dtype: 'default',
+        },
+      },
+      '4': {
+        class_type: 'LoadImage',
+        inputs: { image: inputImage },
+      },
+      '5': {
+        class_type: 'AudioEncoderLoader',
+        inputs: { audio_encoder_name: 'wav2vec2_large_english_fp16.safetensors' },
+      },
+      '6': {
+        class_type: 'LoadAudio',
+        inputs: { audio: vocalFile },
+      },
+      '7': {
+        class_type: 'AudioEncoderEncode',
+        inputs: { audio_encoder: ['5', 0], audio: ['6', 0] },
+      },
+      '8': {
+        class_type: 'CLIPTextEncode',
+        inputs: { clip: ['1', 0], text: cleanPrompt },
+      },
+      '9': {
+        class_type: 'CLIPTextEncode',
+        inputs: { clip: ['1', 0], text: negativePrompt },
+      },
+      '10': {
+        class_type: 'WanSoundImageToVideo',
+        inputs: {
+          positive: ['8', 0],
+          negative: ['9', 0],
+          vae: ['2', 0],
+          ref_image: ['4', 0],
+          audio_encoder_output: ['7', 0],
+          width: 1280,
+          height: 720,
+          length: Math.min(121, Math.max(49, opts.frameCount ?? 81)),
+        },
+      },
+      '11': {
+        class_type: 'ModelSamplingSD3',
+        inputs: { model: ['3', 0], shift: 5.5 },
+      },
+      '12': {
+        class_type: 'KSampler',
+        inputs: {
+          model: ['11', 0],
+          seed,
+          steps: 20,
+          cfg: 5.0,
+          sampler_name: 'uni_pc',
+          scheduler: 'simple',
+          positive: ['10', 0],
+          negative: ['10', 1],
+          latent_image: ['10', 2],
+          denoise: 1.0,
+        },
+      },
+      '13': {
+        class_type: 'VAEDecode',
+        inputs: { samples: ['12', 0], vae: ['2', 0] },
+      },
+      '14': {
+        class_type: 'VHS_VideoCombine',
+        inputs: {
+          images: ['13', 0],
+          audio: ['6', 0],
+          frame_rate: 24,
+          format: 'video/h264-mp4',
+          filename_prefix: `takes/${slug}_s2v`,
+          save_output: true,
+        },
+      },
+    };
+
+    return {
+      pipelineId: opts.pipelineId,
+      clientId: 'loom3d-northbarn-48gb',
+      vramProfile: 'northbarn-48gb-smart-swap',
+      torchCompileApplied: Boolean(opts.enableTorchCompile),
+      outputNodeId: '14',
+      promptGraph,
+    };
+  }
+
+  if (opts.pipelineId === 'seedvr2_4k_48gb') {
+    const srcVideo = (opts.controlVideoName || `${slug}_720p_take.mp4`).trim();
+    const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
+      '1': {
+        class_type: 'LoadVideo',
+        inputs: { file: srcVideo },
+      },
+      '2': {
+        class_type: 'GetVideoComponents',
+        inputs: { video: ['1', 0] },
+      },
+      '3': {
+        class_type: 'UNETLoader',
+        inputs: {
+          unet_name: 'seedvr2_7b_sharp_fp16.safetensors',
+          weight_dtype: 'default',
+        },
+      },
+      '4': {
+        class_type: 'VAELoader',
+        inputs: { vae_name: 'seedvr2_ema_vae_fp16.safetensors' },
+      },
+      '5': {
+        class_type: 'SeedVR2Preprocess',
+        inputs: {
+          images: ['2', 0],
+          target_width: 3840,
+          target_height: 2160,
+        },
+      },
+      '6': {
+        class_type: 'VAEEncode',
+        inputs: { pixels: ['5', 0], vae: ['4', 0] },
+      },
+      '7': {
+        class_type: 'SeedVR2TemporalChunk',
+        inputs: {
+          samples: ['6', 0],
+          // 17-frame temporal window keeps 4K VAE peak VRAM at ~38.6 GB (safe on 48 GB cards)
+          chunk_size: 17,
+          overlap: 4,
+        },
+      },
+      '8': {
+        class_type: 'KSampler',
+        inputs: {
+          model: ['3', 0],
+          seed,
+          steps: 1,
+          cfg: 1.0,
+          sampler_name: 'euler',
+          scheduler: 'simple',
+          positive: ['7', 1],
+          negative: ['7', 2],
+          latent_image: ['7', 0],
+          denoise: 1.0,
+        },
+      },
+      '9': {
+        class_type: 'SeedVR2TemporalMerge',
+        inputs: { chunks: ['8', 0], overlap: 4 },
+      },
+      '10': {
+        class_type: 'VAEDecode',
+        inputs: { samples: ['9', 0], vae: ['4', 0] },
+      },
+      '11': {
+        class_type: 'SeedVR2PostProcessing',
+        inputs: {
+          upscaled: ['10', 0],
+          reference: ['2', 0],
+          color_fix: 'wavelet',
+        },
+      },
+      '12': {
+        class_type: 'VHS_VideoCombine',
+        inputs: {
+          images: ['11', 0],
+          audio: ['2', 1],
+          frame_rate: 24,
+          format: 'video/h264-mp4',
+          filename_prefix: `exports/${slug}_4k_master`,
+          save_output: true,
+        },
+      },
+    };
+
+    return {
+      pipelineId: opts.pipelineId,
+      clientId: 'loom3d-northbarn-48gb',
+      vramProfile: 'northbarn-48gb-smart-swap',
+      torchCompileApplied: false,
+      outputNodeId: '12',
+      promptGraph,
+    };
+  }
+
+  if (opts.pipelineId === 'qwen_image_edit_style_48gb') {
+    const ref2 = (opts.referenceImageNames?.[0] || inputImage).trim();
+    const ref3 = (opts.referenceImageNames?.[1] || ref2).trim();
+    const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
+      '1': {
+        class_type: 'CLIPLoader',
+        inputs: {
+          clip_name: 'qwen_2.5_vl_7b_bf16.safetensors',
+          type: 'qwen_image',
+        },
+      },
+      '2': {
+        class_type: 'VAELoader',
+        inputs: { vae_name: 'qwen_image_vae_fp16.safetensors' },
+      },
+      '3': {
+        class_type: 'UNETLoader',
+        inputs: {
+          unet_name: 'qwen_image_edit_2511_20b_bf16.safetensors',
+          weight_dtype: 'default',
+        },
+      },
+      '4': {
+        class_type: 'LoadImage',
+        inputs: { image: inputImage },
+      },
+      '5': {
+        class_type: 'LoadImage',
+        inputs: { image: ref2 },
+      },
+      '6': {
+        class_type: 'LoadImage',
+        inputs: { image: ref3 },
+      },
+      '7': {
+        class_type: 'TextEncodeQwenImageEditPlus',
+        inputs: {
+          clip: ['1', 0],
+          vae: ['2', 0],
+          image1: ['4', 0],
+          image2: ['5', 0],
+          image3: ['6', 0],
+          prompt: cleanPrompt,
+        },
+      },
+      '8': {
+        class_type: 'TextEncodeQwenImageEditPlus',
+        inputs: {
+          clip: ['1', 0],
+          vae: ['2', 0],
+          image1: ['4', 0],
+          prompt: negativePrompt,
+        },
+      },
+      '9': {
+        class_type: 'VAEEncode',
+        inputs: { pixels: ['4', 0], vae: ['2', 0] },
+      },
+      '10': {
+        class_type: 'ModelSamplingAuraFlow',
+        inputs: { model: ['3', 0], shift: 3.1 },
+      },
+      '11': {
+        class_type: 'KSampler',
+        inputs: {
+          model: ['10', 0],
+          seed,
+          steps: 24,
+          cfg: 4.0,
+          sampler_name: 'euler',
+          scheduler: 'simple',
+          positive: ['7', 0],
+          negative: ['8', 0],
+          latent_image: ['9', 0],
+          denoise: 0.78,
+        },
+      },
+      '12': {
+        class_type: 'VAEDecode',
+        inputs: { samples: ['11', 0], vae: ['2', 0] },
+      },
+      '13': {
+        class_type: 'SaveImage',
+        inputs: {
+          images: ['12', 0],
+          filename_prefix: `styles/${slug}_qwen2511`,
+        },
+      },
+    };
+
+    return {
+      pipelineId: 'qwen_image_edit_style_48gb',
+      clientId: 'loom3d-northbarn-48gb',
+      vramProfile: 'northbarn-48gb-smart-swap',
+      torchCompileApplied: false,
+      outputNodeId: '13',
+      promptGraph,
+    };
+  }
+
+  if (opts.pipelineId === 'flux_kontext_style_48gb') {
+    const styleRef = (opts.referenceImageNames?.[0] || inputImage).trim();
+    const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
+      '1': {
+        class_type: 'DualCLIPLoader',
+        inputs: {
+          clip_name1: 'clip_l.safetensors',
+          clip_name2: 't5xxl_fp16.safetensors',
+          type: 'flux',
+        },
+      },
+      '2': {
+        class_type: 'VAELoader',
+        inputs: { vae_name: 'ae.safetensors' },
+      },
+      '3': {
+        class_type: 'UNETLoader',
+        inputs: {
+          unet_name: 'flux1-kontext-dev-bf16.safetensors',
+          weight_dtype: 'default',
+        },
+      },
+      '4': {
+        class_type: 'LoadImage',
+        inputs: { image: inputImage },
+      },
+      '5': {
+        class_type: 'LoadImage',
+        inputs: { image: styleRef },
+      },
+      '6': {
+        class_type: 'ImageStitch',
+        inputs: {
+          image1: ['4', 0],
+          image2: ['5', 0],
+          direction: 'right',
+          match_image_size: true,
+        },
+      },
+      '7': {
+        class_type: 'FluxKontextImageScale',
+        inputs: { image: ['6', 0] },
+      },
+      '8': {
+        class_type: 'VAEEncode',
+        inputs: { pixels: ['7', 0], vae: ['2', 0] },
+      },
+      '9': {
+        class_type: 'CLIPTextEncode',
+        inputs: { clip: ['1', 0], text: cleanPrompt },
+      },
+      '10': {
+        class_type: 'ReferenceLatent',
+        inputs: { conditioning: ['9', 0], latent: ['8', 0] },
+      },
+      '11': {
+        class_type: 'FluxGuidance',
+        inputs: { conditioning: ['10', 0], guidance: 2.6 },
+      },
+      '12': {
+        class_type: 'ConditioningZeroOut',
+        inputs: { conditioning: ['9', 0] },
+      },
+      '13': {
+        class_type: 'KSampler',
+        inputs: {
+          model: ['3', 0],
+          seed,
+          steps: 20,
+          cfg: 1.0,
+          sampler_name: 'euler',
+          scheduler: 'simple',
+          positive: ['11', 0],
+          negative: ['12', 0],
+          latent_image: ['8', 0],
+          denoise: 1.0,
+        },
+      },
+      '14': {
+        class_type: 'VAEDecode',
+        inputs: { samples: ['13', 0], vae: ['2', 0] },
+      },
+      '15': {
+        class_type: 'SaveImage',
+        inputs: {
+          images: ['14', 0],
+          filename_prefix: `styles/${slug}_kontext`,
+        },
+      },
+    };
+
+    return {
+      pipelineId: 'flux_kontext_style_48gb',
+      clientId: 'loom3d-northbarn-48gb',
+      vramProfile: 'northbarn-48gb-smart-swap',
+      torchCompileApplied: false,
+      outputNodeId: '15',
+      promptGraph,
+    };
+  }
+
+  // Default: Stage 5 Cinema Video — Wan 2.2 VACE 14B BF16 (48 GB Smart Swap Dual High/Low Noise)
+  const preset =
+    VACE_MOTION_PRESETS.find((p) => p.id === opts.vacePresetId) ??
+    VACE_MOTION_PRESETS[1];
+  const vaceStrength = clampVaceStrength(
+    typeof opts.vaceStrengthOverride === 'number'
+      ? opts.vaceStrengthOverride
+      : preset.vaceStrength
+  );
+  const frameLength = Math.min(121, Math.max(33, opts.frameCount ?? 81));
+
+  const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
+    '1': {
+      class_type: 'CLIPLoader',
+      inputs: { clip_name: 'umt5_xxl_fp16.safetensors', type: 'wan' },
+    },
+    '2': {
+      class_type: 'VAELoader',
+      inputs: { vae_name: 'wan_2.1_vae.safetensors' },
+    },
+    '3': {
+      class_type: 'UNETLoader',
+      inputs: {
+        unet_name: 'wan2.2_fun_vace_high_noise_14B_bf16.safetensors',
+        weight_dtype: 'default',
+      },
+    },
+    '4': {
+      class_type: 'UNETLoader',
+      inputs: {
+        unet_name: 'wan2.2_fun_vace_low_noise_14B_bf16.safetensors',
+        weight_dtype: 'default',
+      },
+    },
+    '5': {
+      class_type: 'LoadImage',
+      inputs: { image: inputImage },
+    },
+    '6': {
+      class_type: 'CLIPTextEncode',
+      inputs: { clip: ['1', 0], text: cleanPrompt },
+    },
+    '7': {
+      class_type: 'CLIPTextEncode',
+      inputs: { clip: ['1', 0], text: negativePrompt },
+    },
+    '8': {
+      class_type: 'WanVaceToVideo',
+      inputs: {
+        positive: ['6', 0],
+        negative: ['7', 0],
+        vae: ['2', 0],
+        reference_image: ['5', 0],
+        strength: vaceStrength,
+        width: 1280,
+        height: 720,
+        length: frameLength,
+        batch_size: 1,
+      },
+    },
+    '9': {
+      class_type: 'ModelSamplingSD3',
+      inputs: { model: ['3', 0], shift: preset.sd3Shift },
+    },
+    '10': {
+      class_type: 'ModelSamplingSD3',
+      inputs: { model: ['4', 0], shift: preset.sd3Shift },
+    },
+    '11': {
+      class_type: 'KSamplerAdvanced',
+      inputs: {
+        model: ['9', 0],
+        add_noise: 'enable',
+        noise_seed: seed,
+        steps: 24,
+        cfg: preset.cfgScale,
+        sampler_name: 'uni_pc',
+        scheduler: 'simple',
+        positive: ['8', 0],
+        negative: ['8', 1],
+        latent_image: ['8', 2],
+        start_at_step: 0,
+        end_at_step: 12,
+        return_with_leftover_noise: 'enable',
+      },
+    },
+    '12': {
+      class_type: 'KSamplerAdvanced',
+      inputs: {
+        model: ['10', 0],
+        add_noise: 'disable',
+        noise_seed: seed,
+        steps: 24,
+        cfg: preset.cfgScale,
+        sampler_name: 'uni_pc',
+        scheduler: 'simple',
+        positive: ['8', 0],
+        negative: ['8', 1],
+        latent_image: ['11', 0],
+        start_at_step: 12,
+        end_at_step: 24,
+        return_with_leftover_noise: 'disable',
+      },
+    },
+    '13': {
+      class_type: 'VAEDecode',
+      inputs: { samples: ['12', 0], vae: ['2', 0] },
+    },
+    '14': {
+      class_type: 'VHS_VideoCombine',
+      inputs: {
+        images: ['13', 0],
+        frame_rate: 24,
+        format: 'video/h264-mp4',
+        filename_prefix: `takes/${slug}_vace`,
+        save_output: true,
+      },
+    },
+  };
+
+  if (opts.enableTorchCompile) {
+    promptGraph['90'] = {
+      class_type: 'TorchCompileModel',
+      inputs: { model: ['9', 0], backend: 'inductor' },
+    };
+    promptGraph['91'] = {
+      class_type: 'TorchCompileModel',
+      inputs: { model: ['10', 0], backend: 'inductor' },
+    };
+    promptGraph['11'].inputs.model = ['90', 0];
+    promptGraph['12'].inputs.model = ['91', 0];
+  }
+
+  return {
+    pipelineId: 'wan22_vace_48gb',
+    clientId: 'loom3d-northbarn-48gb',
+    vramProfile: 'northbarn-48gb-smart-swap',
+    clampedVaceStrength: vaceStrength,
+    torchCompileApplied: Boolean(opts.enableTorchCompile),
+    outputNodeId: '14',
+    promptGraph,
+  };
+}
+
+export interface AutoStyleSwitchOptions {
+  engineId: ZeroApiStyleEngineId;
+  styleTitle: string;
+  styleLockPrompt: string;
+  negativeLockPrompt?: string;
+  subjectDescription?: string;
+  sourceImageName?: string;
+  referenceImageNames?: string[];
+  seed?: number;
+  slug?: string;
+}
+
+/**
+ * Zero-API ComfyUI Automatic Style Switch compiler:
+ * Restyles any 3D stage snapshot or character turnaround sheet into the active Art Style Pack
+ * locally on a 48 GB ComfyUI worker (Qwen-Image-Edit 2511 20B or FLUX.1 Kontext Dev) with zero paid API calls.
+ */
+export function buildAutoStyleSwitchWorkflow(
+  options: AutoStyleSwitchOptions
+): CompiledComfyWorkflowBundle {
+  const subjectClause = options.subjectDescription?.trim()
+    ? `Preserve exact character anatomy, pose, camera framing, and silhouette of ${options.subjectDescription.trim()}. `
+    : 'Preserve exact 3D stage camera framing, character silhouette, and spatial blocking. ';
+
+  const instructionPrompt = `${subjectClause}Restyle lighting, surface materials, foliage, and atmosphere into ${options.styleTitle}: ${options.styleLockPrompt.trim()}`;
+
+  return build48GbComfyWorkflow({
+    pipelineId: options.engineId,
+    prompt: instructionPrompt,
+    negativePrompt:
+      options.negativeLockPrompt?.trim() ||
+      'altered pose, deformed face, extra limbs, watermark, blurry textures, washed-out contrast',
+    inputImageName: options.sourceImageName || 'loom3d_stage_capture.png',
+    referenceImageNames: options.referenceImageNames,
+    seed: options.seed,
+    slug:
+      options.slug ||
+      `style_${options.styleTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+  });
+}
+
+/**
+ * Generates a ready-to-run 48 GB RunPod / Vast.ai startup script (A40, L40S, RTX 6000 Ada)
+ * configured without --highvram so dual-14B Wan 2.2 VACE & SeedVR2 4K never OOM.
+ */
+export function build48GbPodBootstrapScript(): string {
+  return `#!/usr/bin/env bash
+# North Barn Studio — 48 GB Creative Sweet Spot Worker (A40 / L40S / RTX 6000 Ada)
+# Persistent Volume layout: /workspace/models & /workspace/cache
+set -euo pipefail
+
+echo "==> Checking GPU memory floor (>= 44,000 MiB required for 14B BF16 + 4K pipelines)..."
+VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d ' ')
+GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1)
+echo "Detected GPU: \${GPU_NAME} (\${VRAM_MIB} MiB)"
+
+if [ "\${VRAM_MIB}" -lt 44000 ]; then
+  echo "ERROR: Pod has only \${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)."
+  exit 1
+fi
+
+export WORKSPACE_DIR="\${WORKSPACE_DIR:-/workspace}"
+export HF_USER="\${HF_USER:-AJ83}"
+export HF_HOME="\${WORKSPACE_DIR}/cache/huggingface"
+export HF_HUB_ENABLE_HF_TRANSFER=1
+export TORCHINDUCTOR_CACHE_DIR="\${WORKSPACE_DIR}/cache/torchinductor"
+export TRITON_CACHE_DIR="\${WORKSPACE_DIR}/cache/triton"
+mkdir -p "\${HF_HOME}" "\${TORCHINDUCTOR_CACHE_DIR}" "\${TRITON_CACHE_DIR}" "\${WORKSPACE_DIR}/models"
+
+if [ ! -d "\${WORKSPACE_DIR}/ComfyUI" ]; then
+  git clone https://github.com/comfyanonymous/ComfyUI.git "\${WORKSPACE_DIR}/ComfyUI"
+fi
+
+mkdir -p "\${WORKSPACE_DIR}/ComfyUI/custom_nodes"
+for repo in \\
+  "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git" \\
+  "https://github.com/kijai/ComfyUI-KJNodes.git" \\
+  "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"; do
+  name=$(basename "\${repo}" .git)
+  if [ ! -d "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/\${name}" ]; then
+    git clone "\${repo}" "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/\${name}"
+  fi
+done
+
+SAGE_FLAG=""
+if python3 -c "import sageattention" >/dev/null 2>&1; then
+  SAGE_FLAG="--use-sage-attention"
+fi
+
+# NOTE: --highvram is intentionally OMITTED on 48 GB cards so ComfyUI smart-swaps
+# Wan 2.2 VACE High-Noise 14B (28 GB) -> Low-Noise 14B (28 GB) -> SeedVR2 7B cleanly in system RAM.
+echo "==> Starting Headless ComfyUI (:8188) in 48 GB Smart-Swap Mode..."
+exec python3 "\${WORKSPACE_DIR}/ComfyUI/main.py" \\
+  --listen 0.0.0.0 \\
+  --port 8188 \\
+  --disable-auto-launch \\
+  --fast \\
+  \${SAGE_FLAG}
+`;
+}

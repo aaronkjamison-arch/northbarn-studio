@@ -1,0 +1,3185 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  buildRunPodAntigravityShotPack,
+  createInitialNorthBarnMultiStudioState,
+  FILM_VISUAL_STORY_IDEAS,
+  generateMultiAngleVaultSuite,
+  GOOGLE_FLOW_INGREDIENTS,
+  NINE_FILM_TOOL_MIX_PILLS,
+  STUDIO_PROJECTS_CATALOG,
+  STUDIO_STAGE_DEFINITIONS,
+  STUDIO_VISUAL_ASSETS,
+  type ArtStylePackCard,
+  type DirectorMode,
+  type FilmSceneBlockCard,
+  type FrameAnnotationStroke,
+  type IsolatedStudioRoomState,
+  type SnapDockTabId,
+  type Stage1SubStepId,
+  type TeaStemLockRule,
+  type VaultEntitySheet,
+  type VisualStoryIdeaCard,
+} from '../../hub/northBarnStudioStore';
+import {
+  type StoryThoughtItem,
+  type ThoughtDecision,
+  type ToolMixPillId,
+  type VideoBeatCard,
+  type VideoProjectPlan,
+} from '../../hub/studioHubPlanner';
+import type { ImportedGlbAsset } from '../../engine/importedGlbStore';
+import type { SemanticGenome } from '../../engine/semanticGenome';
+import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
+import {
+  buildAutoStyleSwitchWorkflow,
+  type ZeroApiStyleEngineId,
+} from '../../cloud-gpu/cloudGpuBridge';
+import { TeaRide3DStageCards } from './TeaRide3DStageCards';
+
+export interface FilmStudioWorkspaceProps {
+  room: IsolatedStudioRoomState;
+  filmPlan: VideoProjectPlan;
+  hasCapturedShotPack: boolean;
+  driveConnected: boolean;
+  stageConfig?: CinemaStageConfig;
+  customActorGenome?: SemanticGenome | null;
+  importedGlb?: ImportedGlbAsset | null;
+  markGlbSlots?: Record<string, ImportedGlbAsset>;
+  onSelectProjectPreset?: (projectId: string) => void;
+  onUpdateRoom: (patch: Partial<IsolatedStudioRoomState>) => void;
+  onUpdateFilmScene: (
+    beatNumber: number,
+    patch: Partial<FilmSceneBlockCard>
+  ) => void;
+  onSelectDirectorMode: (mode: DirectorMode) => void;
+  onOpenSnapTab: (tab: SnapDockTabId) => void;
+  onAskJarvisQuickPrompt: (prompt: string) => void;
+  onAutoFinishAllStages: () => void;
+  onApproveCurrentStage: () => void;
+  onBounceBackStage: (targetStage: number, revisionNote: string) => void;
+  onAddVaultEntity: (entity: Omit<VaultEntitySheet, 'id' | 'studioId'>) => void;
+  onAddVaultSuite?: (entities: VaultEntitySheet[]) => void;
+  onRemoveVaultEntity?: (entityId: string) => void;
+  onTogglePinVaultEntity: (entityId: string) => void;
+  onUpdateThoughtDecision: (
+    thoughtId: string,
+    decision: ThoughtDecision,
+    steerNote?: string
+  ) => void;
+  onToggleBeatToolMix: (beatId: string, pillId: ToolMixPillId) => void;
+  onUpdateBeatVace: (beatId: string, vace: number) => void;
+  onStageBeatIn3D: (beat: VideoBeatCard) => void;
+  onOpenLive3DStage: () => void;
+  onOpen3DSculptor: () => void;
+  onOpenCharacterForge?: () => void;
+  onCapture3DShotPack: () => void;
+  onOpenRunpodGpu?: () => void;
+  onQueueBeatToDrive: (beat: VideoBeatCard) => void;
+  onQueueShotPackJsonToDrive?: (
+    fileName: string,
+    jsonPayload: unknown
+  ) => Promise<string>;
+}
+
+const SCENE_PREVIEW_METADATA: Record<
+  IsolatedStudioRoomState['activeSceneKey'],
+  {
+    label: string;
+    tag: string;
+    title: string;
+    caption: string;
+    imageUrl: string;
+    sec: number;
+  }
+> = {
+  clearing: {
+    label: 'Mirror Pond',
+    tag: 'ACT I · BEAT 1 · 0:00 – 0:15',
+    title: 'Mirror-Pond Crystal Tear (Dry Mossy Bank)',
+    caption:
+      'Present night on the dry mossy stone bank under cool indigo starlight only (zero torches); Silent Acting ON.',
+    imageUrl: STUDIO_VISUAL_ASSETS.starlightClearingHero,
+    sec: 6,
+  },
+  lantern: {
+    label: 'Silver-Birch',
+    tag: 'ACT I · BEATS 2–3 · 0:15 – 0:45',
+    title: 'Silver-Birch Wood & Flower Hill Vow',
+    caption:
+      'Warm amber dusk filters through white silver-birch trunks as the Elven Queen places the Starlight Pendant into the Ranger-King’s palm.',
+    imageUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+    sec: 28,
+  },
+  shoreline: {
+    label: 'Storm Ridge',
+    tag: 'ACT II · BEATS 4–7 · 0:45 – 1:45',
+    title: 'Storm Ridge Charge & Two-Foe Clash',
+    caption:
+      '1:03.3 Bass Drop ignites the Dark Tower before the Ranger-King and Golden Shieldmaiden clash against the separate Wraith-King & Fell-Dragon.',
+    imageUrl: STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
+    sec: 76,
+  },
+  rimlight: {
+    label: 'White Tree',
+    tag: 'ACT III–IV · BEATS 9–12 · 2:00 – 3:00',
+    title: 'Marble Citadel White Tree & Twin Stars Finale',
+    caption:
+      '2:00 Chorus Peak reunion beneath bursting White Tree blossoms, 360° Four-Seasons walk, Mallorn farewell, and Twin Stars Mirror Pond bookend.',
+    imageUrl: STUDIO_VISUAL_ASSETS.starlightCrownBridge,
+    sec: 122,
+  },
+};
+
+const WAVEFORM_BARS = [
+  24, 34, 52, 78, 92, 60, 38, 44, 58, 42, 32, 48, 64, 54, 40, 36, 48, 72, 86,
+  96, 82, 68, 56, 74, 88, 64, 52, 60, 76, 84, 70, 54, 38, 30, 44, 62, 78, 90,
+  74, 58, 46, 54, 68, 82, 94, 76, 62, 50, 58, 72, 86, 92, 80, 66, 52, 44, 60,
+  74, 64, 48, 36, 28, 22, 18,
+];
+
+const DOP_CAMERA_MOTIONS = [
+  {
+    id: 'Slow 50mm Dolly Push-In (VACE 0.62)',
+    title: 'Slow 50mm Dolly Push-In',
+    badge: 'VACE 0.62 · Silent Acting Close-Up',
+    desc: 'Preserves subtle closed-lip eye acting while pushing gently toward the glowing Crystal Teardrop.',
+  },
+  {
+    id: 'Sweeping 35mm Crane Lift (VACE 0.72)',
+    title: 'Sweeping 35mm Crane Lift',
+    badge: 'VACE 0.72 · 2:00 White Tree Chorus',
+    desc: 'Descends from Seven-Star Banners into the sunlit Marble Citadel courtyard reunion.',
+  },
+  {
+    id: '24mm Arc Orbit Two-Shot (VACE 0.82)',
+    title: '24mm Storm Ridge Tracking Wide',
+    badge: 'VACE 0.82 · Act II Battle Lock',
+    desc: 'Locks 3D spatial separation between Shadow Wraith-King and unarmored Winged Fell-Dragon.',
+  },
+  {
+    id: '360° Steadicam Four-Seasons Texas-Switch (VACE 0.72)',
+    title: '360° Four-Seasons Texas-Switch',
+    badge: 'VACE 0.72 · Beat 10 Unbroken Orbit',
+    desc: 'Cycles spring -> summer -> autumn -> winter behind tree trunk passes while aging only the mortal Ranger-King.',
+  },
+] as const;
+
+const STAGE2_QUICK_ANGLES = [
+  'Front',
+  'Side',
+  'Back',
+  'Close-Up',
+  'Wide',
+  'Reverse Angle',
+  '3-View Turnaround Sheet',
+] as const;
+
+function formatTimecode(sec: number): string {
+  const clean = Math.max(0, Math.round(sec));
+  const m = Math.floor(clean / 60);
+  const s = clean % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function downloadJsonFile(fileName: string, payload: unknown) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function FilmStudioWorkspace({
+  room,
+  filmPlan,
+  hasCapturedShotPack,
+  driveConnected,
+  stageConfig,
+  customActorGenome,
+  importedGlb,
+  markGlbSlots,
+  onSelectProjectPreset,
+  onUpdateRoom,
+  onUpdateFilmScene,
+  onSelectDirectorMode,
+  onOpenSnapTab,
+  onAskJarvisQuickPrompt,
+  onAutoFinishAllStages,
+  onApproveCurrentStage,
+  onBounceBackStage,
+  onAddVaultEntity,
+  onAddVaultSuite,
+  onRemoveVaultEntity,
+  onTogglePinVaultEntity,
+  onUpdateThoughtDecision,
+  onOpenLive3DStage,
+  onOpen3DSculptor,
+  onOpenCharacterForge,
+  onCapture3DShotPack,
+  onOpenRunpodGpu,
+  onQueueShotPackJsonToDrive,
+}: FilmStudioWorkspaceProps) {
+  const [popOutReaderOpen, setPopOutReaderOpen] = useState(false);
+  const [sampleModalStyle, setSampleModalStyle] =
+    useState<ArtStylePackCard | null>(null);
+  const [songPlaying, setSongPlaying] = useState(false);
+  const [runpodConfigured, setRunpodConfigured] = useState(false);
+  const [runpodHasApiKey, setRunpodHasApiKey] = useState(false);
+  const [runpodRunningPods, setRunpodRunningPods] = useState(0);
+  const [stage5Notice, setStage5Notice] = useState<string | null>(null);
+
+  // Custom Art Style form + Zero-API ComfyUI Automatic Style Switch (Stage 1 Step 3)
+  const [customStyleName, setCustomStyleName] = useState('');
+  const [customStylePrompt, setCustomStylePrompt] = useState('');
+  const [customStyleSampleMsg, setCustomStyleSampleMsg] = useState<
+    string | null
+  >(null);
+  const [autoStyleSwitchEnabled, setAutoStyleSwitchEnabled] =
+    useState<boolean>(true);
+  const [zeroApiStyleEngine, setZeroApiStyleEngine] =
+    useState<ZeroApiStyleEngineId>('qwen_image_edit_style_48gb');
+  const [autoStyleReceipt, setAutoStyleReceipt] = useState<string | null>(null);
+
+  // Tea Ride lock creator (Stage 1)
+  const [newLockTrigger, setNewLockTrigger] = useState(
+    'Drums · Snare Crack Accent'
+  );
+  const [newLockAction, setNewLockAction] = useState(
+    'Weapon Spark + Downbeat Cut (<= 80% Ruskin)'
+  );
+  const [newLockScope, setNewLockScope] = useState('Act II Storm Ridge');
+
+  // Stage 2 Reference Sheet Creator & Filter
+  const [entityKind, setEntityKind] =
+    useState<VaultEntitySheet['kind']>('character');
+  const [entityName, setEntityName] = useState('');
+  const [entityAngle, setEntityAngle] = useState('Front');
+  const [entityDesc, setEntityDesc] = useState('');
+  const [entityConnection, setEntityConnection] = useState('');
+  const [entitySourceCredit, setEntitySourceCredit] = useState('');
+  const [entityPreviewUrl, setEntityPreviewUrl] = useState<string>(
+    STUDIO_VISUAL_ASSETS.castAiylaSinger
+  );
+  const [vaultSearch, setVaultSearch] = useState('');
+  const [vaultCategoryFilter, setVaultCategoryFilter] = useState<
+    'all' | 'character' | 'place' | 'prop'
+  >('all');
+  const [stage2StatusMsg, setStage2StatusMsg] = useState<string | null>(null);
+
+  // Stage 3 Draw-Over-Frame tool
+  const [drawTool, setDrawTool] =
+    useState<FrameAnnotationStroke['kind']>('circle');
+  const [drawNoteText, setDrawNoteText] = useState(
+    'Keep Crystal Teardrop birch-amber glow <= 80% Ruskin (zero torches)'
+  );
+  const [showDraftWipeOverlay, setShowDraftWipeOverlay] = useState(false);
+
+  // Stage 6 & 7 Screening controls
+  const [selectedColorLook, setSelectedColorLook] = useState(
+    'Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)'
+  );
+
+  // Non-destructive Review Bounce-Back state (Stages 2..7)
+  const [bounceTargetStage, setBounceTargetStage] = useState(1);
+  const [bounceNote, setBounceNote] = useState('');
+
+  const teaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const vaultFileRef = useRef<HTMLInputElement | null>(null);
+
+  const stageDef =
+    STUDIO_STAGE_DEFINITIONS.film.find((s) => s.stage === room.activeStage) ??
+    STUDIO_STAGE_DEFINITIONS.film[0];
+  const activeScene = SCENE_PREVIEW_METADATA[room.activeSceneKey];
+  const lockedStylePack =
+    room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
+    room.stylePacks[0];
+  const pinnedWorldBible = room.vaultEntities
+    .filter((v) => v.pinnedToWorldBible)
+    .slice(0, 4);
+
+  const currentBeatFromPlayhead =
+    room.filmScenes.find(
+      (sc) => room.playheadSec >= sc.startSec && room.playheadSec < sc.endSec
+    ) ?? room.filmScenes[0];
+
+  // Check RunPod API key & live pod/serverless readiness (no secret keys exposed to client)
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/runpod/config-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            configured?: boolean;
+            hasApiKey?: boolean;
+            runningPodsCount?: number;
+          } | null
+        ) => {
+          if (!cancelled && data) {
+            setRunpodConfigured(Boolean(data.configured));
+            setRunpodHasApiKey(Boolean(data.hasApiKey));
+            setRunpodRunningPods(Number(data.runningPodsCount ?? 0));
+          }
+        }
+      )
+      .catch(() => {
+        // Optional endpoint status check
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Web Audio beat pulse preview when Play button is toggled on the Song Waveform card
+  useEffect(() => {
+    if (!songPlaying) return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    const ctx = AudioCtx ? new AudioCtx() : null;
+    const beatIntervalMs = Math.round((60 / Math.max(80, room.bpm)) * 1000);
+
+    const timer = window.setInterval(() => {
+      if (ctx && ctx.state !== 'closed') {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(132, now);
+        osc.frequency.exponentialRampToValueAtTime(58, now + 0.09);
+        gain.gain.setValueAtTime(0.05, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.1);
+      }
+      onUpdateRoom({
+        playheadSec: (room.playheadSec + 1) % room.durationSec,
+      });
+    }, beatIntervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+      if (ctx && ctx.state !== 'closed') {
+        void ctx.close();
+      }
+    };
+  }, [songPlaying, room.bpm, room.playheadSec, room.durationSec, onUpdateRoom]);
+
+  // Tea Ride 4-Stem Highway Canvas (Stage 1)
+  useEffect(() => {
+    const canvas = teaCanvasRef.current;
+    if (!canvas || room.activeStage !== 1) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#09090B';
+    ctx.fillRect(0, 0, w, h);
+
+    const lanes = [
+      { label: 'DRUMS', color: '#F59E0B', db: room.teaMix.drumsDb },
+      { label: 'BASS', color: '#38BDF8', db: room.teaMix.bassDb },
+      { label: 'MELODICS', color: '#34D399', db: room.teaMix.melodicsDb },
+      { label: 'VOCALS', color: '#E8C988', db: room.teaMix.vocalsDb },
+    ];
+
+    lanes.forEach((lane, idx) => {
+      const yTop = idx * 32 + 8;
+      ctx.fillStyle = '#A1A1AA';
+      ctx.font = '10px monospace';
+      ctx.fillText(lane.label, 10, yTop + 16);
+
+      const scale = Math.max(0.3, Math.min(1.3, 1 + lane.db / 18));
+      for (let b = 0; b < 44; b += 1) {
+        const bx = 86 + b * 14;
+        const energy =
+          (Math.sin(b * (idx + 1.4) * 0.7) + 1.15) * 0.42 * scale;
+        const bh = Math.max(4, Math.min(22, Math.round(energy * 20)));
+        ctx.fillStyle = lane.color;
+        ctx.globalAlpha =
+          bx / w <= room.playheadSec / room.durationSec ? 0.95 : 0.38;
+        ctx.fillRect(bx, yTop + 22 - bh, 9, bh);
+      }
+      ctx.globalAlpha = 1;
+    });
+
+    const px =
+      86 + (room.playheadSec / Math.max(1, room.durationSec)) * (w - 98);
+    ctx.strokeStyle = '#FEF3C7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 4);
+    ctx.lineTo(px, h - 4);
+    ctx.stroke();
+  }, [
+    room.activeStage,
+    room.stage1SubStep,
+    room.playheadSec,
+    room.durationSec,
+    room.teaMix,
+  ]);
+
+  // Stage 3 Draw-Over-Frame Canvas renderer
+  useEffect(() => {
+    const canvas = drawCanvasRef.current;
+    if (!canvas || room.activeStage !== 3) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    room.frameAnnotations.forEach((stroke) => {
+      const x1 = stroke.x1 * w;
+      const y1 = stroke.y1 * h;
+      const x2 = stroke.x2 * w;
+      const y2 = stroke.y2 * h;
+      ctx.strokeStyle = stroke.color;
+      ctx.fillStyle = stroke.color;
+      ctx.lineWidth = 2.5;
+
+      if (stroke.kind === 'circle') {
+        const r = Math.max(18, Math.hypot(x2 - x1, y2 - y1));
+        ctx.beginPath();
+        ctx.arc(x1, y1, r, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (stroke.kind === 'arrow') {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(
+          x2 - 12 * Math.cos(angle - Math.PI / 6),
+          y2 - 12 * Math.sin(angle - Math.PI / 6)
+        );
+        ctx.lineTo(
+          x2 - 12 * Math.cos(angle + Math.PI / 6),
+          y2 - 12 * Math.sin(angle + Math.PI / 6)
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (stroke.noteText) {
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.86)';
+        const textWidth = Math.min(250, stroke.noteText.length * 6.8 + 16);
+        ctx.fillRect(x1 - 4, y1 - 28, textWidth, 22);
+        ctx.fillStyle = '#FEF3C7';
+        ctx.font = '11px sans-serif';
+        ctx.fillText(stroke.noteText.slice(0, 38), x1 + 4, y1 - 13);
+      }
+    });
+  }, [room.activeStage, room.frameAnnotations]);
+
+  const handleStage2PasteOrFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setEntityPreviewUrl(reader.result);
+        if (!entityName.trim()) {
+          setEntityName(file.name.replace(/\.[^.]+$/, ''));
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApplyVisualIdea = (idea: VisualStoryIdeaCard) => {
+    const addition = `\n[${idea.timecode} ${idea.sectionTag} — ${idea.title}]: ${idea.summary}`;
+    const nextStory = room.storyOrConceptText.includes(idea.title)
+      ? room.storyOrConceptText
+      : `${room.storyOrConceptText.trim()}${addition}`;
+    onUpdateRoom({
+      activeSceneKey: idea.sceneKey,
+      playheadSec: idea.beatJumpSec,
+      storyOrConceptText: nextStory,
+    });
+  };
+
+  const handleCanvasAnnotationClick = (
+    e: React.MouseEvent<HTMLCanvasElement>
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = Math.max(
+      0.05,
+      Math.min(0.92, (e.clientX - rect.left) / rect.width)
+    );
+    const ny = Math.max(
+      0.08,
+      Math.min(0.9, (e.clientY - rect.top) / rect.height)
+    );
+    const newStroke: FrameAnnotationStroke = {
+      id: `stroke_${Date.now()}`,
+      kind: drawTool,
+      x1: nx,
+      y1: ny,
+      x2: Math.min(0.95, nx + 0.12),
+      y2: Math.max(0.08, ny - 0.1),
+      noteText:
+        drawTool === 'note'
+          ? drawNoteText.trim() || 'Director note'
+          : drawTool === 'arrow'
+            ? 'Camera / Actor Move'
+            : 'Focus Lock',
+      color: drawTool === 'arrow' ? '#38BDF8' : '#F59E0B',
+    };
+    onUpdateRoom({
+      frameAnnotations: [...room.frameAnnotations, newStroke],
+    });
+  };
+
+  const handleExportOrQueueShotPack = async (
+    scene: FilmSceneBlockCard,
+    mode: 'download_and_runpod' | 'drive_queue'
+  ): Promise<string> => {
+    const shotPack = buildRunPodAntigravityShotPack(room, scene);
+    const fileName = `where-starlight-falls-beat-${String(
+      scene.beatNumber
+    ).padStart(2, '0')}-shotpack.json`;
+
+    if (mode === 'drive_queue' && onQueueShotPackJsonToDrive) {
+      const msg = await onQueueShotPackJsonToDrive(fileName, shotPack);
+      onUpdateFilmScene(scene.beatNumber, {
+        criticStatus: 'queued_runpod',
+        runpodJobId: 'Google Drive Queue',
+      });
+      return msg;
+    }
+
+    // Dispatch to /api/runpod/dispatch if configured, and download portable JSON Shot Pack
+    try {
+      const res = await fetch('/api/runpod/dispatch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shotPack }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        dispatched?: boolean;
+        jobId?: string;
+        message?: string;
+        error?: string;
+      };
+
+      downloadJsonFile(fileName, shotPack);
+
+      if (data.dispatched && data.jobId) {
+        onUpdateFilmScene(scene.beatNumber, {
+          criticStatus: 'queued_runpod',
+          runpodJobId: data.jobId,
+        });
+        return `Beat ${scene.beatNumber} dispatched to RunPod Serverless (Job ${data.jobId}) + Shot Pack JSON downloaded.`;
+      }
+
+      onUpdateFilmScene(scene.beatNumber, {
+        criticStatus: 'queued_runpod',
+        runpodJobId: 'ShotPack v2 Ready',
+      });
+      return (
+        data.message ||
+        `Exported ${fileName} (northbarn.shotpack.v2) ready for RunPod Serverless or Antigravity.`
+      );
+    } catch {
+      downloadJsonFile(fileName, shotPack);
+      return `Exported ${fileName} locally for Antigravity / RunPod pickup.`;
+    }
+  };
+
+  const handleCreateTurnaroundSuite = (params: {
+    name: string;
+    kind: VaultEntitySheet['kind'];
+    description: string;
+    reasonWhy: string;
+    imageUrl: string;
+  }) => {
+    if (!params.name.trim()) {
+      setStage2StatusMsg(
+        'Enter a Character, Place, or Prop name before generating a Multi-Angle Turnaround Suite.'
+      );
+      return;
+    }
+    const suite = generateMultiAngleVaultSuite('film', {
+      ...params,
+      lockedStyleTitle: lockedStylePack?.title ?? 'Mythic Oil & Chiaroscuro',
+    });
+    if (onAddVaultSuite) {
+      onAddVaultSuite(suite);
+    } else {
+      suite.forEach((s) =>
+        onAddVaultEntity({
+          kind: s.kind,
+          name: s.name,
+          angleLabel: s.angleLabel,
+          description: s.description,
+          reasonWhy: s.reasonWhy,
+          imageUrl: s.imageUrl,
+          pinnedToWorldBible: s.pinnedToWorldBible,
+          sourceLabel: s.sourceLabel,
+        })
+      );
+    }
+    setStage2StatusMsg(
+      `Generated 3-angle turnaround suite (${suite
+        .map((s) => s.angleLabel)
+        .join(', ')}) for "${params.name.trim()}" in ${
+        lockedStylePack?.title ?? 'Mythic Oil & Chiaroscuro'
+      }.`
+    );
+  };
+
+  const handleRestoreAllWorldBibleSheets = () => {
+    const seedVault =
+      createInitialNorthBarnMultiStudioState().studios.film.vaultEntities;
+    const existingNames = new Set(
+      room.vaultEntities.map((v) => `${v.name.toLowerCase()}::${v.angleLabel.toLowerCase()}`)
+    );
+    const missing = seedVault.filter(
+      (sv) =>
+        !existingNames.has(
+          `${sv.name.toLowerCase()}::${sv.angleLabel.toLowerCase()}`
+        )
+    );
+    if (missing.length === 0) {
+      setStage2StatusMsg(
+        `All ${room.vaultEntities.length} Where Starlight Falls World Bible reference sheets are already present and locked.`
+      );
+      return;
+    }
+    if (onAddVaultSuite) {
+      onAddVaultSuite(missing);
+    }
+    setStage2StatusMsg(
+      `Restored ${missing.length} missing Where Starlight Falls World Bible reference sheets.`
+    );
+  };
+
+  const filteredVaultEntities = room.vaultEntities.filter((ent) => {
+    if (vaultCategoryFilter !== 'all' && ent.kind !== vaultCategoryFilter) {
+      return false;
+    }
+    if (!vaultSearch.trim()) return true;
+    const q = vaultSearch.toLowerCase();
+    return (
+      ent.name.toLowerCase().includes(q) ||
+      ent.angleLabel.toLowerCase().includes(q) ||
+      ent.description.toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div
+      id="studio-main"
+      className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5] px-4 py-4 space-y-4"
+    >
+      {/* Guided Coach Banner (toggled via Topbar Guide: ON/OFF) */}
+      {room.guideVisible && (
+        <section
+          id="guided-coach-card"
+          aria-label="Plain-English Stage Guide"
+          className="rounded-xl bg-[#111116] border border-[#252530] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-bold tabular-nums">
+              Step {room.activeStage} of 7
+            </span>
+            <strong className="text-xs font-bold text-[#F4F4F5]">
+              {stageDef.fullTitle}
+            </strong>
+            <span className="text-xs text-[#A1A1AA]">
+              — {stageDef.coachSummary}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenSnapTab('jarvis')}
+              className="min-h-[34px] px-3 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FEF3C7] text-xs font-bold hover:bg-[#F59E0B]/25"
+            >
+              4-Agent Producer Crew
+            </button>
+            <button
+              type="button"
+              onClick={() => setPopOutReaderOpen(true)}
+              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+            >
+              Pop-Out Blueprint
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 1 — WORLD, 12-BEAT STORY, SONG & 6 ART STYLE PACKS
+         ===================================================================== */}
+      {room.activeStage === 1 && (
+        <section
+          data-stage-panel="1"
+          aria-label="Stage 1 — World, 12-Beat Story, Song and Art Style"
+          className="space-y-4"
+        >
+          {/* Director Mode Bar + Sub-Step Tabs (:4900 screenshot fidelity) */}
+          <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectDirectorMode('co_direct')}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border ${
+                    room.directorMode === 'co_direct'
+                      ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                  }`}
+                >
+                  Co-Direct Step-by-Step
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectDirectorMode('one_shot')}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border ${
+                    room.directorMode === 'one_shot'
+                      ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                  }`}
+                >
+                  One-Shot Auto-Direct
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSnapTab('jarvis');
+                    onAskJarvisQuickPrompt(
+                      'Review our 12-Beat Where Starlight Falls arc and tighten Beat 1 Mirror Pond and Beat 9 White Tree Reunion while keeping Silent Acting ON.'
+                    );
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#17171F] border border-[#38BDF8]/50 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE]"
+                >
+                  Plan &amp; Set Stage With Jarvis
+                </button>
+                {onOpenCharacterForge && (
+                  <button
+                    type="button"
+                    onClick={onOpenCharacterForge}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/60 hover:bg-[#F59E0B]/25 text-xs font-bold text-[#FEF3C7]"
+                  >
+                    Forge Hero .GLB
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {onSelectProjectPreset && (
+                  <select
+                    aria-label="Projects inside Music and Video Studio"
+                    value={room.activeProjectId}
+                    onChange={(e) => onSelectProjectPreset(e.target.value)}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                  >
+                    {STUDIO_PROJECTS_CATALOG.film.map((proj) => (
+                      <option key={proj.id} value={proj.id}>
+                        {proj.projectTitle}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={onAutoFinishAllStages}
+                  className="min-h-[38px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+                >
+                  Auto-Finish Full Video (Stages 1→7)
+                </button>
+              </div>
+            </div>
+
+            {/* Stage 1 Sub-Step Tabs matching :4900 screenshot */}
+            <div
+              role="tablist"
+              aria-label="Stage 1 Sub-Steps"
+              className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-[#252530]"
+            >
+              {(
+                [
+                  { id: 'cockpit', label: 'Cinema Cockpit (All-in-One)' },
+                  { id: 'world_story', label: '1. World & 12-Beat Story' },
+                  { id: 'song_beats', label: '2. Song & 4-Stems' },
+                  { id: 'art_style', label: '3. Art Style Look (6 Packs)' },
+                ] as Array<{ id: Stage1SubStepId; label: string }>
+              ).map((tab) => {
+                const active = (room.stage1SubStep ?? 'cockpit') === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onUpdateRoom({ stage1SubStep: tab.id })}
+                    className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border transition-colors ${
+                      active
+                        ? 'bg-[#17171F] border-[#F59E0B] text-[#FEF3C7]'
+                        : 'bg-[#0D0D12] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SUB-STEP 3 DEDICATED VIEW: 6 CURATED ART STYLE PACKS + CREATE YOUR OWN ART STYLE */}
+          {room.stage1SubStep === 'art_style' ? (
+            <div className="rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#F4F4F5]">
+                    Step 3 — Lock One Art Style Look
+                  </h2>
+                  <p className="text-xs text-[#A1A1AA]">
+                    Lock one visual style card so every character turnaround,
+                    Mirror Pond setting, and rendered camera shot shares the
+                    exact same brushwork and lighting — or generate your own
+                    custom style below.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-xs font-bold text-[#F59E0B]">
+                  Locked: {lockedStylePack?.title}
+                </span>
+              </div>
+
+              {/* Zero-API ComfyUI Automatic Style Switch (Local 48 GB Replacement for Paid Nano Banana Pro) */}
+              <div
+                data-testid="zero-api-auto-style-switch"
+                className="rounded-2xl bg-[#131722] border border-[#38BDF8]/45 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <strong className="text-sm font-bold text-[#E0F2FE]">
+                      Zero-API ComfyUI Automatic Style Switch (48 GB RunPod)
+                    </strong>
+                    <p className="text-xs text-[#A1A1AA] mt-0.5">
+                      Replaces paid Nano Banana Pro API calls: locking any Art Style Pack automatically compiles a local 48 GB ComfyUI style-transfer &amp; multi-reference edit graph.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#F4F4F5] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoStyleSwitchEnabled}
+                      onChange={(e) =>
+                        setAutoStyleSwitchEnabled(e.target.checked)
+                      }
+                    />
+                    <span>
+                      Auto-Switch ON ({zeroApiStyleEngine === 'qwen_image_edit_style_48gb' ? 'Qwen-Edit 2511 · 20B' : 'FLUX.1 Kontext Dev'})
+                    </span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Zero-API ComfyUI Automatic Style Engine"
+                    value={zeroApiStyleEngine}
+                    onChange={(e) =>
+                      setZeroApiStyleEngine(
+                        e.target.value as ZeroApiStyleEngineId
+                      )
+                    }
+                    className="min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                  >
+                    <option value="qwen_image_edit_style_48gb">
+                      Qwen-Image-Edit 2511 (20B BF16 · Multi-Reference Identity + Typography Lock)
+                    </option>
+                    <option value="flux_kontext_style_48gb">
+                      FLUX.1 Kontext Dev (12B BF16 · Fast Local Lighting &amp; Brushwork Restyle)
+                    </option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activePack = lockedStylePack ?? room.stylePacks[0];
+                      if (!activePack) return;
+                      const bundle = buildAutoStyleSwitchWorkflow({
+                        engineId: zeroApiStyleEngine,
+                        styleTitle: activePack.title,
+                        styleLockPrompt: activePack.mediumPrompt,
+                        subjectDescription: room.projectTitle,
+                        sourceImageName: 'tea_ride_3d_stage_beat01.png',
+                        referenceImageNames: [
+                          'elven_queen_turnaround_front.png',
+                          'mirror_pond_world_bible.png',
+                        ],
+                      });
+                      downloadJsonFile(
+                        `comfyui_zero_api_${bundle.pipelineId}_${activePack.id}.json`,
+                        bundle.promptGraph
+                      );
+                      setAutoStyleReceipt(
+                        `Compiled & downloaded zero-API ComfyUI 48 GB workflow (${Object.keys(bundle.promptGraph).length} nodes · ${
+                          zeroApiStyleEngine === 'qwen_image_edit_style_48gb'
+                            ? 'Qwen-Image-Edit 2511 20B'
+                            : 'FLUX.1 Kontext Dev'
+                        }) locked to "${activePack.title}".`
+                      );
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#09090B] text-xs font-extrabold cursor-pointer"
+                  >
+                    Download Zero-API ComfyUI Style Graph (.JSON)
+                  </button>
+                </div>
+
+                {autoStyleReceipt && (
+                  <p className="text-xs text-[#7DD3FC] font-medium">
+                    {autoStyleReceipt}
+                  </p>
+                )}
+              </div>
+
+              {/* Create Your Own Art Style Box */}
+              <div className="rounded-2xl bg-[#17171F] border border-[#F59E0B]/40 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-sm font-bold text-[#FEF3C7]">
+                    Create Your Own Art Style
+                  </strong>
+                  <span className="text-xs text-[#A1A1AA]">
+                    Not limited to the built-in presets
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="md:col-span-4 space-y-1">
+                    <label
+                      htmlFor="custom-style-name-full"
+                      className="text-xs font-semibold text-[#F4F4F5]"
+                    >
+                      Style Name (Optional — Jarvis Can Name It)
+                    </label>
+                    <input
+                      id="custom-style-name-full"
+                      type="text"
+                      value={customStyleName}
+                      onChange={(e) => setCustomStyleName(e.target.value)}
+                      placeholder="e.g. Northern Woodcut & Starlight Ink"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    />
+                  </div>
+                  <div className="md:col-span-8 space-y-1">
+                    <label
+                      htmlFor="custom-style-prompt-full"
+                      className="text-xs font-semibold text-[#F4F4F5]"
+                    >
+                      Describe Medium, Brushwork, Lighting &amp; Texture
+                    </label>
+                    <input
+                      id="custom-style-prompt-full"
+                      type="text"
+                      value={customStylePrompt}
+                      onChange={(e) => setCustomStylePrompt(e.target.value)}
+                      placeholder="e.g. Hand-carved woodcut prints washed with indigo starlight and warm birch-amber oil glazes (<= 80% Ruskin)"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!customStylePrompt.trim() && !customStyleName.trim()) {
+                        setCustomStyleSampleMsg(
+                          'Describe brushwork, medium, or lighting above first so Jarvis can preview your style rules.'
+                        );
+                        return;
+                      }
+                      setCustomStyleSampleMsg(
+                        `Style Sample Ready: "${
+                          customStyleName.trim() || 'Custom Studio Look'
+                        }" calibrated to <= 84% Ruskin luminance ceiling and Where Starlight Falls continuity.`
+                      );
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-extrabold hover:bg-[#F59E0B]/30"
+                  >
+                    Generate Style Sample
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!customStylePrompt.trim() && !customStyleName.trim()) {
+                        setCustomStyleSampleMsg(
+                          'Enter a style name or medium description to lock a custom Art Style Pack.'
+                        );
+                        return;
+                      }
+                      const id = `style_custom_${Date.now()}`;
+                      const title =
+                        customStyleName.trim() || 'Custom North Barn Look';
+                      const nextPack: ArtStylePackCard = {
+                        id,
+                        title,
+                        subtitle:
+                          customStylePrompt.trim() ||
+                          'Custom Director Look-Dev Pack',
+                        categoryBadge: 'Custom Look',
+                        sourceBadge: 'Director Preset',
+                        curatedBadge: 'North Barn Custom Look',
+                        mediumPrompt:
+                          customStylePrompt.trim() || title,
+                        previewUrl: STUDIO_VISUAL_ASSETS.starlightClearingHero,
+                        isCustom: true,
+                      };
+                      onUpdateRoom({
+                        stylePacks: [...room.stylePacks, nextPack],
+                        lockedStyleId: id,
+                      });
+                      setCustomStyleName('');
+                      setCustomStylePrompt('');
+                      setCustomStyleSampleMsg(
+                        `Locked custom Art Style Pack "${title}" across all 12 scenes.`
+                      );
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+                  >
+                    Generate &amp; Lock Style
+                  </button>
+                </div>
+
+                {customStyleSampleMsg && (
+                  <p className="text-xs text-[#D1FAE5]">{customStyleSampleMsg}</p>
+                )}
+              </div>
+
+              {/* 3x2 Grid of 6 Curated Art Style Packs (:4900 screenshot match) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {room.stylePacks.map((pack) => {
+                  const isLocked = room.lockedStyleId === pack.id;
+                  return (
+                    <article
+                      key={pack.id}
+                      className={`rounded-2xl p-3.5 border-2 flex flex-col justify-between gap-3 transition-colors ${
+                        isLocked
+                          ? 'bg-[#151310] border-[#F59E0B]'
+                          : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/60'
+                      }`}
+                    >
+                      <div className="space-y-3">
+                        <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530]">
+                          <img
+                            src={pack.previewUrl}
+                            alt={pack.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setSampleModalStyle(pack)}
+                            className="absolute bottom-2.5 right-2.5 min-h-[30px] px-2.5 rounded-lg bg-[#09090B]/85 border border-[#252530] text-[11px] font-bold text-[#F4F4F5] hover:border-[#38BDF8]"
+                          >
+                            View Sample
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {pack.categoryBadge && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[10px] font-bold text-[#38BDF8]">
+                              {pack.categoryBadge}
+                            </span>
+                          )}
+                          {pack.sourceBadge && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#17171F] border border-[#252530] text-[10px] font-semibold text-[#A1A1AA]">
+                              {pack.sourceBadge}
+                            </span>
+                          )}
+                          {pack.curatedBadge && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#17171F] border border-[#252530] text-[10px] font-semibold text-[#A1A1AA]">
+                              {pack.curatedBadge}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <h3 className="text-sm font-bold text-[#F4F4F5]">
+                            {pack.title}
+                          </h3>
+                          <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                            {pack.mediumPrompt}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateRoom({ lockedStyleId: pack.id });
+                          if (autoStyleSwitchEnabled) {
+                            const bundle = buildAutoStyleSwitchWorkflow({
+                              engineId: zeroApiStyleEngine,
+                              styleTitle: pack.title,
+                              styleLockPrompt: pack.mediumPrompt,
+                              subjectDescription: room.projectTitle,
+                            });
+                            setAutoStyleReceipt(
+                              `Auto-Style Switch armed "${pack.title}" on ${
+                                zeroApiStyleEngine === 'qwen_image_edit_style_48gb'
+                                  ? 'Qwen-Image-Edit 2511 (20B BF16)'
+                                  : 'FLUX.1 Kontext Dev (BF16)'
+                              } (${Object.keys(bundle.promptGraph).length} ComfyUI nodes · $0 API calls).`
+                            );
+                          }
+                        }}
+                        className={`w-full min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+                          isLocked
+                            ? 'bg-[#F59E0B] text-[#09090B]'
+                            : 'bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#F59E0B]'
+                        }`}
+                      >
+                        {isLocked
+                          ? '✓ Locked Art Style Pack'
+                          : 'Lock Art Style Pack'}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#252530]">
+                <button
+                  type="button"
+                  onClick={() => onUpdateRoom({ stage1SubStep: 'cockpit' })}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#17171F] border border-[#252530] text-xs font-bold text-[#F4F4F5]"
+                >
+                  ← Back to Cinema Cockpit
+                </button>
+                <button
+                  type="button"
+                  onClick={onApproveCurrentStage}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+                >
+                  Approve Stage 1 &amp; Continue →
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* ALL-IN-ONE CINEMA COCKPIT + 12-BEAT STORY REEL + SONG WAVEFORM */
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+              {/* LEFT COLUMN (3 cols): Active Music Video + Story & Mood + Jarvis Visual Story Ideas */}
+              <div className="xl:col-span-3 space-y-3.5">
+                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3 flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src={STUDIO_VISUAL_ASSETS.castAiylaSinger}
+                      alt="Active music video thumbnail"
+                      referrerPolicy="no-referrer"
+                      className="h-10 w-10 rounded-lg object-cover border border-[#252530] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                        ACTIVE MUSIC VIDEO
+                      </span>
+                      <strong className="block text-xs font-bold text-[#F4F4F5] truncate">
+                        {room.projectTitle}
+                      </strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateRoom({
+                        teaMix: {
+                          ...room.teaMix,
+                          silentActingLocked: !room.teaMix.silentActingLocked,
+                        },
+                      })
+                    }
+                    className={`h-8 px-2.5 rounded-lg border text-[10px] font-extrabold shrink-0 ${
+                      room.teaMix.silentActingLocked
+                        ? 'bg-[#0E221B] border-[#34D399]/60 text-[#D1FAE5]'
+                        : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                    }`}
+                    title="Silent Acting ON enforces closed-lip eye acting (allow_singing: 0)"
+                  >
+                    {room.teaMix.silentActingLocked
+                      ? 'Silent Acting: ON'
+                      : 'Silent Acting: OFF'}
+                  </button>
+                </div>
+
+                {/* Story & Mood Live Look-Dev Editor */}
+                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="film-story-mood-box"
+                      className="text-xs font-bold text-[#F4F4F5]"
+                    >
+                      12-Beat World &amp; Story Blueprint
+                    </label>
+                    <span className="px-2 py-0.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[10px] font-bold text-[#F59E0B]">
+                      4 Acts · 3:00
+                    </span>
+                  </div>
+
+                  <textarea
+                    id="film-story-mood-box"
+                    rows={6}
+                    value={room.storyOrConceptText}
+                    onChange={(e) =>
+                      onUpdateRoom({ storyOrConceptText: e.target.value })
+                    }
+                    className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] focus:border-[#38BDF8] p-3 text-xs text-[#F4F4F5] leading-relaxed resize-y"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenSnapTab('jarvis');
+                        onAskJarvisQuickPrompt(
+                          'Tighten our Where Starlight Falls 12-beat arc keeping Silent Acting ON, dry mossy Mirror Pond bank (zero torches), and two separate foes on Storm Ridge.'
+                        );
+                      }}
+                      className="min-h-[36px] px-3 rounded-lg bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-bold hover:bg-[#F59E0B]/30"
+                    >
+                      Ask Jarvis
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSnapTab('references')}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#E0F2FE]"
+                    >
+                      Ref Sheets
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPopOutReaderOpen(true)}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                    >
+                      Full 12-Beat Script
+                    </button>
+                  </div>
+                </div>
+
+                {/* Jarvis Visual Story Ideas */}
+                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold text-[#F4F4F5]">
+                      Key Anchor Moments
+                    </h2>
+                    <span className="text-[11px] text-[#A1A1AA]">
+                      Click to preview
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {FILM_VISUAL_STORY_IDEAS.map((idea) => {
+                      const isPreviewed = room.activeSceneKey === idea.sceneKey;
+                      return (
+                        <div
+                          key={idea.id}
+                          className={`rounded-xl p-2.5 border transition-colors ${
+                            isPreviewed
+                              ? 'bg-[#17171F] border-[#F59E0B]'
+                              : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/50'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateRoom({
+                                  activeSceneKey: idea.sceneKey,
+                                  playheadSec: idea.beatJumpSec,
+                                })
+                              }
+                              aria-label={`Preview ${idea.title}`}
+                              className="shrink-0 rounded-lg overflow-hidden border border-[#252530]"
+                            >
+                              <img
+                                src={idea.previewUrl}
+                                alt={idea.title}
+                                referrerPolicy="no-referrer"
+                                className="h-14 w-20 object-cover"
+                              />
+                            </button>
+
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[10px] font-extrabold text-[#F59E0B] tracking-wide tabular-nums">
+                                  {idea.timecode} · {idea.sectionTag}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyVisualIdea(idea)}
+                                  className="px-2 py-0.5 rounded bg-[#17171F] hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/50 text-[10px] font-bold transition-colors"
+                                >
+                                  Apply
+                                </button>
+                              </div>
+                              <strong className="block text-xs font-bold text-[#F4F4F5]">
+                                {idea.title}
+                              </strong>
+                              <p className="text-[11px] text-[#A1A1AA] leading-snug">
+                                {idea.summary}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* CENTER HERO COLUMN (6 cols): 16:9 Cinema Monitor + Google Flow Combiner + 12-Beat Reel + Song Waveform */}
+              <div className="xl:col-span-6 space-y-3.5">
+                <div className="rounded-2xl bg-[#111116] border border-[#252530] overflow-hidden">
+                  <div className="relative aspect-video bg-[#09090B] overflow-hidden">
+                    <img
+                      src={
+                        currentBeatFromPlayhead?.paintedPreviewUrl ??
+                        activeScene.imageUrl
+                      }
+                      alt={currentBeatFromPlayhead?.title ?? activeScene.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+
+                    {showDraftWipeOverlay && (
+                      <div
+                        style={{ width: `${room.draftWipePercent}%` }}
+                        className="absolute inset-y-0 left-0 overflow-hidden border-r-2 border-[#38BDF8] bg-[#09090B]/88 flex items-center justify-center"
+                      >
+                        <div className="text-center px-3 space-y-1">
+                          <span className="text-[11px] font-mono text-[#38BDF8] uppercase">
+                            Tea-Ride 3D Spatial Depth Guide
+                          </span>
+                          <p className="text-[11px] text-[#A1A1AA]">
+                            Dry Mossy Bank · Ruskin &le; 84% · VACE{' '}
+                            {currentBeatFromPlayhead?.vaceStrength ?? 0.72}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {room.aspectMask === '2.39:1' && (
+                      <>
+                        <div className="absolute inset-x-0 top-0 h-[11%] bg-[#09090B]/95 border-b border-[#252530]/60 pointer-events-none" />
+                        <div className="absolute inset-x-0 bottom-0 h-[11%] bg-[#09090B]/95 border-t border-[#252530]/60 pointer-events-none" />
+                      </>
+                    )}
+
+                    {/* Top HUD Overlay */}
+                    <div className="absolute top-3 inset-x-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="px-3 py-1.5 rounded-lg bg-[#09090B]/85 backdrop-blur-md border border-[#252530] flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
+                        <span className="text-xs font-semibold text-[#F4F4F5]">
+                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}/12 ·{' '}
+                          {lockedStylePack?.title ?? 'Mythic Oil & Chiaroscuro'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={showDraftWipeOverlay}
+                          onClick={() => setShowDraftWipeOverlay((v) => !v)}
+                          className={`h-8 px-2.5 rounded-lg text-xs font-semibold border backdrop-blur-md ${
+                            showDraftWipeOverlay
+                              ? 'bg-[#38BDF8]/25 border-[#38BDF8] text-[#E0F2FE]'
+                              : 'bg-[#09090B]/80 border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                          }`}
+                        >
+                          50/50 3D Wipe
+                        </button>
+                        <div className="p-0.5 rounded-lg bg-[#09090B]/85 backdrop-blur-md border border-[#252530] flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateRoom({ aspectMask: '16:9' })}
+                            className={`h-7 px-2.5 rounded-md text-xs font-bold ${
+                              room.aspectMask === '16:9'
+                                ? 'bg-[#F59E0B]/25 border border-[#F59E0B] text-[#FEF3C7]'
+                                : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                            }`}
+                          >
+                            16:9 Full
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateRoom({ aspectMask: '2.39:1' })
+                            }
+                            className={`h-7 px-2.5 rounded-md text-xs font-bold ${
+                              room.aspectMask === '2.39:1'
+                                ? 'bg-[#F59E0B]/25 border border-[#F59E0B] text-[#FEF3C7]'
+                                : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                            }`}
+                          >
+                            2.39:1 Scope
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bottom Scrim + Current Beat Title */}
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/85 to-transparent pt-12 pb-3.5 px-4 flex flex-wrap items-end justify-between gap-3">
+                      <div className="max-w-md space-y-0.5">
+                        <span className="block text-[10px] font-extrabold tracking-wider text-[#F59E0B] uppercase tabular-nums">
+                          {currentBeatFromPlayhead
+                            ? `${currentBeatFromPlayhead.actLabel} · ${formatTimecode(
+                                currentBeatFromPlayhead.startSec
+                              )}–${formatTimecode(currentBeatFromPlayhead.endSec)}`
+                            : activeScene.tag}
+                        </span>
+                        <h2 className="text-lg font-bold text-[#F4F4F5]">
+                          {currentBeatFromPlayhead?.title ?? activeScene.title}
+                        </h2>
+                        <p className="text-xs text-[#A1A1AA] line-clamp-2">
+                          {currentBeatFromPlayhead?.continuityLock ??
+                            activeScene.caption}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={onOpenLive3DStage}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#17171F]/90 border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE]"
+                      >
+                        Open Live 3D Set →
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Google Flow @Ingredients + Extend / Insert / Remove / Camera Combiner Bar */}
+                  <div className="px-3.5 py-2.5 bg-[#111116] border-t border-[#252530] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {GOOGLE_FLOW_INGREDIENTS.map((ing) => (
+                          <button
+                            key={ing.tag}
+                            type="button"
+                            onClick={() =>
+                              onUpdateRoom({
+                                storyOrConceptText: `${room.storyOrConceptText.trim()} (${ing.tag}: ${ing.insert})`,
+                              })
+                            }
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-[11px] font-semibold text-[#E0F2FE]"
+                          >
+                            {ing.tag}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Google Flow SceneBuilder Action Buttons */}
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            {
+                              label: 'Extend',
+                              prompt:
+                                'Extend the current beat hold by 2 bars while keeping dry mossy bank continuity.',
+                            },
+                            {
+                              label: 'Insert',
+                              prompt:
+                                'Insert a silent close-up reaction cut on the vocal entry before the downbeat.',
+                            },
+                            {
+                              label: 'Remove',
+                              prompt:
+                                'Audit and remove any cliché tropes, torches at Mirror Pond, or lip-sync motion.',
+                            },
+                            {
+                              label: 'Camera',
+                              prompt:
+                                'Recommend the strongest 3D DoP focal length and VACE setting for this beat.',
+                            },
+                          ] as const
+                        ).map((act) => (
+                          <button
+                            key={act.label}
+                            type="button"
+                            onClick={() => {
+                              onOpenSnapTab('jarvis');
+                              onAskJarvisQuickPrompt(act.prompt);
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] hover:border-[#F59E0B] text-[11px] font-bold text-[#A1A1AA] hover:text-[#FEF3C7]"
+                          >
+                            {act.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {showDraftWipeOverlay && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <label
+                          htmlFor="wipe-range"
+                          className="text-[11px] text-[#A1A1AA]"
+                        >
+                          50/50 3D Depth Wipe:
+                        </label>
+                        <input
+                          id="wipe-range"
+                          type="range"
+                          min={5}
+                          max={95}
+                          value={room.draftWipePercent}
+                          onChange={(e) =>
+                            onUpdateRoom({
+                              draftWipePercent: Number(e.target.value),
+                            })
+                          }
+                          className="w-36 accent-[#38BDF8]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Chronological 12-Beat / 4-Act Story Reel Strip */}
+                <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-xs font-bold text-[#F4F4F5]">
+                      12-Scene Chronological Story Reel (4 Acts · 0:00 → 3:00)
+                    </strong>
+                    <span className="text-[11px] text-[#38BDF8] font-semibold tabular-nums">
+                      Click any beat to jump playhead
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                    {room.filmScenes.map((sc) => {
+                      const active =
+                        currentBeatFromPlayhead?.beatNumber === sc.beatNumber;
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateRoom({
+                              playheadSec: sc.startSec + 1,
+                              activeSceneKey: sc.sceneKey,
+                            })
+                          }
+                          className={`text-left p-2 rounded-xl border transition-colors ${
+                            active
+                              ? 'bg-[#17171F] border-[#F59E0B]'
+                              : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/60'
+                          }`}
+                        >
+                          <span className="block text-[10px] font-extrabold text-[#F59E0B] tabular-nums">
+                            B{sc.beatNumber} · {formatTimecode(sc.startSec)}–
+                            {formatTimecode(sc.endSec)}
+                          </span>
+                          <span className="block text-[11px] font-bold text-[#F4F4F5] truncate">
+                            {sc.title}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Song Beat Waveform & Section Jump Card */}
+                <div className="rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        aria-label={
+                          songPlaying
+                            ? 'Pause beat pulse preview'
+                            : 'Play beat pulse preview'
+                        }
+                        onClick={() => setSongPlaying((p) => !p)}
+                        className="h-10 w-10 rounded-full bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] font-extrabold text-sm flex items-center justify-center shrink-0"
+                      >
+                        {songPlaying ? '❚❚' : '▶'}
+                      </button>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <strong className="text-sm font-bold text-[#F4F4F5]">
+                            {room.songLabel}
+                          </strong>
+                          <span className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[11px] font-bold text-[#38BDF8]">
+                            4 Stems Synced
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#A1A1AA] tabular-nums">
+                          3:00 ·{' '}
+                          <span className="text-[#F59E0B] font-bold">
+                            157.89 BPM ({room.bpm} BPM) · 335 Beats
+                          </span>{' '}
+                          · 400ms Tea-Ride Look-Ahead
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-[#252530] font-mono text-xs text-[#F4F4F5] tabular-nums">
+                        {formatTimecode(room.playheadSec)} /{' '}
+                        {formatTimecode(room.durationSec)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenSnapTab('tools')}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+                      >
+                        4-Stem Mix
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Clickable 64-Bar Waveform Scrubber */}
+                  <div
+                    role="group"
+                    aria-label="Song Beat Waveform Scrubber"
+                    className="h-14 rounded-xl bg-[#09090B] border border-[#252530] px-3 flex items-center justify-between gap-0.5"
+                  >
+                    {WAVEFORM_BARS.map((heightPct, idx) => {
+                      const barSec = Math.round(
+                        (idx / WAVEFORM_BARS.length) * room.durationSec
+                      );
+                      const passed = barSec <= room.playheadSec;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          aria-label={`Jump to ${formatTimecode(barSec)}`}
+                          onClick={() => onUpdateRoom({ playheadSec: barSec })}
+                          style={{
+                            height: `${Math.max(16, heightPct * 0.62)}%`,
+                          }}
+                          className={`flex-1 rounded-full transition-colors ${
+                            passed
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#3F3F4E] hover:bg-[#38BDF8]'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT COLUMN (3 cols): 6 Art Style Packs Quick Switcher + 2x2 Pinned World Bible */}
+              <div className="xl:col-span-3 space-y-3.5">
+                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold text-[#F4F4F5]">
+                      Art Style Packs ({room.stylePacks.length})
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateRoom({ stage1SubStep: 'art_style' })
+                      }
+                      className="text-[11px] font-bold text-[#F59E0B] hover:underline"
+                    >
+                      Expand All 6 →
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
+                    {room.stylePacks.map((pack: ArtStylePackCard) => {
+                      const selected = room.lockedStyleId === pack.id;
+                      return (
+                        <button
+                          key={pack.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateRoom({ lockedStyleId: pack.id })
+                          }
+                          className={`w-full text-left relative rounded-xl overflow-hidden border-2 transition-all ${
+                            selected
+                              ? 'border-[#F59E0B]'
+                              : 'border-[#252530] hover:border-[#38BDF8]/60'
+                          }`}
+                        >
+                          <div className="relative h-20 w-full">
+                            <img
+                              src={pack.previewUrl}
+                              alt={pack.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/45 to-transparent" />
+                            {selected && (
+                              <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-[#F59E0B] text-[#09090B] text-[9px] font-extrabold">
+                                ✓ LOCKED
+                              </span>
+                            )}
+                            <div className="absolute bottom-1.5 inset-x-2.5">
+                              <strong className="block text-xs font-bold text-[#F4F4F5] truncate">
+                                {pack.title}
+                              </strong>
+                              <span className="block text-[10px] text-[#A1A1AA] truncate">
+                                {pack.categoryBadge ?? pack.subtitle}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2x2 Pinned World Bible Continuity Grid */}
+                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold text-[#F4F4F5]">
+                      Pinned World Bible
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSnapTab('references')}
+                      className="text-[11px] font-semibold text-[#38BDF8] hover:underline tabular-nums"
+                    >
+                      {room.vaultEntities.length} Sheets · Vault
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {pinnedWorldBible.map((item) => {
+                      const badgeLabel =
+                        item.kind === 'character'
+                          ? 'CAST'
+                          : item.kind === 'place'
+                            ? 'PLACE'
+                            : 'PROP';
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onOpenSnapTab('references')}
+                          className="group relative aspect-square rounded-xl overflow-hidden border border-[#252530] hover:border-[#38BDF8] text-left"
+                        >
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent" />
+                          <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-[#09090B]/85 border border-[#252530] text-[9px] font-extrabold text-[#F4F4F5]">
+                            {badgeLabel}
+                          </span>
+                          <strong className="absolute bottom-2 inset-x-2 text-[11px] font-bold text-[#F4F4F5] leading-tight line-clamp-2">
+                            {item.name}
+                          </strong>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Progressive Disclosure Drawers Below Stage 1: Story Thought Tuner + Tea Ride 4-Stem Beat Locks */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
+              <summary className="cursor-pointer font-bold text-xs text-[#F4F4F5] min-h-[32px] flex items-center justify-between">
+                <span>
+                  Story Thought Tuner &amp; First-Trope Cliché Guard (Keep /
+                  Steer / Cut)
+                </span>
+                <span className="text-[11px] text-[#34D399]">
+                  {filmPlan.continuityAudit.passed
+                    ? 'Continuity Verified ✓'
+                    : 'Review Thoughts'}
+                </span>
+              </summary>
+              <div className="pt-3 space-y-2.5">
+                {filmPlan.thoughts.map((th: StoryThoughtItem) => (
+                  <div
+                    key={th.id}
+                    className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs text-[#FEF3C7]">
+                        {th.label}
+                      </strong>
+                      <div className="flex items-center gap-1">
+                        {(['keep', 'steer', 'cut'] as const).map((dec) => (
+                          <button
+                            key={dec}
+                            type="button"
+                            onClick={() => onUpdateThoughtDecision(th.id, dec)}
+                            className={`px-2 py-1 rounded text-[10px] font-bold uppercase border ${
+                              th.decision === dec
+                                ? dec === 'cut'
+                                  ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
+                                  : 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
+                                : 'bg-[#09090B] border-[#252530] text-[#A1A1AA]'
+                            }`}
+                          >
+                            {dec}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-xs text-[#A1A1AA]">{th.thought}</p>
+                  </div>
+                ))}
+              </div>
+            </details>
+
+            <details
+              open={room.stage1SubStep === 'song_beats'}
+              className="rounded-xl bg-[#111116] border border-[#252530] p-4"
+            >
+              <summary className="cursor-pointer font-bold text-xs text-[#F4F4F5] min-h-[32px] flex items-center justify-between">
+                <span>
+                  Tea Ride 4-Stem Highway &amp; &ldquo;What Drives What&rdquo;
+                  Beat Locks
+                </span>
+                <span className="text-[11px] text-[#38BDF8] tabular-nums">
+                  {room.teaLocks.length} Active Stem Locks
+                </span>
+              </summary>
+              <div className="pt-3 space-y-3">
+                <canvas
+                  ref={teaCanvasRef}
+                  width={720}
+                  height={138}
+                  className="w-full h-32 rounded-lg border border-[#252530] bg-[#09090B]"
+                />
+                <div className="space-y-1.5">
+                  {room.teaLocks.map((lk: TeaStemLockRule) => (
+                    <div
+                      key={lk.id}
+                      className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <strong className="text-[#FEF3C7]">
+                          {lk.triggerLabel}
+                        </strong>{' '}
+                        <span className="text-[#A1A1AA]">drives</span>{' '}
+                        <strong className="text-[#38BDF8]">
+                          {lk.visualAction}
+                        </strong>
+                        <p className="text-[11px] text-[#A1A1AA]">
+                          {lk.detail} · {lk.scope}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateRoom({
+                            teaLocks: room.teaLocks.filter(
+                              (x) => x.id !== lk.id
+                            ),
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-[#09090B] border border-[#252530] text-[10px] text-[#A1A1AA] hover:text-[#FEE2E2]"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newLockTrigger}
+                    onChange={(e) => setNewLockTrigger(e.target.value)}
+                    aria-label="Audio stem trigger"
+                    className="min-h-[36px] px-2.5 rounded bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  />
+                  <input
+                    type="text"
+                    value={newLockAction}
+                    onChange={(e) => setNewLockAction(e.target.value)}
+                    aria-label="Visual camera or light action"
+                    className="min-h-[36px] px-2.5 rounded bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newLockTrigger.trim() || !newLockAction.trim()) {
+                        return;
+                      }
+                      const rule: TeaStemLockRule = {
+                        id: `lock_${Date.now()}`,
+                        triggerId: 'custom:stem',
+                        triggerLabel: newLockTrigger.trim(),
+                        visualAction: newLockAction.trim(),
+                        detail: 'Custom Director Stem Lock',
+                        scope: newLockScope,
+                        strength: 'balanced',
+                      };
+                      onUpdateRoom({ teaLocks: [...room.teaLocks, rule] });
+                      setNewLockScope('Act II Storm Ridge');
+                    }}
+                    className="min-h-[36px] px-3 rounded bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                  >
+                    + Add Beat Lock
+                  </button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 2 — MULTI-ANGLE CAST, PLACES & PROPS REFERENCE VAULT (:4900 MATCH)
+         ===================================================================== */}
+      {room.activeStage === 2 && (
+        <section
+          data-stage-panel="2"
+          aria-label="Stage 2 — Cast, Places and Props Continuity Vault"
+          onPaste={(e) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            for (let i = 0; i < items.length; i += 1) {
+              if (items[i].type.startsWith('image/')) {
+                const f = items[i].getAsFile();
+                if (f) handleStage2PasteOrFile(f);
+              }
+            }
+          }}
+          className="space-y-4"
+        >
+          {/* Top Action Banner matching :4900 Stage 2 */}
+          <div className="rounded-2xl bg-[#111116] border border-[#252530] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#F4F4F5]">
+                Let Jarvis Paint Your Character Turnarounds, Areas &amp; Props
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Type a character, area, or prop name below and click Generate
+                Multi-Angle Sheet Suite, ask Jarvis in chat (e.g. &ldquo;Create
+                Éowyn turnaround&rdquo;), or verify all Where Starlight Falls
+                cast &amp; locations at once.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRestoreAllWorldBibleSheets}
+                className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+              >
+                Auto-Create All Characters, Areas &amp; Props
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSnapTab('jarvis');
+                  onAskJarvisQuickPrompt(
+                    'Create a 3-angle turnaround suite for the Winged Silver Crown prop in Mythic Oil & Chiaroscuro.'
+                  );
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-bold text-[#F4F4F5]"
+              >
+                Co-Direct Sheets in Jarvis Chat
+              </button>
+              <button
+                type="button"
+                onClick={onOpen3DSculptor}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#17171F] border border-[#38BDF8]/50 text-xs font-bold text-[#E0F2FE]"
+              >
+                Open 3D Sculptor →
+              </button>
+            </div>
+          </div>
+
+          {stage2StatusMsg && (
+            <div
+              role="status"
+              className="rounded-xl bg-[#0E221B] border border-[#34D399]/60 px-4 py-2.5 text-xs text-[#D1FAE5]"
+            >
+              {stage2StatusMsg}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* LEFT COLUMN (5 cols): Add Character, Place, or Prop Reference Sheet */}
+            <div className="lg:col-span-5 rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[#F4F4F5]">
+                Add Character, Place, or Prop Reference Sheet
+              </h3>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="film-ent-kind"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Reference Type
+                </label>
+                <select
+                  id="film-ent-kind"
+                  value={entityKind}
+                  onChange={(e) =>
+                    setEntityKind(e.target.value as VaultEntitySheet['kind'])
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                >
+                  <option value="character">Character</option>
+                  <option value="place">Place</option>
+                  <option value="prop">Prop</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="film-ent-name"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Name
+                </label>
+                <input
+                  id="film-ent-name"
+                  type="text"
+                  value={entityName}
+                  onChange={(e) => setEntityName(e.target.value)}
+                  placeholder="Elven Queen, Mirror Pond, or Winged Silver Crown"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="film-ent-angle"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Angle or Sheet View
+                </label>
+                <input
+                  id="film-ent-angle"
+                  type="text"
+                  value={entityAngle}
+                  onChange={(e) => setEntityAngle(e.target.value)}
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {STAGE2_QUICK_ANGLES.map((chip) => {
+                    const active = entityAngle === chip;
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setEntityAngle(chip)}
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold border ${
+                          active
+                            ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                            : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                        }`}
+                      >
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="film-ent-desc"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Visual Continuity Notes
+                </label>
+                <input
+                  id="film-ent-desc"
+                  type="text"
+                  value={entityDesc}
+                  onChange={(e) => setEntityDesc(e.target.value)}
+                  placeholder="Key colors, outfit silhouette, lighting details"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+
+              {/* Paste (Ctrl+V) or Drag & Drop Picture Box */}
+              <div className="rounded-xl border border-dashed border-[#38BDF8]/50 bg-[#0D0D12] p-3 space-y-2">
+                <strong className="block text-xs font-bold text-[#F4F4F5]">
+                  Paste Image (Ctrl+V) or Drag &amp; Drop Picture Here
+                </strong>
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Copy any image from your browser and press Ctrl+V, or choose a
+                  PNG, JPEG, or WEBP file from disk.
+                </p>
+                <input
+                  ref={vaultFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleStage2PasteOrFile(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => vaultFileRef.current?.click()}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5]"
+                >
+                  Choose Image File
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="film-ent-why"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Why Keep This Consistent
+                </label>
+                <input
+                  id="film-ent-why"
+                  type="text"
+                  value={entityConnection}
+                  onChange={(e) => setEntityConnection(e.target.value)}
+                  placeholder="Keep this visual design identical across every shot."
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="film-ent-source"
+                  className="text-xs font-semibold text-[#38BDF8]"
+                >
+                  Optional Source URL &amp; License Credit
+                </label>
+                <input
+                  id="film-ent-source"
+                  type="text"
+                  value={entitySourceCredit}
+                  onChange={(e) => setEntitySourceCredit(e.target.value)}
+                  placeholder="Optional reference credit or World Bible ID"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCreateTurnaroundSuite({
+                      name: entityName,
+                      kind: entityKind,
+                      description: entityDesc,
+                      reasonWhy: entityConnection,
+                      imageUrl: entityPreviewUrl,
+                    });
+                    if (entityName.trim()) {
+                      setEntityName('');
+                      setEntityDesc('');
+                      setEntityConnection('');
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+                >
+                  Generate Multi-Angle Sheet Suite With Jarvis
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!entityName.trim()) {
+                        setStage2StatusMsg(
+                          'Enter a Name above before saving a Reference Sheet.'
+                        );
+                        return;
+                      }
+                      onAddVaultEntity({
+                        kind: entityKind,
+                        name: entityName.trim(),
+                        angleLabel: entityAngle.trim() || 'Front',
+                        description:
+                          entityDesc.trim() ||
+                          `Locked ${entityKind} reference sheet in ${lockedStylePack?.title}.`,
+                        reasonWhy:
+                          entityConnection.trim() ||
+                          'Keep this visual design identical across every shot.',
+                        imageUrl: entityPreviewUrl,
+                        pinnedToWorldBible: true,
+                        sourceLabel:
+                          entitySourceCredit.trim() ||
+                          `Jarvis Studio Generator (${lockedStylePack?.title})`,
+                      });
+                      setStage2StatusMsg(
+                        `Saved "${entityName.trim()}" (${entityAngle}) to Film Reference Vault.`
+                      );
+                      setEntityName('');
+                      setEntityDesc('');
+                      setEntityConnection('');
+                      setEntitySourceCredit('');
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-extrabold"
+                  >
+                    Save Reference Sheet
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onApproveCurrentStage}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-bold text-[#F4F4F5]"
+                  >
+                    Approve Stage 2 &amp; Continue →
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN (7 cols): Saved Reference Sheets on Disk / Cloud Vault */}
+            <div className="lg:col-span-7 rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#F4F4F5]">
+                  Saved Reference Sheets ({filteredVaultEntities.length} of{' '}
+                  {room.vaultEntities.length} sheets)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onOpenSnapTab('references')}
+                  className="text-xs font-semibold text-[#38BDF8] hover:underline"
+                >
+                  Import from Google Drive →
+                </button>
+              </div>
+
+              {/* Search & All | Characters | Places | Props Filter */}
+              <div className="space-y-2">
+                <input
+                  type="search"
+                  value={vaultSearch}
+                  onChange={(e) => setVaultSearch(e.target.value)}
+                  aria-label="Search reference sheets by character, outfit, angle, or setting"
+                  placeholder="Search sheets by character, outfit, angle, or setting..."
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'character', label: 'Characters' },
+                      { id: 'place', label: 'Places' },
+                      { id: 'prop', label: 'Props' },
+                    ] as const
+                  ).map((cat) => {
+                    const active = vaultCategoryFilter === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setVaultCategoryFilter(cat.id)}
+                        className={`min-h-[30px] px-3 rounded-lg text-xs font-bold border ${
+                          active
+                            ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                            : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2-Column Card Grid matching :4900 Stage 2 screenshot */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[760px] overflow-y-auto pr-1">
+                {filteredVaultEntities.map((ent) => (
+                  <article
+                    key={ent.id}
+                    className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2">
+                      <div className="relative aspect-video rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
+                        <img
+                          src={ent.imageUrl}
+                          alt={`${ent.name} ${ent.angleLabel}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onTogglePinVaultEntity(ent.id)}
+                          aria-label={`${
+                            ent.pinnedToWorldBible ? 'Unpin' : 'Pin'
+                          } ${ent.name} (${ent.angleLabel})`}
+                          className={`absolute top-2 right-2 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            ent.pinnedToWorldBible
+                              ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                              : 'bg-[#09090B]/85 border-[#252530] text-[#F4F4F5]'
+                          }`}
+                        >
+                          {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
+                        </button>
+                      </div>
+
+                      <div>
+                        <strong className="block text-xs font-bold text-[#F4F4F5]">
+                          {ent.name} ({ent.kind})
+                        </strong>
+                        <div className="flex flex-wrap gap-1.5 mt-1">
+                          <span className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[10px] font-bold text-[#38BDF8]">
+                            {ent.angleLabel}
+                          </span>
+                          {ent.sourceLabel && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#0D0D12] border border-[#252530] text-[10px] text-[#A1A1AA] truncate max-w-full">
+                              {ent.sourceLabel}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                        {ent.description}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#252530]">
+                      <button
+                        type="button"
+                        aria-label={`Generate Turnaround Suite for ${ent.name}`}
+                        onClick={() =>
+                          handleCreateTurnaroundSuite({
+                            name: ent.name,
+                            kind: ent.kind,
+                            description: ent.description,
+                            reasonWhy: ent.reasonWhy,
+                            imageUrl: ent.imageUrl,
+                          })
+                        }
+                        className="min-h-[32px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] hover:border-[#F59E0B] text-[11px] font-bold text-[#F4F4F5]"
+                      >
+                        ↻ Turnaround Suite
+                      </button>
+                      {onRemoveVaultEntity && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${ent.name} (${ent.angleLabel})`}
+                          onClick={() => onRemoveVaultEntity(ent.id)}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] hover:border-[#F87171] text-[11px] font-semibold text-[#A1A1AA] hover:text-[#FEE2E2]"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 3 — TWO-STEP 3D-TO-PAINT VIDEO PIPELINE (12 PAIRED SCENE CARDS)
+         ===================================================================== */}
+      {room.activeStage === 3 && (
+        <section
+          data-stage-panel="3"
+          aria-label="Stage 3 — Two-Step 3D-to-Paint Video Pipeline and 12 Paired Scene Cards"
+          className="space-y-4"
+        >
+          {/* 9 Film Tool-Mix Override Pills Bar */}
+          <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-xs font-bold text-[#F4F4F5]">
+                Production Tool Mix (Tap to Pin/Toggle Across 12 Scenes)
+              </strong>
+              <span className="text-[11px] text-[#38BDF8]">
+                {room.activeToolOverrides.length} of{' '}
+                {NINE_FILM_TOOL_MIX_PILLS.length} Active
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {NINE_FILM_TOOL_MIX_PILLS.map((pillName) => {
+                const active = room.activeToolOverrides.includes(pillName);
+                return (
+                  <button
+                    key={pillName}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? room.activeToolOverrides.filter((p) => p !== pillName)
+                        : [...room.activeToolOverrides, pillName];
+                      onUpdateRoom({ activeToolOverrides: next });
+                    }}
+                    className={`min-h-[32px] px-3 rounded-lg text-[11px] font-bold border transition-colors ${
+                      active
+                        ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                        : 'bg-[#0D0D12] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                    }`}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {pillName}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Core Two-Step 3D-to-Paint Video Pipeline: Video #1 Tea-Ride 3D Player + 12 Paired Scene Cards */}
+          <TeaRide3DStageCards
+            room={room}
+            driveConnected={driveConnected}
+            runpodConfigured={runpodConfigured}
+            runpodHasApiKey={runpodHasApiKey}
+            runpodRunningPods={runpodRunningPods}
+            stageConfig={stageConfig}
+            customActorGenome={customActorGenome}
+            importedGlb={importedGlb}
+            markGlbSlots={markGlbSlots}
+            onOpenRunpodGpu={onOpenRunpodGpu}
+            onUpdateScene={onUpdateFilmScene}
+            onSeekPlayhead={(sec) => onUpdateRoom({ playheadSec: sec })}
+            onOpenLive3DStage={onOpenLive3DStage}
+            onExportOrQueueShotPack={handleExportOrQueueShotPack}
+          />
+
+          {/* Expandable Draw-Over-Frame Director Sketchpad & DoP Camera Presets */}
+          <details className="rounded-2xl bg-[#111116] border border-[#252530] p-4">
+            <summary className="cursor-pointer text-xs font-bold text-[#F4F4F5] min-h-[32px] flex items-center justify-between">
+              <span>
+                Draw-Over-Frame Director Sketchpad &amp; Higgsfield DoP Rig
+                Presets
+              </span>
+              <span className="text-[11px] text-[#38BDF8]">
+                {room.frameAnnotations.length} Frame Annotations ·{' '}
+                {room.selectedDopMotion}
+              </span>
+            </summary>
+
+            <div className="pt-3 grid grid-cols-1 xl:grid-cols-12 gap-4">
+              <div className="xl:col-span-7 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-[#A1A1AA]">
+                    Click anywhere on the frame to place focus circles, motion
+                    arrows, or continuity notes:
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'circle', label: 'Circle Focus' },
+                        { id: 'arrow', label: 'Motion Arrow' },
+                        { id: 'note', label: 'Pin Note' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setDrawTool(t.id)}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-bold border ${
+                          drawTool === t.id
+                            ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                            : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => onUpdateRoom({ frameAnnotations: [] })}
+                      className="h-8 px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs text-[#A1A1AA] hover:text-[#FEE2E2]"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530] bg-[#09090B]">
+                  <img
+                    src={
+                      currentBeatFromPlayhead?.paintedPreviewUrl ??
+                      activeScene.imageUrl
+                    }
+                    alt="Stage 3 Draw-Over-Frame Blocking Canvas"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <canvas
+                    ref={drawCanvasRef}
+                    width={800}
+                    height={450}
+                    onClick={handleCanvasAnnotationClick}
+                    className="absolute inset-0 w-full h-full cursor-crosshair"
+                  />
+                </div>
+
+                {drawTool === 'note' && (
+                  <input
+                    type="text"
+                    value={drawNoteText}
+                    onChange={(e) => setDrawNoteText(e.target.value)}
+                    placeholder="Type director note, then click anywhere on the frame..."
+                    aria-label="Director frame annotation note"
+                    className="w-full min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  />
+                )}
+              </div>
+
+              <div className="xl:col-span-5 space-y-2">
+                <strong className="text-xs font-bold text-[#F4F4F5]">
+                  Camera Motion Preset (DoP Rig)
+                </strong>
+                <div className="space-y-2">
+                  {DOP_CAMERA_MOTIONS.map((m) => {
+                    const selected = room.selectedDopMotion === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateRoom({ selectedDopMotion: m.id })
+                        }
+                        className={`w-full text-left rounded-lg p-3 border transition-colors ${
+                          selected
+                            ? 'bg-[#17171F] border-[#F59E0B]'
+                            : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/60'
+                        }`}
+                      >
+                        <strong className="block text-xs text-[#F4F4F5]">
+                          {m.title}
+                        </strong>
+                        <span className="block text-[10px] font-bold text-[#38BDF8] mt-0.5">
+                          {m.badge}
+                        </span>
+                        <p className="text-[11px] text-[#A1A1AA] mt-1">
+                          {m.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 4 — START / MID / END PAINT FRAMES ACROSS ALL 12 SCENES
+         ===================================================================== */}
+      {room.activeStage === 4 && (
+        <section
+          data-stage-panel="4"
+          aria-label="Stage 4 — Start, Mid, and End Paint Frames across 12 Scenes"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#F4F4F5]">
+                Start / Mid / End Continuity Anchor Frames ({room.filmScenes.length}{' '}
+                Scenes · 0:00–3:00)
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Every 15-second scene locks its Start, Mid, and End keyframes to
+                your {room.vaultEntities.length} World Bible sheets before
+                RunPod Serverless or Antigravity paints video motion.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCapture3DShotPack}
+              className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+            >
+              {hasCapturedShotPack
+                ? 'Re-Capture Live 3D Shot Pack ✓'
+                : 'Capture 3D Depth + Anchor Shot Pack'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {room.filmScenes.map((sc, idx) => {
+              const nextScene =
+                room.filmScenes[(idx + 1) % room.filmScenes.length];
+              return (
+                <article
+                  key={sc.id}
+                  className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-xs font-bold text-[#FEF3C7] tabular-nums">
+                      Beat {sc.beatNumber} · {sc.title} (
+                      {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)})
+                    </strong>
+                    <span className="text-[11px] text-[#34D399] font-semibold">
+                      Critic {sc.criticScore}/100 ✓
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: 'Start Anchor', src: sc.paintedPreviewUrl },
+                      {
+                        label: 'Mid Depth + VACE',
+                        src: sc.paintedPreviewUrl,
+                      },
+                      {
+                        label: 'End Handoff',
+                        src: nextScene.paintedPreviewUrl,
+                      },
+                    ].map((frame) => (
+                      <div
+                        key={frame.label}
+                        className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]"
+                      >
+                        <img
+                          src={frame.src}
+                          alt={`${sc.title} ${frame.label}`}
+                          referrerPolicy="no-referrer"
+                          className="h-24 w-full object-cover"
+                        />
+                        <span className="block text-[10px] text-center py-1 text-[#A1A1AA] font-semibold">
+                          {frame.label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-xs text-[#A1A1AA]">{sc.continuityLock}</p>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 5 — RUNPOD SERVERLESS & ANTIGRAVITY / DRIVE SHOT PACK QUEUE
+         ===================================================================== */}
+      {room.activeStage === 5 && (
+        <section
+          data-stage-panel="5"
+          aria-label="Stage 5 — RunPod Serverless and Shot Pack Video Queue"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#F4F4F5]">
+                Step 2 Painted Cinema Renders — RunPod Serverless ($0/hr Idle) +
+                Google Drive / Antigravity Bridge
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Dial Wan 2.2 VACE adherence per scene (0.62 close-up silent
+                acting, 0.72 balanced motion, 0.82 wide 3D lock). Dispatch
+                straight to RunPod Serverless when configured in Secrets, or
+                export portable Shot Pack manifests for Google Drive /
+                Antigravity.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const allPacks = room.filmScenes.map((sc) =>
+                    buildRunPodAntigravityShotPack(room, sc)
+                  );
+                  downloadJsonFile(
+                    'where-starlight-falls-all-12-shotpacks.json',
+                    {
+                      projectId: room.activeProjectId,
+                      projectTitle: room.projectTitle,
+                      totalScenes: allPacks.length,
+                      shotPacks: allPacks,
+                    }
+                  );
+                  setStage5Notice(
+                    'Downloaded complete 12-Scene Shot Pack bundle (where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.'
+                  );
+                }}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+              >
+                ⬇ Export All 12 Shot Packs (.JSON)
+              </button>
+              {onOpenRunpodGpu && (
+                <button
+                  type="button"
+                  onClick={onOpenRunpodGpu}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[#0E221B] hover:bg-[#132E24] border border-[#34D399]/60 text-[#D1FAE5] text-xs font-bold"
+                >
+                  Open RunPod GPU Bridge
+                </button>
+              )}
+              <span className="px-3 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/50 text-xs font-semibold text-[#D1FAE5]">
+                {runpodConfigured
+                  ? `RunPod GPU Active (${runpodRunningPods} Running)`
+                  : runpodHasApiKey
+                    ? `RunPod API Connected · ${runpodRunningPods} Pods Running ($0/hr Idle)`
+                    : driveConnected
+                      ? 'Google Drive Shot Pack Bridge Connected'
+                      : 'Portable Shot Pack JSON Bridge Ready'}
+              </span>
+            </div>
+          </div>
+
+          {stage5Notice && (
+            <div
+              role="status"
+              className="rounded-lg bg-[#17171F] border border-[#38BDF8]/50 px-3.5 py-2 text-xs text-[#E0F2FE]"
+            >
+              {stage5Notice}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {room.filmScenes.map((sc) => (
+              <article
+                key={sc.id}
+                className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <strong className="text-xs font-bold text-[#F4F4F5] tabular-nums">
+                    Beat {sc.beatNumber} · {sc.title} (
+                    {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)})
+                  </strong>
+                  <span className="text-xs font-mono text-[#38BDF8] tabular-nums">
+                    VACE {sc.vaceStrength.toFixed(2)}
+                  </span>
+                </div>
+                <p className="text-xs text-[#A1A1AA] line-clamp-2">
+                  {sc.directorPrompt}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { val: 0.62, label: '0.62 Close-Up Acting' },
+                      { val: 0.72, label: '0.72 Balanced Motion' },
+                      { val: 0.82, label: '0.82 Wide 3D Lock' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() =>
+                        onUpdateFilmScene(sc.beatNumber, {
+                          vaceStrength: opt.val,
+                        })
+                      }
+                      className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border tabular-nums ${
+                        Math.abs(sc.vaceStrength - opt.val) < 0.02
+                          ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                          : 'bg-[#09090B] border-[#252530] text-[#A1A1AA]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#252530]">
+                  <span className="text-[11px] text-[#A1A1AA] tabular-nums">
+                    Silent Acting:{' '}
+                    {room.teaMix.silentActingLocked ? 'ON' : 'OFF'} · Ruskin
+                    &le; 84%
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const msg = await handleExportOrQueueShotPack(
+                          sc,
+                          'download_and_runpod'
+                        );
+                        setStage5Notice(msg);
+                      }}
+                      className="min-h-[36px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+                    >
+                      {runpodConfigured
+                        ? 'Dispatch RunPod →'
+                        : 'Export Shot Pack →'}
+                    </button>
+                    {driveConnected && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const msg = await handleExportOrQueueShotPack(
+                            sc,
+                            'drive_queue'
+                          );
+                          setStage5Notice(msg);
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-xs font-bold text-[#D1FAE5]"
+                      >
+                        Queue Drive
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 6 — 12-SCENE BEAT-LOCKED EDIT & SHARED KODAK 2383 COLOR GRADE
+         ===================================================================== */}
+      {room.activeStage === 6 && (
+        <section
+          data-stage-panel="6"
+          aria-label="Stage 6 — Beat-Locked Edit and Shared Film Color across 12 Scenes"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#F4F4F5]">
+                Full 3:00 Song Assembly ({room.filmScenes.length} Scenes @
+                157.89 BPM) &amp; Shared Chiaroscuro Color Grade
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                One shared color LUT across all 12 scenes guarantees zero
+                palette drift between Indigo Starlight Mirror Pond and Warm
+                Birch-Amber memories.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="film-color-grade"
+                className="text-xs text-[#A1A1AA]"
+              >
+                Shared Color Grade:
+              </label>
+              <select
+                id="film-color-grade"
+                value={selectedColorLook}
+                onChange={(e) => setSelectedColorLook(e.target.value)}
+                className="min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              >
+                <option>
+                  Mythic Oil Kodak 2383 Chiaroscuro (Ruskin &le; 80%)
+                </option>
+                <option>Indigo Starlight &amp; Warm Birch-Amber Split</option>
+                <option>Silver Moonlight High-Contrast Chiaroscuro</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {room.filmScenes.map((sc) => (
+              <div
+                key={sc.id}
+                className="rounded-xl bg-[#17171F] border border-[#252530] p-3 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5 max-w-2xl">
+                  <span className="text-xs font-extrabold text-[#F59E0B] tabular-nums">
+                    Beat {sc.beatNumber} · {formatTimecode(sc.startSec)}–
+                    {formatTimecode(sc.endSec)} · {sc.title}
+                  </span>
+                  <p className="text-xs text-[#F4F4F5]">{sc.continuityLock}</p>
+                </div>
+                <span className="px-2.5 py-1 rounded bg-[#0E221B] border border-[#34D399]/50 text-[11px] text-[#D1FAE5] tabular-nums">
+                  157.89 BPM Downbeat Locked · {sc.shotScale}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          STAGE 7 — SIDE-BY-SIDE DUAL NATIVE MASTERS (16:9 4K + 9:16 SHORTS)
+         ===================================================================== */}
+      {room.activeStage === 7 && (
+        <section
+          data-stage-panel="7"
+          aria-label="Stage 7 — Dual Native Masters 16:9 4K Cinema and 9:16 Vertical Shorts"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#F4F4F5]">
+                Dual Native Master Screening Room — {room.projectTitle}
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Two dedicated native camera masters rendered from your 3D stage
+                (never a lazy center crop) · {room.vaultEntities.length} World
+                Bible sheets · {room.filmScenes.length} scenes · Silent Acting{' '}
+                {room.teaMix.silentActingLocked ? 'ON' : 'OFF'}.
+              </p>
+            </div>
+            <span className="px-3 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-xs font-bold text-[#D1FAE5]">
+              Ruskin &le; 84% Verified · Zero Lip-Sync Drift
+            </span>
+          </div>
+
+          {/* Side-by-Side 16:9 Master Video A + 9:16 Master Video B */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center bg-[#09090B] rounded-2xl border border-[#252530] p-4">
+            {/* Master Video A: 16:9 4K Cinema (FOV 32–35) */}
+            <div className="xl:col-span-8 space-y-2">
+              <div className="flex items-center justify-between">
+                <strong className="text-xs font-extrabold text-[#FEF3C7]">
+                  Master Video A · 16:9 4K Cinema Master (3840×2160 · FOV 32–35)
+                </strong>
+                <span className="text-[11px] font-mono text-[#38BDF8]">
+                  YouTube / TV / Festival 4K
+                </span>
+              </div>
+              <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60">
+                <img
+                  src={
+                    currentBeatFromPlayhead?.paintedPreviewUrl ??
+                    activeScene.imageUrl
+                  }
+                  alt="Master Video A 16:9 4K Cinema Screening Frame"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
+                  <p className="text-xs font-bold text-[#FEF3C7]">
+                    Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
+                    {currentBeatFromPlayhead?.title ?? activeScene.title}
+                  </p>
+                  <p className="text-[11px] text-[#D1FAE5]">
+                    {selectedColorLook} · Native Wide Horizon Rig
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Master Video B: Dedicated 9:16 Vertical Shorts (FOV 40 + Mobile Safe Box) */}
+            <div className="xl:col-span-4 flex flex-col items-center space-y-2">
+              <div className="w-full flex items-center justify-between">
+                <strong className="text-xs font-extrabold text-[#38BDF8]">
+                  Master Video B · 9:16 Vertical (1080×1920 · FOV 40)
+                </strong>
+                <span className="text-[10px] font-mono text-[#D1FAE5]">
+                  Native 3D Reframe
+                </span>
+              </div>
+              <div className="relative w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
+                <img
+                  src={
+                    currentBeatFromPlayhead?.paintedPreviewUrl ??
+                    STUDIO_VISUAL_ASSETS.castAiylaSinger
+                  }
+                  alt="Master Video B 9:16 Native Vertical Shorts Frame"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-center"
+                />
+                {/* Dedicated Mobile UI Safe Box Overlay */}
+                <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
+                  <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                    FOV 40 · MOBILE SAFE BOX
+                  </span>
+                  <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                    Subject Centered · Zero Crop Clipping
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenLive3DStage}
+                className="min-h-[42px] px-4 rounded-xl bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE]"
+              >
+                Open Live 3D Stage &amp; Record Instant .WebM →
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const allPacks = room.filmScenes.map((sc) =>
+                    buildRunPodAntigravityShotPack(room, sc)
+                  );
+                  downloadJsonFile(
+                    'where-starlight-falls-dual-master-bundle.json',
+                    {
+                      projectId: room.activeProjectId,
+                      projectTitle: room.projectTitle,
+                      colorGrade: selectedColorLook,
+                      dualMasters: ['16:9_3840x2160_fov34', '9:16_1080x1920_fov40'],
+                      scenes: allPacks,
+                    }
+                  );
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-bold text-[#FEF3C7]"
+              >
+                ⬇ Download Complete Production Shot Pack (.JSON)
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onApproveCurrentStage}
+              className="min-h-[42px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold"
+            >
+              Sign Off Final 4K + 9:16 Masters ✓
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* =====================================================================
+          NON-DESTRUCTIVE REVIEW BOUNCE-BACK (STAGES 2..7)
+         ===================================================================== */}
+      {room.activeStage > 1 && (
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-3.5">
+          <summary className="cursor-pointer text-xs font-bold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[30px] flex items-center justify-between">
+            <span>
+              Send Revision Note to an Earlier Stage (Non-Destructive — Keeps
+              All {room.vaultEntities.length} Saved Vault Sheets)
+            </span>
+            <span className="text-[11px] text-[#38BDF8]">Safe Re-Open</span>
+          </summary>
+          <div className="pt-3 flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="film-bounce-stage"
+              className="text-xs text-[#A1A1AA]"
+            >
+              Return to:
+            </label>
+            <select
+              id="film-bounce-stage"
+              value={bounceTargetStage}
+              onChange={(e) => setBounceTargetStage(Number(e.target.value))}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+            >
+              {STUDIO_STAGE_DEFINITIONS.film
+                .filter((s) => s.stage < room.activeStage)
+                .map((s) => (
+                  <option key={s.stage} value={s.stage}>
+                    {s.shortLabel}
+                  </option>
+                ))}
+            </select>
+            <input
+              type="text"
+              value={bounceNote}
+              onChange={(e) => setBounceNote(e.target.value)}
+              placeholder="What should we adjust in that earlier stage?"
+              aria-label="Revision note for earlier stage"
+              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!bounceNote.trim()) return;
+                onBounceBackStage(bounceTargetStage, bounceNote.trim());
+                setBounceNote('');
+              }}
+              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+            >
+              Re-Open Stage With Note ↩
+            </button>
+          </div>
+        </details>
+      )}
+
+      {/* Art Style Sample Preview Modal */}
+      {sampleModalStyle && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="art-style-sample-title"
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2
+                id="art-style-sample-title"
+                className="text-base font-bold text-[#F4F4F5]"
+              >
+                {sampleModalStyle.title} — Look-Dev Sample
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSampleModalStyle(null)}
+                className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-bold text-[#F4F4F5]"
+              >
+                Close Sample
+              </button>
+            </div>
+            <img
+              src={sampleModalStyle.previewUrl}
+              alt={sampleModalStyle.title}
+              referrerPolicy="no-referrer"
+              className="w-full aspect-video object-cover rounded-xl border border-[#252530]"
+            />
+            <p className="text-xs text-[#A1A1AA] leading-relaxed">
+              {sampleModalStyle.mediumPrompt}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateRoom({ lockedStyleId: sampleModalStyle.id });
+                  setSampleModalStyle(null);
+                }}
+                className="min-h-[38px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+              >
+                ✓ Lock This Art Style Pack
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-Out Full 12-Beat Story & Continuity Blueprint Reader Modal */}
+      {popOutReaderOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="film-popout-title"
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2
+                id="film-popout-title"
+                className="text-base font-bold text-[#F4F4F5]"
+              >
+                Full 12-Beat Production Blueprint — {room.projectTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPopOutReaderOpen(false)}
+                className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+              >
+                Close Reader
+              </button>
+            </div>
+            <textarea
+              rows={6}
+              value={room.storyOrConceptText}
+              onChange={(e) =>
+                onUpdateRoom({ storyOrConceptText: e.target.value })
+              }
+              aria-label="Full story and visual continuity script"
+              className="w-full rounded-xl bg-[#0D0D12] border border-[#252530] p-3.5 text-sm text-[#F4F4F5] leading-relaxed"
+            />
+            <div className="space-y-2">
+              <strong className="text-xs font-bold text-[#FEF3C7]">
+                12-Beat Chronological Continuity Map (0:00 → 3:00)
+              </strong>
+              {room.filmScenes.map((sc) => (
+                <div
+                  key={sc.id}
+                  className="p-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs space-y-0.5"
+                >
+                  <strong className="text-[#F59E0B] tabular-nums">
+                    Beat {sc.beatNumber} ({formatTimecode(sc.startSec)}–
+                    {formatTimecode(sc.endSec)}) · {sc.title}
+                  </strong>
+                  <p className="text-[#F4F4F5]">{sc.directorPrompt}</p>
+                  <p className="text-[11px] text-[#34D399]">
+                    {sc.shotScale} · {sc.cameraMove} · VACE {sc.vaceStrength}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

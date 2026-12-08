@@ -1,0 +1,6 @@
+{
+  "name": "Loom3D",
+  "description": "AI-native 3D mesh studio that synthesizes, morphs, and edits watertight 3D geometry directly from latent semantic space.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

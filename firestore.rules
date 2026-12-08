@@ -1,0 +1,270 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStudioId(val) {
+      return val is string && val.size() >= 3 && val.size() <= 16 && (val == 'film' || val == 'game' || val == 'app');
+    }
+
+    function isValidScopeId(val) {
+      return val is string && val.size() >= 3 && val.size() <= 16 && (val == 'hub' || val == 'film' || val == 'game' || val == 'app');
+    }
+
+    // Owner-bound prospective document ID guards (prevents cross-user existence-oracle probing when resource == null)
+    function isOwnRoomId(roomId) {
+      return isSignedIn() && (
+        roomId == request.auth.uid + '_film' ||
+        roomId == request.auth.uid + '_game' ||
+        roomId == request.auth.uid + '_app'
+      );
+    }
+
+    function isOwnMemoryId(memoryId) {
+      let prefix = request.auth.uid + '_';
+      return isSignedIn()
+        && memoryId.size() > prefix.size()
+        && memoryId[0:prefix.size()] == prefix;
+    }
+
+    // Blueprint Validation Helpers (synchronized verbatim with firebase-blueprint.json)
+    function isValidStudioRoomBlueprint(data) {
+      return data.keys().hasAll([
+          'ownerId', 'studioId', 'projectTitle', 'kindTag',
+          'activeStage', 'highestApprovedStage', 'directorMode',
+          'storyOrConceptText', 'lockedStyleId', 'gameRuleFence',
+          'appHeadline', 'appPrimaryCta', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studioId', 'projectTitle', 'kindTag',
+          'activeStage', 'highestApprovedStage', 'directorMode',
+          'storyOrConceptText', 'lockedStyleId', 'gameRuleFence',
+          'appHeadline', 'appPrimaryCta', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && isValidStudioId(data.studioId)
+        && data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 120
+        && data.kindTag is string && data.kindTag.size() >= 1 && data.kindTag.size() <= 64
+        && data.activeStage is int && data.activeStage >= 1 && data.activeStage <= 7
+        && data.highestApprovedStage is int && data.highestApprovedStage >= 0 && data.highestApprovedStage <= 7
+        && data.directorMode is string && data.directorMode.size() >= 8 && data.directorMode.size() <= 16 && (data.directorMode == 'co_direct' || data.directorMode == 'one_shot')
+        && data.storyOrConceptText is string && data.storyOrConceptText.size() >= 1 && data.storyOrConceptText.size() <= 4000
+        && data.lockedStyleId is string && data.lockedStyleId.size() >= 1 && data.lockedStyleId.size() <= 80
+        && data.gameRuleFence is string && data.gameRuleFence.size() >= 8 && data.gameRuleFence.size() <= 16 && (data.gameRuleFence == 'standard' || data.gameRuleFence == 'hbhl_sim' || data.gameRuleFence == 'pure_beef')
+        && data.appHeadline is string && data.appHeadline.size() <= 160
+        && data.appPrimaryCta is string && data.appPrimaryCta.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContinuityEntity(data, boundRoomId) {
+      return data.keys().hasAll([
+          'ownerId', 'roomId', 'studioId', 'kind', 'name',
+          'angleLabel', 'description', 'reasonWhy', 'imageUrl',
+          'pinnedToWorldBible', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'roomId', 'studioId', 'kind', 'name',
+          'angleLabel', 'description', 'reasonWhy', 'imageUrl',
+          'pinnedToWorldBible', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 128 && data.roomId == boundRoomId
+        && isValidStudioId(data.studioId)
+        && data.kind is string && data.kind.size() >= 4 && data.kind.size() <= 16 && (data.kind == 'character' || data.kind == 'place' || data.kind == 'prop' || data.kind == 'vector')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.angleLabel is string && data.angleLabel.size() >= 1 && data.angleLabel.size() <= 80
+        && data.description is string && data.description.size() <= 600
+        && data.reasonWhy is string && data.reasonWhy.size() <= 400
+        && data.imageUrl is string && data.imageUrl.size() <= 500
+        && data.pinnedToWorldBible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgentMemoryRule(data) {
+      return data.keys().hasAll([
+          'ownerId', 'targetScope', 'kind', 'role', 'title',
+          'text', 'stageContext', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'targetScope', 'kind', 'role', 'title',
+          'text', 'stageContext', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && isValidScopeId(data.targetScope)
+        && data.kind is string && data.kind.size() >= 4 && data.kind.size() <= 16 && (data.kind == 'rule' || data.kind == 'note' || data.kind == 'chat_turn')
+        && data.role is string && data.role.size() >= 4 && data.role.size() <= 16 && (data.role == 'user' || data.role == 'jarvis' || data.role == 'director')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.stageContext is int && data.stageContext >= 1 && data.stageContext <= 7
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Master Gate Lookup for Subcollections
+    function isParentRoomOwnerMatchingStudio(roomId, expectedStudioId) {
+      let parentPath = /databases/$(database)/documents/studioRooms/$(roomId);
+      return exists(parentPath)
+        && get(parentPath).data.ownerId == request.auth.uid
+        && get(parentPath).data.studioId == expectedStudioId;
+    }
+
+    function isParentRoomOwner(roomId) {
+      let parentPath = /databases/$(database)/documents/studioRooms/$(roomId);
+      return exists(parentPath) && get(parentPath).data.ownerId == request.auth.uid;
+    }
+
+    // 1. Isolated Studio Room Stage Blueprints
+    match /studioRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (
+        (resource == null && isOwnRoomId(roomId)) ||
+        (resource != null && existing().ownerId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isOwnRoomId(roomId)
+        && isValidStudioRoomBlueprint(incoming())
+        && roomId == request.auth.uid + '_' + incoming().studioId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidStudioRoomBlueprint(incoming())
+        && resource != null
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().studioId == existing().studioId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Stage Progression / Bounce-Back Update
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeStage', 'highestApprovedStage', 'directorMode', 'updatedAt'])
+          ||
+          // Action 2: Full Blueprint Content Save
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'projectTitle', 'kindTag', 'activeStage', 'highestApprovedStage',
+            'directorMode', 'storyOrConceptText', 'lockedStyleId',
+            'gameRuleFence', 'appHeadline', 'appPrimaryCta', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(roomId) && resource != null && existing().ownerId == request.auth.uid;
+
+      // 2. Continuity Entities Subcollection (Characters, Scenes, Props, Menus, Vectors)
+      match /continuityEntities/{entityId} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(entityId)
+          && isParentRoomOwner(roomId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && isParentRoomOwner(roomId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(entityId)
+          && isValidContinuityEntity(incoming(), roomId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentRoomOwnerMatchingStudio(roomId, incoming().studioId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(entityId)
+          && isValidContinuityEntity(incoming(), roomId)
+          && resource != null
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().roomId == existing().roomId
+          && incoming().studioId == existing().studioId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isParentRoomOwnerMatchingStudio(roomId, incoming().studioId)
+          && (
+            // Action 1: Toggle World Bible Pin
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinnedToWorldBible', 'updatedAt'])
+            ||
+            // Action 2: Edit Continuity Sheet Details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'kind', 'name', 'angleLabel', 'description',
+              'reasonWhy', 'imageUrl', 'pinnedToWorldBible', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(entityId)
+          && resource != null
+          && existing().ownerId == request.auth.uid
+          && isParentRoomOwner(roomId);
+      }
+    }
+
+    // 3. Persistent Per-Studio Agent Memories & Permanent Rules
+    match /agentMemories/{memoryId} {
+      allow get: if isSignedIn() && isValidId(memoryId) && (
+        (resource == null && isOwnMemoryId(memoryId)) ||
+        (resource != null && existing().ownerId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(memoryId)
+        && isOwnMemoryId(memoryId)
+        && isValidAgentMemoryRule(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(memoryId)
+        && isValidAgentMemoryRule(incoming())
+        && resource != null
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().targetScope == existing().targetScope
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Pin / Unpin Memory
+          incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          ||
+          // Action 2: Edit Rule or Note Text
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'text', 'pinned', 'stageContext', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(memoryId) && resource != null && existing().ownerId == request.auth.uid;
+    }
+  }
+}

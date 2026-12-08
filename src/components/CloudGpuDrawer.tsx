@@ -1,0 +1,1393 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Cloud,
+  Copy,
+  Download,
+  ExternalLink,
+  Loader2,
+  Play,
+  RefreshCw,
+  Server,
+  Terminal,
+  X,
+} from 'lucide-react';
+import {
+  build48GbComfyWorkflow,
+  build48GbPodBootstrapScript,
+  CLOUD_GPU_CARDS,
+  CLOUD_PIPELINES,
+  estimate48GbJobRun,
+  VACE_MOTION_PRESETS,
+  validateCloudGpuEndpoint,
+  type CloudGpuCardId,
+  type CloudPipelineId,
+  type NormalizedGpuTelemetry,
+  type VaceMotionPresetId,
+} from '../cloud-gpu/cloudGpuBridge';
+import type { Wan22ShotPack } from '../world/cinemaStageStudio';
+import type { StudioWorkspace } from './TopBar';
+
+export type CloudDrawerTab = 'forge' | 'pod' | 'bootkit';
+
+interface CloudJobArtifact {
+  filename: string;
+  subfolder: string;
+  folderType: 'output' | 'temp';
+  mediaKind: 'glb' | 'video' | 'image';
+}
+
+interface ActiveCloudJob {
+  promptId: string;
+  pipelineId: CloudPipelineId;
+  title: string;
+  submittedAt: number;
+  state: 'queued' | 'running' | 'done' | 'error';
+  error?: string;
+  artifacts: CloudJobArtifact[];
+}
+
+interface DiscoveredRunpodPod {
+  id: string;
+  name: string;
+  desiredStatus: string;
+  gpuDisplayName: string;
+  costPerHr: number;
+  comfyProxyUrl: string | null;
+}
+
+interface CloudGpuDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  isDarkTheme: boolean;
+  workspace: StudioWorkspace;
+  defaultPromptSeed: string;
+  defaultSlug: string;
+  injectedShotPack?: Wan22ShotPack | null;
+  onCaptureViewportPng: () => string | null;
+  onMountForgedGlb: (file: File) => Promise<void>;
+}
+
+const ENDPOINT_STORAGE_KEY = 'loom3d_cloud48_endpoint_url';
+const CARD_STORAGE_KEY = 'loom3d_cloud48_card_id';
+
+export function CloudGpuDrawer({
+  open,
+  onClose,
+  isDarkTheme,
+  workspace,
+  defaultPromptSeed,
+  defaultSlug,
+  injectedShotPack,
+  onCaptureViewportPng,
+  onMountForgedGlb,
+}: CloudGpuDrawerProps) {
+  const [tab, setTab] = useState<CloudDrawerTab>('forge');
+  const [selectedCardId, setSelectedCardId] = useState<CloudGpuCardId>(() => {
+    try {
+      const saved = localStorage.getItem(CARD_STORAGE_KEY);
+      if (
+        saved === 'a40_48gb' ||
+        saved === 'l40s_48gb' ||
+        saved === 'rtx6000_ada_48gb'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage access errors
+    }
+    return 'a40_48gb';
+  });
+
+  const [pipelineId, setPipelineId] = useState<CloudPipelineId>(() =>
+    workspace === 'asset' ? 'trellis2_glb_48gb' : 'wan22_vace_48gb'
+  );
+  const [vacePresetId, setVacePresetId] =
+    useState<VaceMotionPresetId>('balanced_stage');
+  const [enableTorchCompile, setEnableTorchCompile] = useState(false);
+  const [promptText, setPromptText] = useState(defaultPromptSeed);
+  const [capturedFrameUrl, setCapturedFrameUrl] = useState<string | null>(null);
+
+  const [endpointUrl, setEndpointUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem(ENDPOINT_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [serverDefaultUrl, setServerDefaultUrl] = useState<string | null>(null);
+  const [hasServerAuthToken, setHasServerAuthToken] = useState(false);
+  const [hasRunpodApiKey, setHasRunpodApiKey] = useState(false);
+  const [hfUser, setHfUser] = useState('AJ83');
+  const [discoveredPods, setDiscoveredPods] = useState<DiscoveredRunpodPod[]>([]);
+  const [loadingPods, setLoadingPods] = useState(false);
+  const [podsMessage, setPodsMessage] = useState<string | null>(null);
+
+  const [probing, setProbing] = useState(false);
+  const [freeingVram, setFreeingVram] = useState(false);
+  const [telemetry, setTelemetry] = useState<NormalizedGpuTelemetry | null>(null);
+  const [probeLatencyMs, setProbeLatencyMs] = useState<number | null>(null);
+  const [podError, setPodError] = useState<string | null>(null);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitMessage, setSubmitMessage] = useState<string | null>(null);
+  const [activeJobs, setActiveJobs] = useState<ActiveCloudJob[]>([]);
+  const [mountingFile, setMountingFile] = useState<string | null>(null);
+  const [copiedBootScript, setCopiedBootScript] = useState(false);
+
+  // Sync default prompt seed when user switches workspaces if no Shot Pack is actively mounted
+  useEffect(() => {
+    if (injectedShotPack && workspace === 'world') return;
+    setPromptText(defaultPromptSeed);
+    if (workspace === 'asset') {
+      setPipelineId('trellis2_glb_48gb');
+    } else if (workspace === 'world') {
+      setPipelineId('wan22_vace_48gb');
+    }
+  }, [workspace, defaultPromptSeed, injectedShotPack]);
+
+  // Automatically load Cinema's Blender-free Wan 2.2 Shot Pack when queued
+  useEffect(() => {
+    if (!injectedShotPack) return;
+    setTab('forge');
+    setPipelineId('wan22_vace_48gb');
+    setCapturedFrameUrl(injectedShotPack.startFrameDataUrl);
+    setPromptText(injectedShotPack.enrichedPrompt);
+    const strength = injectedShotPack.recommendedVaceStrength;
+    setVacePresetId(
+      strength <= 0.65
+        ? 'closeup_acting'
+        : strength >= 0.8
+          ? 'wide_crane'
+          : 'balanced_stage'
+    );
+    setSubmitMessage(
+      `Loaded Wan 2.2 Shot Pack (${injectedShotPack.venueLabel} · Start/Mid/End + Fused Depth/Normal AOV).`
+    );
+  }, [injectedShotPack]);
+
+  const refreshRunpodPods = async () => {
+    setLoadingPods(true);
+    setPodsMessage(null);
+    try {
+      const res = await fetch('/api/runpod/pods');
+      const data = await res.json();
+      if (!res.ok) {
+        setPodsMessage(data?.error || 'RunPod account not linked yet.');
+        return;
+      }
+      const list = Array.isArray(data?.pods)
+        ? (data.pods as DiscoveredRunpodPod[])
+        : [];
+      setDiscoveredPods(list);
+      setHasRunpodApiKey(true);
+      if (list.length === 0) {
+        setPodsMessage('RunPod connected — 0 active pods on this account right now.');
+      }
+    } catch {
+      setPodsMessage('Could not reach RunPod discovery endpoint.');
+    } finally {
+      setLoadingPods(false);
+    }
+  };
+
+  // Load server-side config metadata once on mount
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/cloud-gpu/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (typeof data.defaultEndpointUrl === 'string') {
+          setServerDefaultUrl(data.defaultEndpointUrl);
+          setEndpointUrl((prev) => prev || data.defaultEndpointUrl);
+        }
+        setHasServerAuthToken(Boolean(data.hasServerAuthToken));
+        const rpReady = Boolean(data.hasRunpodApiKey);
+        setHasRunpodApiKey(rpReady);
+        if (typeof data.hfUser === 'string' && data.hfUser) {
+          setHfUser(data.hfUser);
+        }
+        if (rpReady) {
+          void refreshRunpodPods();
+        }
+      })
+      .catch(() => {
+        // ignore offline config check
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Poll running jobs every 2.5 seconds while drawer has in-flight ComfyUI prompts
+  useEffect(() => {
+    const pendingJobs = activeJobs.filter(
+      (j) => j.state === 'queued' || j.state === 'running'
+    );
+    if (pendingJobs.length === 0) return;
+
+    const effectiveUrl = endpointUrl.trim() || serverDefaultUrl || '';
+    if (!effectiveUrl) return;
+
+    const timer = window.setInterval(async () => {
+      for (const job of pendingJobs) {
+        try {
+          const res = await fetch('/api/cloud-gpu/status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpointUrl: effectiveUrl,
+              promptId: job.promptId,
+            }),
+          });
+          if (!res.ok) continue;
+          const data = await res.json();
+          setActiveJobs((prev) =>
+            prev.map((item) =>
+              item.promptId === job.promptId
+                ? {
+                    ...item,
+                    state: data.state ?? item.state,
+                    error: data.error,
+                    artifacts: Array.isArray(data.artifacts)
+                      ? data.artifacts
+                      : item.artifacts,
+                  }
+                : item
+            )
+          );
+        } catch {
+          // keep polling on transient network hiccup
+        }
+      }
+    }, 2500);
+
+    return () => window.clearInterval(timer);
+  }, [activeJobs, endpointUrl, serverDefaultUrl]);
+
+  const estimate = useMemo(
+    () => estimate48GbJobRun(selectedCardId, pipelineId),
+    [selectedCardId, pipelineId]
+  );
+
+  if (!open) return null;
+
+  const effectiveEndpoint = endpointUrl.trim() || serverDefaultUrl || '';
+  const urlValidation = effectiveEndpoint
+    ? validateCloudGpuEndpoint(effectiveEndpoint, serverDefaultUrl ?? undefined)
+    : null;
+
+  const handleSelectCard = (id: CloudGpuCardId) => {
+    setSelectedCardId(id);
+    try {
+      localStorage.setItem(CARD_STORAGE_KEY, id);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveEndpointInput = (val: string) => {
+    setEndpointUrl(val);
+    setPodError(null);
+    try {
+      localStorage.setItem(ENDPOINT_STORAGE_KEY, val.trim());
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCaptureFrame = () => {
+    const png = onCaptureViewportPng();
+    if (png) {
+      setCapturedFrameUrl(png);
+      setSubmitMessage('Captured live 3D viewport guide frame.');
+    } else {
+      setSubmitMessage('3D canvas is still initializing—try again in a moment.');
+    }
+  };
+
+  const handleProbePod = async () => {
+    setPodError(null);
+    const check = validateCloudGpuEndpoint(
+      effectiveEndpoint,
+      serverDefaultUrl ?? undefined
+    );
+    if (!check.ok) {
+      setPodError(check.error || 'Enter a valid HTTPS RunPod or Vast.ai URL.');
+      setTelemetry(null);
+      return;
+    }
+
+    setProbing(true);
+    try {
+      const res = await fetch('/api/cloud-gpu/probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpointUrl: effectiveEndpoint }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPodError(data?.error || 'Could not reach ComfyUI on that pod.');
+        setTelemetry(null);
+        return;
+      }
+      setTelemetry(data.telemetry);
+      setProbeLatencyMs(data.latencyMs ?? null);
+      if (typeof data.normalizedOrigin === 'string') {
+        handleSaveEndpointInput(data.normalizedOrigin);
+      }
+    } catch {
+      setPodError('Network error while probing 48 GB Cloud GPU pod.');
+      setTelemetry(null);
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const handleFreeVram = async () => {
+    if (!effectiveEndpoint) return;
+    setFreeingVram(true);
+    setPodError(null);
+    try {
+      const res = await fetch('/api/cloud-gpu/free-vram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpointUrl: effectiveEndpoint }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPodError(data?.error || 'Failed to release cached models.');
+        return;
+      }
+      if (data.telemetry) {
+        setTelemetry(data.telemetry);
+      }
+    } catch {
+      setPodError('Network error while calling ComfyUI /free.');
+    } finally {
+      setFreeingVram(false);
+    }
+  };
+
+  const triggerDownloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportWorkflowBundle = () => {
+    const framePng = capturedFrameUrl ?? onCaptureViewportPng();
+    if (framePng && !capturedFrameUrl) {
+      setCapturedFrameUrl(framePng);
+    }
+    const guideName = `${defaultSlug}_3d_guide.png`;
+    const bundle = build48GbComfyWorkflow({
+      pipelineId,
+      prompt: promptText,
+      vacePresetId,
+      enableTorchCompile,
+      inputImageName: guideName,
+      slug: defaultSlug,
+    });
+
+    const payload = {
+      schema: 'northbarn.comfy48gb.bundle.v1',
+      exportedAt: new Date().toISOString(),
+      targetGpu: estimate.card.label,
+      peakVramGb: estimate.pipeline.peakVramGb,
+      vramProfile: bundle.vramProfile,
+      torchCompileApplied: bundle.torchCompileApplied,
+      guideImageFilename: guideName,
+      comfyApiPrompt: bundle.promptGraph,
+    };
+
+    triggerDownloadBlob(
+      new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+      `${defaultSlug}_${pipelineId}_workflow.json`
+    );
+
+    if (framePng && framePng.startsWith('data:image/png;base64,')) {
+      const byteStr = atob(framePng.slice('data:image/png;base64,'.length));
+      const bytes = new Uint8Array(byteStr.length);
+      for (let i = 0; i < byteStr.length; i++) {
+        bytes[i] = byteStr.charCodeAt(i);
+      }
+      triggerDownloadBlob(
+        new Blob([bytes], { type: 'image/png' }),
+        guideName
+      );
+      setSubmitMessage(
+        `Exported ${pipelineId} ComfyUI API graph + ${guideName} guide frame.`
+      );
+    } else {
+      setSubmitMessage(`Exported ${pipelineId} ComfyUI API workflow JSON.`);
+    }
+  };
+
+  const handleQueueOnPod = async () => {
+    setSubmitMessage(null);
+    const check = validateCloudGpuEndpoint(
+      effectiveEndpoint,
+      serverDefaultUrl ?? undefined
+    );
+    if (!check.ok) {
+      setTab('pod');
+      setPodError(
+        check.error ||
+          'Connect your RunPod or Vast.ai 48 GB HTTPS URL first, or export the workflow bundle.'
+      );
+      return;
+    }
+
+    const framePng = capturedFrameUrl ?? onCaptureViewportPng();
+    if (framePng && !capturedFrameUrl) {
+      setCapturedFrameUrl(framePng);
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/cloud-gpu/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: effectiveEndpoint,
+          pipelineId,
+          prompt: promptText,
+          vacePresetId,
+          enableTorchCompile,
+          slug: defaultSlug,
+          frameDataUrl: framePng ?? undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSubmitMessage(data?.error || 'Failed to queue job on 48 GB pod.');
+        return;
+      }
+
+      const newJob: ActiveCloudJob = {
+        promptId: data.promptId,
+        pipelineId,
+        title: estimate.pipeline.title,
+        submittedAt: Date.now(),
+        state: 'queued',
+        artifacts: [],
+      };
+      setActiveJobs((prev) => [newJob, ...prev.slice(0, 7)]);
+      setSubmitMessage(
+        `Queued #${data.queueNumber ?? 0} on pod (${String(data.promptId).slice(0, 8)}).`
+      );
+    } catch {
+      setSubmitMessage('Network error while submitting job to 48 GB pod.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleFetchArtifact = async (
+    artifact: CloudJobArtifact,
+    mountIntoStudio: boolean
+  ) => {
+    if (!effectiveEndpoint) return;
+    setMountingFile(artifact.filename);
+    try {
+      const res = await fetch('/api/cloud-gpu/download-output', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: effectiveEndpoint,
+          filename: artifact.filename,
+          subfolder: artifact.subfolder,
+          folderType: artifact.folderType,
+        }),
+      });
+      if (!res.ok) {
+        setSubmitMessage('Could not download finished artifact from pod.');
+        return;
+      }
+      const blob = await res.blob();
+      if (mountIntoStudio && artifact.mediaKind === 'glb') {
+        const file = new File([blob], artifact.filename, {
+          type: 'model/gltf-binary',
+        });
+        await onMountForgedGlb(file);
+        setSubmitMessage(
+          `Mounted ${artifact.filename} into live 3D Sculpt, Cinema & Game Engine.`
+        );
+      } else {
+        triggerDownloadBlob(blob, artifact.filename);
+      }
+    } catch {
+      setSubmitMessage('Failed while pulling artifact from 48 GB pod.');
+    } finally {
+      setMountingFile(null);
+    }
+  };
+
+  const handleCopyBootScript = async () => {
+    const script = build48GbPodBootstrapScript();
+    try {
+      await navigator.clipboard.writeText(script);
+      setCopiedBootScript(true);
+      window.setTimeout(() => setCopiedBootScript(false), 2000);
+    } catch {
+      handleDownloadBootScript();
+    }
+  };
+
+  const handleDownloadBootScript = () => {
+    const script = build48GbPodBootstrapScript();
+    triggerDownloadBlob(
+      new Blob([script], { type: 'text/x-shellscript;charset=utf-8' }),
+      'northbarn_48gb_boot.sh'
+    );
+  };
+
+  const panelBg = isDarkTheme
+    ? 'bg-[#0B0E14]/97 border-slate-800 text-slate-100'
+    : 'bg-white/97 border-slate-200 text-slate-900';
+  const surfaceBg = isDarkTheme
+    ? 'bg-[#121722] border-slate-800/90'
+    : 'bg-slate-50 border-slate-200/90';
+  const mutedText = isDarkTheme ? 'text-slate-400' : 'text-slate-500';
+
+  const workspaceSourceLabel =
+    workspace === 'asset'
+      ? '3D Sculpt Canvas'
+      : workspace === 'world'
+        ? 'Cinema Camera Stage'
+        : '3D Game Engine';
+
+  return (
+    <aside
+      aria-label="48 GB Cloud GPU Render Bridge"
+      className={`fixed top-14 right-0 bottom-0 z-30 w-[392px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`}
+    >
+      {/* Header */}
+      <div
+        className={`flex items-center justify-between gap-2 px-4 py-3 border-b shrink-0 ${
+          isDarkTheme ? 'border-slate-800' : 'border-slate-200'
+        }`}
+      >
+        <div className="min-w-0">
+          <h2 className="text-xs font-semibold tracking-tight truncate">
+            48 GB Cloud GPU · ComfyUI Bridge
+          </h2>
+          <p className={`text-[11px] font-mono-tabular truncate ${mutedText}`}>
+            {telemetry?.connected
+              ? `${telemetry.gpuName} · ${telemetry.vramFreeGiB}/${telemetry.vramTotalGiB} GiB free`
+              : 'Standby · Bundle export or RunPod/Vast live link'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('pod')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+              telemetry?.connected
+                ? isDarkTheme
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : isDarkTheme
+                  ? 'bg-[#171d2b] text-slate-300 border-slate-700 hover:bg-slate-800'
+                  : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+            }`}
+          >
+            <Server className="w-3 h-3" />
+            {telemetry?.connected ? 'Pod Live' : 'Link Pod'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close 48 GB Cloud GPU Drawer"
+            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              isDarkTheme
+                ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* 3-Tab Segmented Switcher */}
+      <div
+        role="tablist"
+        aria-label="48 GB Cloud GPU sections"
+        className={`grid grid-cols-3 gap-1 p-2 border-b shrink-0 ${
+          isDarkTheme
+            ? 'border-slate-800 bg-[#0e121a]'
+            : 'border-slate-200 bg-slate-50'
+        }`}
+      >
+        {(
+          [
+            { id: 'forge', label: 'Forge & Queue', icon: Play },
+            { id: 'pod', label: 'Pod Link', icon: Cloud },
+            { id: 'bootkit', label: '48 GB Boot Kit', icon: Terminal },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors duration-100 cursor-pointer whitespace-nowrap ${
+                active
+                  ? isDarkTheme
+                    ? 'bg-slate-100 text-slate-950 font-semibold'
+                    : 'bg-slate-900 text-white font-semibold'
+                  : isDarkTheme
+                    ? 'text-slate-400 hover:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-3 h-3" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {tab === 'forge' && (
+          <>
+            {/* 48 GB Target Card Selector */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold">48 GB Sweet-Spot GPU</span>
+                <span className={`font-mono-tabular ${mutedText}`}>
+                  ${estimate.card.hourlyUsd.toFixed(2)}/hr
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Target 48 GB GPU model"
+                className={`grid grid-cols-3 gap-1 p-1 rounded-lg border ${
+                  isDarkTheme
+                    ? 'bg-[#0e121a] border-slate-800'
+                    : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                {CLOUD_GPU_CARDS.map((card) => {
+                  const selected = card.id === selectedCardId;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => handleSelectCard(card.id)}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
+                        selected
+                          ? isDarkTheme
+                            ? 'bg-sky-400 text-slate-950 font-semibold'
+                            : 'bg-white text-slate-950 shadow-2xs font-semibold'
+                          : isDarkTheme
+                            ? 'text-slate-400 hover:text-slate-100'
+                            : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {card.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className={`text-[11px] leading-snug ${mutedText}`}>
+                {estimate.card.architecture} · {estimate.card.bestFor}
+              </p>
+            </div>
+
+            {/* 4 Headless ComfyUI 48 GB Pipelines */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold">Headless ComfyUI Pipeline</span>
+                <span className={`text-[11px] ${mutedText}`}>
+                  Zero node spaghetti
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {CLOUD_PIPELINES.map((pipe) => {
+                  const active = pipe.id === pipelineId;
+                  return (
+                    <button
+                      key={pipe.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setPipelineId(pipe.id)}
+                      className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? isDarkTheme
+                            ? 'bg-[#172033] border-sky-400/60'
+                            : 'bg-sky-50/70 border-slate-900'
+                          : `${surfaceBg} hover:border-slate-600`
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold truncate">
+                          {pipe.title}
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono-tabular shrink-0 ${mutedText}`}
+                        >
+                          {pipe.peakVramGb} GB
+                        </span>
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[11px] flex items-center gap-1.5 ${mutedText}`}
+                      >
+                        <span>{pipe.stageLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {pipe.outputKind === 'mesh_glb'
+                            ? 'Outputs 3D Asset'
+                            : 'Outputs H.264 MP4'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Peak VRAM & Per-Shot Cost Readout */}
+            <div className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold whitespace-nowrap">
+                  48 GB Memory Budget
+                </span>
+                <span
+                  className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                    isDarkTheme ? 'text-emerald-400' : 'text-emerald-700'
+                  }`}
+                >
+                  {estimate.pipeline.peakVramGb} / 48.0 GB · {estimate.headroomGb} GB free
+                </span>
+              </div>
+              <div
+                className={`h-2 w-full rounded-sm overflow-hidden ${
+                  isDarkTheme ? 'bg-slate-800' : 'bg-slate-200'
+                }`}
+              >
+                <div
+                  style={{ width: `${estimate.vramUtilizationPct}%` }}
+                  className={`h-full ${isDarkTheme ? 'bg-emerald-400' : 'bg-emerald-600'}`}
+                />
+              </div>
+              <div
+                className={`flex items-center justify-between text-[11px] font-mono-tabular ${mutedText}`}
+              >
+                <span>Est. run: ~{estimate.estimatedSeconds}s</span>
+                <span>·</span>
+                <span>Est. cost: ${estimate.estimatedCostUsd.toFixed(3)} / take</span>
+              </div>
+              <p className={`text-[11px] leading-snug ${mutedText}`}>
+                {estimate.pipeline.vramNote48Gb}
+              </p>
+            </div>
+
+            {/* Wan 2.2 TeaRideSampler Motion Lock (0.62 / 0.72 / 0.82) */}
+            {pipelineId === 'wan22_vace_48gb' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold">VACE Motion Strength</span>
+                  <span className={`font-mono-tabular text-[11px] ${mutedText}`}>
+                    Clamped 0.55–0.85
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {VACE_MOTION_PRESETS.map((preset) => {
+                    const selected = preset.id === vacePresetId;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setVacePresetId(preset.id)}
+                        className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          selected
+                            ? isDarkTheme
+                              ? 'bg-slate-100 text-slate-950 border-slate-100 font-semibold'
+                              : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                            : `${surfaceBg} ${mutedText}`
+                        }`}
+                      >
+                        {preset.vaceStrength.toFixed(2)} ·{' '}
+                        {preset.id === 'closeup_acting'
+                          ? 'Acting'
+                          : preset.id === 'balanced_stage'
+                            ? 'Balanced'
+                            : 'Crane'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Creative Direction Prompt & TorchCompile Toggle */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="cloud-gpu-prompt"
+                className="block text-xs font-semibold"
+              >
+                Shot / Material Direction
+              </label>
+              <textarea
+                id="cloud-gpu-prompt"
+                rows={2}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                placeholder="Describe lighting, camera lens, surface finish, or character look..."
+                className={`w-full px-3 py-2 text-xs rounded-lg border outline-none resize-none transition-colors ${
+                  isDarkTheme
+                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900'
+                }`}
+              />
+              {pipelineId !== 'trellis2_glb_48gb' &&
+                pipelineId !== 'seedvr2_4k_48gb' && (
+                  <label className="flex items-center justify-between pt-1 text-[11px] cursor-pointer">
+                    <span className={mutedText}>
+                      Inject TorchCompile Inductor node (faster 2nd take)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={enableTorchCompile}
+                      onChange={(e) => setEnableTorchCompile(e.target.checked)}
+                      className="rounded accent-sky-400 cursor-pointer"
+                    />
+                  </label>
+                )}
+            </div>
+
+            {/* Active 3D Viewport Guide Capture */}
+            <div className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold truncate">
+                  Guide Source: {workspaceSourceLabel}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCaptureFrame}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isDarkTheme
+                      ? 'bg-[#1a2233] border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  <Camera className="w-3 h-3" />
+                  {capturedFrameUrl ? 'Recapture 3D' : 'Capture 3D'}
+                </button>
+              </div>
+
+              {injectedShotPack && pipelineId === 'wan22_vace_48gb' ? (
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      ['Start', injectedShotPack.startFrameDataUrl],
+                      ['Mid', injectedShotPack.midFrameDataUrl],
+                      ['End', injectedShotPack.endFrameDataUrl],
+                      ['AOV', injectedShotPack.aovDepthNormalDataUrl],
+                    ] as const
+                  ).map(([lbl, url]) => (
+                    <div
+                      key={lbl}
+                      className="rounded overflow-hidden border border-slate-700/70 bg-slate-950"
+                    >
+                      <img
+                        src={url}
+                        alt={`Shot Pack ${lbl}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-14 object-cover"
+                      />
+                      <div className="px-1 py-0.5 text-[10px] font-mono-tabular text-slate-300 bg-slate-900 text-center">
+                        {lbl}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                capturedFrameUrl && (
+                  <div className="relative rounded-md overflow-hidden border border-slate-700/70 h-24 bg-slate-950">
+                    <img
+                      src={capturedFrameUrl}
+                      alt="Captured 3D studio blocking guide"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )
+              )}
+
+              {submitMessage && (
+                <p
+                  className={`text-[11px] font-mono-tabular leading-snug ${
+                    isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                  }`}
+                >
+                  {submitMessage}
+                </p>
+              )}
+            </div>
+
+            {/* Live Queued & Completed Pod Jobs */}
+            {activeJobs.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold">48 GB Pod Job Queue</div>
+                {activeJobs.map((job) => (
+                  <div
+                    key={job.promptId}
+                    className={`p-2.5 rounded-lg border space-y-2 ${surfaceBg}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold truncate">{job.title}</span>
+                      <span
+                        className={`font-mono-tabular text-[11px] shrink-0 ${
+                          isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                        }`}
+                      >
+                        {job.state}
+                      </span>
+                    </div>
+                    {job.error && (
+                      <p
+                        className={`text-[11px] ${
+                          isDarkTheme ? 'text-rose-400' : 'text-rose-700'
+                        }`}
+                      >
+                        {job.error}
+                      </p>
+                    )}
+                    {job.artifacts.length > 0 && (
+                      <div className="space-y-1.5">
+                        {job.artifacts.map((art) => (
+                          <div
+                            key={`${art.subfolder}/${art.filename}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-mono-tabular truncate">
+                              {art.filename}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {art.mediaKind === 'glb' && (
+                                <button
+                                  type="button"
+                                  disabled={mountingFile === art.filename}
+                                  onClick={() =>
+                                    void handleFetchArtifact(art, true)
+                                  }
+                                  className="px-2 py-1 rounded bg-emerald-400 text-slate-950 font-semibold cursor-pointer"
+                                >
+                                  {mountingFile === art.filename
+                                    ? 'Mounting...'
+                                    : 'Mount in 3D'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={mountingFile === art.filename}
+                                onClick={() =>
+                                  void handleFetchArtifact(art, false)
+                                }
+                                className="px-2 py-1 rounded border border-slate-700 hover:bg-slate-800 cursor-pointer"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === 'pod' && (
+          <div className="space-y-4">
+            {/* RunPod Control-Plane & Hugging Face Profile Card */}
+            <div className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold">
+                  RunPod Account · HF @{hfUser}
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingPods}
+                  onClick={() => void refreshRunpodPods()}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                    isDarkTheme
+                      ? 'bg-[#1a2233] border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${loadingPods ? 'animate-spin' : ''}`}
+                  />
+                  {hasRunpodApiKey ? 'Refresh Pods' : 'Check Account'}
+                </button>
+              </div>
+
+              <p className={`text-[11px] leading-snug ${mutedText}`}>
+                {hasRunpodApiKey
+                  ? 'Authenticated via server-side RunPod credentials. Select any running pod below to auto-fill its port 8188 HTTPS proxy.'
+                  : 'Complete RunPod CLI verification or set RUNPOD_API_KEY in Settings > Secrets to list live pods automatically.'}
+              </p>
+
+              {podsMessage && (
+                <p
+                  className={`text-[11px] font-mono-tabular leading-snug ${
+                    isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                  }`}
+                >
+                  {podsMessage}
+                </p>
+              )}
+
+              {discoveredPods.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {discoveredPods.map((pod) => (
+                    <div
+                      key={pod.id}
+                      className={`p-2 rounded border flex items-center justify-between gap-2 text-[11px] ${
+                        isDarkTheme
+                          ? 'bg-slate-950/60 border-slate-800'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">
+                          {pod.name} · {pod.gpuDisplayName}
+                        </div>
+                        <div className={`font-mono-tabular ${mutedText}`}>
+                          {pod.desiredStatus} · ${pod.costPerHr.toFixed(2)}/hr
+                        </div>
+                      </div>
+                      {pod.comfyProxyUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSaveEndpointInput(pod.comfyProxyUrl!)
+                          }
+                          className={`px-2 py-1 rounded font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                            isDarkTheme
+                              ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                              : 'bg-slate-900 text-white hover:bg-slate-800'
+                          }`}
+                        >
+                          Use :8188
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="runpod-endpoint-url"
+                className="block text-xs font-semibold"
+              >
+                RunPod or Vast.ai HTTPS Pod URL (Port 8188)
+              </label>
+              <input
+                id="runpod-endpoint-url"
+                type="url"
+                value={endpointUrl}
+                onChange={(e) => handleSaveEndpointInput(e.target.value)}
+                placeholder="https://<pod-id>-8188.proxy.runpod.net"
+                className={`w-full px-3 py-2 text-xs font-mono rounded-lg border outline-none transition-colors ${
+                  isDarkTheme
+                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900'
+                }`}
+              />
+              <p className={`text-[11px] leading-snug ${mutedText}`}>
+                Supports RunPod HTTPS proxy (`*.proxy.runpod.net`) and Vast.ai Cloudflare tunnels (`*.trycloudflare.com`).
+                {hasServerAuthToken
+                  ? ' Server bearer token active via CLOUD_GPU_AUTH_TOKEN.'
+                  : ' Optional bearer auth stays strictly on the server via CLOUD_GPU_AUTH_TOKEN.'}
+              </p>
+              {urlValidation && !urlValidation.ok && (
+                <p
+                  className={`text-[11px] leading-snug ${
+                    isDarkTheme ? 'text-amber-400' : 'text-amber-700'
+                  }`}
+                >
+                  {urlValidation.error}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={probing}
+                onClick={() => void handleProbePod()}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  isDarkTheme
+                    ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                {probing ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Probing /system_stats...
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Connect &amp; Probe 48 GB Pod
+                  </>
+                )}
+              </button>
+
+              {telemetry?.connected && (
+                <button
+                  type="button"
+                  disabled={freeingVram}
+                  onClick={() => void handleFreeVram()}
+                  className={`px-3 py-2.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                    isDarkTheme
+                      ? 'bg-[#171e2c] border-slate-700 text-slate-200 hover:bg-slate-800'
+                      : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  {freeingVram ? 'Freeing...' : 'Free Memory'}
+                </button>
+              )}
+            </div>
+
+            {podError && (
+              <div
+                role="alert"
+                className={`p-3 rounded-lg border text-xs leading-snug ${
+                  isDarkTheme
+                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                    : 'border-rose-300 bg-rose-50 text-rose-800'
+                }`}
+              >
+                {podError}
+              </div>
+            )}
+
+            {telemetry && (
+              <div className={`p-3.5 rounded-lg border space-y-2.5 ${surfaceBg}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">
+                    {telemetry.gpuName}
+                  </span>
+                  <span
+                    className={`font-mono-tabular text-[11px] ${
+                      isDarkTheme ? 'text-emerald-400' : 'text-emerald-700'
+                    }`}
+                  >
+                    ComfyUI {telemetry.comfyVersion}
+                    {probeLatencyMs !== null ? ` · ${probeLatencyMs}ms` : ''}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                  <div
+                    className={`p-2 rounded ${
+                      isDarkTheme ? 'bg-slate-950/50' : 'bg-white border border-slate-200'
+                    }`}
+                  >
+                    <div className={`text-[10px] ${mutedText}`}>Free / Total</div>
+                    <div className="font-semibold mt-0.5">
+                      {telemetry.vramFreeGiB} / {telemetry.vramTotalGiB} GiB
+                    </div>
+                  </div>
+                  <div
+                    className={`p-2 rounded ${
+                      isDarkTheme ? 'bg-slate-950/50' : 'bg-white border border-slate-200'
+                    }`}
+                  >
+                    <div className={`text-[10px] ${mutedText}`}>Comfy Queue</div>
+                    <div className="font-semibold mt-0.5">
+                      {telemetry.queueRunning} run · {telemetry.queuePending} wait
+                    </div>
+                  </div>
+                </div>
+
+                <p
+                  className={`text-[11px] leading-snug ${
+                    telemetry.tierVerdict === 'under_48gb_warning'
+                      ? isDarkTheme
+                        ? 'text-amber-300'
+                        : 'text-amber-700'
+                      : isDarkTheme
+                        ? 'text-emerald-300'
+                        : 'text-emerald-700'
+                  }`}
+                >
+                  {telemetry.tierSummary}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'bootkit' && (
+          <div className="space-y-3.5">
+            <div className={`p-3.5 rounded-lg border space-y-2 ${surfaceBg}`}>
+              <h3 className="text-xs font-semibold">
+                01. Why Dedicated 48 GB RunPod VRAM Wins
+              </h3>
+              <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+                Guaranteed 48 GB cards (A40 at $0.34/hr or L40S / 6000 Ada at $0.79–$0.99/hr) mount a persistent{' '}
+                <code
+                  className={`font-mono ${
+                    isDarkTheme ? 'text-slate-200' : 'text-slate-900 font-medium'
+                  }`}
+                >
+                  /workspace/models
+                </code>{' '}
+                NVMe volume—eliminating Google Drive cold copies and exposing port 8188 directly over HTTPS.
+              </p>
+            </div>
+
+            <div className={`p-3.5 rounded-lg border space-y-2 ${surfaceBg}`}>
+              <h3 className="text-xs font-semibold">
+                02. Three Built-In 48 GB Safeguards
+              </h3>
+              <ul className={`space-y-1.5 text-[11px] leading-snug ${mutedText}`}>
+                <li>
+                  <strong className={isDarkTheme ? 'text-slate-200' : 'text-slate-900'}>
+                    Smart Model Swap:
+                  </strong>{' '}
+                  Omits <code className="font-mono">--highvram</code> so dual-14B Wan 2.2 VACE High &amp; Low Noise UNETs peak at 36.4 GB instead of 67 GB.
+                </li>
+                <li>
+                  <strong className={isDarkTheme ? 'text-slate-200' : 'text-slate-900'}>
+                    44,000 MiB Floor:
+                  </strong>{' '}
+                  Refuses accidental 15 GB T4 or 24 GB boots before jobs run.
+                </li>
+                <li>
+                  <strong className={isDarkTheme ? 'text-slate-200' : 'text-slate-900'}>
+                    17-Frame 4K Chunks:
+                  </strong>{' '}
+                  Keeps SeedVR2 3840×2160 VAE decode under 39 GB without seams.
+                </li>
+              </ul>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyBootScript()}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  isDarkTheme
+                    ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                {copiedBootScript ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    Copied Script
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy Boot Script
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadBootScript}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                  isDarkTheme
+                    ? 'bg-[#171e2c] border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                Save .sh File
+              </button>
+            </div>
+
+            <div
+              className={`p-2.5 rounded-lg border text-[11px] flex items-center justify-between ${surfaceBg}`}
+            >
+              <span className={mutedText}>Expose HTTP port on pod template:</span>
+              <span className="font-mono-tabular font-semibold flex items-center gap-1">
+                TCP 8188
+                <ExternalLink className="w-3 h-3 opacity-60" />
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Sticky Primary Dispatch Footer for Forge & Queue */}
+      {tab === 'forge' && (
+        <div
+          className={`p-3 border-t shrink-0 space-y-2 ${
+            isDarkTheme
+              ? 'border-slate-800 bg-[#0B0E14]'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleQueueOnPod}
+            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+              isDarkTheme
+                ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                : 'bg-slate-900 text-white hover:bg-slate-800'
+            }`}
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Uploading 3D Guide &amp; Queuing...
+              </>
+            ) : (
+              <>
+                <Play className="w-3.5 h-3.5" />
+                {telemetry?.connected
+                  ? 'Capture & Run on 48 GB Pod'
+                  : 'Connect & Run on 48 GB Pod'}
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportWorkflowBundle}
+            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              isDarkTheme
+                ? 'bg-[#151c29] border-slate-700 text-slate-200 hover:bg-slate-800'
+                : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export 48 GB Workflow + 3D Guide
+          </button>
+        </div>
+      )}
+    </aside>
+  );
+}

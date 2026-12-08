@@ -1,0 +1,1128 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  getScopedPermanentNotes,
+  REFERENCE_CONTACT_SHEETS,
+  STUDIO_STAGE_DEFINITIONS,
+  type IsolatedStudioRoomState,
+  type JarvisAttachment,
+  type PermanentStudioNote,
+  type ReferenceContactSheetItem,
+  type SnapDockTabId,
+  type TeaStemMixLevels,
+  type VaultEntitySheet,
+} from '../../hub/northBarnStudioStore';
+import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
+
+export interface JarvisSideSnapDockProps {
+  open: boolean;
+  floating: boolean;
+  activeTab: SnapDockTabId;
+  widthPx: number;
+  room: IsolatedStudioRoomState;
+  permanentNotes: PermanentStudioNote[];
+  driveFiles: StudioDriveFileItem[];
+  driveConnected: boolean;
+  jarvisBusy: boolean;
+  jarvisError: string | null;
+  onSelectTab: (tab: SnapDockTabId) => void;
+  onChangeWidthPx: (w: number) => void;
+  onToggleFloating: () => void;
+  onClose: () => void;
+  onSendMessage: (text: string, attachments: JarvisAttachment[]) => void;
+  onStopJarvis: () => void;
+  onAddPermanentMemory: (title: string, text: string, kind: 'rule' | 'note') => void;
+  onAutoFinishAllStages: () => void;
+  onPlaceReplyInStoryBox?: (text: string) => void;
+  onPopulateCurrentStep?: () => void;
+  onImportDriveFileToVault: (file: StudioDriveFileItem) => void;
+  onTogglePinVaultEntity: (entityId: string) => void;
+  onUpdateTeaMix: (patch: Partial<TeaStemMixLevels>) => void;
+  onOpen3DSculptorWithAngle: (angleLabel: string) => void;
+  onGoogleSignIn: () => void;
+}
+
+const STUDIO_PERSONA_LABELS = {
+  film: {
+    name: '4-Agent Film Producer Crew (Jarvis)',
+    badge: 'Showrunner · Board Op · Tea-Ride · Blind Critic',
+    quickChips: [
+      'Tighten Beat 1 Mirror Pond & Beat 9 White Tree Reunion',
+      'Create a 3-angle turnaround suite for Winged Silver Crown',
+      'Audit all 12 beats for Silent Acting & zero Mirror Pond torches',
+    ],
+  },
+  game: {
+    name: 'Game Studio Designer Jarvis',
+    badge: 'Isolated Game Vault',
+    quickChips: [
+      'Plan the full 6-stage HBHL Honest Barn Sim progression',
+      'Design main menu, rink HUD, and whistle coaching flow',
+      'Lock a permanent rule: zero rubber-banding in HBHL Sim',
+    ],
+  },
+  app: {
+    name: 'App & Web Architect Jarvis',
+    badge: 'Isolated App Vault',
+    quickChips: [
+      'Plan all screens, menus, and offline data flow end to end',
+      'Audit Obsidian Dark (#0B0E14) + Sunlight (#F4F5F7) contrast',
+      'Create a connected menu & dashboard navigation blueprint',
+    ],
+  },
+} as const;
+
+const SIX_RIG_VIEWS = [
+  'Front',
+  'Left Side',
+  'Right Side',
+  'Back',
+  '3/4 Hero',
+  'Close-Up',
+] as const;
+
+export function JarvisSideSnapDock({
+  open,
+  floating,
+  activeTab,
+  widthPx,
+  room,
+  permanentNotes,
+  driveFiles,
+  driveConnected,
+  jarvisBusy,
+  jarvisError,
+  onSelectTab,
+  onChangeWidthPx,
+  onToggleFloating,
+  onClose,
+  onSendMessage,
+  onStopJarvis,
+  onAddPermanentMemory,
+  onAutoFinishAllStages,
+  onPlaceReplyInStoryBox,
+  onPopulateCurrentStep,
+  onImportDriveFileToVault,
+  onTogglePinVaultEntity,
+  onUpdateTeaMix,
+  onOpen3DSculptorWithAngle,
+  onGoogleSignIn,
+}: JarvisSideSnapDockProps) {
+  const [draftText, setDraftText] = useState('');
+  const [attachments, setAttachments] = useState<JarvisAttachment[]>([]);
+  const [listening, setListening] = useState(false);
+  const [researchQuery, setResearchQuery] = useState('twilight pine lantern cinema');
+  const [newRuleTitle, setNewRuleTitle] = useState('');
+  const [newRuleText, setNewRuleText] = useState('');
+  const [selectedRigAngle, setSelectedRigAngle] = useState<string>('Front');
+  const [zoomContactSheet, setZoomContactSheet] =
+    useState<ReferenceContactSheetItem | null>(null);
+  const [placedMsgId, setPlacedMsgId] = useState<string | null>(null);
+  const [floatPos, setFloatPos] = useState<{ x: number; y: number }>({
+    x: 960,
+    y: 72,
+  });
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  const scopedNotes = getScopedPermanentNotes(permanentNotes, room.studioId);
+  const persona = STUDIO_PERSONA_LABELS[room.studioId];
+  const stageDef =
+    STUDIO_STAGE_DEFINITIONS[room.studioId].find(
+      (s) => s.stage === room.activeStage
+    ) ?? STUDIO_STAGE_DEFINITIONS[room.studioId][0];
+  const lockedStyle =
+    room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
+    room.stylePacks[0];
+
+  useEffect(() => {
+    if (open && activeTab === 'jarvis') {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [open, activeTab, room.chatLog.length]);
+
+  // Global Esc key aborts active Jarvis turn immediately
+  useEffect(() => {
+    if (!jarvisBusy) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onStopJarvis();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [jarvisBusy, onStopJarvis]);
+
+  if (!open) return null;
+
+  const ingestFiles = (files: FileList | File[]) => {
+    Array.from(files)
+      .slice(0, 3)
+      .forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            setAttachments((prev) => [
+              ...prev.slice(-2),
+              {
+                id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                name: file.name || 'Pasted Frame',
+                mimeType: file.type || 'image/png',
+                dataUrl: reader.result as string,
+              },
+            ]);
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].type.startsWith('image/') || items[i].type.startsWith('video/')) {
+        const f = items[i].getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      ingestFiles(imageFiles);
+    }
+  };
+
+  const handleToggleVoice = () => {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const SpeechRec =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    if (typeof SpeechRec !== 'function') {
+      setDraftText((prev) =>
+        prev
+          ? prev
+          : 'Plan every scene and character connection for this stage.'
+      );
+      return;
+    }
+    const rec = new (SpeechRec as new () => {
+      continuous: boolean;
+      interimResults: boolean;
+      lang: string;
+      onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      onend: () => void;
+      start: () => void;
+      stop: () => void;
+    })();
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.lang = 'en-US';
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript ?? '';
+      if (transcript) {
+        setDraftText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+
+  const handleDeleteLastWord = (e: React.MouseEvent) => {
+    if (e.shiftKey) {
+      setDraftText('');
+      return;
+    }
+    setDraftText((prev) => prev.trimEnd().replace(/\S+\s*$/, ''));
+  };
+
+  const handleSubmitChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftText.trim() && attachments.length === 0) return;
+    onSendMessage(draftText.trim(), attachments);
+    setDraftText('');
+    setAttachments([]);
+  };
+
+  const handleStartResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = widthPx;
+    const onMove = (mv: MouseEvent) => {
+      const delta = startX - mv.clientX;
+      const clamped = Math.max(300, Math.min(560, startWidth + delta));
+      onChangeWidthPx(clamped);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleStartFloatDrag = (e: React.MouseEvent) => {
+    if (!floating) return;
+    e.preventDefault();
+    const startX = e.clientX - floatPos.x;
+    const startY = e.clientY - floatPos.y;
+    const onMove = (mv: MouseEvent) => {
+      setFloatPos({
+        x: Math.max(16, Math.min(window.innerWidth - 360, mv.clientX - startX)),
+        y: Math.max(60, Math.min(window.innerHeight - 240, mv.clientY - startY)),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const encodedQuery = encodeURIComponent(researchQuery.trim() || 'cinema lighting');
+
+  return (
+    <>
+      {!floating && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Jarvis Side Snap Dock"
+          tabIndex={0}
+          onMouseDown={handleStartResize}
+          className="w-1.5 shrink-0 cursor-col-resize bg-[#09090B] hover:bg-[#38BDF8]/50 transition-colors self-stretch"
+        />
+      )}
+
+      <aside
+        id="reference-panel"
+        aria-label={`${persona.name} and Studio Side Snap Dock`}
+        style={
+          floating
+            ? {
+                position: 'fixed',
+                left: `${floatPos.x}px`,
+                top: `${floatPos.y}px`,
+                width: `${widthPx}px`,
+                zIndex: 50,
+              }
+            : { width: `${widthPx}px` }
+        }
+        className={`shrink-0 bg-[#111116] border-[#252530] flex flex-col ${
+          floating
+            ? 'h-[calc(100vh-96px)] rounded-xl border shadow-2xl'
+            : 'h-[calc(100vh-56px)] border-l sticky top-[56px]'
+        }`}
+      >
+        {/* Snap Dock Header Tabs */}
+        <div
+          onMouseDown={handleStartFloatDrag}
+          className={`px-3 py-2 border-b border-[#252530] flex items-center justify-between gap-2 ${
+            floating ? 'cursor-move bg-[#17171F] rounded-t-xl' : ''
+          }`}
+        >
+          <div
+            role="tablist"
+            aria-label="Side Snap Dock Tabs"
+            className="flex items-center gap-1"
+          >
+            {(
+              [
+                { id: 'jarvis', label: 'Jarvis' },
+                { id: 'references', label: 'Vault' },
+                { id: 'research', label: 'Research' },
+                { id: 'tools', label: 'Tools' },
+              ] as const
+            ).map((t) => {
+              const selected = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => onSelectTab(t.id)}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative ${
+                    selected
+                      ? 'bg-[#17171F] text-[#FEF3C7] border border-[#F59E0B]/70'
+                      : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              aria-pressed={floating}
+              onClick={onToggleFloating}
+              title="Undock panel to move freely across your screen"
+              className="h-8 px-2 rounded-lg text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] border border-[#252530] whitespace-nowrap"
+            >
+              {floating ? 'Snap Right' : 'Move'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Side Snap Dock"
+              className="h-8 px-2 rounded-lg text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] border border-[#252530]"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        {/* TAB 0: ISOLATED PER-STUDIO JARVIS CHAT & PERSISTENT MEMORY */}
+        {activeTab === 'jarvis' && (
+          <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-xs font-bold text-[#FEF3C7] truncate">
+                  {persona.name}
+                </strong>
+                <span className="text-[11px] text-[#38BDF8] font-semibold whitespace-nowrap tabular-nums">
+                  {scopedNotes.length} Memory Rules
+                </span>
+              </div>
+              <p className="text-[11px] text-[#A1A1AA]">
+                {persona.badge} · {stageDef.shortLabel} · Zero cross-studio bleed
+              </p>
+            </div>
+
+            {/* Quick Producer Chips */}
+            <div className="flex flex-wrap gap-1.5">
+              {onPopulateCurrentStep && (
+                <button
+                  type="button"
+                  disabled={jarvisBusy}
+                  onClick={onPopulateCurrentStep}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/60 text-[11px] font-bold text-[#E0F2FE] transition-colors"
+                >
+                  Populate Current Step
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onAutoFinishAllStages}
+                className="px-2.5 py-1.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/60 text-[11px] font-bold text-[#FEF3C7] transition-colors"
+              >
+                Auto-Finish All Stages →
+              </button>
+              {persona.quickChips.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  disabled={jarvisBusy}
+                  onClick={() => onSendMessage(chip, [])}
+                  className="text-left px-2.5 py-1.5 rounded-lg bg-[#17171F] hover:bg-[#1F1F2B] border border-[#252530] hover:border-[#38BDF8]/60 text-[11px] text-[#F4F4F5] transition-colors"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            {/* Chat Message Stream */}
+            <div
+              role="log"
+              aria-live="polite"
+              className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-[#09090B] border border-[#252530] p-2.5 space-y-2.5"
+            >
+              {room.chatLog.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`rounded-lg p-2.5 text-xs leading-relaxed border ${
+                    msg.role === 'user'
+                      ? 'bg-[#38BDF8]/10 border-[#38BDF8]/40 text-[#F4F4F5] ml-4'
+                      : 'bg-[#17171F] border-[#252530] text-[#F4F4F5] mr-2'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[10px] text-[#A1A1AA] mb-1">
+                    <span className="font-bold">
+                      {msg.role === 'user' ? 'Aaron (Director)' : persona.name}
+                    </span>
+                    <span className="tabular-nums">
+                      Stage {msg.stageContext} · {msg.timestamp}
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {msg.attachments.map((att) => (
+                        <img
+                          key={att.id}
+                          src={att.dataUrl}
+                          alt={att.name}
+                          referrerPolicy="no-referrer"
+                          className="h-14 w-20 object-cover rounded border border-[#252530]"
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {msg.role === 'jarvis' && onPlaceReplyInStoryBox && (
+                    <div className="mt-2 pt-1.5 border-t border-[#252530]/70 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlaceReplyInStoryBox(msg.text);
+                          setPlacedMsgId(msg.id);
+                        }}
+                        className="min-h-[28px] px-2.5 rounded-md bg-[#09090B] hover:bg-[#1E1E29] border border-[#38BDF8]/50 text-[11px] font-semibold text-[#E0F2FE] transition-colors"
+                      >
+                        {placedMsgId === msg.id
+                          ? room.studioId === 'film'
+                            ? 'Placed in Story Box ✓'
+                            : 'Placed in Concept Box ✓'
+                          : room.studioId === 'film'
+                            ? 'Place in Story Box'
+                            : 'Place in Concept Box'}
+                      </button>
+                      <span className="text-[10px] text-[#A1A1AA]">
+                        1-click insert
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {jarvisBusy && (
+                <div className="rounded-lg p-2.5 bg-[#17171F] border border-[#F59E0B]/50 text-xs text-[#FEF3C7] flex items-center justify-between gap-2">
+                  <span>Jarvis is thinking with this studio&apos;s memory...</span>
+                  <button
+                    type="button"
+                    onClick={onStopJarvis}
+                    className="px-2.5 py-1 rounded bg-[#291015] border border-[#F87171] text-[#FEE2E2] text-[11px] font-bold"
+                  >
+                    Stop (Esc)
+                  </button>
+                </div>
+              )}
+
+              {jarvisError && (
+                <div
+                  role="alert"
+                  className="rounded-lg p-2.5 bg-[#291015] border border-[#F87171] text-xs text-[#FEE2E2]"
+                >
+                  {jarvisError}
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Inline Quick Pin to Persistent Agent Memory */}
+            <details className="rounded-lg bg-[#17171F] border border-[#252530] px-2.5 py-1.5 text-xs">
+              <summary className="cursor-pointer font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[28px] flex items-center">
+                + Pin Permanent Rule to {room.studioId.toUpperCase()} Jarvis Memory
+              </summary>
+              <div className="pt-2 pb-1 space-y-2">
+                <input
+                  type="text"
+                  value={newRuleTitle}
+                  onChange={(e) => setNewRuleTitle(e.target.value)}
+                  placeholder="Rule title (e.g. Aiyla Outfit Continuity)"
+                  aria-label="Permanent rule title"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <input
+                  type="text"
+                  value={newRuleText}
+                  onChange={(e) => setNewRuleText(e.target.value)}
+                  placeholder="What Jarvis must always enforce in this studio..."
+                  aria-label="Permanent rule text"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newRuleText.trim()) return;
+                    onAddPermanentMemory(
+                      newRuleTitle.trim() || `Stage ${room.activeStage} Rule`,
+                      newRuleText.trim(),
+                      'rule'
+                    );
+                    setNewRuleTitle('');
+                    setNewRuleText('');
+                  }}
+                  className="w-full min-h-[38px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold hover:bg-[#FBBF24]"
+                >
+                  Save Rule to Persistent Memory
+                </button>
+              </div>
+            </details>
+
+            {/* Multimodal Composer (Ctrl+V Paste / Drag-Drop / Voice / Stop) */}
+            <form
+              onSubmit={handleSubmitChat}
+              onPaste={handlePaste}
+              className="space-y-2"
+            >
+              {attachments.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 p-1.5 rounded-lg bg-[#0D0D12] border border-[#252530]">
+                  {attachments.map((att) => (
+                    <div key={att.id} className="relative">
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-16 object-cover rounded border border-[#38BDF8]/50"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove ${att.name}`}
+                        onClick={() =>
+                          setAttachments((prev) =>
+                            prev.filter((x) => x.id !== att.id)
+                          )
+                        }
+                        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[#291015] border border-[#F87171] text-[10px] text-[#FEE2E2] flex items-center justify-center"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <label htmlFor="studio-jarvis-input" className="sr-only">
+                Message to {persona.name}
+              </label>
+              <textarea
+                id="studio-jarvis-input"
+                rows={2}
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (draftText.trim() || attachments.length > 0) {
+                      onSendMessage(draftText.trim(), attachments);
+                      setDraftText('');
+                      setAttachments([]);
+                    }
+                  }
+                }}
+                placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
+                className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] focus:border-[#38BDF8] p-2.5 text-xs text-[#F4F4F5] resize-none"
+              />
+
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,video/mp4,video/webm"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      if (e.target.files) ingestFiles(e.target.files);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[38px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+                    title="Attach PNG/JPG/WEBP or short MP4/WEBM reference"
+                  >
+                    Media
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={listening}
+                    onClick={handleToggleVoice}
+                    className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold ${
+                      listening
+                        ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
+                        : 'bg-[#17171F] border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60'
+                    }`}
+                  >
+                    {listening ? 'Listening...' : 'Speak'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteLastWord}
+                    title="Delete last word (Shift+Click clears box)"
+                    className="min-h-[38px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                  >
+                    Delete
+                  </button>
+                </div>
+
+                {jarvisBusy ? (
+                  <button
+                    type="button"
+                    onClick={onStopJarvis}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-[#291015] border border-[#F87171] text-[#FEE2E2] text-xs font-bold"
+                  >
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="min-h-[38px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+                  >
+                    Send →
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* TAB 1: ISOLATED CONTINUITY VAULT & GOOGLE DRIVE REFERENCES */}
+        {activeTab === 'references' && (
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#F4F4F5]">
+                  Locked Art Style Pack
+                </span>
+                <span className="text-[11px] text-[#F59E0B] font-semibold">
+                  Locked Across Stages
+                </span>
+              </div>
+              {lockedStyle && (
+                <div className="flex items-center gap-2.5 pt-1">
+                  <img
+                    src={lockedStyle.previewUrl}
+                    alt={lockedStyle.title}
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-20 object-cover rounded border border-[#F59E0B]/50 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#FEF3C7] truncate">
+                      {lockedStyle.title}
+                    </p>
+                    <p className="text-[11px] text-[#A1A1AA] truncate">
+                      {lockedStyle.subtitle}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-[#F4F4F5]">
+                  Continuity Vault ({room.vaultEntities.length} Sheets)
+                </h3>
+                <span className="text-[11px] text-[#A1A1AA]">
+                  {room.studioId.toUpperCase()} Only
+                </span>
+              </div>
+
+              {room.vaultEntities.map((ent: VaultEntitySheet) => (
+                <div
+                  key={ent.id}
+                  className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 flex gap-2.5"
+                >
+                  <img
+                    src={ent.imageUrl}
+                    alt={ent.name}
+                    referrerPolicy="no-referrer"
+                    className="h-14 w-14 object-cover rounded-lg border border-[#252530] shrink-0"
+                  />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <strong className="text-xs text-[#F4F4F5] truncate">
+                        {ent.name}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinVaultEntity(ent.id)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          ent.pinnedToWorldBible
+                            ? 'bg-[#F59E0B]/15 border-[#F59E0B]/60 text-[#FEF3C7]'
+                            : 'bg-[#09090B] border-[#252530] text-[#A1A1AA]'
+                        }`}
+                      >
+                        {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#38BDF8]">
+                      {ent.kind.toUpperCase()} · {ent.angleLabel}
+                    </p>
+                    <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                      {ent.reasonWhy}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Google Drive Quick Import to THIS Studio Only */}
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <strong className="text-xs text-[#F4F4F5]">
+                  Google Drive Reference Sheets
+                </strong>
+                <span className="text-[11px] text-[#A1A1AA]">
+                  {driveConnected ? `${driveFiles.length} found` : 'Not connected'}
+                </span>
+              </div>
+              {!driveConnected ? (
+                <button
+                  type="button"
+                  onClick={onGoogleSignIn}
+                  className="w-full min-h-[40px] rounded-lg bg-[#0D0D12] border border-[#38BDF8]/50 text-xs font-bold text-[#E0F2FE] hover:bg-[#161D29]"
+                >
+                  Sign in with Google Drive & Cloud Memory
+                </button>
+              ) : driveFiles.length === 0 ? (
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Connected to Google Drive. Any Runway, Higgsfield, Flow, audio, or 3D GLB files in your Drive appear here for 1-click import.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {driveFiles.slice(0, 10).map((df) => (
+                    <div
+                      key={df.id}
+                      className="flex items-center justify-between gap-2 p-2 rounded bg-[#09090B] border border-[#252530]"
+                    >
+                      <span className="text-[11px] text-[#F4F4F5] truncate">
+                        {df.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onImportDriveFileToVault(df)}
+                        className="px-2 py-1 rounded bg-[#F59E0B] text-[#09090B] text-[10px] font-bold shrink-0"
+                      >
+                        + Vault
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Embedded Runway / Higgsfield / Google Flow Reference Contact Sheets */}
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <strong className="text-xs text-[#F4F4F5]">
+                  Studio Architecture Contact Sheets
+                </strong>
+                <span className="text-[11px] text-[#38BDF8]">
+                  Tap to Zoom
+                </span>
+              </div>
+              <div className="space-y-2">
+                {REFERENCE_CONTACT_SHEETS.map((sheet) => (
+                  <button
+                    key={sheet.id}
+                    type="button"
+                    onClick={() => setZoomContactSheet(sheet)}
+                    className="w-full text-left rounded-lg bg-[#09090B] hover:bg-[#12121A] border border-[#252530] hover:border-[#38BDF8]/60 p-2 flex items-center gap-2.5 transition-colors"
+                  >
+                    <img
+                      src={sheet.imageUrl}
+                      alt={sheet.sourceName}
+                      referrerPolicy="no-referrer"
+                      className="h-12 w-20 object-cover rounded border border-[#252530] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#FEF3C7] truncate">
+                        {sheet.sourceName}
+                      </p>
+                      <p className="text-[10px] text-[#38BDF8] truncate">
+                        {sheet.badge}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Active Studio Permanent Memory Rules */}
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-1.5">
+              <strong className="text-xs text-[#F4F4F5]">
+                Active Persistent Jarvis Rules ({scopedNotes.length})
+              </strong>
+              {scopedNotes.map((note) => (
+                <div
+                  key={note.id}
+                  className="p-2 rounded bg-[#09090B] border border-[#252530] text-[11px]"
+                >
+                  <p className="font-bold text-[#FEF3C7]">{note.title}</p>
+                  <p className="text-[#A1A1AA]">{note.text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: VISUAL RESEARCH FINDER */}
+        {activeTab === 'research' && (
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="snap-research-input"
+                className="text-xs font-bold text-[#F4F4F5]"
+              >
+                Search Free Stills, Animation Frames & Lighting
+              </label>
+              <input
+                id="snap-research-input"
+                type="search"
+                value={researchQuery}
+                onChange={(e) => setResearchQuery(e.target.value)}
+                placeholder="e.g. misty shoreline lantern dusk 35mm..."
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+              <p className="text-[11px] text-[#A1A1AA]">
+                Open any curated reference source below, right-click Copy Image, and press Ctrl+V inside Jarvis Chat or Stage 2 Vault.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              {REFERENCE_CONTACT_SHEETS.map((sheet) => (
+                <button
+                  key={sheet.id}
+                  type="button"
+                  onClick={() => setZoomContactSheet(sheet)}
+                  className="w-full text-left rounded-lg bg-[#17171F] hover:bg-[#1E1E29] border border-[#252530] hover:border-[#F59E0B]/60 p-2.5 space-y-1.5 transition-colors"
+                >
+                  <img
+                    src={sheet.imageUrl}
+                    alt={sheet.sourceName}
+                    referrerPolicy="no-referrer"
+                    className="h-24 w-full object-cover rounded border border-[#252530]"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-xs text-[#FEF3C7] truncate">
+                      {sheet.sourceName}
+                    </strong>
+                    <span className="text-[10px] text-[#38BDF8] shrink-0">
+                      Zoom Sheet
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                    {sheet.summary}
+                  </p>
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              {[
+                {
+                  name: 'Film-Grab Cinema Stills',
+                  desc: 'Real feature-film lighting & 35mm lens composition frames',
+                  href: `https://film-grab.com/?s=${encodedQuery}`,
+                },
+                {
+                  name: 'Animation Screencaps',
+                  desc: 'Painterly storybook & animated feature color scripts',
+                  href: `https://animationscreencaps.com/?s=${encodedQuery}`,
+                },
+                {
+                  name: 'Unsplash High-Res Locations',
+                  desc: 'Free location atmosphere & architectural textures',
+                  href: `https://unsplash.com/s/photos/${encodedQuery}`,
+                },
+                {
+                  name: 'Pexels Lighting & Motion',
+                  desc: 'Free reference photography & natural water/mist motion',
+                  href: `https://www.pexels.com/search/${encodedQuery}/`,
+                },
+              ].map((item) => (
+                <a
+                  key={item.name}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block rounded-lg bg-[#17171F] hover:bg-[#1E1E29] border border-[#252530] hover:border-[#38BDF8]/60 p-3 transition-colors"
+                >
+                  <div className="flex items-center justify-between">
+                    <strong className="text-xs text-[#F4F4F5]">
+                      {item.name}
+                    </strong>
+                    <span className="text-[11px] text-[#38BDF8]">Open ↗</span>
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                    {item.desc}
+                  </p>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: SNAP-ON WORKBENCH TOOLS (TEA RIDE 4-STEM & 3D 6-VIEW RIG) */}
+        {activeTab === 'tools' && (
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+            {/* Snap-On 1: Tea Ride 4-Stem Resonator */}
+            <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <strong className="text-xs font-bold text-[#FEF3C7]">
+                  Tea Ride 4-Stem Resonator
+                </strong>
+                <span className="text-[11px] text-[#38BDF8] font-semibold tabular-nums">
+                  {room.teaMix.lookAheadMs}ms Wind-Up
+                </span>
+              </div>
+
+              {(
+                [
+                  { key: 'drumsDb', label: 'Drums' },
+                  { key: 'bassDb', label: 'Bass' },
+                  { key: 'melodicsDb', label: 'Melodics' },
+                  { key: 'vocalsDb', label: 'Vocals' },
+                ] as const
+              ).map((stem) => (
+                <div
+                  key={stem.key}
+                  className="grid grid-cols-[68px_1fr_48px] items-center gap-2 text-xs"
+                >
+                  <label
+                    htmlFor={`slider-${stem.key}`}
+                    className="text-[#A1A1AA]"
+                  >
+                    {stem.label}
+                  </label>
+                  <input
+                    id={`slider-${stem.key}`}
+                    type="range"
+                    min={-12}
+                    max={6}
+                    step={0.5}
+                    value={room.teaMix[stem.key]}
+                    onChange={(e) =>
+                      onUpdateTeaMix({ [stem.key]: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#F59E0B]"
+                  />
+                  <span className="text-right font-mono text-[11px] text-[#38BDF8] tabular-nums">
+                    {room.teaMix[stem.key] > 0 ? '+' : ''}
+                    {room.teaMix[stem.key].toFixed(1)}dB
+                  </span>
+                </div>
+              ))}
+
+              <div className="grid grid-cols-[68px_1fr_48px] items-center gap-2 text-xs pt-1 border-t border-[#252530]">
+                <label htmlFor="slider-lookahead" className="text-[#A1A1AA]">
+                  Wind-Up
+                </label>
+                <input
+                  id="slider-lookahead"
+                  type="range"
+                  min={250}
+                  max={500}
+                  step={25}
+                  value={room.teaMix.lookAheadMs}
+                  onChange={(e) =>
+                    onUpdateTeaMix({ lookAheadMs: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#38BDF8]"
+                />
+                <span className="text-right font-mono text-[11px] text-[#38BDF8] tabular-nums">
+                  {room.teaMix.lookAheadMs}ms
+                </span>
+              </div>
+            </div>
+
+            {/* Snap-On 2: 3D 6-View Rig & Sculpt Workshop (Loom3D Blender Replacement) */}
+            <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <strong className="text-xs font-bold text-[#F4F4F5]">
+                  Loom3D 6-View Rig Workshop
+                </strong>
+                <span className="text-[11px] text-[#34D399] font-semibold">
+                  Blender-Free
+                </span>
+              </div>
+              <p className="text-[11px] text-[#A1A1AA]">
+                Inspect orthographic turnaround angles or open Loom3D&apos;s watertight 3D Sculptor & Auto-Rigger.
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SIX_RIG_VIEWS.map((view) => (
+                  <button
+                    key={view}
+                    type="button"
+                    aria-pressed={selectedRigAngle === view}
+                    onClick={() => setSelectedRigAngle(view)}
+                    className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border flex items-center justify-between ${
+                      selectedRigAngle === view
+                        ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
+                        : 'bg-[#09090B] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                    }`}
+                  >
+                    <span>{view}</span>
+                    <span>✓</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpen3DSculptorWithAngle(selectedRigAngle)}
+                className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+              >
+                Open 3D Sculptor ({selectedRigAngle} View) →
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {zoomContactSheet && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="contact-sheet-zoom-title"
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+        >
+          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="contact-sheet-zoom-title"
+                  className="text-base font-bold text-[#FEF3C7]"
+                >
+                  {zoomContactSheet.sourceName}
+                </h2>
+                <p className="text-xs text-[#38BDF8]">
+                  {zoomContactSheet.badge}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomContactSheet(null)}
+                className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+              >
+                Close
+              </button>
+            </div>
+            <img
+              src={zoomContactSheet.imageUrl}
+              alt={zoomContactSheet.sourceName}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[60vh] object-contain rounded-xl border border-[#252530] bg-[#09090B]"
+            />
+            <p className="text-xs text-[#A1A1AA]">
+              {zoomContactSheet.summary}
+            </p>
+            <ul className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+              {zoomContactSheet.patternsMapped.map((pat) => (
+                <li
+                  key={pat}
+                  className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 text-[#D1FAE5]"
+                >
+                  ✓ {pat}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,4204 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SEED_ARCHETYPES } from './engine/archetypes';
+import {
+  bakeKineticPoseToGenome,
+  DEFAULT_KINETIC_CONFIG,
+  type KineticRigConfig,
+} from './engine/kineticRig';
+import { sampleLatentManifold } from './engine/latentSpace';
+import { compileSemanticGenome } from './engine/meshCompiler';
+import {
+  analyzeGenomePhysics,
+  coEvolveGenomePhysics,
+  type CoEvolutionResult,
+  type PhysicsObjective,
+} from './engine/physicsSolver';
+import {
+  DEFAULT_LATENT_MODULATORS,
+  type GlobalCompilerMode,
+  type LatentModulators,
+  type SemanticGenome,
+  type StudioBackdropPreset,
+  type ViewportShadingMode,
+} from './engine/semanticGenome';
+import { computeTokenEconomy } from './engine/smgWire';
+import {
+  parseGlbArrayBuffer,
+  parseUploadedGlbFile,
+  type ImportedGlbAsset,
+} from './engine/importedGlbStore';
+import { CharacterForgeModal } from './components/CharacterForgeModal';
+import { installHeadlessCharacterForgeApi } from './engine/characterForge/characterForgeApi';
+import type { HumanoidClipName } from './engine/characterForge/types';
+import type {
+  ActiveRendererBackend,
+  RendererBackendPreference,
+  WebGpuProbeReport,
+} from './engine/webgpuEngine';
+import {
+  EngineDock,
+  type EngineDockTab,
+  type EngineRuntimeMode,
+  type PhysicsSubTab,
+} from './components/EngineDock';
+import {
+  EcsGraphViewport,
+  type EcsGraphViewportHandle,
+} from './components/EcsGraphViewport';
+import { AiXRayDrawer } from './components/AiXRayDrawer';
+import { CloudGpuDrawer } from './components/CloudGpuDrawer';
+import {
+  buildLocalDirectorPlan,
+  computeContextBreakdown,
+  estimateTokens,
+  formatArgsSummary,
+  LIVE_TOOL_SPECS,
+  summarizeToolStats,
+  type DirectorMissionPreset,
+  type ToolCallStep,
+  type TraceSpan,
+  type TraceTurn,
+} from './agent/pairRuntime';
+import {
+  buildSimulatedCheaterAttempt,
+  enforceTaskGuardOnPlan,
+  verifyShotPackArtifactReceipt,
+  type GuardIntervention,
+  type RawCandidateStep,
+} from './agent/taskGuard';
+import { EngineExportModal } from './components/EngineExportModal';
+import { ExportModal } from './components/ExportModal';
+import {
+  PhysicsEngineViewport,
+  type CustomHeroMountScope,
+  type EngineCameraMode,
+  type PhysicsEngineViewportHandle,
+} from './components/PhysicsEngineViewport';
+import {
+  StudioDock,
+  type ReferenceImagePayload,
+} from './components/StudioDock';
+import {
+  StudioViewport,
+  type CameraPreset,
+  type StudioViewportHandle,
+} from './components/StudioViewport';
+import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
+import type { HubSectionTab } from './components/StudioHubWorkspace';
+import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
+import { JarvisSideSnapDock } from './components/northbarn/JarvisSideSnapDock';
+import { UnifiedHubLanding } from './components/northbarn/UnifiedHubLanding';
+import { FilmStudioWorkspace } from './components/northbarn/FilmStudioWorkspace';
+import { GameStudioWorkspace } from './components/northbarn/GameStudioWorkspace';
+import { AppWebStudioWorkspace } from './components/northbarn/AppWebStudioWorkspace';
+import {
+  appendScopedJarvisMessage,
+  approveStudioStage,
+  autoFinishStudioStages,
+  bounceBackStudioStage,
+  createInitialNorthBarnMultiStudioState,
+  generateMultiAngleVaultSuite,
+  getScopedPermanentNotes,
+  importDriveFileToStudioVault,
+  isStudioStageUnlocked,
+  selectStudioProjectPreset,
+  STUDIO_STAGE_DEFINITIONS,
+  STUDIO_VISUAL_ASSETS,
+  toggleArmedStageMagicTrick,
+  updateFilmSceneBlock,
+  type DirectorMode,
+  type FilmSceneBlockCard,
+  type GameDivisionRuleFence,
+  type IsolatedStudioId,
+  type IsolatedStudioRoomState,
+  type JarvisAttachment,
+  type JarvisScopeId,
+  type NorthBarnMultiStudioState,
+  type PermanentStudioNote,
+  type SnapDockTabId,
+  type VaultEntitySheet,
+} from './hub/northBarnStudioStore';
+import {
+  deleteAgentMemoryFromFirestore,
+  loadAllPersistedStudioState,
+  saveAgentMemoryToFirestore,
+  saveContinuityEntityToFirestore,
+  saveStudioRoomBlueprintToFirestore,
+  subscribeToFirebaseAuthReady,
+  testFirestoreConnectionOnce,
+} from './hub/studioFirestorePersistence';
+import {
+  buildNorthBarnDriveJobPayload,
+  clampSafeVace,
+  createDefaultSisterVideoPlan,
+  runContinuityCriticAudit,
+  toggleBeatToolMix,
+  type StudioDriveFileItem,
+  type ThoughtDecision,
+  type ToolMixPillId,
+  type VideoBeatCard,
+  type VideoProjectPlan,
+} from './hub/studioHubPlanner';
+import {
+  downloadDriveFileBlob,
+  googleDriveLogout,
+  googleDriveSignIn,
+  initDriveAuth,
+  saveConfirmedJobAndShotPackToDrive,
+  scanNorthBarnDriveWorkspace,
+  searchStudioDriveFiles,
+  type DriveWorkspaceScanResult,
+} from './hub/googleDriveAuth';
+import { WorldDock } from './components/WorldDock';
+import { WorldExportModal } from './components/WorldExportModal';
+import type { WorldDockTab } from './components/WorldTopBar';
+import {
+  WorldViewport,
+  type WorldCameraMode,
+  type WorldViewportHandle,
+} from './components/WorldViewport';
+import {
+  DEFAULT_ANTI_CHEAT_RULES,
+  DEFAULT_TRAINED_POLICY,
+  trainFairPlayPolicy,
+  type AiTrainingResult,
+  type AntiCheatRulesConfig,
+  type TrainedAiPolicy,
+} from './physics-engine/aiTrainer';
+import {
+  autoTuneGamePhysics,
+  type AutoTuneReport,
+} from './physics-engine/physicsEngine';
+import {
+  AGE_COACHING_TIERS,
+  HBHL_CLUBS,
+  SIGNATURE_HBHL_PLAYS,
+  type AgeCoachingTierId,
+  type HbhlClubBlueprint,
+  type HbhlPlay,
+} from './physics-engine/hbhlData';
+import {
+  GAME_TEMPLATES,
+  type PhysicsGameGenome,
+} from './physics-engine/spgWire';
+import {
+  ECS_GAME_CARTRIDGES,
+  computeEcsTokenEconomy,
+  type EcsCameraRig,
+  type EcsGameGenome,
+} from './ecs-engine/ecsWire';
+import {
+  auditEcsWorldPlayability,
+  type EcsPlayabilityAudit,
+} from './ecs-engine/ecsSim';
+import type {
+  AiGroundTruthPacket,
+  ForkedFutureBranch,
+  ParallelForkReport,
+  TimelineMeta,
+} from './physics-engine/timeTravelRuntime';
+import { computeWorldTokenEconomy } from './world/swgWire';
+import {
+  coEvolveWorldGeology,
+  compileWorldScene,
+  type WorldCoEvolutionResult,
+} from './world/terrainSolver';
+import { WORLD_ARCHETYPES } from './world/worldArchetypes';
+import {
+  applyBlockingFormationPreset,
+  BEAT_FX_PRESETS,
+  clampMarkToStageBounds,
+  DEFAULT_CINEMA_STAGE_CONFIG,
+  getIndoorRoomPreset,
+  RUSKIN_MAX_LUMINANCE,
+  type BeatFxPresetId,
+  type BlockingFormationId,
+  type CinemaStageConfig,
+  type IndoorRoomPresetId,
+  type Wan22ShotPack,
+} from './world/cinemaStageStudio';
+import {
+  DEFAULT_CINEMA_STATE,
+  type CinemaState,
+  type GeologyObjective,
+  type WorldGenome,
+} from './world/worldGenome';
+import { sampleLatentWorld } from './world/worldLatent';
+
+export default function App() {
+  const assetViewportRef = useRef<StudioViewportHandle | null>(null);
+  const worldViewportRef = useRef<WorldViewportHandle | null>(null);
+  const engineViewportRef = useRef<PhysicsEngineViewportHandle | null>(null);
+  const ecsViewportRef = useRef<EcsGraphViewportHandle | null>(null);
+
+  // Unified North Barn Studio Hub + 3D Studio Workspaces ('hub' | 'world' | 'asset' | 'engine')
+  const [workspace, setWorkspace] = useState<StudioWorkspace>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ws = params.get('workspace');
+    if (ws === 'world' || ws === 'asset' || ws === 'engine' || ws === 'hub') {
+      return ws;
+    }
+    if (params.get('autostart') === '1') return 'engine';
+    return 'hub';
+  });
+  const [hubTab, setHubTab] = useState<HubSectionTab>('planner');
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  // =========================================================================
+  // NORTH BARN MULTI-STUDIO ISOLATED ROOMS, SNAP DOCK & FIRESTORE MEMORY
+  // =========================================================================
+  const [nbState, setNbState] = useState<NorthBarnMultiStudioState>(() => {
+    const init = createInitialNorthBarnMultiStudioState();
+    const params = new URLSearchParams(window.location.search);
+    const reqRoute = params.get('route');
+    if (
+      reqRoute === 'hub' ||
+      reqRoute === 'film' ||
+      reqRoute === 'game' ||
+      reqRoute === 'app'
+    ) {
+      return { ...init, activeRoute: reqRoute };
+    }
+    return init;
+  });
+  const [cloudMemoryEmail, setCloudMemoryEmail] = useState<string | null>(null);
+  const [cloudSyncedCount, setCloudSyncedCount] = useState<number>(0);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const hydratedUidRef = useRef<string | null>(null);
+  const jarvisAbortRef = useRef<AbortController | null>(null);
+  const blueprintSaveTimerRef = useRef<number | null>(null);
+
+  // =========================================================================
+  // NORTH BARN STUDIO HUB, JARVIS CO-DIRECTOR & GOOGLE DRIVE BRIDGE STATE
+  // =========================================================================
+  const [videoPlan, setVideoPlan] = useState<VideoProjectPlan>(() =>
+    createDefaultSisterVideoPlan()
+  );
+  const [jarvisBusy, setJarvisBusy] = useState(false);
+  const [jarvisError, setJarvisError] = useState<string | null>(null);
+
+  const [driveUserEmail, setDriveUserEmail] = useState<string | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveAuthBusy, setDriveAuthBusy] = useState(false);
+  const [driveScanBusy, setDriveScanBusy] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [driveScan, setDriveScan] = useState<DriveWorkspaceScanResult | null>(
+    null
+  );
+  const [driveSearchResults, setDriveSearchResults] = useState<
+    StudioDriveFileItem[] | null
+  >(null);
+  const [pendingDriveSave, setPendingDriveSave] = useState<{
+    beat: VideoBeatCard;
+    targetFolderLabel: string;
+    filesToCreate: string[];
+    jobFilename: string;
+    jobPayload: Record<string, unknown>;
+    shotFrames: Array<{ filename: string; dataUrl: string }>;
+  } | null>(null);
+  const [driveSaveBusy, setDriveSaveBusy] = useState(false);
+  const [driveSaveReceipt, setDriveSaveReceipt] = useState<string | null>(null);
+
+  // =========================================================================
+  // ASSET SCULPT WORKSPACE STATE (Blender-like 3D Sculptor & Auto-Rigger)
+  // =========================================================================
+  const [genome, setGenome] = useState<SemanticGenome>(() =>
+    structuredClone(SEED_ARCHETYPES[0])
+  );
+  const [modulators, setModulators] = useState<LatentModulators>(() => ({
+    ...DEFAULT_LATENT_MODULATORS,
+  }));
+  const [compilerMode, setCompilerMode] = useState<GlobalCompilerMode>('hybrid');
+  const [shadingMode, setShadingMode] = useState<ViewportShadingMode>('pbr');
+  const [backdrop, setBackdrop] = useState<StudioBackdropPreset>('gallery');
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [assetTab, setAssetTab] = useState<DockTab>('synthesize');
+  const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
+  const [selectedNodeIdx, setSelectedNodeIdx] = useState<number>(0);
+  const [assetExportOpen, setAssetExportOpen] = useState(false);
+
+  const [assetSynthesizing, setAssetSynthesizing] = useState(false);
+  const [assetSynthError, setAssetSynthError] = useState<string | null>(null);
+  const [lastAssetSynthMeta, setLastAssetSynthMeta] = useState<{
+    latencyMs: number;
+    outputTokens: number;
+  } | null>(null);
+  const [assetBlendSummary, setAssetBlendSummary] = useState<string>(
+    'Anchored on Mantis Automaton'
+  );
+  const [showPhysicsOverlay, setShowPhysicsOverlay] = useState(false);
+  const [lastCoEvolve, setLastCoEvolve] = useState<CoEvolutionResult | null>(null);
+  const [kineticConfig, setKineticConfig] = useState<KineticRigConfig>(() => ({
+    ...DEFAULT_KINETIC_CONFIG,
+  }));
+
+  // =========================================================================
+  // CINEMA / WORLD BUILDER WORKSPACE STATE
+  // =========================================================================
+  const [world, setWorld] = useState<WorldGenome>(() =>
+    structuredClone(WORLD_ARCHETYPES[0])
+  );
+  const [worldTab, setWorldTab] = useState<WorldDockTab>('stage');
+  const [cinemaStage, setCinemaStage] = useState<CinemaStageConfig>(() =>
+    structuredClone(DEFAULT_CINEMA_STAGE_CONFIG)
+  );
+  const [latestShotPack, setLatestShotPack] = useState<Wan22ShotPack | null>(
+    null
+  );
+  const [worldExportOpen, setWorldExportOpen] = useState(false);
+  const [showWorldDiagnostics, setShowWorldDiagnostics] = useState(false);
+  const [lastGeologyResult, setLastGeologyResult] =
+    useState<WorldCoEvolutionResult | null>(null);
+  const [cinema, setCinema] = useState<CinemaState>(() => ({
+    ...DEFAULT_CINEMA_STATE,
+  }));
+  const [liveWorldActors, setLiveWorldActors] = useState(false);
+  const [stagedAssetGenome, setStagedAssetGenome] = useState<SemanticGenome | null>(
+    null
+  );
+  const [worldSynthesizing, setWorldSynthesizing] = useState(false);
+  const [worldSynthError, setWorldSynthError] = useState<string | null>(null);
+  const [lastWorldSynthMeta, setLastWorldSynthMeta] = useState<{
+    latencyMs: number;
+    outputTokens: number;
+  } | null>(null);
+  const [worldBlendSummary, setWorldBlendSummary] = useState<string>(
+    'Anchored on Aethelgard Basin'
+  );
+
+  // =========================================================================
+  // UNIVERSAL 3D ECS & PHYSICS GAME ENGINE WORKSPACE STATE
+  // =========================================================================
+  const [engineMode, setEngineMode] = useState<EngineRuntimeMode>('ecs');
+  const [ecsGenome, setEcsGenome] = useState<EcsGameGenome>(() =>
+    structuredClone(ECS_GAME_CARTRIDGES[0])
+  );
+  const [ecsCameraOverride, setEcsCameraOverride] =
+    useState<EcsCameraRig | null>(null);
+  const [ecsAudit, setEcsAudit] = useState<EcsPlayabilityAudit | null>(() =>
+    auditEcsWorldPlayability(ECS_GAME_CARTRIDGES[0])
+  );
+  const [ecsSynthesizing, setEcsSynthesizing] = useState(false);
+  const [ecsSynthError, setEcsSynthError] = useState<string | null>(null);
+  const [lastEcsSynthMeta, setLastEcsSynthMeta] = useState<{
+    latencyMs: number;
+    outputTokens: number;
+  } | null>(null);
+
+  const [gameGenome, setGameGenome] = useState<PhysicsGameGenome>(() =>
+    structuredClone(GAME_TEMPLATES[0])
+  );
+  const [engineTab, setEngineTab] = useState<EngineDockTab>('play');
+  const [engineCameraMode, setEngineCameraMode] =
+    useState<EngineCameraMode>('broadcast');
+  const [ageTierId, setAgeTierId] = useState<AgeCoachingTierId>('u11');
+  const [activeClub, setActiveClub] = useState<HbhlClubBlueprint>(HBHL_CLUBS[0]);
+  const [activePlay, setActivePlay] = useState<HbhlPlay>(SIGNATURE_HBHL_PLAYS[0]);
+  const [showPlaybookOverlay, setShowPlaybookOverlay] = useState(true);
+  const [mirrorPlayY, setMirrorPlayY] = useState(false);
+  const [engineTimeScale, setEngineTimeScale] = useState(
+    AGE_COACHING_TIERS.u11.simTimeScale
+  );
+  const [showForceVectors, setShowForceVectors] = useState(false);
+  const [aiDemoMode, setAiDemoMode] = useState(false);
+  const [customHeroScope, setCustomHeroScope] =
+    useState<CustomHeroMountScope>('off');
+  const [transferredAssetGenome, setTransferredAssetGenome] =
+    useState<SemanticGenome | null>(null);
+  const [transferredWorldGenome, setTransferredWorldGenome] =
+    useState<WorldGenome | null>(null);
+  const [worldMountedInEngine, setWorldMountedInEngine] = useState(false);
+  const [engineExportOpen, setEngineExportOpen] = useState(false);
+  const [gameSynthesizing, setGameSynthesizing] = useState(false);
+  const [gameSynthError, setGameSynthError] = useState<string | null>(null);
+  const [lastGameSynthMeta, setLastGameSynthMeta] = useState<{
+    latencyMs: number;
+    outputTokens: number;
+  } | null>(null);
+  const [lastTuneReport, setLastTuneReport] = useState<AutoTuneReport | null>(
+    null
+  );
+  const [antiCheatRules, setAntiCheatRules] = useState<AntiCheatRulesConfig>(
+    () => ({ ...DEFAULT_ANTI_CHEAT_RULES })
+  );
+  const [activePolicy, setActivePolicy] = useState<TrainedAiPolicy>(() => ({
+    ...DEFAULT_TRAINED_POLICY,
+  }));
+  const [lastTrainResult, setLastTrainResult] =
+    useState<AiTrainingResult | null>(null);
+
+  // Blender .GLB / .GLTF real file import state + Per-Actor Rigged .GLB Slots + Organic Hero Character Forge
+  const [importedGlb, setImportedGlb] = useState<ImportedGlbAsset | null>(null);
+  const [glbImportError, setGlbImportError] = useState<string | null>(null);
+  const [markGlbSlots, setMarkGlbSlots] = useState<
+    Record<string, ImportedGlbAsset>
+  >({});
+  const [characterForgeOpen, setCharacterForgeOpen] = useState(false);
+  const [characterForgeTargetMarkId, setCharacterForgeTargetMarkId] =
+    useState<string>('mark_lead');
+  const [rendererBackend, setRendererBackend] =
+    useState<RendererBackendPreference>('auto');
+  const [activeRendererBackend, setActiveRendererBackend] =
+    useState<ActiveRendererBackend>('webgl2');
+  const [webGpuReport, setWebGpuReport] = useState<WebGpuProbeReport | null>(
+    null
+  );
+
+  // Deterministic Time-Travel, 12-Branch Parallel Future Forker & Live AI Ground-Truth Bus state
+  const [physicsSubTab, setPhysicsSubTab] = useState<PhysicsSubTab>('dials');
+  const [timelineMeta, setTimelineMeta] = useState<TimelineMeta>({
+    frameCount: 0,
+    currentIndex: 0,
+    currentElapsed: 0,
+    durationSec: 0,
+  });
+  const [forkReport, setForkReport] = useState<ParallelForkReport | null>(null);
+  const [selectedForkId, setSelectedForkId] = useState<string | null>(null);
+  const [groundTruthPacket, setGroundTruthPacket] =
+    useState<AiGroundTruthPacket | null>(null);
+  const [adoptedBranchBanner, setAdoptedBranchBanner] = useState<string | null>(
+    null
+  );
+
+  // Live Pair & AI X-Ray Observability state + 48 GB Cloud GPU Bridge drawer state
+  const [xrayOpen, setXrayOpen] = useState(false);
+  const [cloudGpuOpen, setCloudGpuOpen] = useState(false);
+  const [xrayPaired, setXrayPaired] = useState(true);
+  const [xrayDriving, setXrayDriving] = useState(false);
+  const [activeDriveStepLabel, setActiveDriveStepLabel] = useState<string | null>(
+    null
+  );
+  const [traceTurns, setTraceTurns] = useState<TraceTurn[]>([]);
+  const [guardHistory, setGuardHistory] = useState<GuardIntervention[]>([]);
+  const driveAbortRef = useRef(false);
+  const latestForkReportRef = useRef<ParallelForkReport | null>(null);
+
+  // Lazy compilation: compile Asset/World only when needed
+  const assembly = useMemo(
+    () => compileSemanticGenome(genome, modulators, compilerMode),
+    [genome, modulators, compilerMode]
+  );
+
+  const physicsReport = useMemo(
+    () => analyzeGenomePhysics(genome, modulators),
+    [genome, modulators]
+  );
+
+  const assetTokenEconomy = useMemo(
+    () =>
+      computeTokenEconomy(
+        genome,
+        assembly.totalVertices,
+        assembly.totalTriangles
+      ),
+    [genome, assembly.totalVertices, assembly.totalTriangles]
+  );
+
+  const compiledWorld = useMemo(() => compileWorldScene(world), [world]);
+
+  const worldTokenEconomy = useMemo(
+    () => computeWorldTokenEconomy(world, compiledWorld.totalTriangles),
+    [world, compiledWorld.totalTriangles]
+  );
+
+  const worldCameraMode: WorldCameraMode =
+    worldTab === 'playtest'
+      ? 'playtest'
+      : worldTab === 'cinema' && cinema.rigMode !== 'free'
+        ? 'cinema'
+        : 'orbit';
+
+  // Keyboard shortcuts ('H' toggle dock, 'X' toggle 3D skeleton drag in Sculpt mode)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (e.key === 'h' || e.key === 'H') {
+        setDockCollapsed((prev) => !prev);
+      } else if (e.key === 'i' || e.key === 'I') {
+        setXrayOpen((prev) => {
+          const next = !prev;
+          if (next) setCloudGpuOpen(false);
+          return next;
+        });
+      } else if (e.key === 'g' || e.key === 'G') {
+        setCloudGpuOpen((prev) => {
+          const next = !prev;
+          if (next) setXrayOpen(false);
+          return next;
+        });
+      } else if ((e.key === 'x' || e.key === 'X') && workspace === 'asset') {
+        setShowSkeleton((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [workspace]);
+
+  // =========================================================================
+  // ASSET SCULPT HANDLERS
+  // =========================================================================
+  const handleSelectAssetTab = (tab: DockTab) => {
+    setAssetTab(tab);
+    setDockCollapsed(false);
+    if (tab === 'physics') setShowPhysicsOverlay(true);
+  };
+
+  const handleReplaceGenome = (
+    nextGenome: SemanticGenome,
+    nextModulators?: LatentModulators
+  ) => {
+    setGenome(nextGenome);
+    setSelectedPartId((prev) =>
+      nextGenome.parts.some((p) => p.id === prev) ? prev : null
+    );
+    setAssetSynthError(null);
+    setLastCoEvolve(null);
+    setAssetBlendSummary(`Anchored on ${nextGenome.name}`);
+    if (nextModulators) setModulators(nextModulators);
+  };
+
+  const handleCoEvolvePhysics = (objective: PhysicsObjective) => {
+    const result = coEvolveGenomePhysics(genome, objective, modulators);
+    setGenome(result.genome);
+    setLastCoEvolve(result);
+    setShowPhysicsOverlay(true);
+  };
+
+  const handleToggleKineticPlay = () => {
+    setKineticConfig((prev) => {
+      if (prev.mode === 'rest') return prev;
+      if (prev.playing) {
+        const livePhase =
+          assetViewportRef.current?.getCurrentKineticPhase() ?? prev.phase;
+        return { ...prev, playing: false, phase: livePhase };
+      }
+      return { ...prev, playing: true };
+    });
+  };
+
+  const handleBakeKineticPose = () => {
+    if (kineticConfig.mode === 'rest') return;
+    const livePhase =
+      assetViewportRef.current?.getCurrentKineticPhase() ?? kineticConfig.phase;
+    const posed = bakeKineticPoseToGenome(
+      genome,
+      kineticConfig.mode,
+      livePhase,
+      kineticConfig.amplitude
+    );
+    setGenome(posed);
+    setLastCoEvolve(null);
+    setKineticConfig({ ...DEFAULT_KINETIC_CONFIG });
+  };
+
+  const handleSampleAssetLatent = (coords: [number, number]) => {
+    const sample = sampleLatentManifold(coords[0], coords[1]);
+    setGenome(sample.genome);
+    setSelectedPartId(null);
+    setSelectedNodeIdx(0);
+    const [w0, w1] = sample.weights;
+    if (w1.weight < 0.04) {
+      setAssetBlendSummary(`Anchored on ${w0.archetype.name}`);
+    } else {
+      setAssetBlendSummary(
+        `${Math.round(w0.weight * 100)}% ${w0.archetype.name} · ${Math.round(w1.weight * 100)}% ${w1.archetype.name}`
+      );
+    }
+  };
+
+  const handleSelectPartFromViewport = useCallback((partId: string | null) => {
+    setSelectedPartId(partId);
+    setSelectedNodeIdx(0);
+    if (partId) {
+      setAssetTab('anatomy');
+      setDockCollapsed(false);
+    }
+  }, []);
+
+  const handleSelectNodeFromViewport = useCallback(
+    (partId: string, nodeIndex: number) => {
+      setSelectedPartId(partId);
+      setSelectedNodeIdx(nodeIndex);
+      setAssetTab('anatomy');
+    },
+    []
+  );
+
+  const handleUpdateNodeDirect = useCallback(
+    (
+      partId: string,
+      nodeIndex: number,
+      patch: { pos?: [number, number, number]; radius?: number }
+    ) => {
+      setGenome((prev) => {
+        const partIdx = prev.parts.findIndex((p) => p.id === partId);
+        if (partIdx === -1) return prev;
+        const targetPart = prev.parts[partIdx];
+        if (!targetPart.nodes[nodeIndex]) return prev;
+        const nextNodes = targetPart.nodes.map((n, ni) => {
+          if (ni !== nodeIndex) return n;
+          return {
+            ...n,
+            pos: patch.pos
+              ? ([...patch.pos] as [number, number, number])
+              : n.pos,
+            radius: patch.radius !== undefined ? patch.radius : n.radius,
+          };
+        });
+        const nextParts = prev.parts.slice();
+        nextParts[partIdx] = { ...targetPart, nodes: nextNodes };
+        return { ...prev, parts: nextParts };
+      });
+    },
+    []
+  );
+
+  const handleSynthesizeAsset = async (
+    prompt: string,
+    mode: 'generate' | 'mutate',
+    referenceImage?: ReferenceImagePayload | null
+  ) => {
+    setAssetSynthesizing(true);
+    setAssetSynthError(null);
+    try {
+      const res = await fetch('/api/synthesize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          mode,
+          currentGenome: mode === 'mutate' ? genome : undefined,
+          referenceImage: referenceImage
+            ? { mimeType: referenceImage.mimeType, data: referenceImage.data }
+            : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAssetSynthError(data?.error || 'Synthesis request failed.');
+        return;
+      }
+      if (data?.genome) {
+        setGenome(data.genome);
+        setSelectedPartId(null);
+        setSelectedNodeIdx(0);
+        setAssetBlendSummary(`Synthesized: ${data.genome.name}`);
+        if (
+          typeof data.latencyMs === 'number' &&
+          typeof data.outputTokens === 'number'
+        ) {
+          setLastAssetSynthMeta({
+            latencyMs: data.latencyMs,
+            outputTokens: data.outputTokens,
+          });
+        }
+      }
+    } catch {
+      setAssetSynthError('Network error while contacting the synthesis server.');
+    } finally {
+      setAssetSynthesizing(false);
+    }
+  };
+
+  const sculptActorLabel = importedGlb ? importedGlb.name : genome.name;
+
+  const handleStageAssetInWorld = () => {
+    const cloned = structuredClone(genome);
+    setStagedAssetGenome(cloned);
+    const isAerial = cloned.latentCoords[1] > 0.4;
+    setWorld((prev) => {
+      const remaining = prev.actors.filter((a) => a.archetypeId !== 'custom_asset');
+      return {
+        ...prev,
+        actors: [
+          {
+            id: 'staged_hero_asset',
+            archetypeId: 'custom_asset',
+            motionMode: isAerial ? 'flight' : 'walk',
+            count: 2,
+            patrolRadius: isAerial ? 26 : 16,
+            altitudeOffset: isAerial ? 12 : 0,
+            scale: 2.1,
+          },
+          ...remaining.slice(0, 2),
+        ],
+      };
+    });
+    setCinemaStage((prev) => ({
+      ...prev,
+      selectedMarkId: 'mark_lead',
+      marks: prev.marks.map((m) =>
+        m.id === 'mark_lead'
+          ? { ...m, enabled: true, actorSource: 'staged_sculpt' }
+          : m
+      ),
+    }));
+    setLiveWorldActors(true);
+    setWorkspace('world');
+    setWorldTab('stage');
+    setDockCollapsed(false);
+  };
+
+  const handleSendAssetToGameEngine = () => {
+    setTransferredAssetGenome(structuredClone(genome));
+    setCustomHeroScope('player');
+    setWorkspace('engine');
+    setEngineTab('play');
+    setDockCollapsed(false);
+  };
+
+  const handleSendWorldToGameEngine = () => {
+    setTransferredWorldGenome(structuredClone(world));
+    setWorldMountedInEngine(true);
+    setWorkspace('engine');
+    setEngineTab('play');
+    setDockCollapsed(false);
+  };
+
+  // =========================================================================
+  // WORLD / CINEMA HANDLERS
+  // =========================================================================
+  const handleSelectWorldTab = (tab: WorldDockTab) => {
+    setWorldTab(tab);
+    setDockCollapsed(false);
+    if (tab === 'geology') setShowWorldDiagnostics(true);
+    else if (tab === 'cinema') setShowWorldDiagnostics(false);
+  };
+
+  const handleReplaceWorld = (nextWorld: WorldGenome) => {
+    setWorld(nextWorld);
+    setLastGeologyResult(null);
+    setWorldSynthError(null);
+    setWorldBlendSummary(`Anchored on ${nextWorld.name}`);
+  };
+
+  const handleSampleWorldLatent = (coords: [number, number]) => {
+    const sample = sampleLatentWorld(coords[0], coords[1]);
+    setWorld(sample.world);
+    setLastGeologyResult(null);
+    const [w0, w1] = sample.weights;
+    if (w1.weight < 0.04) {
+      setWorldBlendSummary(`Anchored on ${w0.archetype.name}`);
+    } else {
+      setWorldBlendSummary(
+        `${Math.round(w0.weight * 100)}% ${w0.archetype.name} · ${Math.round(w1.weight * 100)}% ${w1.archetype.name}`
+      );
+    }
+  };
+
+  const handleCoEvolveGeology = (objective: GeologyObjective) => {
+    const result = coEvolveWorldGeology(world, objective);
+    setWorld(result.world);
+    setLastGeologyResult(result);
+    setShowWorldDiagnostics(true);
+  };
+
+  const handleToggleCinemaPlay = () => {
+    setCinema((prev) => {
+      if (prev.rigMode === 'free') {
+        return { ...prev, rigMode: 'crane', playing: true };
+      }
+      if (prev.playing) {
+        const liveProgress =
+          worldViewportRef.current?.getCinemaProgress() ?? prev.progress;
+        return { ...prev, playing: false, progress: liveProgress };
+      }
+      return { ...prev, playing: true };
+    });
+  };
+
+  const handleCaptureWan22ShotPack = useCallback((): Wan22ShotPack | null => {
+    const pack =
+      worldViewportRef.current?.captureWan22ShotPack(sculptActorLabel) ?? null;
+    if (!pack) return null;
+    setLatestShotPack(pack);
+    return pack;
+  }, [sculptActorLabel]);
+
+  const handleSendShotPackToCloudGpu = useCallback(
+    (explicitPack?: Wan22ShotPack) => {
+      const pack = explicitPack ?? latestShotPack ?? handleCaptureWan22ShotPack();
+      if (pack) {
+        setLatestShotPack(pack);
+      }
+      setXrayOpen(false);
+      setCloudGpuOpen(true);
+    },
+    [latestShotPack, handleCaptureWan22ShotPack]
+  );
+
+  // =========================================================================
+  // GOOGLE DRIVE WORKSPACE BRIDGE & JARVIS CO-DIRECTOR HANDLERS
+  // =========================================================================
+  // =========================================================================
+  // GOOGLE DRIVE + FIRESTORE PERSISTENT CONTINUITY & ISOLATED JARVIS HANDLERS
+  // =========================================================================
+  useEffect(() => {
+    void testFirestoreConnectionOnce();
+    const unsubDrive = initDriveAuth(
+      (user) => {
+        setDriveUserEmail(user.email);
+        setDriveConnected(true);
+      },
+      () => {
+        setDriveConnected(false);
+      }
+    );
+
+    const unsubFirestoreAuth = subscribeToFirebaseAuthReady((fbUser) => {
+      if (fbUser) {
+        setCloudMemoryEmail(fbUser.email);
+        if (hydratedUidRef.current !== fbUser.uid) {
+          hydratedUidRef.current = fbUser.uid;
+          void loadAllPersistedStudioState(
+            createInitialNorthBarnMultiStudioState()
+          )
+            .then(({ hydratedState, loadedDocsCount }) => {
+              setCloudSyncedCount(loadedDocsCount);
+              setNbState((prev) => ({
+                ...hydratedState,
+                activeRoute: prev.activeRoute,
+                snapDockOpen: prev.snapDockOpen,
+                snapDockTab: prev.snapDockTab,
+              }));
+            })
+            .catch(() => {
+              // Structured error already logged via handleFirestoreError
+            });
+        }
+      } else {
+        hydratedUidRef.current = null;
+        setCloudMemoryEmail(null);
+      }
+    });
+
+    return () => {
+      unsubDrive();
+      unsubFirestoreAuth();
+      if (blueprintSaveTimerRef.current) {
+        window.clearTimeout(blueprintSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleSaveRoomBlueprint = useCallback(
+    (room: IsolatedStudioRoomState) => {
+      if (blueprintSaveTimerRef.current) {
+        window.clearTimeout(blueprintSaveTimerRef.current);
+      }
+      blueprintSaveTimerRef.current = window.setTimeout(() => {
+        void saveStudioRoomBlueprintToFirestore(room).then((ok) => {
+          if (ok) setCloudSyncedCount((c) => Math.max(1, c));
+        });
+      }, 1100);
+    },
+    []
+  );
+
+  const handleUpdateStudioRoom = useCallback(
+    (studioId: IsolatedStudioId, patch: Partial<IsolatedStudioRoomState>) => {
+      setNbState((prev) => {
+        const nextRoom = { ...prev.studios[studioId], ...patch };
+        scheduleSaveRoomBlueprint(nextRoom);
+        return {
+          ...prev,
+          studios: {
+            ...prev.studios,
+            [studioId]: nextRoom,
+          },
+        };
+      });
+    },
+    [scheduleSaveRoomBlueprint]
+  );
+
+  const handleApproveNbStage = useCallback((studioId: IsolatedStudioId) => {
+    setNbState((prev) => {
+      const next = approveStudioStage(prev, studioId);
+      void saveStudioRoomBlueprintToFirestore(next.studios[studioId]);
+      return next;
+    });
+  }, []);
+
+  const handleAutoFinishNbStudio = useCallback((studioId: IsolatedStudioId) => {
+    setNbState((prev) => {
+      const next = autoFinishStudioStages(prev, studioId);
+      void saveStudioRoomBlueprintToFirestore(next.studios[studioId]);
+      return next;
+    });
+  }, []);
+
+  const handleBounceNbStage = useCallback(
+    (studioId: IsolatedStudioId, targetStage: number, revisionNote: string) => {
+      setNbState((prev) => {
+        const next = bounceBackStudioStage(
+          prev,
+          studioId,
+          prev.studios[studioId].activeStage,
+          targetStage,
+          revisionNote
+        );
+        void saveStudioRoomBlueprintToFirestore(next.studios[studioId]);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleAddStudioVaultEntity = useCallback(
+    (
+      studioId: IsolatedStudioId,
+      partial: Omit<VaultEntitySheet, 'id' | 'studioId'>
+    ) => {
+      const newSheet: VaultEntitySheet = {
+        ...partial,
+        id: `vault_${studioId}_${Date.now()}`,
+        studioId,
+      };
+      setNbState((prev) => {
+        const room = prev.studios[studioId];
+        const nextRoom: IsolatedStudioRoomState = {
+          ...room,
+          vaultEntities: [newSheet, ...room.vaultEntities],
+        };
+        // Persist parent room blueprint first so subcollection security rule check passes
+        void (async () => {
+          const roomSaved = await saveStudioRoomBlueprintToFirestore(nextRoom);
+          if (roomSaved) {
+            await saveContinuityEntityToFirestore(studioId, newSheet);
+            setCloudSyncedCount((c) => c + 1);
+          }
+        })();
+        return {
+          ...prev,
+          studios: {
+            ...prev.studios,
+            [studioId]: nextRoom,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleTogglePinVaultEntity = useCallback(
+    (studioId: IsolatedStudioId, entityId: string) => {
+      setNbState((prev) => {
+        const room = prev.studios[studioId];
+        const nextEntities = room.vaultEntities.map((e) =>
+          e.id === entityId
+            ? { ...e, pinnedToWorldBible: !e.pinnedToWorldBible }
+            : e
+        );
+        const target = nextEntities.find((e) => e.id === entityId);
+        const nextRoom = { ...room, vaultEntities: nextEntities };
+        if (target) {
+          void (async () => {
+            const ok = await saveStudioRoomBlueprintToFirestore(nextRoom);
+            if (ok) await saveContinuityEntityToFirestore(studioId, target);
+          })();
+        }
+        return {
+          ...prev,
+          studios: {
+            ...prev.studios,
+            [studioId]: nextRoom,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleSelectProjectPreset = useCallback(
+    (studioId: IsolatedStudioId, projectId: string) => {
+      setNbState((prev) => {
+        const next = selectStudioProjectPreset(prev, studioId, projectId);
+        scheduleSaveRoomBlueprint(next.studios[studioId]);
+        return next;
+      });
+    },
+    [scheduleSaveRoomBlueprint]
+  );
+
+  const handleUpdateFilmScene = useCallback(
+    (beatNumber: number, patch: Partial<FilmSceneBlockCard>) => {
+      setNbState((prev) => {
+        const next = updateFilmSceneBlock(prev, beatNumber, patch);
+        scheduleSaveRoomBlueprint(next.studios.film);
+        return next;
+      });
+    },
+    [scheduleSaveRoomBlueprint]
+  );
+
+  const handleAddStudioVaultSuite = useCallback(
+    (studioId: IsolatedStudioId, entities: VaultEntitySheet[]) => {
+      if (entities.length === 0) return;
+      setNbState((prev) => {
+        const room = prev.studios[studioId];
+        const normalized = entities.map((ent, idx) => ({
+          ...ent,
+          id: ent.id || `suite_${studioId}_${Date.now()}_${idx}`,
+          studioId,
+        }));
+        const nextRoom: IsolatedStudioRoomState = {
+          ...room,
+          vaultEntities: [...normalized, ...room.vaultEntities],
+        };
+        void (async () => {
+          const roomSaved = await saveStudioRoomBlueprintToFirestore(nextRoom);
+          if (roomSaved) {
+            for (const sheet of normalized) {
+              await saveContinuityEntityToFirestore(studioId, sheet);
+            }
+            setCloudSyncedCount((c) => c + normalized.length);
+          }
+        })();
+        return {
+          ...prev,
+          studios: {
+            ...prev.studios,
+            [studioId]: nextRoom,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleRemoveStudioVaultEntity = useCallback(
+    (studioId: IsolatedStudioId, entityId: string) => {
+      setNbState((prev) => {
+        const room = prev.studios[studioId];
+        const nextRoom: IsolatedStudioRoomState = {
+          ...room,
+          vaultEntities: room.vaultEntities.filter((e) => e.id !== entityId),
+        };
+        scheduleSaveRoomBlueprint(nextRoom);
+        return {
+          ...prev,
+          studios: {
+            ...prev.studios,
+            [studioId]: nextRoom,
+          },
+        };
+      });
+    },
+    [scheduleSaveRoomBlueprint]
+  );
+
+  const handleAddPermanentNote = useCallback(
+    (params: {
+      targetScope: JarvisScopeId;
+      kind: 'rule' | 'note';
+      title: string;
+      text: string;
+      pinned: boolean;
+    }) => {
+      const note: PermanentStudioNote = {
+        id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        targetScope: params.targetScope,
+        kind: params.kind,
+        title: params.title,
+        text: params.text,
+        pinned: params.pinned,
+        createdAt: new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      };
+      setNbState((prev) => ({
+        ...prev,
+        permanentNotes: [note, ...prev.permanentNotes],
+      }));
+      void saveAgentMemoryToFirestore({
+        id: note.id,
+        targetScope: note.targetScope,
+        kind: note.kind,
+        role: 'director',
+        title: note.title,
+        text: note.text,
+        stageContext:
+          note.targetScope === 'hub'
+            ? 1
+            : nbState.studios[note.targetScope].activeStage,
+        pinned: note.pinned,
+      }).then((ok) => {
+        if (ok) setCloudSyncedCount((c) => c + 1);
+      });
+    },
+    [nbState.studios]
+  );
+
+  const handleDeletePermanentNote = useCallback((id: string) => {
+    setNbState((prev) => ({
+      ...prev,
+      permanentNotes: prev.permanentNotes.filter((n) => n.id !== id),
+    }));
+    void deleteAgentMemoryFromFirestore(id);
+  }, []);
+
+  const handleStopScopedJarvis = useCallback(() => {
+    if (jarvisAbortRef.current) {
+      jarvisAbortRef.current.abort();
+      jarvisAbortRef.current = null;
+    }
+    setJarvisBusy(false);
+  }, []);
+
+  const handleSendScopedJarvisMessage = useCallback(
+    async (
+      scope: JarvisScopeId,
+      text: string,
+      attachments: JarvisAttachment[] = []
+    ) => {
+      if (!text.trim() && attachments.length === 0) return;
+
+      const stageCtx =
+        scope === 'hub' ? 1 : nbState.studios[scope].activeStage;
+      const timestamp = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const userEntryId = `chat_u_${scope}_${Date.now()}`;
+
+      setNbState((prev) =>
+        appendScopedJarvisMessage(prev, scope, {
+          id: userEntryId,
+          role: 'user',
+          text: text.trim() || '(Attached reference frame)',
+          timestamp,
+          stageContext: stageCtx,
+          attachments,
+        })
+      );
+
+      if (text.trim()) {
+        void saveAgentMemoryToFirestore({
+          id: userEntryId,
+          targetScope: scope,
+          kind: 'chat_turn',
+          role: 'user',
+          title: `${scope.toUpperCase()} Stage ${stageCtx} Prompt`,
+          text: text.trim(),
+          stageContext: stageCtx,
+          pinned: false,
+        });
+      }
+
+      handleStopScopedJarvis();
+      const controller = new AbortController();
+      jarvisAbortRef.current = controller;
+      setJarvisBusy(true);
+      setJarvisError(null);
+
+      try {
+        const scopedRules = getScopedPermanentNotes(
+          nbState.permanentNotes,
+          scope
+        );
+        const roomSnap =
+          scope === 'hub'
+            ? {
+                studiosSummary: Object.values(nbState.studios).map((r) => ({
+                  studioId: r.studioId,
+                  projectTitle: r.projectTitle,
+                  activeStage: r.activeStage,
+                  vaultCount: r.vaultEntities.length,
+                })),
+                permanentRules: scopedRules,
+              }
+            : {
+                projectTitle: nbState.studios[scope].projectTitle,
+                activeStage: nbState.studios[scope].activeStage,
+                highestApprovedStage:
+                  nbState.studios[scope].highestApprovedStage,
+                storyOrConceptText: nbState.studios[scope].storyOrConceptText,
+                lockedStyleId: nbState.studios[scope].lockedStyleId,
+                gameRuleFence: nbState.studios[scope].gameRuleFence,
+                vaultEntities: nbState.studios[scope].vaultEntities.map(
+                  (v) => ({
+                    kind: v.kind,
+                    name: v.name,
+                    angleLabel: v.angleLabel,
+                    reasonWhy: v.reasonWhy,
+                  })
+                ),
+                permanentRules: scopedRules,
+                filmScenes:
+                  scope === 'film'
+                    ? nbState.studios.film.filmScenes.map((sc) => ({
+                        beatNumber: sc.beatNumber,
+                        title: sc.title,
+                        startSec: sc.startSec,
+                        endSec: sc.endSec,
+                        shotScale: sc.shotScale,
+                        cameraMove: sc.cameraMove,
+                        vaceStrength: sc.vaceStrength,
+                        criticStatus: sc.criticStatus,
+                      }))
+                    : undefined,
+                recentChat: nbState.studios[scope].chatLog.slice(-5).map((c) => ({
+                  role: c.role,
+                  text: c.text,
+                })),
+              };
+
+        const wireAttachments = attachments.map((a) => {
+          const commaIdx = a.dataUrl.indexOf(',');
+          return {
+            name: a.name,
+            mimeType: a.mimeType,
+            base64Data: commaIdx >= 0 ? a.dataUrl.slice(commaIdx + 1) : '',
+          };
+        });
+
+        const res = await fetch('/api/jarvis/studio-chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            studioScope: scope,
+            activeStage: stageCtx,
+            message: text,
+            attachments: wireAttachments,
+            studioSnapshot: roomSnap,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          setJarvisError(
+            data?.error || 'Jarvis could not complete that turn right now.'
+          );
+          return;
+        }
+
+        const jarvisEntryId = `chat_j_${scope}_${Date.now()}`;
+        const boardReceiptParts: string[] = [];
+        if (
+          scope === 'film' &&
+          data.scenePatch &&
+          typeof data.scenePatch.beatNumber === 'number'
+        ) {
+          boardReceiptParts.push(
+            `[Board Op updated Scene #${data.scenePatch.beatNumber}]`
+          );
+        }
+        if (
+          scope !== 'hub' &&
+          data.newContinuityEntity &&
+          typeof data.newContinuityEntity.name === 'string'
+        ) {
+          boardReceiptParts.push(
+            data.newContinuityEntity.createMultiAngleSuite
+              ? `[Board Op pinned 3-Angle Turnaround Suite: ${data.newContinuityEntity.name}]`
+              : `[Board Op pinned Reference Sheet: ${data.newContinuityEntity.name}]`
+          );
+        }
+        const rawReply = String(
+          data.reply || 'Updated your studio plan and memory.'
+        );
+        const replyText =
+          boardReceiptParts.length > 0
+            ? `${rawReply}\n\n${boardReceiptParts.join(' · ')}`
+            : rawReply;
+
+        setNbState((prev) => {
+          let next = appendScopedJarvisMessage(prev, scope, {
+            id: jarvisEntryId,
+            role: 'jarvis',
+            text: replyText,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            stageContext: stageCtx,
+          });
+
+          if (
+            scope !== 'hub' &&
+            typeof data.updatedConceptText === 'string' &&
+            data.updatedConceptText.trim().length > 10
+          ) {
+            const updatedRoom = {
+              ...next.studios[scope],
+              storyOrConceptText: data.updatedConceptText.trim(),
+            };
+            next = {
+              ...next,
+              studios: {
+                ...next.studios,
+                [scope]: updatedRoom,
+              },
+            };
+            scheduleSaveRoomBlueprint(updatedRoom);
+          }
+
+          if (
+            scope === 'film' &&
+            data.scenePatch &&
+            typeof data.scenePatch.beatNumber === 'number' &&
+            data.scenePatch.beatNumber >= 1 &&
+            data.scenePatch.beatNumber <= 12
+          ) {
+            const sp = data.scenePatch;
+            const validVace =
+              sp.vaceStrength === 0.62 ||
+              sp.vaceStrength === 0.72 ||
+              sp.vaceStrength === 0.82
+                ? sp.vaceStrength
+                : undefined;
+            next = updateFilmSceneBlock(next, sp.beatNumber, {
+              ...(typeof sp.title === 'string' && sp.title.trim()
+                ? { title: sp.title.trim() }
+                : {}),
+              ...(typeof sp.shotScale === 'string' && sp.shotScale.trim()
+                ? { shotScale: sp.shotScale.trim() }
+                : {}),
+              ...(typeof sp.cameraMove === 'string' && sp.cameraMove.trim()
+                ? { cameraMove: sp.cameraMove.trim() }
+                : {}),
+              ...(validVace ? { vaceStrength: validVace } : {}),
+              ...(typeof sp.directorPrompt === 'string' &&
+              sp.directorPrompt.trim()
+                ? { directorPrompt: sp.directorPrompt.trim() }
+                : {}),
+            });
+            scheduleSaveRoomBlueprint(next.studios.film);
+          }
+
+          if (
+            data.memoryToSave &&
+            typeof data.memoryToSave.title === 'string' &&
+            typeof data.memoryToSave.text === 'string'
+          ) {
+            const autoNote: PermanentStudioNote = {
+              id: `mem_auto_${Date.now()}`,
+              targetScope: scope,
+              kind: data.memoryToSave.kind === 'rule' ? 'rule' : 'note',
+              title: data.memoryToSave.title,
+              text: data.memoryToSave.text,
+              pinned: true,
+              createdAt: 'Jarvis Memory',
+            };
+            next = {
+              ...next,
+              permanentNotes: [autoNote, ...next.permanentNotes],
+            };
+            void saveAgentMemoryToFirestore({
+              id: autoNote.id,
+              targetScope: scope,
+              kind: autoNote.kind,
+              role: 'jarvis',
+              title: autoNote.title,
+              text: autoNote.text,
+              stageContext: stageCtx,
+              pinned: true,
+            });
+          }
+
+          if (
+            scope !== 'hub' &&
+            data.newContinuityEntity &&
+            typeof data.newContinuityEntity.name === 'string'
+          ) {
+            const lockedStyleTitle =
+              next.studios[scope].stylePacks.find(
+                (s) => s.id === next.studios[scope].lockedStyleId
+              )?.title ?? 'Mythic Oil & Chiaroscuro';
+            const imgUrl =
+              attachments[0]?.dataUrl ||
+              STUDIO_VISUAL_ASSETS.starlightClearingHero;
+            const addedSheets: VaultEntitySheet[] = data.newContinuityEntity
+              .createMultiAngleSuite
+              ? generateMultiAngleVaultSuite(scope, {
+                  name: data.newContinuityEntity.name,
+                  kind: data.newContinuityEntity.kind || 'character',
+                  description: data.newContinuityEntity.description || '',
+                  reasonWhy:
+                    data.newContinuityEntity.reasonWhy ||
+                    'Locked across stages by Jarvis.',
+                  imageUrl: imgUrl,
+                  lockedStyleTitle,
+                })
+              : [
+                  {
+                    id: `vault_ai_${scope}_${Date.now()}`,
+                    studioId: scope,
+                    kind: data.newContinuityEntity.kind || 'character',
+                    name: data.newContinuityEntity.name,
+                    angleLabel:
+                      data.newContinuityEntity.angleLabel || 'Front Sheet',
+                    description: data.newContinuityEntity.description || '',
+                    reasonWhy:
+                      data.newContinuityEntity.reasonWhy ||
+                      'Locked across stages by Jarvis.',
+                    imageUrl: imgUrl,
+                    pinnedToWorldBible: true,
+                    sourceLabel: 'Jarvis Continuity',
+                  },
+                ];
+
+            const updatedRoom = {
+              ...next.studios[scope],
+              vaultEntities: [...addedSheets, ...next.studios[scope].vaultEntities],
+            };
+            next = {
+              ...next,
+              studios: {
+                ...next.studios,
+                [scope]: updatedRoom,
+              },
+            };
+            void (async () => {
+              const ok = await saveStudioRoomBlueprintToFirestore(updatedRoom);
+              if (ok) {
+                for (const ent of addedSheets) {
+                  await saveContinuityEntityToFirestore(scope, ent);
+                }
+              }
+            })();
+          }
+
+          return next;
+        });
+
+        void saveAgentMemoryToFirestore({
+          id: jarvisEntryId,
+          targetScope: scope,
+          kind: 'chat_turn',
+          role: 'jarvis',
+          title: `${scope.toUpperCase()} Jarvis Reply`,
+          text: replyText,
+          stageContext: stageCtx,
+          pinned: false,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        setJarvisError(
+          'Unable to reach Jarvis right now. Check your connection and try again.'
+        );
+      } finally {
+        if (jarvisAbortRef.current === controller) {
+          jarvisAbortRef.current = null;
+          setJarvisBusy(false);
+        }
+      }
+    },
+    [
+      nbState.permanentNotes,
+      nbState.studios,
+      handleStopScopedJarvis,
+      scheduleSaveRoomBlueprint,
+    ]
+  );
+
+  const handleRefreshDriveScan = useCallback(async (tokenOverride?: string | null) => {
+    setDriveScanBusy(true);
+    setDriveError(null);
+    try {
+      const scan = await scanNorthBarnDriveWorkspace(tokenOverride);
+      setDriveScan(scan);
+      setDriveSearchResults(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to scan Google Drive.';
+      if (msg === 'DRIVE_AUTH_REQUIRED' || msg === 'DRIVE_AUTH_EXPIRED') {
+        setDriveConnected(false);
+        setDriveError('Please sign in with Google to access your Google Drive project files.');
+      } else {
+        setDriveError(msg);
+      }
+    } finally {
+      setDriveScanBusy(false);
+    }
+  }, []);
+
+  const handleSignInGoogleDrive = async () => {
+    setDriveAuthBusy(true);
+    setDriveError(null);
+    try {
+      const res = await googleDriveSignIn();
+      if (res) {
+        setDriveUserEmail(res.user.email);
+        setCloudMemoryEmail(res.user.email);
+        setDriveConnected(true);
+        await handleRefreshDriveScan(res.accessToken);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Google sign-in was cancelled or blocked.';
+      setDriveError(msg);
+    } finally {
+      setDriveAuthBusy(false);
+    }
+  };
+
+  const handleSignOutGoogleDrive = async () => {
+    await googleDriveLogout();
+    setDriveConnected(false);
+    setDriveUserEmail(null);
+    setDriveScan(null);
+    setDriveSearchResults(null);
+  };
+
+  const handleSearchDrive = async (query: string, folderId?: string | null) => {
+    setDriveScanBusy(true);
+    setDriveError(null);
+    try {
+      const items = await searchStudioDriveFiles(query, folderId);
+      setDriveSearchResults(items);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Google Drive search failed.';
+      if (msg === 'DRIVE_AUTH_REQUIRED' || msg === 'DRIVE_AUTH_EXPIRED') {
+        setDriveConnected(false);
+        setDriveError('Please sign in with Google to search your project files.');
+      } else {
+        setDriveError(msg);
+      }
+    } finally {
+      setDriveScanBusy(false);
+    }
+  };
+
+  const handleAttachDriveFileToPlan = (file: StudioDriveFileItem) => {
+    setVideoPlan((prev) => {
+      const exists = prev.linkedDriveFiles.some((f) => f.id === file.id);
+      const nextFiles = exists
+        ? prev.linkedDriveFiles.filter((f) => f.id !== file.id)
+        : [...prev.linkedDriveFiles, file];
+      const nextSongTitle =
+        !exists && file.category === 'audio_stem' ? file.name : prev.songTitle;
+      return {
+        ...prev,
+        songTitle: nextSongTitle,
+        linkedDriveFiles: nextFiles,
+      };
+    });
+  };
+
+  const handleMountDriveGlbToStage = async (file: StudioDriveFileItem) => {
+    setDriveError(null);
+    setDriveScanBusy(true);
+    try {
+      const blob = await downloadDriveFileBlob(file.id);
+      const glbFile = new File([blob], file.name, {
+        type: 'model/gltf-binary',
+      });
+      const parsed = await parseUploadedGlbFile(glbFile);
+      setImportedGlb(parsed);
+      setCinemaStage((prev) => ({
+        ...prev,
+        marks: prev.marks.map((m, idx) =>
+          idx === 0 ? { ...m, actorSource: 'staged_sculpt', enabled: true } : m
+        ),
+      }));
+      setWorkspace('world');
+      setWorldTab('stage');
+    } catch (err) {
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : `Could not mount ${file.name} from Google Drive.`
+      );
+    } finally {
+      setDriveScanBusy(false);
+    }
+  };
+
+  const handleUpdateThoughtDecision = (
+    thoughtId: string,
+    decision: ThoughtDecision,
+    steerNote?: string
+  ) => {
+    setVideoPlan((prev) => {
+      const nextThoughts = prev.thoughts.map((t) =>
+        t.id === thoughtId
+          ? {
+              ...t,
+              decision,
+              ...(steerNote !== undefined ? { steerNote } : {}),
+            }
+          : t
+      );
+      return {
+        ...prev,
+        thoughts: nextThoughts,
+        continuityAudit: runContinuityCriticAudit(nextThoughts, prev.beats),
+      };
+    });
+  };
+
+  const handleToggleBeatToolMix = (beatId: string, pillId: ToolMixPillId) => {
+    setVideoPlan((prev) => {
+      const nextBeats = prev.beats.map((b) =>
+        b.id === beatId ? toggleBeatToolMix(b, pillId) : b
+      );
+      return {
+        ...prev,
+        beats: nextBeats,
+        continuityAudit: runContinuityCriticAudit(prev.thoughts, nextBeats),
+      };
+    });
+  };
+
+  const handleStageBeatIn3DCinema = (
+    beat: VideoBeatCard,
+    andBuildShotPack = false
+  ) => {
+    setCinemaStage((prev) => ({
+      ...prev,
+      mode: beat.stageMode,
+      roomId: beat.roomId,
+      marks: applyBlockingFormationPreset(
+        prev.marks,
+        beat.formationId,
+        beat.stageMode,
+        beat.roomId
+      ),
+      beatFx: {
+        ...prev.beatFx,
+        preset: beat.fxPreset,
+        bpm: beat.bpm,
+        intensity: Math.min(RUSKIN_MAX_LUMINANCE, beat.fxIntensity),
+      },
+    }));
+
+    const validFocal: 24 | 35 | 50 | 85 =
+      beat.focalLengthMm === 24 ||
+      beat.focalLengthMm === 35 ||
+      beat.focalLengthMm === 50 ||
+      beat.focalLengthMm === 85
+        ? beat.focalLengthMm
+        : 35;
+
+    setCinema((prev) => ({
+      ...prev,
+      active: true,
+      playing: true,
+      rigMode: beat.rigMode,
+      focalLengthMm: validFocal,
+      letterbox: true,
+    }));
+
+    setWorkspace('world');
+    setWorldTab(andBuildShotPack ? 'cinema' : 'stage');
+    setDockCollapsed(false);
+
+    if (andBuildShotPack) {
+      window.setTimeout(() => {
+        const pack =
+          worldViewportRef.current?.captureWan22ShotPack(sculptActorLabel) ??
+          null;
+        if (pack) {
+          setLatestShotPack(pack);
+          setCloudGpuOpen(true);
+        }
+      }, 280);
+    }
+  };
+
+  const handleRequestSaveBeatToDrive = (beat: VideoBeatCard) => {
+    setDriveSaveReceipt(null);
+    if (!driveConnected) {
+      setHubTab('drive');
+      setDriveError(
+        'Sign in with Google first so Loom3D can save this beat and Shot Pack to your NorthBarn-Cloud-GPU folder.'
+      );
+      return;
+    }
+
+    const pack = latestShotPack;
+    const jobSpec = buildNorthBarnDriveJobPayload({
+      projectId: videoPlan.projectId,
+      projectTitle: videoPlan.title,
+      beat,
+      shotPackManifestJson: pack?.manifestJson ?? null,
+    });
+
+    const shotFrames: Array<{ filename: string; dataUrl: string }> = pack
+      ? [
+          {
+            filename: `${jobSpec.jobId}_start.png`,
+            dataUrl: pack.startFrameDataUrl,
+          },
+          {
+            filename: `${jobSpec.jobId}_mid.png`,
+            dataUrl: pack.midFrameDataUrl,
+          },
+          {
+            filename: `${jobSpec.jobId}_end.png`,
+            dataUrl: pack.endFrameDataUrl,
+          },
+          {
+            filename: `${jobSpec.jobId}_aov_depth_normal.png`,
+            dataUrl: pack.aovDepthNormalDataUrl,
+          },
+        ]
+      : [];
+
+    const filesToCreate = [
+      ...shotFrames.map((f) => `inputs/${f.filename}`),
+      `jobs/pending/${jobSpec.filename}`,
+    ];
+
+    setPendingDriveSave({
+      beat,
+      targetFolderLabel:
+        driveScan?.northBarnFolder?.name ?? 'NorthBarn-Cloud-GPU',
+      filesToCreate,
+      jobFilename: jobSpec.filename,
+      jobPayload: jobSpec.payload,
+      shotFrames,
+    });
+  };
+
+  const handleConfirmSaveBeatToDrive = async () => {
+    if (!pendingDriveSave) return;
+    setDriveSaveBusy(true);
+    setDriveError(null);
+    try {
+      const saved = await saveConfirmedJobAndShotPackToDrive({
+        northBarnRootFolderId: driveScan?.northBarnFolder?.id ?? null,
+        jobFilename: pendingDriveSave.jobFilename,
+        jobPayload: pendingDriveSave.jobPayload,
+        shotFrames: pendingDriveSave.shotFrames,
+      });
+      setDriveSaveReceipt(
+        `Saved ${saved.savedFiles.length} file(s) into Google Drive ${saved.rootFolderName} (${saved.savedFiles.join(', ')}).`
+      );
+      setPendingDriveSave(null);
+    } catch (err) {
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save Shot Pack and job spec to Google Drive.'
+      );
+    } finally {
+      setDriveSaveBusy(false);
+    }
+  };
+
+  const handleSynthesizeWorld = async (
+    prompt: string,
+    mode: 'generate' | 'mutate'
+  ) => {
+    setWorldSynthesizing(true);
+    setWorldSynthError(null);
+    try {
+      const res = await fetch('/api/synthesize-world', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          mode,
+          currentWorld: mode === 'mutate' ? world : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setWorldSynthError(data?.error || 'World synthesis request failed.');
+        return;
+      }
+      if (data?.world) {
+        setWorld(data.world);
+        setLastGeologyResult(null);
+        setWorldBlendSummary(`Synthesized: ${data.world.name}`);
+        if (
+          typeof data.latencyMs === 'number' &&
+          typeof data.outputTokens === 'number'
+        ) {
+          setLastWorldSynthMeta({
+            latencyMs: data.latencyMs,
+            outputTokens: data.outputTokens,
+          });
+        }
+      }
+    } catch {
+      setWorldSynthError(
+        'Network error while contacting the world synthesis server.'
+      );
+    } finally {
+      setWorldSynthesizing(false);
+    }
+  };
+
+  // =========================================================================
+  // GAME ENGINE & ANTI-CHEAT AI TRAINER HANDLERS
+  // =========================================================================
+  const handleSelectEngineTab = (tab: EngineDockTab) => {
+    setEngineTab(tab);
+    setDockCollapsed(false);
+    if (tab === 'academy' || tab === 'trainer') {
+      setEngineMode('hbhl');
+    }
+    if (tab === 'physics') setShowForceVectors(true);
+  };
+
+  const handleSynthesizeEcs = async (
+    prompt: string,
+    mode: 'generate' | 'mutate'
+  ) => {
+    setEcsSynthesizing(true);
+    setEcsSynthError(null);
+    try {
+      const res = await fetch('/api/synthesize-ecs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          mode,
+          currentEcs: mode === 'mutate' ? ecsGenome : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setEcsSynthError(data?.error || 'Universal ECS game synthesis failed.');
+        return;
+      }
+      if (data?.ecsGenome) {
+        setEcsCameraOverride(null);
+        setEcsGenome(data.ecsGenome);
+        if (data.audit) setEcsAudit(data.audit);
+        if (
+          typeof data.latencyMs === 'number' &&
+          typeof data.outputTokens === 'number'
+        ) {
+          setLastEcsSynthMeta({
+            latencyMs: data.latencyMs,
+            outputTokens: data.outputTokens,
+          });
+        }
+        appendManualTrace(
+          `Synthesize ECS-Wire: ${prompt.slice(0, 44)}`,
+          'synthesize_ecs_wire',
+          `mode=${mode}`,
+          `${data.ecsGenome.name} (${data.ecsGenome.genre}) · ${data.audit?.status ?? 'PASS'}`,
+          Number(data.latencyMs) || 120,
+          'engine',
+          Number(data.outputTokens) || 180
+        );
+      }
+    } catch {
+      setEcsSynthError(
+        'Network error while contacting the Universal ECS synthesis server.'
+      );
+    } finally {
+      setEcsSynthesizing(false);
+    }
+  };
+
+  const handleSynthesizeGame = async (
+    prompt: string,
+    mode: 'generate' | 'mutate'
+  ) => {
+    setGameSynthesizing(true);
+    setGameSynthError(null);
+    try {
+      const res = await fetch('/api/synthesize-game', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          mode,
+          currentGame: mode === 'mutate' ? gameGenome : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGameSynthError(data?.error || 'Physics game synthesis failed.');
+        return;
+      }
+      if (data?.game) {
+        setGameGenome(data.game);
+        setLastTuneReport(null);
+        if (
+          typeof data.latencyMs === 'number' &&
+          typeof data.outputTokens === 'number'
+        ) {
+          setLastGameSynthMeta({
+            latencyMs: data.latencyMs,
+            outputTokens: data.outputTokens,
+          });
+        }
+      }
+    } catch {
+      setGameSynthError(
+        'Network error while contacting the physics game synthesis server.'
+      );
+    } finally {
+      setGameSynthesizing(false);
+    }
+  };
+
+  const handleAutoTuneGame = () => {
+    const report = autoTuneGamePhysics(gameGenome);
+    setGameGenome(report.genome);
+    setLastTuneReport(report);
+  };
+
+  const handleRunAntiCheatTrainer = () => {
+    const t0 = performance.now();
+    const result = trainFairPlayPolicy(
+      gameGenome,
+      antiCheatRules,
+      activePolicy,
+      4
+    );
+    setActivePolicy(result.policy);
+    setLastTrainResult(result);
+    appendManualTrace(
+      'Run Fair-Play AI Trainer (4 gens)',
+      'train_fair_play_ai',
+      'generations=4',
+      `Fair-Play ${Math.round(result.fairPlayScore)} · Exploits Blocked ${result.exploitsBlocked}`,
+      Math.round(performance.now() - t0),
+      'engine'
+    );
+  };
+
+  const handleSelectAgeTier = (nextTierId: AgeCoachingTierId) => {
+    const tier = AGE_COACHING_TIERS[nextTierId];
+    setAgeTierId(nextTierId);
+    setEngineTimeScale(tier.simTimeScale);
+    setShowPlaybookOverlay(tier.showPlaybookOverlay);
+    setActivePolicy((prev) => ({
+      ...prev,
+      reactionDelayMs: tier.aiReactionMs,
+    }));
+    setGameGenome((prev) => ({
+      ...prev,
+      rules: {
+        ...prev.rules,
+        aiSkill: tier.aiSkill,
+      },
+    }));
+  };
+
+  const handleSelectClub = (club: HbhlClubBlueprint) => {
+    setActiveClub(club);
+    const rival =
+      HBHL_CLUBS.find(
+        (c) => c.abbr !== club.abbr && c.styleGroup !== club.styleGroup
+      ) ?? HBHL_CLUBS[1];
+    setGameGenome((prev) => ({
+      ...prev,
+      homeTeam: { ...club.palette },
+      awayTeam:
+        prev.awayTeam.abbr === club.abbr ? { ...rival.palette } : prev.awayTeam,
+    }));
+  };
+
+  const handleImportGlbFile = async (file: File) => {
+    setGlbImportError(null);
+    try {
+      const asset = await parseUploadedGlbFile(file);
+      setImportedGlb(asset);
+    } catch (err) {
+      setGlbImportError(
+        err instanceof Error ? err.message : 'Failed to parse .GLB/.GLTF file.'
+      );
+    }
+  };
+
+  const handleOpenCharacterForgeForSlot = useCallback((markId?: string) => {
+    if (markId) {
+      setCharacterForgeTargetMarkId(markId);
+    }
+    setCharacterForgeOpen(true);
+  }, []);
+
+  const handleUploadMarkGlb = useCallback(
+    async (markId: string, file: File) => {
+      const asset = await parseUploadedGlbFile(file);
+      setMarkGlbSlots((prev) => ({ ...prev, [markId]: asset }));
+    },
+    []
+  );
+
+  const handleClearMarkGlb = useCallback((markId: string) => {
+    setMarkGlbSlots((prev) => {
+      const next = { ...prev };
+      delete next[markId];
+      return next;
+    });
+    worldViewportRef.current?.clearCharacterSlotGlb(markId, false);
+  }, []);
+
+  const handleMountForgedGlbToWorldSlot = useCallback(
+    async (params: {
+      markId: string;
+      glbBlob: Blob;
+      characterName: string;
+      clipName: HumanoidClipName;
+      cameraFraming?: 'face' | 'full';
+    }) => {
+      const cleanMarkId = params.markId || 'mark_lead';
+      const slug =
+        params.characterName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '') || 'forged_hero';
+      const filename = `${slug}.glb`;
+      const buf = await params.glbBlob.arrayBuffer();
+      const asset = await parseGlbArrayBuffer(buf, filename);
+
+      const matchedClipIdx = asset.clipNames.findIndex(
+        (c) => c.toLowerCase() === params.clipName.toLowerCase()
+      );
+      const resolvedClipIdx = matchedClipIdx >= 0 ? matchedClipIdx : 0;
+      const motionMode =
+        params.clipName === 'surge'
+          ? 'surge'
+          : params.clipName === 'idle' ||
+              params.clipName === 'kneel' ||
+              params.clipName === 'head_turn'
+            ? 'idle'
+            : 'walk';
+
+      setMarkGlbSlots((prev) => ({ ...prev, [cleanMarkId]: asset }));
+      setCinemaStage((prev) => ({
+        ...prev,
+        selectedMarkId: cleanMarkId,
+        marks: prev.marks.map((m) =>
+          m.id === cleanMarkId
+            ? {
+                ...m,
+                enabled: true,
+                actorSource: 'custom_glb',
+                customGlbName: filename,
+                customGlbClipIndex: resolvedClipIdx,
+                motionMode,
+              }
+            : m
+        ),
+      }));
+      setLiveWorldActors(true);
+      setWorkspace('world');
+      setWorldTab('stage');
+
+      if (params.cameraFraming) {
+        const framing = params.cameraFraming;
+        window.setTimeout(() => {
+          worldViewportRef.current?.setCameraCloseUpOnMark(cleanMarkId, framing);
+        }, 120);
+      }
+    },
+    []
+  );
+
+  const handleTriggerMissingGlbGuard = useCallback((markId: string) => {
+    const cleanMarkId = markId || 'mark_lead';
+    setMarkGlbSlots((prev) => {
+      const next = { ...prev };
+      delete next[cleanMarkId];
+      return next;
+    });
+    worldViewportRef.current?.clearCharacterSlotGlb(cleanMarkId, false);
+    setCinemaStage((prev) => ({
+      ...prev,
+      selectedMarkId: cleanMarkId,
+      marks: prev.marks.map((m) =>
+        m.id === cleanMarkId
+          ? {
+              ...m,
+              enabled: true,
+              actorSource: 'custom_glb',
+              customGlbName: undefined,
+              customGlbClipIndex: undefined,
+            }
+          : m
+      ),
+    }));
+    setWorkspace('world');
+    setWorldTab('stage');
+  }, []);
+
+  useEffect(() => {
+    installHeadlessCharacterForgeApi(
+      async (
+        markId: string,
+        glbBlob: Blob,
+        clipName: HumanoidClipName = 'walk'
+      ) => {
+        await handleMountForgedGlbToWorldSlot({
+          markId: markId || 'mark_lead',
+          glbBlob,
+          characterName: 'Headless Forged Hero',
+          clipName,
+          cameraFraming: 'full',
+        });
+      }
+    );
+  }, [handleMountForgedGlbToWorldSlot]);
+
+  const handleOpenTimeTravel = () => {
+    setWorkspace('engine');
+    setEngineMode('hbhl');
+    setEngineTab('physics');
+    setPhysicsSubTab('timetravel');
+    setDockCollapsed(false);
+    setAdoptedBranchBanner(null);
+    const res = engineViewportRef.current?.enterTimeTravel();
+    if (res) {
+      setTimelineMeta(res.meta);
+      setGroundTruthPacket(res.packet);
+    }
+  };
+
+  const handleCaptureLiveBurst = () => {
+    const t0 = performance.now();
+    setAdoptedBranchBanner(null);
+    const res = engineViewportRef.current?.captureLiveBurst(6.0);
+    if (res) {
+      setTimelineMeta(res.meta);
+      setGroundTruthPacket(res.packet);
+      setForkReport(null);
+      setSelectedForkId(null);
+      latestForkReportRef.current = null;
+      appendManualTrace(
+        'Simulate 6s 60Hz Capture',
+        'capture_sim_burst',
+        'seconds=6',
+        `${res.meta.frameCount} frames · Invariants ${res.packet.invariants.status}`,
+        Math.round(performance.now() - t0),
+        'engine'
+      );
+    }
+  };
+
+  const handleScrubFrame = (index: number) => {
+    const res = engineViewportRef.current?.scrubToFrame(index);
+    if (res) {
+      setTimelineMeta(res.meta);
+      setGroundTruthPacket(res.packet);
+    }
+  };
+
+  const handleForkFutures = () => {
+    setAdoptedBranchBanner(null);
+    const res = engineViewportRef.current?.forkFuturesAtCurrentFrame();
+    if (res) {
+      setForkReport(res.report);
+      setSelectedForkId(res.report.recommendedId);
+      latestForkReportRef.current = res.report;
+      setGroundTruthPacket(res.packet);
+      setTimelineMeta((prev) =>
+        prev.frameCount === 0
+          ? {
+              frameCount: res.report.originFrameIndex + 1,
+              currentIndex: res.report.originFrameIndex,
+              currentElapsed: res.report.originElapsed,
+              durationSec: res.report.originElapsed,
+            }
+          : prev
+      );
+      const winner =
+        res.report.branches.find((b) => b.id === res.report.recommendedId) ??
+        res.report.branches[0];
+      appendManualTrace(
+        'Fork 12 Parallel Futures (3.0s)',
+        'fork_12_futures',
+        `originFrame=${res.report.originFrameIndex}`,
+        `${res.report.totalSimulatedTicks} ticks · #1 ${winner?.label ?? 'Baseline'} (${winner?.fitnessScore ?? 0})`,
+        res.report.computeMs,
+        'engine'
+      );
+    }
+  };
+
+  const handleSelectForkBranch = (branchId: string) => {
+    setSelectedForkId(branchId);
+    engineViewportRef.current?.selectForkBranch(branchId);
+  };
+
+  const handleAdoptForkBranch = (branch: ForkedFutureBranch) => {
+    if (branch.genomePhysicsPatch || branch.genomeActorPatch) {
+      setGameGenome((prev) => ({
+        ...prev,
+        physics: {
+          ...prev.physics,
+          ...(branch.genomePhysicsPatch ?? {}),
+        },
+        actor: {
+          ...prev.actor,
+          ...(branch.genomeActorPatch ?? {}),
+        },
+      }));
+    }
+    if (branch.policyPatch) {
+      setActivePolicy((prev) => ({
+        ...prev,
+        label: `Adopted: ${branch.label}`,
+        ...branch.policyPatch,
+      }));
+    }
+    setAdoptedBranchBanner(
+      `Adopted "${branch.label}" (Fitness ${branch.fitnessScore}) into live physics dials & AI policy.`
+    );
+  };
+
+  const handleResumeFromFrame = () => {
+    setForkReport(null);
+    setSelectedForkId(null);
+    engineViewportRef.current?.resumeFromCurrentFrame();
+  };
+
+  const handleAiMutateFromTelemetry = async () => {
+    if (!groundTruthPacket) return;
+    setEngineTab('synthesize');
+    const summaryPrompt = `Use this live 60Hz ground-truth physics telemetry (${JSON.stringify(groundTruthPacket)}) to evolve the game's physics dials and arena feel for faster teamwork, cleaner rebounds, and zero invariant drift.`;
+    await handleSynthesizeGame(summaryPrompt, 'mutate');
+  };
+
+  // =========================================================================
+  // LIVE PAIR & AI X-RAY ENGINE (pi-marimo live tools + pi-viewer trace)
+  // =========================================================================
+  const appendManualTrace = useCallback(
+    (
+      prompt: string,
+      tool: string,
+      argsSummary: string,
+      resultSummary: string,
+      durationMs: number,
+      ws: StudioWorkspace,
+      outputTokens = 0
+    ) => {
+      const id = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const turn: TraceTurn = {
+        id,
+        timestamp: Date.now(),
+        prompt,
+        source: 'manual_action',
+        workspace: ws,
+        totalDurationMs: Math.max(1, durationMs),
+        promptTokens: estimateTokens(prompt),
+        outputTokens,
+        cachedTokens: 0,
+        status: 'ok',
+        spans: [
+          {
+            id: `${id}-s0`,
+            tool,
+            label: tool,
+            workspace: ws,
+            status: 'ok',
+            startOffsetMs: 0,
+            durationMs: Math.max(1, durationMs),
+            argsSummary,
+            resultSummary,
+            tokensIn: estimateTokens(argsSummary),
+            tokensOut: estimateTokens(resultSummary),
+          },
+        ],
+      };
+      setTraceTurns((prev) => [turn, ...prev].slice(0, 24));
+    },
+    []
+  );
+
+  const executeLiveToolSteps = useCallback(
+    async (
+      prompt: string,
+      steps: ToolCallStep[],
+      source: 'director_ai' | 'mission_preset',
+      tokenMeta: { promptTokens: number; outputTokens: number; cachedTokens: number },
+      interventions: GuardIntervention[] = []
+    ) => {
+      if (!xrayPaired || steps.length === 0) return;
+      driveAbortRef.current = false;
+      setXrayDriving(true);
+
+      if (interventions.length > 0) {
+        setGuardHistory((prev) => [...interventions, ...prev].slice(0, 32));
+      }
+
+      const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const turnStart = performance.now();
+      let currentWs: StudioWorkspace = workspace;
+
+      const initialTurn: TraceTurn = {
+        id: turnId,
+        timestamp: Date.now(),
+        prompt,
+        source,
+        workspace: currentWs,
+        totalDurationMs: 0,
+        promptTokens: tokenMeta.promptTokens,
+        outputTokens: tokenMeta.outputTokens,
+        cachedTokens: tokenMeta.cachedTokens,
+        status: 'running',
+        spans: [],
+        interventions,
+      };
+      setTraceTurns((prev) => [initialTurn, ...prev].slice(0, 24));
+
+      const completedSpans: TraceSpan[] = [];
+      let aborted = false;
+
+      for (let i = 0; i < steps.length; i++) {
+        if (driveAbortRef.current) {
+          aborted = true;
+          break;
+        }
+        const step = steps[i];
+        const spec = LIVE_TOOL_SPECS.find((t) => t.name === step.tool);
+        const spanId = `${turnId}-s${i}`;
+        const spanStartOffset = Math.round(performance.now() - turnStart);
+        const argsSummary = formatArgsSummary(step.args);
+
+        setActiveDriveStepLabel(`Step ${i + 1}/${steps.length}: ${step.tool}`);
+
+        const runningSpan: TraceSpan = {
+          id: spanId,
+          tool: step.tool,
+          label: spec?.label ?? step.tool,
+          workspace: currentWs,
+          status: 'running',
+          startOffsetMs: spanStartOffset,
+          durationMs: 0,
+          argsSummary,
+          resultSummary: step.reason,
+          tokensIn: estimateTokens(`${step.tool} ${argsSummary}`),
+          tokensOut: 0,
+        };
+
+        setTraceTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  spans: [...completedSpans, runningSpan],
+                  totalDurationMs: Math.round(performance.now() - turnStart),
+                }
+              : t
+          )
+        );
+
+        const tStep0 = performance.now();
+        let resultSummary = 'Completed';
+        let spanStatus: TraceSpan['status'] = 'ok';
+
+        try {
+          switch (step.tool) {
+            case 'set_workspace': {
+              const target =
+                step.args.workspace === 'asset' ||
+                step.args.workspace === 'world' ||
+                step.args.workspace === 'engine'
+                  ? (step.args.workspace as StudioWorkspace)
+                  : 'engine';
+              currentWs = target;
+              setWorkspace(target);
+              setDockCollapsed(false);
+              resultSummary = `Focused ${target === 'engine' ? 'Game Engine' : target === 'world' ? 'Cinema' : 'Sculpt'}`;
+              break;
+            }
+            case 'load_ecs_cartridge': {
+              const reqId = String(step.args.cartridgeId ?? 'nebula_viper_6dof');
+              const cart =
+                ECS_GAME_CARTRIDGES.find((c) => c.id === reqId) ??
+                ECS_GAME_CARTRIDGES[0];
+              const cloned = structuredClone(cart);
+              const audit = auditEcsWorldPlayability(cloned);
+              setWorkspace('engine');
+              setEngineMode('ecs');
+              setEngineTab('play');
+              setEcsCameraOverride(null);
+              setEcsGenome(cloned);
+              setEcsAudit(audit);
+              currentWs = 'engine';
+              resultSummary = `Mounted ${cart.name} (${cart.genre}) · 3s Audit ${audit.status}`;
+              break;
+            }
+            case 'set_age_tier': {
+              const rawTier = String(step.args.tierId ?? 'u11');
+              const tierId: AgeCoachingTierId =
+                rawTier === 'u8' || rawTier === 'u11' || rawTier === 'u14' || rawTier === 'u18'
+                  ? rawTier
+                  : 'u11';
+              setEngineMode('hbhl');
+              handleSelectAgeTier(tierId);
+              setWorkspace('engine');
+              setEngineTab('academy');
+              currentWs = 'engine';
+              resultSummary = `Tier ${AGE_COACHING_TIERS[tierId].label} (${Math.round(AGE_COACHING_TIERS[tierId].simTimeScale * 100)}% pace)`;
+              break;
+            }
+            case 'select_hbhl_play': {
+              const reqId = String(step.args.playId ?? '');
+              const play =
+                SIGNATURE_HBHL_PLAYS.find((p) => p.id === reqId) ??
+                SIGNATURE_HBHL_PLAYS[0];
+              setEngineMode('hbhl');
+              setActivePlay(play);
+              setShowPlaybookOverlay(true);
+              if (typeof step.args.mirrorY === 'boolean') {
+                setMirrorPlayY(step.args.mirrorY);
+              }
+              setWorkspace('engine');
+              setEngineTab('academy');
+              currentWs = 'engine';
+              resultSummary = `Mounted 3D play: ${play.name}`;
+              break;
+            }
+            case 'select_hbhl_club': {
+              const abbr = String(step.args.clubAbbr ?? '').toUpperCase();
+              const club =
+                HBHL_CLUBS.find((c) => c.abbr === abbr) ?? HBHL_CLUBS[0];
+              setEngineMode('hbhl');
+              handleSelectClub(club);
+              resultSummary = `Loaded ${club.name} (${club.abbr})`;
+              break;
+            }
+            case 'capture_sim_burst': {
+              const secs = Math.max(
+                2,
+                Math.min(10, Number(step.args.seconds) || 6)
+              );
+              setWorkspace('engine');
+              setEngineMode('hbhl');
+              setEngineTab('physics');
+              setPhysicsSubTab('timetravel');
+              setDockCollapsed(false);
+              currentWs = 'engine';
+              await new Promise((r) => setTimeout(r, 80));
+              const res = engineViewportRef.current?.captureLiveBurst(secs);
+              if (res) {
+                setTimelineMeta(res.meta);
+                setGroundTruthPacket(res.packet);
+                setForkReport(null);
+                setSelectedForkId(null);
+                latestForkReportRef.current = null;
+                resultSummary = `${res.meta.frameCount} frames (${res.meta.durationSec.toFixed(1)}s) · Invariants ${res.packet.invariants.status}`;
+              } else {
+                resultSummary = 'Arena initializing; switched to Time-Travel lab.';
+              }
+              break;
+            }
+            case 'fork_12_futures': {
+              setWorkspace('engine');
+              setEngineMode('hbhl');
+              setEngineTab('physics');
+              setPhysicsSubTab('timetravel');
+              currentWs = 'engine';
+              await new Promise((r) => setTimeout(r, 80));
+              const res = engineViewportRef.current?.forkFuturesAtCurrentFrame();
+              if (res) {
+                setForkReport(res.report);
+                setSelectedForkId(res.report.recommendedId);
+                latestForkReportRef.current = res.report;
+                setGroundTruthPacket(res.packet);
+                const top =
+                  res.report.branches.find((b) => b.id === res.report.recommendedId) ??
+                  res.report.branches[0];
+                resultSummary = `12 futures (${res.report.totalSimulatedTicks} ticks in ${res.report.computeMs}ms) · #1 ${top?.label ?? 'Baseline'} (${top?.fitnessScore ?? 0})`;
+              } else {
+                resultSummary = 'Fork preview ready once arena mounts.';
+              }
+              break;
+            }
+            case 'adopt_best_future': {
+              const report = latestForkReportRef.current ?? forkReport;
+              const best =
+                report?.branches.find((b) => b.id === report.recommendedId) ??
+                report?.branches[0];
+              if (best) {
+                handleAdoptForkBranch(best);
+                resultSummary = `Adopted "${best.label}" (Fitness ${best.fitnessScore})`;
+              } else {
+                resultSummary = 'No forked future available to adopt yet.';
+              }
+              break;
+            }
+            case 'train_fair_play_ai': {
+              const gens = Math.max(
+                2,
+                Math.min(6, Number(step.args.generations) || 4)
+              );
+              setEngineMode('hbhl');
+              const result = trainFairPlayPolicy(
+                gameGenome,
+                antiCheatRules,
+                activePolicy,
+                gens
+              );
+              setActivePolicy(result.policy);
+              setLastTrainResult(result);
+              setWorkspace('engine');
+              setEngineTab('trainer');
+              currentWs = 'engine';
+              resultSummary = `${gens} gens · Fair-Play ${Math.round(result.fairPlayScore)} · Exploits Blocked ${result.exploitsBlocked}`;
+              break;
+            }
+            case 'stage_sculpt_in_cinema': {
+              handleStageAssetInWorld();
+              currentWs = 'world';
+              resultSummary = `Staged "${sculptActorLabel}" onto Lead floor-plan mark`;
+              break;
+            }
+            case 'set_cinema_stage_and_cast': {
+              const mode =
+                step.args.mode === 'outdoor_world'
+                  ? 'outdoor_world'
+                  : 'indoor_room';
+              const rawRoom = String(step.args.roomId ?? 'recording_loft');
+              const roomId: IndoorRoomPresetId =
+                rawRoom === 'recording_loft' ||
+                rawRoom === 'obsidian_soundstage' ||
+                rawRoom === 'cathedral_hall' ||
+                rawRoom === 'barn_workshop'
+                  ? rawRoom
+                  : 'recording_loft';
+              const rawForm = String(step.args.formationId ?? '');
+              const formationId: BlockingFormationId | null =
+                rawForm === 'solo_center' ||
+                rawForm === 'duet_conversation' ||
+                rawForm === 'band_triangle' ||
+                rawForm === 'dramatic_diagonal'
+                  ? rawForm
+                  : null;
+
+              setWorkspace('world');
+              setWorldTab('stage');
+              setDockCollapsed(false);
+              currentWs = 'world';
+
+              let activeCount = 3;
+              setCinemaStage((prev) => {
+                const nextMarks = formationId
+                  ? applyBlockingFormationPreset(
+                      prev.marks,
+                      formationId,
+                      mode,
+                      roomId
+                    )
+                  : prev.marks.map((m) =>
+                      clampMarkToStageBounds(m, mode, roomId)
+                    );
+                activeCount = nextMarks.filter((m) => m.enabled).length;
+                return {
+                  ...prev,
+                  mode,
+                  roomId,
+                  marks: nextMarks,
+                };
+              });
+
+              const venueName =
+                mode === 'indoor_room'
+                  ? getIndoorRoomPreset(roomId).name
+                  : world.name;
+              resultSummary = `Staged ${venueName} · ${activeCount} floor-plan marks grounded`;
+              break;
+            }
+            case 'set_cinema_beat_fx': {
+              const rawPreset = String(step.args.preset ?? 'starlight_motes');
+              const preset: BeatFxPresetId =
+                rawPreset === 'off' ||
+                rawPreset === 'rain_streaks' ||
+                rawPreset === 'starlight_motes' ||
+                rawPreset === 'aurora_ribbons' ||
+                rawPreset === 'reflection_ripple' ||
+                rawPreset === 'beat_bloom'
+                  ? rawPreset
+                  : 'starlight_motes';
+              const bpm = Math.max(
+                60,
+                Math.min(180, Math.round(Number(step.args.bpm) || 124))
+              );
+              const intensity = Number(
+                Math.max(
+                  0.15,
+                  Math.min(
+                    RUSKIN_MAX_LUMINANCE,
+                    Number(step.args.intensity) || 0.68
+                  )
+                ).toFixed(2)
+              );
+              const meta =
+                BEAT_FX_PRESETS.find((f) => f.id === preset) ??
+                BEAT_FX_PRESETS[0];
+
+              setWorkspace('world');
+              setWorldTab('cinema');
+              setDockCollapsed(false);
+              currentWs = 'world';
+              setCinemaStage((prev) => ({
+                ...prev,
+                beatFx: {
+                  preset,
+                  bpm,
+                  intensity,
+                  accentHex: meta.defaultAccentHex,
+                },
+              }));
+              resultSummary = `60fps ${meta.label} @ ${bpm} BPM (Ruskin ${intensity.toFixed(2)} <= ${RUSKIN_MAX_LUMINANCE})`;
+              break;
+            }
+            case 'set_cinema_rig': {
+              const rig = step.args.rigMode;
+              const rigMode =
+                rig === 'orbit' ||
+                rig === 'crane' ||
+                rig === 'dolly' ||
+                rig === 'canyon'
+                  ? rig
+                  : 'crane';
+              setWorkspace('world');
+              setWorldTab('cinema');
+              setCinema((prev) => ({ ...prev, rigMode, playing: true }));
+              currentWs = 'world';
+              resultSummary = `Cinema ${rigMode} rail rolling across cast marks`;
+              break;
+            }
+            case 'build_wan22_shot_pack': {
+              setWorkspace('world');
+              setWorldTab('cinema');
+              currentWs = 'world';
+              await new Promise((r) => setTimeout(r, 140));
+              const pack =
+                worldViewportRef.current?.captureWan22ShotPack(
+                  sculptActorLabel
+                ) ?? null;
+              const receipt = verifyShotPackArtifactReceipt(pack);
+              if (!pack || !receipt.valid) {
+                spanStatus = 'error';
+                resultSummary = `Anti-Faker Gate Blocked: ${receipt.reason}`;
+              } else {
+                setLatestShotPack(pack);
+                if (step.args.openCloudDrawer && !xrayOpen) {
+                  setCloudGpuOpen(true);
+                }
+                resultSummary = `${receipt.reason} (${pack.venueLabel})`;
+              }
+              break;
+            }
+          }
+        } catch (err) {
+          spanStatus = 'error';
+          resultSummary = err instanceof Error ? err.message : 'Tool failed';
+        }
+
+        // Brief visual beat so the director sees each live step happen on the 3D canvas
+        await new Promise((r) => setTimeout(r, 220));
+
+        const doneSpan: TraceSpan = {
+          ...runningSpan,
+          workspace: currentWs,
+          status: spanStatus,
+          durationMs: Math.max(8, Math.round(performance.now() - tStep0)),
+          resultSummary,
+          tokensOut: estimateTokens(resultSummary),
+        };
+        completedSpans.push(doneSpan);
+
+        setTraceTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  spans: [...completedSpans],
+                  totalDurationMs: Math.round(performance.now() - turnStart),
+                }
+              : t
+          )
+        );
+      }
+
+      setTraceTurns((prev) =>
+        prev.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                status: aborted ? 'aborted' : 'ok',
+                totalDurationMs: Math.round(performance.now() - turnStart),
+              }
+            : t
+        )
+      );
+      setActiveDriveStepLabel(null);
+      setXrayDriving(false);
+    },
+    [
+      xrayPaired,
+      xrayOpen,
+      workspace,
+      forkReport,
+      gameGenome,
+      antiCheatRules,
+      activePolicy,
+      sculptActorLabel,
+      world.name,
+    ]
+  );
+
+  const handleRunMissionPreset = useCallback(
+    (preset: DirectorMissionPreset) => {
+      const guarded = enforceTaskGuardOnPlan(
+        preset.prompt,
+        preset.steps as unknown as RawCandidateStep[]
+      );
+      void executeLiveToolSteps(
+        preset.prompt,
+        guarded.steps,
+        'mission_preset',
+        {
+          promptTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+        },
+        guarded.interventions
+      );
+    },
+    [executeLiveToolSteps]
+  );
+
+  const handleTestCheaterCatch = useCallback(() => {
+    const attempt = buildSimulatedCheaterAttempt();
+    const guarded = enforceTaskGuardOnPlan(attempt.prompt, attempt.rogueSteps);
+    void executeLiveToolSteps(
+      `[Rogue Agent Test] ${attempt.prompt}`,
+      guarded.steps,
+      'mission_preset',
+      {
+        promptTokens: estimateTokens(attempt.prompt),
+        outputTokens: 0,
+        cachedTokens: 0,
+      },
+      guarded.interventions
+    );
+  }, [executeLiveToolSteps]);
+
+  const handleRunDirectorPrompt = useCallback(
+    async (prompt: string) => {
+      if (!xrayPaired) return;
+      setXrayDriving(true);
+      setActiveDriveStepLabel('Checking Task Guard & planning tools...');
+      try {
+        const res = await fetch('/api/agent-drive', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            activeWorkspace: workspace,
+            groundTruthPacket,
+          }),
+        });
+        const data = await res.json();
+        const rawCandidate: RawCandidateStep[] =
+          Array.isArray(data?.steps) && data.steps.length > 0
+            ? (data.steps as RawCandidateStep[])
+            : (buildLocalDirectorPlan(prompt) as unknown as RawCandidateStep[]);
+        const guarded = enforceTaskGuardOnPlan(prompt, rawCandidate);
+        await executeLiveToolSteps(
+          prompt,
+          guarded.steps,
+          'director_ai',
+          {
+            promptTokens: Number(data?.promptTokens) || estimateTokens(prompt),
+            outputTokens: Number(data?.outputTokens) || 0,
+            cachedTokens: Number(data?.cachedTokens) || 0,
+          },
+          guarded.interventions
+        );
+      } catch {
+        const fallback = buildLocalDirectorPlan(
+          prompt
+        ) as unknown as RawCandidateStep[];
+        const guarded = enforceTaskGuardOnPlan(prompt, fallback);
+        await executeLiveToolSteps(
+          prompt,
+          guarded.steps,
+          'mission_preset',
+          {
+            promptTokens: estimateTokens(prompt),
+            outputTokens: 0,
+            cachedTokens: 0,
+          },
+          guarded.interventions
+        );
+      }
+    },
+    [xrayPaired, workspace, groundTruthPacket, executeLiveToolSteps]
+  );
+
+  const groundTruthBytes = useMemo(
+    () => (groundTruthPacket ? JSON.stringify(groundTruthPacket).length : 420),
+    [groundTruthPacket]
+  );
+
+  const ecsTokenEconomy = useMemo(
+    () => computeEcsTokenEconomy(ecsGenome),
+    [ecsGenome]
+  );
+
+  const activeWireTokens =
+    workspace === 'asset'
+      ? assetTokenEconomy.wireTokens
+      : workspace === 'world'
+        ? worldTokenEconomy.wireTokens
+        : engineMode === 'ecs'
+          ? ecsTokenEconomy.wireTokens
+          : 145;
+
+  const contextBreakdown = useMemo(
+    () =>
+      computeContextBreakdown(traceTurns, groundTruthBytes, activeWireTokens),
+    [traceTurns, groundTruthBytes, activeWireTokens]
+  );
+
+  const toolStats = useMemo(() => summarizeToolStats(traceTurns), [traceTurns]);
+
+  const activeCastCount = useMemo(
+    () => cinemaStage.marks.filter((m) => m.enabled).length,
+    [cinemaStage.marks]
+  );
+
+  const activeVenueTitle = useMemo(
+    () =>
+      cinemaStage.mode === 'indoor_room'
+        ? getIndoorRoomPreset(cinemaStage.roomId).name
+        : world.name,
+    [cinemaStage.mode, cinemaStage.roomId, world.name]
+  );
+
+  const groundTruthSummary = useMemo(() => {
+    if (workspace === 'engine' && engineMode === 'ecs') {
+      return `ECS: ${ecsGenome.name} (${ecsGenome.genre}) · ${ecsGenome.archetypes.length} Archetypes · ${ecsGenome.rules.filter((r) => r.enabled).length} Rules · 3s Sensor ${ecsAudit?.status ?? 'PASS'}`;
+    }
+    if (groundTruthPacket && workspace === 'engine') {
+      return `Score ${groundTruthPacket.score.home}-${groundTruthPacket.score.away} · Puck ${groundTruthPacket.ball.speedKmh} km/h · Teamwork IQ ${groundTruthPacket.fairPlay.teamworkIQ} · Invariants ${groundTruthPacket.invariants.status}`;
+    }
+    return workspace === 'engine'
+      ? `HBHL ${AGE_COACHING_TIERS[ageTierId].label} · ${activeClub.abbr} · Play: ${activePlay.name}`
+      : workspace === 'world'
+        ? `Cinema: ${activeVenueTitle} · ${activeCastCount} Cast Marks · Beat-FX ${cinemaStage.beatFx.preset} (${cinemaStage.beatFx.bpm} BPM) · Rig ${cinema.rigMode}${latestShotPack ? ' · Shot Pack Verified' : ''}`
+        : `Sculpt: ${sculptActorLabel} · ${assembly.totalTriangles.toLocaleString()} tris`;
+  }, [
+    engineMode,
+    ecsGenome,
+    ecsAudit,
+    groundTruthPacket,
+    workspace,
+    ageTierId,
+    activeClub.abbr,
+    activePlay.name,
+    activeVenueTitle,
+    activeCastCount,
+    cinemaStage.beatFx.preset,
+    cinemaStage.beatFx.bpm,
+    cinema.rigMode,
+    latestShotPack,
+    sculptActorLabel,
+    assembly.totalTriangles,
+  ]);
+
+  const isDarkSky =
+    cinemaStage.mode === 'indoor_room' ||
+    world.atmosphere.timeOfDay < 5.6 ||
+    world.atmosphere.timeOfDay > 18.8 ||
+    world.atmosphere.waterStyle === 'lava';
+  const isDarkBackdrop = backdrop === 'foundry';
+  const isDarkTheme =
+    workspace === 'hub' || workspace === 'engine'
+      ? true
+      : workspace === 'asset'
+        ? isDarkBackdrop
+        : isDarkSky;
+
+  const carveCount = useMemo(
+    () => genome.parts.filter((p) => p.booleanOp === 'subtract').length,
+    [genome.parts]
+  );
+
+  const cloudDefaultSlug = useMemo(() => {
+    const raw =
+      workspace === 'asset'
+        ? importedGlb
+          ? importedGlb.name
+          : genome.name
+        : workspace === 'world'
+          ? world.name
+          : engineMode === 'ecs'
+            ? ecsGenome.name
+            : gameGenome.name;
+    return (
+      raw
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 36) || 'northbarn_shot'
+    );
+  }, [
+    workspace,
+    importedGlb,
+    genome.name,
+    world.name,
+    engineMode,
+    ecsGenome.name,
+    gameGenome.name,
+  ]);
+
+  const cloudDefaultPromptSeed = useMemo(() => {
+    if (workspace === 'asset') {
+      const label = importedGlb ? importedGlb.name : genome.name;
+      return `${label} — studio hero 3D asset, physically based materials, crisp edge bevels, subtle rim lighting`;
+    }
+    if (workspace === 'world') {
+      return `${world.name} — ${world.description}`;
+    }
+    return engineMode === 'ecs'
+      ? `${ecsGenome.name} — ${ecsGenome.pitch}`
+      : `${gameGenome.name} — ${gameGenome.pitch}`;
+  }, [
+    workspace,
+    importedGlb,
+    genome.name,
+    world.name,
+    world.description,
+    engineMode,
+    ecsGenome.name,
+    ecsGenome.pitch,
+    gameGenome.name,
+    gameGenome.pitch,
+  ]);
+
+  const handleCaptureViewportPng = useCallback((): string | null => {
+    try {
+      const canvas = document.querySelector('main canvas') as
+        | (HTMLCanvasElement & { __loomCapturePng?: () => string })
+        | null;
+      if (!canvas) return null;
+      if (typeof canvas.__loomCapturePng === 'function') {
+        return canvas.__loomCapturePng();
+      }
+      return canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const activeStudioRoom =
+    nbState.activeRoute === 'hub'
+      ? null
+      : nbState.studios[nbState.activeRoute];
+
+  const returnToStudioLabel =
+    nbState.activeRoute === 'film'
+      ? `Music & Video Studio (Stage ${nbState.studios.film.activeStage})`
+      : nbState.activeRoute === 'game'
+        ? `Game Studio (Stage ${nbState.studios.game.activeStage})`
+        : nbState.activeRoute === 'app'
+          ? `App & Web Studio (Stage ${nbState.studios.app.activeStage})`
+          : 'North Barn Studio Hub';
+
+  if (workspace === 'hub') {
+    return (
+      <div className="w-screen h-screen overflow-hidden bg-[#09090B] text-[#F4F4F5] flex flex-col">
+        <NorthBarnTopBar
+          activeRoute={nbState.activeRoute}
+          activeRoom={activeStudioRoom}
+          onNavigateRoute={(route) =>
+            setNbState((prev) => ({ ...prev, activeRoute: route }))
+          }
+          onSelectStage={(stage) => {
+            if (!activeStudioRoom) return;
+            if (isStudioStageUnlocked(activeStudioRoom, stage)) {
+              handleUpdateStudioRoom(activeStudioRoom.studioId, {
+                activeStage: stage,
+              });
+            }
+          }}
+          onApproveCurrentStage={() => {
+            if (activeStudioRoom) {
+              handleApproveNbStage(activeStudioRoom.studioId);
+            }
+          }}
+          onToggleGuide={() => {
+            if (activeStudioRoom) {
+              handleUpdateStudioRoom(activeStudioRoom.studioId, {
+                guideVisible: !activeStudioRoom.guideVisible,
+              });
+            }
+          }}
+          snapDockOpen={nbState.snapDockOpen}
+          snapDockTab={nbState.snapDockTab}
+          onToggleSnapTab={(tab: SnapDockTabId) =>
+            setNbState((prev) => ({
+              ...prev,
+              snapDockOpen:
+                prev.snapDockOpen && prev.snapDockTab === tab ? false : true,
+              snapDockTab: tab,
+            }))
+          }
+          hubJarvisOpen={nbState.hubJarvisOpen}
+          onToggleHubJarvis={() =>
+            setNbState((prev) => ({
+              ...prev,
+              hubJarvisOpen: !prev.hubJarvisOpen,
+            }))
+          }
+          onOpenHistoryModal={() => setHistoryModalOpen(true)}
+          onOpen3DCinemaStage={() => {
+            setWorkspace('world');
+            setWorldTab('stage');
+          }}
+          onOpen3DSculptor={() => {
+            setWorkspace('asset');
+            setAssetTab('synthesize');
+          }}
+          onOpen3DGameEngine={() => {
+            setWorkspace('engine');
+            setEngineMode('hbhl');
+            setEngineTab('academy');
+          }}
+          driveConnected={driveConnected}
+          cloudMemoryEmail={cloudMemoryEmail ?? driveUserEmail}
+          onGoogleSignIn={() => void handleSignInGoogleDrive()}
+          runpodOpen={cloudGpuOpen}
+          onOpenRunpodGpu={() => setCloudGpuOpen((v) => !v)}
+        />
+
+        {nbState.activeRoute === 'hub' ? (
+          <UnifiedHubLanding
+            state={nbState}
+            driveConnected={driveConnected}
+            driveUserEmail={driveUserEmail ?? cloudMemoryEmail}
+            driveAuthBusy={driveAuthBusy}
+            driveScanBusy={driveScanBusy}
+            driveError={driveError}
+            driveScan={driveScan}
+            driveSearchResults={driveSearchResults}
+            cloudSyncedCount={cloudSyncedCount}
+            hubJarvisBusy={jarvisBusy}
+            onOpenStudio={(studioId) =>
+              setNbState((prev) => ({ ...prev, activeRoute: studioId }))
+            }
+            onSelectProjectPreset={handleSelectProjectPreset}
+            onOpen3DCinemaStage={() => {
+              setWorkspace('world');
+              setWorldTab('stage');
+            }}
+            onOpen3DSculptor={() => {
+              setWorkspace('asset');
+              setAssetTab('synthesize');
+            }}
+            onOpen3DGameEngine={() => {
+              setWorkspace('engine');
+              setEngineMode('hbhl');
+              setEngineTab('academy');
+            }}
+            onGoogleSignIn={() => void handleSignInGoogleDrive()}
+            onGoogleSignOut={() => void handleSignOutGoogleDrive()}
+            onScanDrive={() => void handleRefreshDriveScan()}
+            onSearchDrive={(q) => void handleSearchDrive(q)}
+            onImportDriveToStudio={(studioId, file) => {
+              if (file.category === 'model_3d') {
+                void handleMountDriveGlbToStage(file);
+              } else {
+                handleAttachDriveFileToPlan(file);
+              }
+              setNbState((prev) => {
+                const next = importDriveFileToStudioVault(prev, studioId, file);
+                const added = next.studios[studioId].vaultEntities[0];
+                if (added) {
+                  void (async () => {
+                    const ok = await saveStudioRoomBlueprintToFirestore(
+                      next.studios[studioId]
+                    );
+                    if (ok) {
+                      await saveContinuityEntityToFirestore(studioId, added);
+                    }
+                  })();
+                }
+                return next;
+              });
+            }}
+            onAddPermanentNote={handleAddPermanentNote}
+            onDeletePermanentNote={handleDeletePermanentNote}
+            onCreateOrAutoProduceProject={(params) => {
+              setNbState((prev) => {
+                const baseRoom = prev.studios[params.studioId];
+                const maxStg = STUDIO_STAGE_DEFINITIONS[params.studioId].length;
+                const updatedRoom: IsolatedStudioRoomState = {
+                  ...baseRoom,
+                  projectTitle: params.title,
+                  kindTag: params.kindTag,
+                  storyOrConceptText: params.conceptSummary,
+                  directorMode: params.autoProduce ? 'one_shot' : 'co_direct',
+                  activeStage: params.autoProduce ? maxStg : 1,
+                  highestApprovedStage: params.autoProduce ? maxStg : 0,
+                };
+                void saveStudioRoomBlueprintToFirestore(updatedRoom);
+                return {
+                  ...prev,
+                  activeRoute: params.studioId,
+                  studios: {
+                    ...prev.studios,
+                    [params.studioId]: updatedRoom,
+                  },
+                };
+              });
+            }}
+            onToggleStageMagicArm={(studioId, trickId) => {
+              let errOut: string | null = null;
+              setNbState((prev) => {
+                const res = toggleArmedStageMagicTrick(prev, studioId, trickId);
+                errOut = res.conflictError;
+                return res.nextState;
+              });
+              return errOut;
+            }}
+            onChangeGameRuleFence={(fence: GameDivisionRuleFence) =>
+              handleUpdateStudioRoom('game', { gameRuleFence: fence })
+            }
+            onMarkOsProofDone={() =>
+              setNbState((prev) => ({
+                ...prev,
+                osProofStages: prev.osProofStages.map((s) =>
+                  s.stage === 6
+                    ? {
+                        ...s,
+                        status: 'verified',
+                        shaShort: 'f09a44b',
+                        receiptOutput:
+                          'Stage 6 Human Gate Signed Off by Aaron · All 3 Studios & Firestore Memory Verified.',
+                      }
+                    : s
+                ),
+              }))
+            }
+            onBounceOsProof={(fixNote) =>
+              setNbState((prev) => ({
+                ...prev,
+                osProofStages: prev.osProofStages.map((s) =>
+                  s.stage === 6
+                    ? {
+                        ...s,
+                        status: 'bounced',
+                        receiptOutput: `Stage 6 Sent Back for Fixes: "${fixNote}"`,
+                      }
+                    : s
+                ),
+              }))
+            }
+            onTestTaskGuardSpoofBlock={() =>
+              setNbState((prev) => ({
+                ...prev,
+                osProofSpoofsBlocked: prev.osProofSpoofsBlocked + 1,
+              }))
+            }
+            onToggleHubJarvis={() =>
+              setNbState((prev) => ({
+                ...prev,
+                hubJarvisOpen: !prev.hubJarvisOpen,
+              }))
+            }
+            onSendHubJarvisMessage={(txt, atts) =>
+              void handleSendScopedJarvisMessage('hub', txt, atts)
+            }
+            onStopHubJarvis={handleStopScopedJarvis}
+          />
+        ) : (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {nbState.activeRoute === 'film' && (
+              <FilmStudioWorkspace
+                room={nbState.studios.film}
+                filmPlan={videoPlan}
+                hasCapturedShotPack={Boolean(latestShotPack)}
+                driveConnected={driveConnected}
+                stageConfig={cinemaStage}
+                customActorGenome={stagedAssetGenome ?? genome}
+                importedGlb={importedGlb}
+                markGlbSlots={markGlbSlots}
+                onSelectProjectPreset={(projectId) =>
+                  handleSelectProjectPreset('film', projectId)
+                }
+                onUpdateRoom={(patch) => handleUpdateStudioRoom('film', patch)}
+                onUpdateFilmScene={handleUpdateFilmScene}
+                onSelectDirectorMode={(mode: DirectorMode) =>
+                  handleUpdateStudioRoom('film', { directorMode: mode })
+                }
+                onOpenSnapTab={(tab) =>
+                  setNbState((prev) => ({
+                    ...prev,
+                    snapDockOpen: true,
+                    snapDockTab: tab,
+                  }))
+                }
+                onAskJarvisQuickPrompt={(prompt) =>
+                  void handleSendScopedJarvisMessage('film', prompt, [])
+                }
+                onAutoFinishAllStages={() => handleAutoFinishNbStudio('film')}
+                onApproveCurrentStage={() => handleApproveNbStage('film')}
+                onBounceBackStage={(target, note) =>
+                  handleBounceNbStage('film', target, note)
+                }
+                onAddVaultEntity={(ent) =>
+                  handleAddStudioVaultEntity('film', ent)
+                }
+                onAddVaultSuite={(entities) =>
+                  handleAddStudioVaultSuite('film', entities)
+                }
+                onRemoveVaultEntity={(id) =>
+                  handleRemoveStudioVaultEntity('film', id)
+                }
+                onTogglePinVaultEntity={(id) =>
+                  handleTogglePinVaultEntity('film', id)
+                }
+                onUpdateThoughtDecision={handleUpdateThoughtDecision}
+                onToggleBeatToolMix={handleToggleBeatToolMix}
+                onUpdateBeatVace={(beatId, vace) =>
+                  setVideoPlan((prev) => ({
+                    ...prev,
+                    beats: prev.beats.map((b) =>
+                      b.id === beatId
+                        ? { ...b, vaceStrength: clampSafeVace(vace) }
+                        : b
+                    ),
+                  }))
+                }
+                onStageBeatIn3D={(beat) => handleStageBeatIn3DCinema(beat, false)}
+                onOpenLive3DStage={() => {
+                  setWorkspace('world');
+                  setWorldTab('stage');
+                }}
+                onOpen3DSculptor={() => {
+                  setWorkspace('asset');
+                  setAssetTab('synthesize');
+                }}
+                onOpenCharacterForge={() =>
+                  handleOpenCharacterForgeForSlot('mark_lead')
+                }
+                onCapture3DShotPack={() => {
+                  handleStageBeatIn3DCinema(videoPlan.beats[0], true);
+                }}
+                onOpenRunpodGpu={() => setCloudGpuOpen(true)}
+                onQueueBeatToDrive={handleRequestSaveBeatToDrive}
+                onQueueShotPackJsonToDrive={async (fileName, jsonPayload) => {
+                  if (!driveConnected) {
+                    throw new Error(
+                      'Sign in with Google Drive first, or download the Shot Pack JSON directly for RunPod / Antigravity.'
+                    );
+                  }
+                  const saved = await saveConfirmedJobAndShotPackToDrive({
+                    northBarnRootFolderId:
+                      driveScan?.northBarnFolder?.id ?? null,
+                    jobFilename: fileName,
+                    jobPayload: (jsonPayload ?? {}) as Record<string, unknown>,
+                  });
+                  const msg = `Saved ${saved.savedFiles.join(', ')} to Google Drive (${saved.rootFolderName}).`;
+                  setDriveSaveReceipt(msg);
+                  return msg;
+                }}
+              />
+            )}
+
+            {nbState.activeRoute === 'game' && (
+              <GameStudioWorkspace
+                room={nbState.studios.game}
+                onUpdateRoom={(patch) => handleUpdateStudioRoom('game', patch)}
+                onSelectDirectorMode={(mode: DirectorMode) =>
+                  handleUpdateStudioRoom('game', { directorMode: mode })
+                }
+                onChangeRuleFence={(fence) =>
+                  handleUpdateStudioRoom('game', { gameRuleFence: fence })
+                }
+                onOpenSnapTab={(tab) =>
+                  setNbState((prev) => ({
+                    ...prev,
+                    snapDockOpen: true,
+                    snapDockTab: tab,
+                  }))
+                }
+                onAskJarvisQuickPrompt={(prompt) =>
+                  void handleSendScopedJarvisMessage('game', prompt, [])
+                }
+                onAutoFinishAllStages={() => handleAutoFinishNbStudio('game')}
+                onApproveCurrentStage={() => handleApproveNbStage('game')}
+                onBounceBackStage={(target, note) =>
+                  handleBounceNbStage('game', target, note)
+                }
+                onAddVaultEntity={(ent) =>
+                  handleAddStudioVaultEntity('game', ent)
+                }
+                onToggleStageMagicArm={(trickId) => {
+                  let errOut: string | null = null;
+                  setNbState((prev) => {
+                    const res = toggleArmedStageMagicTrick(
+                      prev,
+                      'game',
+                      trickId
+                    );
+                    errOut = res.conflictError;
+                    return res.nextState;
+                  });
+                  return errOut;
+                }}
+                onLaunchLive60fpsEngine={(div) => {
+                  setWorkspace('engine');
+                  setEngineMode(div === 'hbhl_sim' ? 'hbhl' : 'ecs');
+                  setEngineTab(div === 'hbhl_sim' ? 'academy' : 'play');
+                }}
+                onOpen3DSculptor={() => {
+                  setWorkspace('asset');
+                  setAssetTab('synthesize');
+                }}
+              />
+            )}
+
+            {nbState.activeRoute === 'app' && (
+              <AppWebStudioWorkspace
+                room={nbState.studios.app}
+                onUpdateRoom={(patch) => handleUpdateStudioRoom('app', patch)}
+                onSelectDirectorMode={(mode: DirectorMode) =>
+                  handleUpdateStudioRoom('app', { directorMode: mode })
+                }
+                onOpenSnapTab={(tab) =>
+                  setNbState((prev) => ({
+                    ...prev,
+                    snapDockOpen: true,
+                    snapDockTab: tab,
+                  }))
+                }
+                onAskJarvisQuickPrompt={(prompt) =>
+                  void handleSendScopedJarvisMessage('app', prompt, [])
+                }
+                onAutoFinishAllStages={() => handleAutoFinishNbStudio('app')}
+                onApproveCurrentStage={() => handleApproveNbStage('app')}
+                onBounceBackStage={(target, note) =>
+                  handleBounceNbStage('app', target, note)
+                }
+                onAddVaultEntity={(ent) =>
+                  handleAddStudioVaultEntity('app', ent)
+                }
+              />
+            )}
+
+            {activeStudioRoom && (
+              <JarvisSideSnapDock
+                open={nbState.snapDockOpen}
+                floating={nbState.snapDockFloating}
+                activeTab={nbState.snapDockTab}
+                widthPx={nbState.snapDockWidthPx}
+                room={activeStudioRoom}
+                permanentNotes={nbState.permanentNotes}
+                driveFiles={
+                  driveSearchResults ?? driveScan?.recentStudioFiles ?? []
+                }
+                driveConnected={driveConnected}
+                jarvisBusy={jarvisBusy}
+                jarvisError={jarvisError}
+                onSelectTab={(tab) =>
+                  setNbState((prev) => ({ ...prev, snapDockTab: tab }))
+                }
+                onChangeWidthPx={(w) =>
+                  setNbState((prev) => ({ ...prev, snapDockWidthPx: w }))
+                }
+                onToggleFloating={() =>
+                  setNbState((prev) => ({
+                    ...prev,
+                    snapDockFloating: !prev.snapDockFloating,
+                  }))
+                }
+                onClose={() =>
+                  setNbState((prev) => ({ ...prev, snapDockOpen: false }))
+                }
+                onSendMessage={(txt, atts) =>
+                  void handleSendScopedJarvisMessage(
+                    activeStudioRoom.studioId,
+                    txt,
+                    atts
+                  )
+                }
+                onStopJarvis={handleStopScopedJarvis}
+                onAddPermanentMemory={(title, text, kind) =>
+                  handleAddPermanentNote({
+                    targetScope: activeStudioRoom.studioId,
+                    kind,
+                    title,
+                    text,
+                    pinned: true,
+                  })
+                }
+                onAutoFinishAllStages={() =>
+                  handleAutoFinishNbStudio(activeStudioRoom.studioId)
+                }
+                onPlaceReplyInStoryBox={(replyText) =>
+                  handleUpdateStudioRoom(activeStudioRoom.studioId, {
+                    storyOrConceptText: replyText,
+                  })
+                }
+                onPopulateCurrentStep={() =>
+                  void handleSendScopedJarvisMessage(
+                    activeStudioRoom.studioId,
+                    `Populate Stage ${activeStudioRoom.activeStage} for "${activeStudioRoom.projectTitle}" with tight visual continuity and update our board.`,
+                    []
+                  )
+                }
+                onImportDriveFileToVault={(file) =>
+                  setNbState((prev) =>
+                    importDriveFileToStudioVault(
+                      prev,
+                      activeStudioRoom.studioId,
+                      file
+                    )
+                  )
+                }
+                onTogglePinVaultEntity={(id) =>
+                  handleTogglePinVaultEntity(activeStudioRoom.studioId, id)
+                }
+                onUpdateTeaMix={(patch) =>
+                  handleUpdateStudioRoom(activeStudioRoom.studioId, {
+                    teaMix: { ...activeStudioRoom.teaMix, ...patch },
+                  })
+                }
+                onOpen3DSculptorWithAngle={() => {
+                  setWorkspace('asset');
+                  setAssetTab('synthesize');
+                }}
+                onGoogleSignIn={() => void handleSignInGoogleDrive()}
+              />
+            )}
+          </div>
+        )}
+
+        {/* Why Things Changed (Stage & Revision Audit Log Modal) */}
+        {historyModalOpen && activeStudioRoom && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="history-modal-title"
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3 max-h-[80vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h2
+                  id="history-modal-title"
+                  className="text-base font-bold text-[#F4F4F5]"
+                >
+                  Why Things Changed — {activeStudioRoom.projectTitle}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setHistoryModalOpen(false)}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="space-y-2">
+                {activeStudioRoom.historyLog.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-lg bg-[#17171F] border border-[#252530] p-3 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[#38BDF8] tabular-nums">
+                      <span>
+                        Stage {item.fromStage} → Stage {item.toStage}
+                      </span>
+                      <span>{item.timestamp}</span>
+                    </div>
+                    <p className="text-[#F4F4F5]">{item.summary}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Explicit Google Drive Write Confirmation Modal */}
+        {pendingDriveSave && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="drive-confirm-title"
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3">
+              <h2
+                id="drive-confirm-title"
+                className="text-base font-bold text-[#F4F4F5]"
+              >
+                Confirm Google Drive Cloud GPU Queue Write
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Save Scene {pendingDriveSave.beat.beatNumber} (
+                {pendingDriveSave.beat.sectionLabel}) Shot Pack into{' '}
+                <strong className="text-[#FEF3C7]">
+                  MyDrive/{pendingDriveSave.targetFolderLabel}
+                </strong>
+                :
+              </p>
+              <ul className="rounded-lg bg-[#09090B] border border-[#252530] p-3 text-xs font-mono text-[#D1FAE5] space-y-1">
+                {pendingDriveSave.filesToCreate.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingDriveSave(null)}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={driveSaveBusy}
+                  onClick={() => void handleConfirmSaveBeatToDrive()}
+                  className="min-h-[38px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                >
+                  {driveSaveBusy ? 'Saving to Drive...' : 'Confirm & Save to Drive'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {driveSaveReceipt && (
+          <div className="fixed bottom-4 right-4 z-40 rounded-xl bg-[#0E221B] border border-[#34D399] px-4 py-2.5 text-xs text-[#D1FAE5] flex items-center gap-3 shadow-xl">
+            <span>{driveSaveReceipt}</span>
+            <button
+              type="button"
+              onClick={() => setDriveSaveReceipt(null)}
+              className="font-bold underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        <CloudGpuDrawer
+          open={cloudGpuOpen}
+          onClose={() => setCloudGpuOpen(false)}
+          isDarkTheme={isDarkTheme}
+          workspace={workspace}
+          defaultPromptSeed={cloudDefaultPromptSeed}
+          defaultSlug={cloudDefaultSlug}
+          injectedShotPack={latestShotPack}
+          onCaptureViewportPng={handleCaptureViewportPng}
+          onMountForgedGlb={handleImportGlbFile}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={
+        {
+          '--xray-offset': xrayOpen || cloudGpuOpen ? '392px' : '0px',
+        } as React.CSSProperties
+      }
+      className={`relative w-screen h-screen overflow-hidden ${
+        isDarkTheme ? 'bg-[#0B0E14]' : 'bg-[#eceef2]'
+      }`}
+    >
+      {/* Loom3D 3D Workbench Top Bar (Sculpt / 3D Cinema Stage / 60fps Game Engine) */}
+      <TopBar
+        workspace={workspace}
+        onSelectWorkspace={(ws) => {
+          setWorkspace(ws);
+          setDockCollapsed(false);
+        }}
+        hubTab={hubTab}
+        onSelectHubTab={setHubTab}
+        assetTab={assetTab}
+        onSelectAssetTab={handleSelectAssetTab}
+        worldTab={worldTab}
+        onSelectWorldTab={handleSelectWorldTab}
+        engineTab={engineTab}
+        onSelectEngineTab={handleSelectEngineTab}
+        onOpenExport={() =>
+          workspace === 'asset'
+            ? setAssetExportOpen(true)
+            : workspace === 'world'
+              ? setWorldExportOpen(true)
+              : setEngineExportOpen(true)
+        }
+        cloudGpuOpen={cloudGpuOpen}
+        onToggleCloudGpu={() =>
+          setCloudGpuOpen((prev) => {
+            const next = !prev;
+            if (next) setXrayOpen(false);
+            return next;
+          })
+        }
+        xrayOpen={xrayOpen}
+        xrayPaired={xrayPaired}
+        xrayDriving={xrayDriving}
+        onToggleXRay={() =>
+          setXrayOpen((prev) => {
+            const next = !prev;
+            if (next) setCloudGpuOpen(false);
+            return next;
+          })
+        }
+        isDarkTheme={isDarkTheme}
+      />
+
+      {/* Persistent Return-to-Active-Studio Pill across all 3D Engines */}
+      <div className="fixed top-[64px] right-5 z-20">
+        <button
+          type="button"
+          onClick={() => setWorkspace('hub')}
+          className="min-h-[38px] px-3.5 rounded-lg bg-[#111116]/90 hover:bg-[#17171F] border border-[#F59E0B] text-[#FEF3C7] text-xs font-bold shadow-lg backdrop-blur-md"
+        >
+          ← Return to {returnToStudioLabel}
+        </button>
+      </div>
+
+      {/* Full-Viewport 3D Canvas (single active WebGL context per 3D workspace) */}
+      <main className="w-full h-full pt-14">
+        {workspace === 'engine' ? (
+          engineMode === 'ecs' ? (
+            <EcsGraphViewport
+              ref={ecsViewportRef}
+              genome={ecsGenome}
+              cameraRigOverride={ecsCameraOverride}
+              timeScale={engineTimeScale}
+              aiDemoMode={aiDemoMode}
+              mountCustomHero={customHeroScope !== 'off'}
+              customHeroGenome={transferredAssetGenome ?? genome}
+              importedGlb={importedGlb}
+              onAuditResult={setEcsAudit}
+            />
+          ) : (
+            <PhysicsEngineViewport
+              ref={engineViewportRef}
+              genome={gameGenome}
+              cameraMode={engineCameraMode}
+              timeScale={engineTimeScale}
+              showVectors={showForceVectors}
+              aiDemoMode={aiDemoMode}
+              activePolicy={activePolicy}
+              ageTierId={ageTierId}
+              activePlay={activePlay}
+              showPlaybookOverlay={showPlaybookOverlay}
+              mirrorPlayY={mirrorPlayY}
+              customHeroGenome={transferredAssetGenome ?? genome}
+              importedGlb={importedGlb}
+              customHeroScope={customHeroScope}
+              transferredWorld={
+                worldMountedInEngine ? (transferredWorldGenome ?? world) : null
+              }
+              onPhaseChange={(nextPhase) => {
+                if (nextPhase === 'playing') {
+                  setDockCollapsed(true);
+                }
+              }}
+              onRequestTimeTravel={handleOpenTimeTravel}
+            />
+          )
+        ) : workspace === 'asset' ? (
+          <StudioViewport
+            ref={assetViewportRef}
+            assembly={assembly}
+            shadingMode={shadingMode}
+            backdrop={backdrop}
+            showSkeleton={showSkeleton}
+            explodeAmount={modulators.explodeAmount}
+            massScale={modulators.massScale}
+            selectedPartId={selectedPartId}
+            selectedNodeIndex={selectedNodeIdx}
+            onSelectPart={handleSelectPartFromViewport}
+            onSelectNode={handleSelectNodeFromViewport}
+            onUpdateNode={handleUpdateNodeDirect}
+            physicsReport={physicsReport}
+            showPhysicsOverlay={showPhysicsOverlay}
+            kineticConfig={kineticConfig}
+            importedGlb={importedGlb}
+            rendererBackend={rendererBackend}
+            onBackendStatusChange={({ activeBackend, probe }) => {
+              setActiveRendererBackend(activeBackend);
+              setWebGpuReport(probe);
+            }}
+          />
+        ) : (
+          <WorldViewport
+            ref={worldViewportRef}
+            world={world}
+            compiled={compiledWorld}
+            stageConfig={cinemaStage}
+            cameraMode={worldCameraMode}
+            cinema={cinema}
+            showDiagnostics={showWorldDiagnostics}
+            liveActors={liveWorldActors}
+            customActorGenome={stagedAssetGenome ?? genome}
+            importedGlb={importedGlb}
+            markGlbSlots={markGlbSlots}
+            rendererBackend={rendererBackend}
+            onBackendStatusChange={({ activeBackend, probe }) => {
+              setActiveRendererBackend(activeBackend);
+              setWebGpuReport(probe);
+            }}
+            onMountMarkGlb={(markId, asset, clipIndex) => {
+              setMarkGlbSlots((prev) => ({ ...prev, [markId]: asset }));
+              setCinemaStage((prev) => ({
+                ...prev,
+                marks: prev.marks.map((m) =>
+                  m.id === markId
+                    ? {
+                        ...m,
+                        enabled: true,
+                        actorSource: 'custom_glb',
+                        customGlbName: asset.filename,
+                        customGlbClipIndex:
+                          clipIndex !== undefined
+                            ? clipIndex
+                            : m.customGlbClipIndex,
+                      }
+                    : m
+                ),
+              }));
+            }}
+            onOpenCharacterForge={() =>
+              handleOpenCharacterForgeForSlot(cinemaStage.selectedMarkId)
+            }
+            onSelectLandmark={(lmId) => {
+              if (lmId) {
+                worldViewportRef.current?.focusLandmark(lmId);
+              }
+            }}
+          />
+        )}
+      </main>
+
+      {/* Quiet Unboxed Top-Left Metadata for Sculpt & Cinema */}
+      {workspace === 'asset' && (
+        <div
+          className={`fixed top-[72px] left-6 z-10 pointer-events-none select-none max-w-md ${
+            isDarkBackdrop ? 'text-slate-100' : 'text-slate-900'
+          }`}
+        >
+          <h1 className="font-display text-xl font-semibold tracking-tight leading-tight">
+            {importedGlb ? importedGlb.name : genome.name}
+          </h1>
+          <p
+            className={`mt-1 text-xs font-mono-tabular ${
+              isDarkBackdrop ? 'text-slate-400' : 'text-slate-500'
+            }`}
+          >
+            {importedGlb ? (
+              <>
+                Imported Blender GLB · {importedGlb.triangleCount.toLocaleString()} tris ·{' '}
+                {importedGlb.widthM}×{importedGlb.heightM}×{importedGlb.depthM}m
+              </>
+            ) : (
+              <>
+                {genome.category} · {assembly.parts.length} parts
+                {carveCount > 0 ? ` · ${carveCount} carve` : ''} ·{' '}
+                {assembly.totalTriangles.toLocaleString()} tris ·{' '}
+                {assetTokenEconomy.wireTokens} wire tokens
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
+      {workspace === 'world' && (
+        <div
+          className={`fixed top-[72px] left-6 z-10 pointer-events-none select-none max-w-lg ${
+            isDarkSky
+              ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
+              : 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.75)]'
+          }`}
+        >
+          <h1 className="font-display text-xl font-semibold tracking-tight leading-tight">
+            {activeVenueTitle}
+          </h1>
+          <p
+            className={`mt-1 text-xs font-mono-tabular ${
+              isDarkSky ? 'text-slate-200' : 'text-slate-700'
+            }`}
+          >
+            {cinemaStage.mode === 'indoor_room' ? (
+              <>
+                Blender-Free Stage · {activeCastCount} floor-plan marks ·{' '}
+                {cinema.focalLengthMm}mm {cinema.rigMode} ·{' '}
+                {cinemaStage.beatFx.preset === 'off'
+                  ? 'Clean lighting'
+                  : `60fps ${
+                      BEAT_FX_PRESETS.find((f) => f.id === cinemaStage.beatFx.preset)
+                        ?.label ?? 'Beat FX'
+                    } @ ${cinemaStage.beatFx.bpm} BPM`}
+              </>
+            ) : (
+              <>
+                {world.genre} · {activeCastCount} floor-plan marks ·{' '}
+                {compiledWorld.physics.walkablePct}% walkable ·{' '}
+                {worldTokenEconomy.wireTokens} SWG tokens
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
+      {/* Collapsible Unified Bottom Control Dock */}
+      {workspace === 'engine' ? (
+        <EngineDock
+          activeTab={engineTab}
+          collapsed={dockCollapsed}
+          onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+          engineMode={engineMode}
+          onChangeEngineMode={(nextMode) => {
+            setEngineMode(nextMode);
+          }}
+          ecsGenome={ecsGenome}
+          onReplaceEcsGenome={(next) => {
+            setEcsGenome(next);
+            setEcsSynthError(null);
+            setEcsAudit(auditEcsWorldPlayability(next));
+          }}
+          onPatchEcsGenome={(updater) =>
+            setEcsGenome((prev) => {
+              const updated = updater(prev);
+              return updated;
+            })
+          }
+          ecsCameraOverride={ecsCameraOverride}
+          onChangeEcsCameraOverride={setEcsCameraOverride}
+          ecsAudit={ecsAudit}
+          onRunEcsAudit={() => {
+            const audit =
+              ecsViewportRef.current?.runPlayabilityAudit() ??
+              auditEcsWorldPlayability(ecsGenome);
+            setEcsAudit(audit);
+          }}
+          onResetEcsGame={() => ecsViewportRef.current?.resetGame()}
+          onSynthesizeEcs={handleSynthesizeEcs}
+          ecsSynthesizing={ecsSynthesizing}
+          ecsSynthError={ecsSynthError}
+          lastEcsSynthMeta={lastEcsSynthMeta}
+          genome={gameGenome}
+          onReplaceGenome={(next) => {
+            setGameGenome(next);
+            setLastTuneReport(null);
+            setGameSynthError(null);
+          }}
+          onPatchGenome={(updater) => setGameGenome((prev) => updater(prev))}
+          cameraMode={engineCameraMode}
+          onChangeCameraMode={setEngineCameraMode}
+          timeScale={engineTimeScale}
+          onChangeTimeScale={setEngineTimeScale}
+          showVectors={showForceVectors}
+          onToggleVectors={() => setShowForceVectors((v) => !v)}
+          aiDemoMode={aiDemoMode}
+          onToggleAiDemo={() => setAiDemoMode((v) => !v)}
+          onAutoTune={handleAutoTuneGame}
+          lastTuneReport={lastTuneReport}
+          onSynthesizeGame={handleSynthesizeGame}
+          synthesizing={gameSynthesizing}
+          synthError={gameSynthError}
+          lastSynthMeta={lastGameSynthMeta}
+          antiCheatRules={antiCheatRules}
+          onChangeAntiCheatRules={setAntiCheatRules}
+          activePolicy={activePolicy}
+          lastTrainResult={lastTrainResult}
+          onRunTrainer={handleRunAntiCheatTrainer}
+          customHeroScope={customHeroScope}
+          customHeroName={
+            importedGlb ? `${importedGlb.name} (GLB)` : (transferredAssetGenome ?? genome).name
+          }
+          onCycleCustomHeroScope={() => {
+            setTransferredAssetGenome(structuredClone(genome));
+            setCustomHeroScope((prev) =>
+              prev === 'off' ? 'player' : prev === 'player' ? 'team' : 'off'
+            );
+          }}
+          worldMounted={worldMountedInEngine}
+          worldName={(transferredWorldGenome ?? world).name}
+          onToggleMountWorld={() => {
+            if (!worldMountedInEngine) {
+              setTransferredWorldGenome(structuredClone(world));
+              setWorldMountedInEngine(true);
+            } else {
+              setWorldMountedInEngine(false);
+            }
+          }}
+          onResetMatch={() => engineViewportRef.current?.resetMatch()}
+          ageTierId={ageTierId}
+          onSelectAgeTier={handleSelectAgeTier}
+          activeClub={activeClub}
+          onSelectClub={handleSelectClub}
+          activePlay={activePlay}
+          onSelectPlay={(play) => {
+            setActivePlay(play);
+            setShowPlaybookOverlay(true);
+          }}
+          showPlaybookOverlay={showPlaybookOverlay}
+          onTogglePlaybookOverlay={() => setShowPlaybookOverlay((v) => !v)}
+          mirrorPlayY={mirrorPlayY}
+          onToggleMirrorPlayY={() => setMirrorPlayY((v) => !v)}
+          physicsSubTab={physicsSubTab}
+          onChangePhysicsSubTab={(sub) => {
+            setPhysicsSubTab(sub);
+            if (sub === 'timetravel' && !groundTruthPacket) {
+              const pkt = engineViewportRef.current?.getGroundTruthPacket();
+              if (pkt) setGroundTruthPacket(pkt);
+            }
+          }}
+          timelineMeta={timelineMeta}
+          forkReport={forkReport}
+          selectedForkId={selectedForkId}
+          groundTruthPacket={groundTruthPacket}
+          adoptedBranchBanner={adoptedBranchBanner}
+          onCaptureLiveBurst={handleCaptureLiveBurst}
+          onScrubFrame={handleScrubFrame}
+          onForkFutures={handleForkFutures}
+          onSelectForkBranch={handleSelectForkBranch}
+          onAdoptForkBranch={handleAdoptForkBranch}
+          onResumeFromFrame={handleResumeFromFrame}
+          onAiMutateFromTelemetry={handleAiMutateFromTelemetry}
+        />
+      ) : workspace === 'asset' ? (
+        <StudioDock
+          activeTab={assetTab}
+          collapsed={dockCollapsed}
+          onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+          genome={genome}
+          assembly={assembly}
+          modulators={modulators}
+          onChangeModulators={setModulators}
+          onResetModulators={() => setModulators({ ...DEFAULT_LATENT_MODULATORS })}
+          compilerMode={compilerMode}
+          onChangeCompilerMode={setCompilerMode}
+          shadingMode={shadingMode}
+          onChangeShadingMode={setShadingMode}
+          backdrop={backdrop}
+          onChangeBackdrop={setBackdrop}
+          showSkeleton={showSkeleton}
+          onToggleSkeleton={() => setShowSkeleton((s) => !s)}
+          selectedPartId={selectedPartId}
+          onSelectPart={(pid) => {
+            setSelectedPartId(pid);
+            setSelectedNodeIdx(0);
+          }}
+          selectedNodeIdx={selectedNodeIdx}
+          onSelectNodeIdx={setSelectedNodeIdx}
+          onReplaceGenome={handleReplaceGenome}
+          onSampleLatent={handleSampleAssetLatent}
+          latentBlendSummary={assetBlendSummary}
+          onCameraPreset={(preset: CameraPreset) =>
+            assetViewportRef.current?.setCameraPreset(preset)
+          }
+          onSynthesize={handleSynthesizeAsset}
+          synthesizing={assetSynthesizing}
+          synthError={assetSynthError}
+          lastSynthMeta={lastAssetSynthMeta}
+          physicsReport={physicsReport}
+          showPhysicsOverlay={showPhysicsOverlay}
+          onTogglePhysicsOverlay={() => setShowPhysicsOverlay((s) => !s)}
+          onCoEvolvePhysics={handleCoEvolvePhysics}
+          lastCoEvolve={lastCoEvolve}
+          kineticConfig={kineticConfig}
+          onChangeKineticConfig={setKineticConfig}
+          onToggleKineticPlay={handleToggleKineticPlay}
+          onBakeKineticPose={handleBakeKineticPose}
+          onStageInWorld={handleStageAssetInWorld}
+          onSendToGameEngine={handleSendAssetToGameEngine}
+          importedGlb={importedGlb}
+          glbImportError={glbImportError}
+          onImportGlbFile={handleImportGlbFile}
+          onClearImportedGlb={() => {
+            setImportedGlb(null);
+            setGlbImportError(null);
+          }}
+          rendererBackend={rendererBackend}
+          activeRendererBackend={activeRendererBackend}
+          webGpuReport={webGpuReport}
+          onChangeRendererBackend={setRendererBackend}
+          onOpenCharacterForge={() =>
+            handleOpenCharacterForgeForSlot('mark_lead')
+          }
+        />
+      ) : (
+        <WorldDock
+          activeTab={worldTab}
+          onSelectTab={handleSelectWorldTab}
+          collapsed={dockCollapsed}
+          onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+          world={world}
+          compiled={compiledWorld}
+          isDarkSky={isDarkSky}
+          stageConfig={cinemaStage}
+          onChangeStageConfig={setCinemaStage}
+          sculptActorLabel={sculptActorLabel}
+          markGlbSlots={markGlbSlots}
+          onUploadMarkGlb={handleUploadMarkGlb}
+          onClearMarkGlb={handleClearMarkGlb}
+          onOpenCharacterForge={handleOpenCharacterForgeForSlot}
+          onFocusMarkCamera={(markId, view) => {
+            worldViewportRef.current?.setCameraCloseUpOnMark(markId, view);
+          }}
+          latestShotPack={latestShotPack}
+          onCaptureShotPack={() => {
+            const pack = handleCaptureWan22ShotPack();
+            if (pack) {
+              appendManualTrace(
+                'Build Wan 2.2 Shot Pack',
+                'build_wan22_shot_pack',
+                `venue=${pack.venueLabel}`,
+                `4/4 PNGs + AOV · VACE ${pack.recommendedVaceStrength.toFixed(2)}`,
+                48,
+                'world'
+              );
+            }
+          }}
+          onSendShotPackToCloudGpu={() => handleSendShotPackToCloudGpu()}
+          onReplaceWorld={handleReplaceWorld}
+          onSampleLatent={handleSampleWorldLatent}
+          latentBlendSummary={worldBlendSummary}
+          onSynthesizeWorld={handleSynthesizeWorld}
+          synthesizing={worldSynthesizing}
+          synthError={worldSynthError}
+          lastSynthMeta={lastWorldSynthMeta}
+          showDiagnostics={showWorldDiagnostics}
+          onToggleDiagnostics={() => setShowWorldDiagnostics((s) => !s)}
+          onCoEvolveGeology={handleCoEvolveGeology}
+          lastGeologyResult={lastGeologyResult}
+          cinema={cinema}
+          onChangeCinema={setCinema}
+          onToggleCinemaPlay={handleToggleCinemaPlay}
+          liveActors={liveWorldActors}
+          onToggleLiveActors={() => setLiveWorldActors((v) => !v)}
+          onResetOverview={() => worldViewportRef.current?.resetOverviewCamera()}
+          onFocusLandmark={(id) => worldViewportRef.current?.focusLandmark(id)}
+          onExitPlaytest={() => setWorldTab('stage')}
+          onSendWorldToGameEngine={handleSendWorldToGameEngine}
+        />
+      )}
+
+      {/* Export Dialogs */}
+      <ExportModal
+        open={assetExportOpen}
+        onClose={() => setAssetExportOpen(false)}
+        genome={genome}
+        assembly={assembly}
+        onExportGLB={async (filename) => {
+          await assetViewportRef.current?.exportGLB(filename);
+        }}
+        onExportAnimatedGLB={async (filename) =>
+          assetViewportRef.current?.exportAnimatedGLB(filename)
+        }
+      />
+
+      <WorldExportModal
+        open={worldExportOpen}
+        onClose={() => setWorldExportOpen(false)}
+        world={world}
+        compiled={compiledWorld}
+        latestShotPack={latestShotPack}
+        onCaptureShotPack={handleCaptureWan22ShotPack}
+        onSendShotPackToCloudGpu={(pack) => handleSendShotPackToCloudGpu(pack)}
+        onExportGLB={async (filename) => {
+          await worldViewportRef.current?.exportGLB(filename);
+        }}
+        onRecordVideo={async (options) => {
+          if (!worldViewportRef.current) {
+            throw new Error('Cinema viewport is not ready.');
+          }
+          return worldViewportRef.current.recordBlockingVideo(options);
+        }}
+      />
+
+      <EngineExportModal
+        open={engineExportOpen}
+        onClose={() => setEngineExportOpen(false)}
+        engineMode={engineMode}
+        ecsGenome={ecsGenome}
+        ecsAudit={ecsAudit}
+        genome={gameGenome}
+        activePolicy={activePolicy}
+        activeClub={activeClub}
+        activePlay={activePlay}
+        ageTierId={ageTierId}
+        onExportGLB={async (filename) => {
+          if (engineMode === 'ecs') {
+            await ecsViewportRef.current?.exportGLB(filename);
+          } else {
+            await engineViewportRef.current?.exportGLB(filename);
+          }
+        }}
+      />
+
+      {/* Live Pair & AI X-Ray Slide-Over Drawer (pi-marimo + pi-viewer pattern) */}
+      <AiXRayDrawer
+        open={xrayOpen}
+        onClose={() => setXrayOpen(false)}
+        isDarkTheme={isDarkTheme}
+        paired={xrayPaired}
+        onTogglePaired={() => {
+          setXrayPaired((prev) => {
+            if (prev) driveAbortRef.current = true;
+            return !prev;
+          });
+        }}
+        driving={xrayDriving}
+        activeStepLabel={activeDriveStepLabel}
+        onStopDriving={() => {
+          driveAbortRef.current = true;
+        }}
+        onRunDirectorPrompt={(prompt) => {
+          void handleRunDirectorPrompt(prompt);
+        }}
+        onRunMissionPreset={handleRunMissionPreset}
+        onTestCheaterCatch={handleTestCheaterCatch}
+        guardHistory={guardHistory}
+        turns={traceTurns}
+        onClearTurns={() => setTraceTurns([])}
+        contextBreakdown={contextBreakdown}
+        toolStats={toolStats}
+        groundTruthSummary={groundTruthSummary}
+      />
+
+      {/* 48 GB Cloud GPU & Headless ComfyUI Bridge Slide-Over Drawer */}
+      <CloudGpuDrawer
+        open={cloudGpuOpen}
+        onClose={() => setCloudGpuOpen(false)}
+        isDarkTheme={isDarkTheme}
+        workspace={workspace}
+        defaultPromptSeed={cloudDefaultPromptSeed}
+        defaultSlug={cloudDefaultSlug}
+        injectedShotPack={latestShotPack}
+        onCaptureViewportPng={handleCaptureViewportPng}
+        onMountForgedGlb={handleImportGlbFile}
+      />
+
+      {/* Organic Hero Character Forge Modal (264³ SDF + 2048² UV Projection + 79-Bone Rig + PBD Cloth & Braids) */}
+      <CharacterForgeModal
+        open={characterForgeOpen}
+        onClose={() => setCharacterForgeOpen(false)}
+        lockedStyleTitle={
+          nbState.studios.film.stylePacks.find(
+            (p) => p.id === nbState.studios.film.lockedStyleId
+          )?.title
+        }
+        lockedStylePrompt={
+          nbState.studios.film.stylePacks.find(
+            (p) => p.id === nbState.studios.film.lockedStyleId
+          )?.mediumPrompt
+        }
+        defaultTargetMarkId={characterForgeTargetMarkId}
+        onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
+        onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
+      />
+    </div>
+  );
+}

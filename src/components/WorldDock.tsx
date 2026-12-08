@@ -1,0 +1,1732 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  Compass,
+  Copy,
+  Film,
+  Gamepad2,
+  Pause,
+  Play,
+  RotateCcw,
+  Shuffle,
+  Upload,
+} from 'lucide-react';
+import type { ImportedGlbAsset } from '../engine/importedGlbStore';
+import {
+  applyBlockingFormationPreset,
+  BEAT_FX_PRESETS,
+  BLOCKING_FORMATIONS,
+  clampMarkToStageBounds,
+  getStageHalfBounds,
+  INDOOR_ROOM_PRESETS,
+  RUSKIN_MAX_LUMINANCE,
+  type BeatFxPresetId,
+  type BlockingFormationId,
+  type CastActorSource,
+  type CinemaStageConfig,
+  type IndoorRoomPresetId,
+  type StageCastMark,
+  type Wan22ShotPack,
+} from '../world/cinemaStageStudio';
+import {
+  computeWorldTokenEconomy,
+  encodeSwgWire,
+  parseSwgWire,
+} from '../world/swgWire';
+import type {
+  CompiledWorld,
+  WorldCoEvolutionResult,
+} from '../world/terrainSolver';
+import { WORLD_ARCHETYPES } from '../world/worldArchetypes';
+import type {
+  CinemaRigMode,
+  CinemaState,
+  GeologyObjective,
+  WorldGenome,
+} from '../world/worldGenome';
+import { evolveWorldVariants, type WorldVariant } from '../world/worldLatent';
+import { LatentWorldPad } from './LatentWorldPad';
+import type { WorldDockTab } from './WorldTopBar';
+
+interface WorldDockProps {
+  activeTab: WorldDockTab;
+  onSelectTab: (tab: WorldDockTab) => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  world: WorldGenome;
+  compiled: CompiledWorld;
+  isDarkSky: boolean;
+  stageConfig: CinemaStageConfig;
+  onChangeStageConfig: (next: CinemaStageConfig) => void;
+  sculptActorLabel: string;
+  markGlbSlots?: Record<string, ImportedGlbAsset>;
+  onUploadMarkGlb?: (markId: string, file: File) => Promise<void>;
+  onBakeSculptToMarkGlb?: (markId: string) => Promise<void>;
+  onClearMarkGlb?: (markId: string) => void;
+  onOpenCharacterForge?: (targetMarkId?: string) => void;
+  onFocusMarkCamera?: (markId: string, view: 'face' | 'full') => void;
+  latestShotPack: Wan22ShotPack | null;
+  onCaptureShotPack: () => void;
+  onCaptureShotPackWithControlVideo?: () => Promise<void>;
+  recordingControlVideo?: boolean;
+  controlVideoPct?: number;
+  onSendShotPackToCloudGpu: () => void;
+  onReplaceWorld: (world: WorldGenome) => void;
+  onSampleLatent: (coords: [number, number]) => void;
+  latentBlendSummary: string;
+  onSynthesizeWorld: (prompt: string, mode: 'generate' | 'mutate') => Promise<void>;
+  synthesizing: boolean;
+  synthError: string | null;
+  lastSynthMeta: { latencyMs: number; outputTokens: number } | null;
+  showDiagnostics: boolean;
+  onToggleDiagnostics: () => void;
+  onCoEvolveGeology: (objective: GeologyObjective) => void;
+  lastGeologyResult: WorldCoEvolutionResult | null;
+  cinema: CinemaState;
+  onChangeCinema: (next: CinemaState) => void;
+  onToggleCinemaPlay: () => void;
+  liveActors: boolean;
+  onToggleLiveActors: () => void;
+  onResetOverview: () => void;
+  onFocusLandmark: (landmarkId: string) => void;
+  onExitPlaytest: () => void;
+  onSendWorldToGameEngine: () => void;
+}
+
+const ACTOR_SOURCE_OPTIONS: { id: CastActorSource; label: string }[] = [
+  { id: 'custom_glb', label: 'Dedicated Mark .GLB Slot' },
+  { id: 'staged_sculpt', label: 'Active Sculpt / Shared GLB' },
+  { id: 'mantis_automaton', label: 'Mantis Automaton' },
+  { id: 'kestrel_mech', label: 'Kestrel Mech' },
+  { id: 'monolith_sentinel', label: 'Monolith Sentinel' },
+  { id: 'valkyrie_vtol', label: 'Valkyrie VTOL' },
+  { id: 'alpine_stag', label: 'Alpine Stag' },
+];
+
+export function WorldDock({
+  activeTab,
+  onSelectTab,
+  collapsed,
+  onToggleCollapsed,
+  world,
+  compiled,
+  isDarkSky,
+  stageConfig,
+  onChangeStageConfig,
+  sculptActorLabel,
+  markGlbSlots,
+  onUploadMarkGlb,
+  onBakeSculptToMarkGlb,
+  onClearMarkGlb,
+  onOpenCharacterForge,
+  onFocusMarkCamera,
+  latestShotPack,
+  onCaptureShotPack,
+  onCaptureShotPackWithControlVideo,
+  recordingControlVideo = false,
+  controlVideoPct = 0,
+  onSendShotPackToCloudGpu,
+  onReplaceWorld,
+  onSampleLatent,
+  latentBlendSummary,
+  onSynthesizeWorld,
+  synthesizing,
+  synthError,
+  lastSynthMeta,
+  showDiagnostics,
+  onToggleDiagnostics,
+  onCoEvolveGeology,
+  lastGeologyResult,
+  cinema,
+  onChangeCinema,
+  onToggleCinemaPlay,
+  liveActors,
+  onToggleLiveActors,
+  onResetOverview,
+  onFocusLandmark,
+  onExitPlaytest,
+  onSendWorldToGameEngine,
+}: WorldDockProps) {
+  const [prompt, setPrompt] = useState('');
+  const [synthMode, setSynthMode] = useState<'generate' | 'mutate'>('generate');
+  const [validationMsg, setValidationMsg] = useState<string | null>(null);
+  const [variantSeed, setVariantSeed] = useState(0);
+  const [variants, setVariants] = useState<WorldVariant[]>([]);
+  const [latentSubView, setLatentSubView] = useState<'manifold' | 'geology' | 'wire'>(
+    activeTab === 'geology' ? 'geology' : 'manifold'
+  );
+  const [wireDraft, setWireDraft] = useState('');
+  const [wireCopied, setWireCopied] = useState(false);
+  const [busyMarkGlbId, setBusyMarkGlbId] = useState<string | null>(null);
+  const floorSvgRef = useRef<SVGSVGElement | null>(null);
+  const markGlbInputRef = useRef<HTMLInputElement | null>(null);
+  const draggingFloorRef = useRef(false);
+
+  const econ = computeWorldTokenEconomy(world, compiled.totalTriangles);
+
+  useEffect(() => {
+    setWireDraft(encodeSwgWire(world));
+  }, [world]);
+
+  useEffect(() => {
+    if (activeTab === 'geology') {
+      setLatentSubView('geology');
+    }
+  }, [activeTab]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim()) {
+      setValidationMsg('Describe the world, biome, or architectural scene you want to synthesize.');
+      return;
+    }
+    setValidationMsg(null);
+    await onSynthesizeWorld(prompt.trim(), synthMode);
+  };
+
+  const handleMutateZeroToken = () => {
+    const next = variantSeed + 1;
+    setVariantSeed(next);
+    setVariants(evolveWorldVariants(world, next));
+  };
+
+  const handleCopyWire = async () => {
+    try {
+      await navigator.clipboard.writeText(wireDraft);
+      setWireCopied(true);
+      setTimeout(() => setWireCopied(false), 1500);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const panelBg = isDarkSky
+    ? 'bg-[#151922] border-slate-700/85 text-slate-100'
+    : 'bg-white border-slate-200/95 text-slate-900';
+
+  const mutedText = isDarkSky ? 'text-slate-400' : 'text-slate-500';
+  const subtleSurface = isDarkSky
+    ? 'bg-[#1f2431] border-slate-700/80'
+    : 'bg-slate-50 border-slate-200/90';
+
+  const patchTerrain = (patch: Partial<WorldGenome['terrain']>) => {
+    onReplaceWorld({ ...world, terrain: { ...world.terrain, ...patch } });
+  };
+
+  const patchAtmosphere = (patch: Partial<WorldGenome['atmosphere']>) => {
+    onReplaceWorld({ ...world, atmosphere: { ...world.atmosphere, ...patch } });
+  };
+
+  const patchBiome = (patch: Partial<WorldGenome['biome']>) => {
+    onReplaceWorld({ ...world, biome: { ...world.biome, ...patch } });
+  };
+
+  const selectedMark: StageCastMark =
+    stageConfig.marks.find((m) => m.id === stageConfig.selectedMarkId) ??
+    stageConfig.marks[0];
+
+  const { halfWidthM, halfDepthM } = getStageHalfBounds(
+    stageConfig.mode,
+    stageConfig.roomId
+  );
+
+  const updateSelectedMark = (patch: Partial<StageCastMark>) => {
+    const nextMarks = stageConfig.marks.map((m) =>
+      m.id === selectedMark.id
+        ? clampMarkToStageBounds(
+            { ...m, ...patch },
+            stageConfig.mode,
+            stageConfig.roomId
+          )
+        : m
+    );
+    onChangeStageConfig({ ...stageConfig, marks: nextMarks });
+  };
+
+  const handleFloorPointer = (clientX: number, clientY: number) => {
+    const svg = floorSvgRef.current;
+    if (!svg || !selectedMark) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const nz = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const worldX = (nx * 2 - 1) * halfWidthM;
+    const worldZ = (nz * 2 - 1) * halfDepthM;
+    updateSelectedMark({ enabled: true, x: worldX, z: worldZ });
+  };
+
+  return (
+    <div className="fixed bottom-4 left-[calc((100vw-var(--xray-offset,0px))/2)] -translate-x-1/2 z-20 w-[min(980px,calc(100vw-var(--xray-offset,0px)-32px))] transition-[left,width] duration-200 flex flex-col items-center pointer-events-none">
+      {/* Collapse / Expand Handle */}
+      <button
+        type="button"
+        onClick={onToggleCollapsed}
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Show world controls' : 'Hide world controls'}
+        className={`pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3.5 py-1 rounded-lg text-xs font-medium border shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
+          isDarkSky
+            ? 'bg-[#151922] border-slate-700 text-slate-200 hover:bg-[#222836]'
+            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+        }`}
+      >
+        {collapsed ? (
+          <>
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Show Controls</span>
+          </>
+        ) : (
+          <>
+            <ChevronDown className="w-3.5 h-3.5" />
+            <span>Hide Controls</span>
+          </>
+        )}
+      </button>
+
+      {/* Main Collapsible Studio Dock */}
+      <div
+        className={`pointer-events-auto w-full rounded-2xl border shadow-lg transition-all duration-200 ease-out overflow-hidden ${panelBg} ${
+          collapsed
+            ? 'opacity-0 translate-y-6 max-h-0 border-transparent shadow-none pointer-events-none'
+            : 'opacity-100 translate-y-0 max-h-[435px]'
+        }`}
+      >
+        <div className="p-4">
+          {/* TAB 0: BLENDER-FREE STAGE & MULTI-CHARACTER FLOOR-PLAN CAST */}
+          {activeTab === 'stage' && (
+            <div className="flex flex-col gap-3">
+              {/* Top Row: Indoor Room vs Outdoor World + Room Presets + Blocking Formations */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Cinema stage venue mode"
+                    className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clamped = stageConfig.marks.map((m) =>
+                          clampMarkToStageBounds(m, 'indoor_room', stageConfig.roomId)
+                        );
+                        onChangeStageConfig({
+                          ...stageConfig,
+                          mode: 'indoor_room',
+                          marks: clamped,
+                        });
+                      }}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                        stageConfig.mode === 'indoor_room'
+                          ? isDarkSky
+                            ? 'bg-slate-100 text-slate-950 font-semibold'
+                            : 'bg-slate-900 text-white font-semibold'
+                          : mutedText
+                      }`}
+                    >
+                      Indoor Stage
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clamped = stageConfig.marks.map((m) =>
+                          clampMarkToStageBounds(m, 'outdoor_world', stageConfig.roomId)
+                        );
+                        onChangeStageConfig({
+                          ...stageConfig,
+                          mode: 'outdoor_world',
+                          marks: clamped,
+                        });
+                      }}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                        stageConfig.mode === 'outdoor_world'
+                          ? isDarkSky
+                            ? 'bg-slate-100 text-slate-950 font-semibold'
+                            : 'bg-slate-900 text-white font-semibold'
+                          : mutedText
+                      }`}
+                    >
+                      Outdoor World
+                    </button>
+                  </div>
+
+                  {stageConfig.mode === 'indoor_room' &&
+                    INDOOR_ROOM_PRESETS.map((room) => {
+                      const active = stageConfig.roomId === room.id;
+                      return (
+                        <button
+                          key={room.id}
+                          type="button"
+                          onClick={() => {
+                            const nextRoomId: IndoorRoomPresetId = room.id;
+                            const clamped = stageConfig.marks.map((m) =>
+                              clampMarkToStageBounds(m, 'indoor_room', nextRoomId)
+                            );
+                            onChangeStageConfig({
+                              ...stageConfig,
+                              mode: 'indoor_room',
+                              roomId: nextRoomId,
+                              marks: clamped,
+                            });
+                          }}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors ${
+                            active
+                              ? isDarkSky
+                                ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
+                                : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                              : `${subtleSurface} hover:border-slate-500`
+                          }`}
+                        >
+                          {room.name}
+                        </button>
+                      );
+                    })}
+                </div>
+
+                {/* 1-Click Blocking Formations */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className={`text-[11px] mr-0.5 ${mutedText}`}>Blocking:</span>
+                  {BLOCKING_FORMATIONS.map((form) => (
+                    <button
+                      key={form.id}
+                      type="button"
+                      onClick={() => {
+                        const nextMarks = applyBlockingFormationPreset(
+                          stageConfig.marks,
+                          form.id as BlockingFormationId,
+                          stageConfig.mode,
+                          stageConfig.roomId
+                        );
+                        onChangeStageConfig({ ...stageConfig, marks: nextMarks });
+                      }}
+                      className={`px-2 py-1 text-[11px] font-medium rounded-md border cursor-pointer whitespace-nowrap transition-colors ${subtleSurface} hover:border-sky-400`}
+                    >
+                      {form.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bottom Row: Interactive Top-Down (x, z) Floor-Plan Map + Selected Cast Mark Inspector */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                {/* Interactive 2D Top-Down Architectural Floor Plan */}
+                <div className="md:col-span-4 flex items-center gap-3">
+                  <div className="shrink-0">
+                    <svg
+                      ref={floorSvgRef}
+                      viewBox="0 0 160 112"
+                      role="application"
+                      aria-label="Top-down architectural floor plan mark editor"
+                      onPointerDown={(e) => {
+                        draggingFloorRef.current = true;
+                        (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+                        handleFloorPointer(e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (draggingFloorRef.current) {
+                          handleFloorPointer(e.clientX, e.clientY);
+                        }
+                      }}
+                      onPointerUp={() => {
+                        draggingFloorRef.current = false;
+                      }}
+                      className={`w-[160px] h-[112px] rounded-xl border cursor-crosshair select-none touch-none ${
+                        isDarkSky
+                          ? 'bg-[#0d1118] border-slate-700'
+                          : 'bg-slate-100 border-slate-300'
+                      }`}
+                    >
+                      {/* Room Walls (3 solid walls + open +Z camera fourth wall) */}
+                      <line
+                        x1="8"
+                        y1="8"
+                        x2="152"
+                        y2="8"
+                        stroke={isDarkSky ? '#64748b' : '#475569'}
+                        strokeWidth="2.5"
+                      />
+                      <line
+                        x1="8"
+                        y1="8"
+                        x2="8"
+                        y2="102"
+                        stroke={isDarkSky ? '#64748b' : '#475569'}
+                        strokeWidth="2.5"
+                      />
+                      <line
+                        x1="152"
+                        y1="8"
+                        x2="152"
+                        y2="102"
+                        stroke={isDarkSky ? '#64748b' : '#475569'}
+                        strokeWidth="2.5"
+                      />
+                      {/* Subtle center crosshairs */}
+                      <line
+                        x1="80"
+                        y1="10"
+                        x2="80"
+                        y2="100"
+                        stroke={isDarkSky ? '#1e293b' : '#cbd5e1'}
+                        strokeDasharray="3 3"
+                      />
+                      <line
+                        x1="10"
+                        y1="56"
+                        x2="150"
+                        y2="56"
+                        stroke={isDarkSky ? '#1e293b' : '#cbd5e1'}
+                        strokeDasharray="3 3"
+                      />
+                      <text
+                        x="80"
+                        y="106"
+                        textAnchor="middle"
+                        fill={isDarkSky ? '#94a3b8' : '#475569'}
+                        fontSize="8"
+                        fontFamily="monospace"
+                      >
+                        ▲ CAMERA (+Z)
+                      </text>
+
+                      {/* Cast Marks + Facing Direction Vectors */}
+                      {stageConfig.marks.map((mark) => {
+                        const px = 14 + ((mark.x / halfWidthM + 1) * 0.5) * 132;
+                        const py = 12 + ((mark.z / halfDepthM + 1) * 0.5) * 84;
+                        const yawRad = (mark.yawDeg * Math.PI) / 180;
+                        // +Z faces down in top-down SVG (+Y)
+                        const tipX = px + Math.sin(yawRad) * 11;
+                        const tipY = py + Math.cos(yawRad) * 11;
+                        const isSelected = mark.id === selectedMark.id;
+                        return (
+                          <g key={mark.id} opacity={mark.enabled ? 1 : 0.28}>
+                            {isSelected && (
+                              <circle
+                                cx={px}
+                                cy={py}
+                                r="10"
+                                fill="none"
+                                stroke={mark.badgeColorHex}
+                                strokeWidth="1.5"
+                              />
+                            )}
+                            <line
+                              x1={px}
+                              y1={py}
+                              x2={tipX}
+                              y2={tipY}
+                              stroke={mark.badgeColorHex}
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                            <circle
+                              cx={px}
+                              cy={py}
+                              r="5.2"
+                              fill={mark.badgeColorHex}
+                              stroke="#0b0e14"
+                              strokeWidth="1.2"
+                            />
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <span className="text-xs font-semibold">Floor-Plan Map</span>
+                    <span className={`text-[11px] leading-snug ${mutedText}`}>
+                      Click or drag map to place {selectedMark.roleLabel} in (x, z) space.
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-sky-400">
+                      x={selectedMark.x.toFixed(1)}m · z={selectedMark.z.toFixed(1)}m
+                    </span>
+                  </div>
+                </div>
+
+                {/* Cast Slot Selector + Actor Picker + Sliders */}
+                <div className="md:col-span-8 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {stageConfig.marks.map((mark) => {
+                        const isSel = mark.id === selectedMark.id;
+                        const hasDedicatedGlb = Boolean(markGlbSlots?.[mark.id]);
+                        return (
+                          <button
+                            key={mark.id}
+                            type="button"
+                            onClick={() =>
+                              onChangeStageConfig({
+                                ...stageConfig,
+                                selectedMarkId: mark.id,
+                              })
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                              isSel
+                                ? isDarkSky
+                                  ? 'bg-slate-100 text-slate-950 border-slate-100 font-semibold'
+                                  : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                                : subtleSurface
+                            }`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{
+                                backgroundColor: mark.badgeColorHex,
+                                opacity: mark.enabled ? 1 : 0.35,
+                              }}
+                            />
+                            <span>{mark.roleLabel}</span>
+                            {hasDedicatedGlb && (
+                              <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-400 text-[9px] font-mono font-bold">
+                                .GLB
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelectedMark({ enabled: !selectedMark.enabled })
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap ${
+                          selectedMark.enabled
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : subtleSurface
+                        }`}
+                      >
+                        {selectedMark.enabled ? 'On Stage' : 'Muted'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectTab('cinema')}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-xs font-medium cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Camera &amp; FX</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                    <label className="flex flex-col gap-1">
+                      <span className={`text-[11px] ${mutedText}`}>Actor Model</span>
+                      <select
+                        aria-label="Selected mark actor model"
+                        value={selectedMark.actorSource}
+                        onChange={(e) =>
+                          updateSelectedMark({
+                            actorSource: e.target.value as CastActorSource,
+                          })
+                        }
+                        className={`h-8 px-2 text-xs rounded-lg border outline-none ${
+                          isDarkSky
+                            ? 'bg-[#11141b] border-slate-700 text-slate-100'
+                            : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        {ACTOR_SOURCE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.id === 'custom_glb'
+                              ? markGlbSlots?.[selectedMark.id]
+                                ? `Slot .GLB: ${markGlbSlots[selectedMark.id]!.filename}`
+                                : `Dedicated .GLB Slot (${selectedMark.roleLabel})`
+                              : opt.id === 'staged_sculpt'
+                                ? `Sculpt: ${sculptActorLabel}`
+                                : opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className={mutedText}>Stage Left/Right (X)</span>
+                        <span className="font-mono-tabular">{selectedMark.x.toFixed(1)}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-halfWidthM}
+                        max={halfWidthM}
+                        step={0.2}
+                        value={selectedMark.x}
+                        onChange={(e) =>
+                          updateSelectedMark({ x: Number(e.target.value) })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className={mutedText}>Up/Downstage (Z)</span>
+                        <span className="font-mono-tabular">{selectedMark.z.toFixed(1)}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-halfDepthM}
+                        max={halfDepthM}
+                        step={0.2}
+                        value={selectedMark.z}
+                        onChange={(e) =>
+                          updateSelectedMark({ z: Number(e.target.value) })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className={mutedText}>Facing Yaw</span>
+                        <span className="font-mono-tabular">{selectedMark.yawDeg}°</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-180}
+                        max={180}
+                        step={5}
+                        value={selectedMark.yawDeg}
+                        onChange={(e) =>
+                          updateSelectedMark({ yawDeg: Number(e.target.value) })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Per-Actor Rigged .GLB Slot Bar (Independent Rigged .GLB per Lead / Co-Star / Backline / Stage Prop) */}
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${subtleSurface}`}
+                  >
+                    <input
+                      ref={markGlbInputRef}
+                      type="file"
+                      accept=".glb,.gltf"
+                      className="hidden"
+                      aria-label={`Upload rigged GLB for ${selectedMark.roleLabel}`}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file || !onUploadMarkGlb) return;
+                        setBusyMarkGlbId(selectedMark.id);
+                        try {
+                          await onUploadMarkGlb(selectedMark.id, file);
+                          updateSelectedMark({
+                            enabled: true,
+                            actorSource: 'custom_glb',
+                            customGlbName: file.name,
+                          });
+                        } finally {
+                          setBusyMarkGlbId(null);
+                        }
+                      }}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="text-[11px] font-semibold whitespace-nowrap">
+                        {selectedMark.roleLabel} .GLB Slot:
+                      </span>
+                      {markGlbSlots?.[selectedMark.id] ? (
+                        <span className="text-[11px] font-mono-tabular text-emerald-400 truncate max-w-[210px]">
+                          {markGlbSlots[selectedMark.id]!.filename} (
+                          {markGlbSlots[selectedMark.id]!.boneCount} bones ·{' '}
+                          {markGlbSlots[selectedMark.id]!.clipNames.length} clips)
+                        </span>
+                      ) : (
+                        <span className={`text-[11px] ${mutedText}`}>
+                          No dedicated .GLB mounted ({Object.keys(markGlbSlots ?? {}).length}/4 cast slots filled)
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {markGlbSlots?.[selectedMark.id] &&
+                        markGlbSlots[selectedMark.id]!.clipNames.length > 0 && (
+                          <select
+                            aria-label={`Animation clip for ${selectedMark.roleLabel}`}
+                            value={selectedMark.customGlbClipIndex ?? 0}
+                            onChange={(e) =>
+                              updateSelectedMark({
+                                customGlbClipIndex: Number(e.target.value),
+                              })
+                            }
+                            className={`h-7 px-1.5 text-[11px] rounded border ${
+                              isDarkSky
+                                ? 'bg-[#11141b] border-slate-700 text-slate-100'
+                                : 'bg-white border-slate-300 text-slate-900'
+                            }`}
+                          >
+                            {markGlbSlots[selectedMark.id]!.clipNames.map(
+                              (clipName, idx) => (
+                                <option key={`${clipName}-${idx}`} value={idx}>
+                                  Clip: {clipName}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        )}
+
+                      {onUploadMarkGlb && (
+                        <button
+                          type="button"
+                          disabled={busyMarkGlbId === selectedMark.id}
+                          onClick={() => markGlbInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-sky-600 text-white hover:bg-sky-500 text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>Upload .GLB → {selectedMark.roleLabel}</span>
+                        </button>
+                      )}
+
+                      {onBakeSculptToMarkGlb && (
+                        <button
+                          type="button"
+                          disabled={busyMarkGlbId === selectedMark.id}
+                          onClick={async () => {
+                            setBusyMarkGlbId(selectedMark.id);
+                            try {
+                              await onBakeSculptToMarkGlb(selectedMark.id);
+                              updateSelectedMark({
+                                enabled: true,
+                                actorSource: 'custom_glb',
+                              });
+                            } finally {
+                              setBusyMarkGlbId(null);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                            isDarkSky
+                              ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/25'
+                              : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                          }`}
+                        >
+                          <span>Stamp Rigged Sculpt → {selectedMark.roleLabel}</span>
+                        </button>
+                      )}
+
+                      {onOpenCharacterForge && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCharacterForge(selectedMark.id)}
+                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-amber-500 text-slate-950 hover:bg-amber-400 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          <span>Forge Hero .GLB</span>
+                        </button>
+                      )}
+
+                      {markGlbSlots?.[selectedMark.id] && onFocusMarkCamera && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onFocusMarkCamera(selectedMark.id, 'face')
+                            }
+                            className={`h-7 px-2 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${subtleSurface}`}
+                          >
+                            Face Close-Up
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onFocusMarkCamera(selectedMark.id, 'full')
+                            }
+                            className={`h-7 px-2 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${subtleSurface}`}
+                          >
+                            Full Shot
+                          </button>
+                        </>
+                      )}
+
+                      {markGlbSlots?.[selectedMark.id] && onClearMarkGlb && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClearMarkGlb(selectedMark.id);
+                            if (selectedMark.actorSource === 'custom_glb') {
+                              updateSelectedMark({
+                                customGlbName: undefined,
+                                customGlbClipIndex: undefined,
+                              });
+                            }
+                          }}
+                          className={`h-7 px-2 rounded-md border text-[11px] cursor-pointer ${subtleSurface}`}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 1: CAMERA RIG, 60FPS BEAT-REACTIVE FX & 1-CLICK WAN 2.2 SHOT PACK */}
+          {activeTab === 'cinema' && (
+            <div className="flex flex-col gap-3">
+              {/* Row 1: Camera Rails + Play/Pause + Lens + 2.39:1 Scope + Shot Scrub */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                    role="group"
+                    aria-label="Cinema camera rig"
+                  >
+                    {(
+                      [
+                        ['free', 'Free'],
+                        ['crane', 'Crane'],
+                        ['dolly', 'Dolly'],
+                        ['orbit', '360° Flyby'],
+                        ['canyon', stageConfig.mode === 'indoor_room' ? 'Push-In' : 'Canyon'],
+                      ] as [CinemaRigMode, string][]
+                    ).map(([rigId, label]) => (
+                      <button
+                        key={rigId}
+                        type="button"
+                        onClick={() =>
+                          onChangeCinema({
+                            ...cinema,
+                            rigMode: rigId,
+                            playing: rigId !== 'free',
+                          })
+                        }
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                          cinema.rigMode === rigId
+                            ? isDarkSky
+                              ? 'bg-slate-100 text-slate-950 font-semibold'
+                              : 'bg-slate-900 text-white font-semibold'
+                            : mutedText
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onToggleCinemaPlay}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 text-white hover:bg-slate-700 border border-slate-700 cursor-pointer whitespace-nowrap"
+                  >
+                    {cinema.playing && cinema.rigMode !== 'free' ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>Pause Rail</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Roll Rail</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-1">
+                    {([24, 35, 50, 85] as const).map((mm) => (
+                      <button
+                        key={mm}
+                        type="button"
+                        onClick={() => onChangeCinema({ ...cinema, focalLengthMm: mm })}
+                        className={`px-2 py-1 text-xs font-mono-tabular rounded-md border cursor-pointer whitespace-nowrap ${
+                          cinema.focalLengthMm === mm
+                            ? isDarkSky
+                              ? 'bg-slate-100 text-slate-950 border-slate-100 font-semibold'
+                              : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                            : subtleSurface
+                        }`}
+                      >
+                        {mm}mm
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeCinema({ ...cinema, letterbox: !cinema.letterbox })
+                    }
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                      cinema.letterbox
+                        ? isDarkSky
+                          ? 'bg-slate-100 text-slate-950 border-slate-100'
+                          : 'bg-slate-900 text-white border-slate-900'
+                        : subtleSurface
+                    }`}
+                  >
+                    2.39:1 Scope
+                  </button>
+                </div>
+
+                {/* 1-Click Blender-Free Wan 2.2 Shot Pack + Continuous AOV control_video & 48 GB GPU Handoff */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onCaptureShotPack}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 cursor-pointer whitespace-nowrap"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Snap Start/End PNGs</span>
+                  </button>
+
+                  {onCaptureShotPackWithControlVideo && (
+                    <button
+                      type="button"
+                      disabled={recordingControlVideo}
+                      onClick={() => void onCaptureShotPackWithControlVideo()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      <Film className="w-3.5 h-3.5" />
+                      <span>
+                        {recordingControlVideo
+                          ? `Recording AOV ${controlVideoPct}%...`
+                          : 'Record Pack + AOV control_video'}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onSendShotPackToCloudGpu}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap ${
+                      isDarkSky
+                        ? 'bg-sky-400 text-slate-950 border-sky-400 hover:bg-sky-300'
+                        : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>
+                      {latestShotPack ? 'Queue Pack in 48 GB GPU' : 'Shot Pack → 48 GB GPU'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 2: 60fps Beat-Reactive FX Presets + BPM + Ruskin Intensity + Shot Scrub */}
+              <div
+                className={`grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-2 border-t ${
+                  isDarkSky ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <div className="md:col-span-6 flex flex-wrap items-center gap-1">
+                  <span className={`text-xs font-medium mr-1 ${mutedText}`}>
+                    60fps Beat FX:
+                  </span>
+                  {BEAT_FX_PRESETS.map((fx) => {
+                    const active = stageConfig.beatFx.preset === fx.id;
+                    return (
+                      <button
+                        key={fx.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeStageConfig({
+                            ...stageConfig,
+                            beatFx: {
+                              ...stageConfig.beatFx,
+                              preset: fx.id as BeatFxPresetId,
+                              accentHex: fx.defaultAccentHex,
+                            },
+                          })
+                        }
+                        className={`px-2 py-1 text-xs font-medium rounded-md border cursor-pointer whitespace-nowrap transition-colors ${
+                          active
+                            ? isDarkSky
+                              ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
+                              : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                            : subtleSurface
+                        }`}
+                      >
+                        {fx.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="md:col-span-6 grid grid-cols-3 gap-3">
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className={mutedText}>Tempo</span>
+                      <span className="font-mono-tabular">{stageConfig.beatFx.bpm} BPM</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={180}
+                      step={2}
+                      value={stageConfig.beatFx.bpm}
+                      onChange={(e) =>
+                        onChangeStageConfig({
+                          ...stageConfig,
+                          beatFx: {
+                            ...stageConfig.beatFx,
+                            bpm: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className={mutedText}>Ruskin Cap</span>
+                      <span className="font-mono-tabular">
+                        {Math.round(stageConfig.beatFx.intensity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.15}
+                      max={RUSKIN_MAX_LUMINANCE}
+                      step={0.02}
+                      value={stageConfig.beatFx.intensity}
+                      onChange={(e) =>
+                        onChangeStageConfig({
+                          ...stageConfig,
+                          beatFx: {
+                            ...stageConfig.beatFx,
+                            intensity: Math.min(
+                              RUSKIN_MAX_LUMINANCE,
+                              Number(e.target.value)
+                            ),
+                          },
+                        })
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className={mutedText}>Shot Scrub</span>
+                      <span className="font-mono-tabular">
+                        {Math.round(cinema.progress * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={cinema.progress}
+                      onChange={(e) =>
+                        onChangeCinema({
+                          ...cinema,
+                          rigMode: cinema.rigMode === 'free' ? 'crane' : cinema.rigMode,
+                          playing: false,
+                          progress: Number(e.target.value),
+                        })
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Compact Shot Pack + Continuous AOV control_video Status Line when captured */}
+              {latestShotPack && (
+                <div
+                  className={`flex items-center justify-between gap-2 pt-1.5 border-t text-xs font-mono-tabular ${
+                    isDarkSky
+                      ? 'border-slate-800 text-emerald-300'
+                      : 'border-slate-200 text-emerald-700'
+                  }`}
+                >
+                  <span className="truncate">
+                    Shot Pack Ready: {latestShotPack.title} · Start/Mid/End +{' '}
+                    {latestShotPack.controlVideoDataUrl
+                      ? `Continuous Depth+Normal control_video (${latestShotPack.controlVideoFrameCount ?? 0}f @ ${latestShotPack.controlVideoFps ?? 24}fps)`
+                      : 'Static Depth/Normal AOV'}{' '}
+                    · VACE {latestShotPack.recommendedVaceStrength.toFixed(2)}
+                  </span>
+                  <span className="shrink-0">
+                    {latestShotPack.controlVideoDataUrl
+                      ? '4 PNGs + AOV .WebM'
+                      : '4/4 PNGs verified'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: SYNTHESIZE OUTDOOR WORLD */}
+          {activeTab === 'synthesize' && (
+            <div className="flex flex-col gap-3">
+              <form
+                onSubmit={handleSubmit}
+                className="flex flex-wrap sm:flex-nowrap items-center gap-2"
+              >
+                <div
+                  className={`flex items-center p-0.5 rounded-lg border shrink-0 ${subtleSurface}`}
+                  role="group"
+                  aria-label="World synthesis mode"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSynthMode('generate')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      synthMode === 'generate'
+                        ? isDarkSky
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'bg-slate-900 text-white'
+                        : mutedText
+                    }`}
+                  >
+                    New World
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSynthMode('mutate')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      synthMode === 'mutate'
+                        ? isDarkSky
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'bg-slate-900 text-white'
+                        : mutedText
+                    }`}
+                  >
+                    Evolve Current
+                  </button>
+                </div>
+
+                <label htmlFor="world-prompt-input" className="sr-only">
+                  Describe a 3D game level or film world
+                </label>
+                <input
+                  id="world-prompt-input"
+                  type="text"
+                  value={prompt}
+                  onChange={(e) => {
+                    setPrompt(e.target.value);
+                    if (validationMsg) setValidationMsg(null);
+                  }}
+                  placeholder={
+                    synthMode === 'generate'
+                      ? 'Describe an outdoor world or film location (e.g., sunken jade canyon with brass aqueducts at sunset)...'
+                      : 'Describe how to evolve this world (e.g., flood the valley into a twilight archipelago)...'
+                  }
+                  className={`flex-1 min-w-[200px] h-9 px-3.5 text-sm rounded-lg border focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                    isDarkSky
+                      ? 'bg-[#11141b] border-slate-700 text-slate-100 placeholder:text-slate-500'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
+                  }`}
+                />
+
+                <button
+                  type="submit"
+                  disabled={synthesizing}
+                  onClick={() => {
+                    if (stageConfig.mode !== 'outdoor_world') {
+                      onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                    }
+                  }}
+                  className="h-9 px-4 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {synthesizing ? 'Synthesizing...' : 'Synthesize'}
+                </button>
+              </form>
+
+              {(validationMsg || synthError) && (
+                <p className="text-xs font-medium text-red-500" role="alert">
+                  {validationMsg ?? synthError}
+                </p>
+              )}
+
+              {/* Seed Worlds + Zero-Token Mutator */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`text-xs font-medium mr-1 ${mutedText}`}>Outdoor Worlds:</span>
+                  {WORLD_ARCHETYPES.map((arch) => {
+                    const isCurrent =
+                      stageConfig.mode === 'outdoor_world' && world.id === arch.id;
+                    return (
+                      <button
+                        key={arch.id}
+                        type="button"
+                        onClick={() => {
+                          setVariants([]);
+                          onChangeStageConfig({
+                            ...stageConfig,
+                            mode: 'outdoor_world',
+                          });
+                          onReplaceWorld(structuredClone(arch));
+                        }}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                          isCurrent
+                            ? isDarkSky
+                              ? 'bg-slate-100 text-slate-950 border-slate-100'
+                              : 'bg-slate-900 text-white border-slate-900'
+                            : isDarkSky
+                              ? 'bg-[#212633] border-slate-700 text-slate-200 hover:bg-[#2a3142]'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {arch.name.split(' ')[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                      handleMutateZeroToken();
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                      isDarkSky
+                        ? 'bg-blue-500/15 border-blue-400/40 text-blue-300 hover:bg-blue-500/25'
+                        : 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
+                    }`}
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>Mutate 4 Worlds (0 Tokens)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSendWorldToGameEngine}
+                    className={`flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                      isDarkSky
+                        ? 'bg-sky-500/15 border-sky-400/40 text-sky-300 hover:bg-sky-500/25'
+                        : 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
+                    }`}
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                    <span>Send to Game Engine</span>
+                  </button>
+                </div>
+              </div>
+
+              {variants.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  {variants.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                        onReplaceWorld(structuredClone(v.world));
+                      }}
+                      className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                        isDarkSky
+                          ? 'bg-[#212633] border-slate-700 hover:border-blue-400'
+                          : 'bg-slate-50 border-slate-200 hover:border-slate-900 hover:bg-white'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold truncate">{v.label}</div>
+                      <div className={`text-[11px] truncate ${mutedText}`}>{v.subtitle}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 pt-1 border-t text-xs font-mono-tabular ${
+                  isDarkSky
+                    ? 'border-slate-800 text-slate-400'
+                    : 'border-slate-100 text-slate-500'
+                }`}
+              >
+                <span>
+                  SWG-Wire: {econ.wireTokens} tokens · {econ.vsJsonSavingsPct}% leaner than JSON ·{' '}
+                  {econ.vsSceneCompressionX.toLocaleString()}× denser than USD/OBJ
+                </span>
+                <span>
+                  {lastSynthMeta
+                    ? `AI world synthesis: ${lastSynthMeta.outputTokens} tokens in ${(lastSynthMeta.latencyMs / 1000).toFixed(1)}s`
+                    : `Local world compile: ${compiled.compileTimeMs}ms`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: WORLD MANIFOLD, GEOLOGY & SWG-WIRE */}
+          {(activeTab === 'latent' || activeTab === 'geology') && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                      setLatentSubView('manifold');
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      latentSubView === 'manifold'
+                        ? isDarkSky
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'bg-slate-900 text-white'
+                        : mutedText
+                    }`}
+                  >
+                    Biome &amp; Sliders
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                      setLatentSubView('geology');
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      latentSubView === 'geology'
+                        ? isDarkSky
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'bg-slate-900 text-white'
+                        : mutedText
+                    }`}
+                  >
+                    Geology &amp; NavMesh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLatentSubView('wire')}
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      latentSubView === 'wire'
+                        ? isDarkSky
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'bg-slate-900 text-white'
+                        : mutedText
+                    }`}
+                  >
+                    SWG-Wire
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleLiveActors}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                      liveActors
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : subtleSurface
+                    }`}
+                  >
+                    {liveActors ? 'Outdoor Fauna: On' : 'Outdoor Fauna: Off'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onResetOverview}
+                    className={`flex items-center gap-1 text-xs font-medium cursor-pointer hover:underline whitespace-nowrap ${mutedText}`}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Camera</span>
+                  </button>
+                </div>
+              </div>
+
+              {latentSubView === 'manifold' && (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+                  <div className="md:col-span-5">
+                    <LatentWorldPad
+                      coords={world.latentCoords}
+                      onChange={(coords) => {
+                        onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                        onSampleLatent(coords);
+                      }}
+                      blendSummary={latentBlendSummary}
+                      isDark={isDarkSky}
+                    />
+                  </div>
+
+                  <div className="md:col-span-7 grid grid-cols-2 gap-x-5 gap-y-2.5 pt-1">
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-xs">
+                        <span className={mutedText}>Elevation Relief</span>
+                        <span className="font-mono-tabular">
+                          {world.terrain.elevation.toFixed(0)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={6}
+                        max={34}
+                        step={1}
+                        value={world.terrain.elevation}
+                        onChange={(e) => patchTerrain({ elevation: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-xs">
+                        <span className={mutedText}>Water / Cloud Level</span>
+                        <span className="font-mono-tabular">
+                          {world.terrain.waterLevel.toFixed(1)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-2.5}
+                        max={9.5}
+                        step={0.3}
+                        value={world.terrain.waterLevel}
+                        onChange={(e) => patchTerrain({ waterLevel: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-xs">
+                        <span className={mutedText}>Terrace Strata</span>
+                        <span className="font-mono-tabular">
+                          {world.terrain.terraceSteps === 0
+                            ? 'Smooth'
+                            : `${world.terrain.terraceSteps} tiers`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={10}
+                        step={1}
+                        value={world.terrain.terraceSteps}
+                        onChange={(e) => patchTerrain({ terraceSteps: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-xs">
+                        <span className={mutedText}>Ridge Sharpness</span>
+                        <span className="font-mono-tabular">
+                          {Math.round(world.terrain.ridgeWeight * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={world.terrain.ridgeWeight}
+                        onChange={(e) => patchTerrain({ ridgeWeight: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-xs">
+                        <span className={mutedText}>Flora Density</span>
+                        <span className="font-mono-tabular">
+                          {Math.round(world.biome.floraDensity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={world.biome.floraDensity}
+                        onChange={(e) => patchBiome({ floraDensity: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-xs">
+                        <span className={mutedText}>Time of Day</span>
+                        <span className="font-mono-tabular">
+                          {world.atmosphere.timeOfDay.toFixed(1)}h
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={23.9}
+                        step={0.2}
+                        value={world.atmosphere.timeOfDay}
+                        onChange={(e) => patchAtmosphere({ timeOfDay: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {latentSubView === 'geology' && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-xs font-mono-tabular ${mutedText}`}>
+                      Walkable {compiled.physics.walkablePct}% · Max Relief {compiled.physics.maxReliefM}m ·
+                      Water {compiled.physics.waterPct}% · Vista {compiled.physics.vistaScore}/100
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onToggleDiagnostics}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                        showDiagnostics
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : subtleSurface
+                      }`}
+                    >
+                      {showDiagnostics ? 'NavMesh Overlay: On' : 'NavMesh Overlay: Off'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'hydraulic_erosion',
+                          title: 'Hydraulic Erosion',
+                          desc: 'Carve water gullies & fans',
+                        },
+                        {
+                          id: 'thermal_weathering',
+                          title: 'Thermal Weathering',
+                          desc: 'Relax sheer cliff slopes',
+                        },
+                        {
+                          id: 'carve_game_paths',
+                          title: 'Carve Game Paths',
+                          desc: 'Link landmarks with trails',
+                        },
+                        {
+                          id: 'tectonic_uplift',
+                          title: 'Tectonic Uplift',
+                          desc: 'Amplify ridges & cinema relief',
+                        },
+                      ] as const
+                    ).map((goal) => (
+                      <button
+                        key={goal.id}
+                        type="button"
+                        onClick={() => {
+                          onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                          onCoEvolveGeology(goal.id);
+                        }}
+                        className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${subtleSurface} hover:border-blue-400`}
+                      >
+                        <div className="text-xs font-semibold">{goal.title}</div>
+                        <div className={`text-[11px] truncate ${mutedText}`}>{goal.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {lastGeologyResult && (
+                    <p className={`text-xs font-mono-tabular ${mutedText}`}>
+                      Co-evolved ({lastGeologyResult.objective.replace(/_/g, ' ')}): walkable{' '}
+                      {lastGeologyResult.before.walkablePct}% → {lastGeologyResult.after.walkablePct}% in{' '}
+                      {lastGeologyResult.elapsedMs}ms (0 tokens)
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {latentSubView === 'wire' && (
+                <div className="flex flex-col gap-2">
+                  <textarea
+                    aria-label="SWG-Wire symbolic world genome"
+                    value={wireDraft}
+                    onChange={(e) => setWireDraft(e.target.value)}
+                    rows={4}
+                    className={`w-full rounded-xl border p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                      isDarkSky
+                        ? 'bg-[#11141b] border-slate-700 text-slate-200'
+                        : 'bg-slate-50 border-slate-200 text-slate-800'
+                    }`}
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-xs font-mono-tabular ${mutedText}`}>
+                      {econ.wireTokens} tokens · compiles terrain, landmarks, flora &amp; rigged actors
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyWire}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${subtleSurface}`}
+                      >
+                        {wireCopied ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{wireCopied ? 'Copied' : 'Copy Wire'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
+                          onReplaceWorld(parseSwgWire(wireDraft, world.name));
+                        }}
+                        className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 cursor-pointer whitespace-nowrap"
+                      >
+                        Compile World
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: GAME PLAYTEST WALKTHROUGH */}
+          {activeTab === 'playtest' && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <Compass className="w-4 h-4 text-blue-500 shrink-0" />
+                  <span className="font-semibold">
+                    First-Person {stageConfig.mode === 'indoor_room' ? 'Stage' : 'World'} Walkthrough
+                  </span>
+                  <span className={mutedText}>
+                    · W A S D / Arrows to walk · Shift to sprint · Drag scene to look around
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {stageConfig.mode === 'outdoor_world' && (
+                    <button
+                      type="button"
+                      onClick={onToggleDiagnostics}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                        showDiagnostics
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : subtleSurface
+                      }`}
+                    >
+                      {showDiagnostics ? 'NavMesh: On' : 'NavMesh: Off'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onExitPlaytest}
+                    className="px-3 py-1 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    Exit Walkthrough
+                  </button>
+                </div>
+              </div>
+
+              {stageConfig.mode === 'outdoor_world' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-xs ${mutedText}`}>Inspect Landmarks:</span>
+                  {compiled.landmarks.map((lm) => (
+                    <button
+                      key={lm.id}
+                      type="button"
+                      onClick={() => {
+                        onExitPlaytest();
+                        onFocusLandmark(lm.id);
+                      }}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${subtleSurface}`}
+                    >
+                      {lm.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

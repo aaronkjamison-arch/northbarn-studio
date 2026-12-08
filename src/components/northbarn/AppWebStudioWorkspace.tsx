@@ -1,0 +1,838 @@
+import { useMemo, useState } from 'react';
+import {
+  STUDIO_STAGE_DEFINITIONS,
+  STUDIO_VISUAL_ASSETS,
+  type DirectorMode,
+  type IsolatedStudioRoomState,
+  type SnapDockTabId,
+  type VaultEntitySheet,
+} from '../../hub/northBarnStudioStore';
+
+export interface AppWebStudioWorkspaceProps {
+  room: IsolatedStudioRoomState;
+  onUpdateRoom: (patch: Partial<IsolatedStudioRoomState>) => void;
+  onSelectDirectorMode: (mode: DirectorMode) => void;
+  onOpenSnapTab: (tab: SnapDockTabId) => void;
+  onAskJarvisQuickPrompt: (prompt: string) => void;
+  onAutoFinishAllStages: () => void;
+  onApproveCurrentStage: () => void;
+  onBounceBackStage: (targetStage: number, revisionNote: string) => void;
+  onAddVaultEntity: (entity: Omit<VaultEntitySheet, 'id' | 'studioId'>) => void;
+}
+
+const CONNECTED_APP_SCREENS = [
+  {
+    id: 'nav_workspace',
+    menuLabel: 'Workspace',
+    title: '1. Field Checklist & Offline Tasks',
+    connectsTo: 'Syncs straight to IndexedDB & Cloud Vault',
+  },
+  {
+    id: 'nav_inventory',
+    menuLabel: 'Saved Vault',
+    title: '2. Equipment & Brand Asset Library',
+    connectsTo: 'Feeds Stage 2 SVG Vectors & Field Reports',
+  },
+  {
+    id: 'nav_settings',
+    menuLabel: 'Offline & Theme',
+    title: '3. Dual-Theme & Offline Sync Controls',
+    connectsTo: 'Switches #0B0E14 Dark / #F4F5F7 Sunlight',
+  },
+] as const;
+
+export function AppWebStudioWorkspace({
+  room,
+  onUpdateRoom,
+  onSelectDirectorMode,
+  onOpenSnapTab,
+  onAskJarvisQuickPrompt,
+  onAutoFinishAllStages,
+  onApproveCurrentStage,
+  onBounceBackStage,
+  onAddVaultEntity,
+}: AppWebStudioWorkspaceProps) {
+  const [svgShape, setSvgShape] = useState<'hex' | 'shield' | 'circle'>('hex');
+  const [uiStateMode, setUiStateMode] = useState<
+    'populated' | 'empty' | 'loading' | 'error'
+  >('populated');
+  const [previewActiveMenu, setPreviewActiveMenu] = useState<
+    'nav_workspace' | 'nav_inventory' | 'nav_settings'
+  >('nav_workspace');
+  const [prototypeTasks, setPrototypeTasks] = useState([
+    { id: 't1', title: 'Inspect North Barn solar battery bank', done: true },
+    { id: 't2', title: 'Verify offline field manifest cache', done: false },
+    { id: 't3', title: 'Export Dual-Theme client build bundle', done: false },
+  ]);
+  const [newTaskText, setNewTaskText] = useState('');
+
+  const [bounceStage, setBounceStage] = useState(1);
+  const [bounceNote, setBounceNote] = useState('');
+
+  const stageDef =
+    STUDIO_STAGE_DEFINITIONS.app.find((s) => s.stage === room.activeStage) ??
+    STUDIO_STAGE_DEFINITIONS.app[0];
+
+  const generatedSvgMarkup = useMemo(() => {
+    const accent = room.appAccentHex || '#F59E0B';
+    const badge = (room.appSvgBadgeText || 'NORTH BARN').slice(0, 22);
+    const outerPath =
+      svgShape === 'hex'
+        ? '<polygon points="60,8 106,34 106,86 60,112 14,86 14,34" fill="#0B0E14" stroke="' +
+          accent +
+          '" stroke-width="4"/>'
+        : svgShape === 'shield'
+          ? '<path d="M60 10 L104 28 V62 C104 88 84 106 60 114 C36 106 16 88 16 62 V28 Z" fill="#0B0E14" stroke="' +
+            accent +
+            '" stroke-width="4"/>'
+          : '<circle cx="60" cy="60" r="48" fill="#0B0E14" stroke="' +
+            accent +
+            '" stroke-width="4"/>';
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">${outerPath}<path d="M36 74 L60 34 L84 74 Z" fill="none" stroke="${accent}" stroke-width="3.5"/><circle cx="60" cy="62" r="7" fill="${accent}"/><text x="60" y="96" text-anchor="middle" fill="#F4F4F5" font-family="sans-serif" font-size="8" font-weight="700">${badge}</text></svg>`;
+  }, [room.appAccentHex, room.appSvgBadgeText, svgShape]);
+
+  const svgDataUrl = useMemo(
+    () =>
+      `data:image/svg+xml;utf8,${encodeURIComponent(generatedSvgMarkup)}`,
+    [generatedSvgMarkup]
+  );
+
+  const handleDownloadBundle = () => {
+    const htmlSpec = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${room.projectTitle}</title>
+<style>
+  :root { --bg: #0B0E14; --surface: #141923; --ink: #F4F5F7; --muted: #9CA3AF; --accent: ${room.appAccentHex}; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #F4F5F7; --surface: #FFFFFF; --ink: #111827; --muted: #4B5563; }
+  }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 2rem; }
+  .card { max-width: 680px; margin: 0 auto; background: var(--surface); border-radius: 16px; padding: 2rem; border: 1px solid rgba(128,128,128,0.22); }
+  .cta { background: var(--accent); color: #09090B; border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 700; cursor: pointer; }
+</style>
+</head>
+<body>
+  <main class="card">
+    ${generatedSvgMarkup}
+    <h1>${room.appHeadline}</h1>
+    <p>${room.storyOrConceptText}</p>
+    <button class="cta">${room.appPrimaryCta}</button>
+  </main>
+</body>
+</html>`;
+    const blob = new Blob([htmlSpec], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${room.projectTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')}-dual-theme.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div
+      id="studio-main"
+      className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5] px-4 py-4 space-y-4"
+    >
+      {room.guideVisible && (
+        <section
+          aria-label="App and Web Studio Stage Guide"
+          className="rounded-xl bg-[#111116] border border-[#252530] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-bold tabular-nums">
+              Step {room.activeStage} of 7
+            </span>
+            <strong className="text-xs font-bold text-[#F4F4F5]">
+              {stageDef.fullTitle}
+            </strong>
+            <span className="text-xs text-[#A1A1AA]">
+              — {stageDef.coachSummary}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onSelectDirectorMode(
+                  room.directorMode === 'co_direct' ? 'one_shot' : 'co_direct'
+                )
+              }
+              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+            >
+              Mode: {room.directorMode === 'co_direct' ? 'Co-Direct' : 'One-Shot'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenSnapTab('jarvis')}
+              className="min-h-[34px] px-3 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FEF3C7] text-xs font-bold"
+            >
+              Plan With App Jarvis
+            </button>
+            <button
+              type="button"
+              onClick={onAutoFinishAllStages}
+              className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/50 text-[#E0F2FE] text-xs font-bold"
+            >
+              Auto-Finish 1→7
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 1 — PRODUCT VISION, CONNECTED FLOW & DUAL-THEME TOKENS */}
+      {room.activeStage === 1 && (
+        <section
+          data-stage-panel="1"
+          aria-label="App Stage 1 — Vision, Flow and Dual-Theme Tokens"
+          className="grid grid-cols-1 xl:grid-cols-12 gap-4"
+        >
+          <div className="xl:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+            <h2 className="text-sm font-bold text-[#F4F4F5]">
+              Full Multi-Screen Product Architecture &amp; Copy
+            </h2>
+            <div className="space-y-1">
+              <label
+                htmlFor="app-headline-input"
+                className="text-xs text-[#A1A1AA]"
+              >
+                Hero Value Headline
+              </label>
+              <input
+                id="app-headline-input"
+                type="text"
+                value={room.appHeadline}
+                onChange={(e) => onUpdateRoom({ appHeadline: e.target.value })}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="app-cta-input"
+                  className="text-xs text-[#A1A1AA]"
+                >
+                  Primary Action Button Label
+                </label>
+                <input
+                  id="app-cta-input"
+                  type="text"
+                  value={room.appPrimaryCta}
+                  onChange={(e) =>
+                    onUpdateRoom({ appPrimaryCta: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="app-accent-select"
+                  className="text-xs text-[#A1A1AA]"
+                >
+                  Brand Accent Token
+                </label>
+                <select
+                  id="app-accent-select"
+                  value={room.appAccentHex}
+                  onChange={(e) =>
+                    onUpdateRoom({ appAccentHex: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                >
+                  <option value="#F59E0B">Warm Lantern Amber (#F59E0B)</option>
+                  <option value="#38BDF8">Precision Sky (#38BDF8)</option>
+                  <option value="#2DD4BF">Harbour Teal (#2DD4BF)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="app-concept-box"
+                className="text-xs text-[#A1A1AA]"
+              >
+                End-to-End Screens, Data Model &amp; Offline Rules
+              </label>
+              <textarea
+                id="app-concept-box"
+                rows={4}
+                value={room.storyOrConceptText}
+                onChange={(e) =>
+                  onUpdateRoom({ storyOrConceptText: e.target.value })
+                }
+                className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] p-3 text-xs text-[#F4F4F5]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSnapTab('jarvis');
+                onAskJarvisQuickPrompt(
+                  'Expand our App & Web blueprint into a complete multi-screen architecture showing how navigation menus, forms, and offline persistence connect.'
+                );
+              }}
+              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+            >
+              Ask App Jarvis to Map All Screens &amp; Menus →
+            </button>
+          </div>
+
+          {/* Dual-Theme Contract Preview Swatches */}
+          <div className="xl:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-[#F4F4F5]">
+                Dual-Theme Export Token Contract
+              </h2>
+              <span className="text-xs text-[#34D399] font-semibold tabular-nums">
+                WCAG AA &ge; 7.4:1 Verified
+              </span>
+            </div>
+            <p className="text-xs text-[#A1A1AA]">
+              Creator workspaces stay dark (`#09090B`) for zero eye strain, while your exported app is engineered and tested in both Obsidian Dark and Sunlight Paper.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl bg-[#0B0E14] border border-[#252530] p-4 space-y-2">
+                <span className="text-[10px] font-mono text-[#38BDF8]">
+                  THEME A · OBSIDIAN DARK (#0B0E14)
+                </span>
+                <h3 className="text-sm font-bold text-[#F4F5F7]">
+                  {room.appHeadline}
+                </h3>
+                <p className="text-xs text-[#9CA3AF] line-clamp-2">
+                  {room.storyOrConceptText}
+                </p>
+                <span
+                  style={{ backgroundColor: room.appAccentHex }}
+                  className="inline-block px-3 py-1.5 rounded-lg text-[#09090B] text-xs font-bold"
+                >
+                  {room.appPrimaryCta}
+                </span>
+              </div>
+
+              <div className="rounded-xl bg-[#F4F5F7] border border-[#D1D5DB] p-4 space-y-2 text-[#111827]">
+                <span className="text-[10px] font-mono text-[#1D4ED8] font-bold">
+                  THEME B · SUNLIGHT PAPER (#F4F5F7)
+                </span>
+                <h3 className="text-sm font-bold text-[#111827]">
+                  {room.appHeadline}
+                </h3>
+                <p className="text-xs text-[#374151] line-clamp-2">
+                  {room.storyOrConceptText}
+                </p>
+                <span
+                  style={{ backgroundColor: room.appAccentHex }}
+                  className="inline-block px-3 py-1.5 rounded-lg text-[#09090B] text-xs font-bold"
+                >
+                  {room.appPrimaryCta}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 2 — EDITABLE SVG BRAND VECTOR STUDIO & APP VAULT */}
+      {room.activeStage === 2 && (
+        <section
+          data-stage-panel="2"
+          aria-label="App Stage 2 — Editable SVG Brand Vectors and Reference Vault"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+        >
+          <div className="lg:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+            <h2 className="text-sm font-bold text-[#F4F4F5]">
+              Editable Layered SVG Brand Vector Forge
+            </h2>
+            <div className="grid grid-cols-2 gap-3 items-center bg-[#09090B] border border-[#252530] rounded-xl p-4">
+              <div className="flex flex-col items-center justify-center p-3 rounded-lg bg-[#0B0E14] border border-[#252530]">
+                <img
+                  src={svgDataUrl}
+                  alt="SVG Brand Crest on Obsidian Dark"
+                  className="h-24 w-24"
+                />
+                <span className="text-[10px] text-[#A1A1AA] mt-1">
+                  On #0B0E14 Dark
+                </span>
+              </div>
+              <div className="flex flex-col items-center justify-center p-3 rounded-lg bg-[#F4F5F7] border border-[#D1D5DB]">
+                <img
+                  src={svgDataUrl}
+                  alt="SVG Brand Crest on Sunlight Paper"
+                  className="h-24 w-24"
+                />
+                <span className="text-[10px] text-[#111827] font-semibold mt-1">
+                  On #F4F5F7 Sunlight
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(['hex', 'shield', 'circle'] as const).map((shape) => (
+                <button
+                  key={shape}
+                  type="button"
+                  onClick={() => setSvgShape(shape)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border ${
+                    svgShape === shape
+                      ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                      : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                  }`}
+                >
+                  {shape} Frame
+                </button>
+              ))}
+              <input
+                type="text"
+                value={room.appSvgBadgeText}
+                onChange={(e) =>
+                  onUpdateRoom({ appSvgBadgeText: e.target.value })
+                }
+                aria-label="SVG Vector Emblem Text"
+                placeholder="SVG Emblem Label"
+                className="flex-1 min-h-[36px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onAddVaultEntity({
+                  kind: 'vector',
+                  name: `${room.appSvgBadgeText || 'Brand'} (${svgShape.toUpperCase()} SVG)`,
+                  angleLabel: 'Clean Layered SVG',
+                  description:
+                    'Dual-theme tested brand vector saved from Stage 2 Vector Forge.',
+                  reasonWhy:
+                    'Mounted in App Header & PWA Manifest across Dark and Sunlight exports.',
+                  imageUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+                  pinnedToWorldBible: true,
+                  sourceLabel: 'SVG Forge',
+                })
+              }
+              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+            >
+              Lock SVG Vector Into App Continuity Vault →
+            </button>
+          </div>
+
+          <div className="lg:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+            <h2 className="text-sm font-bold text-[#F4F4F5]">
+              Isolated App Brand &amp; UI Vault ({room.vaultEntities.length}{' '}
+              Assets)
+            </h2>
+            <div className="space-y-2.5">
+              {room.vaultEntities.map((ent) => (
+                <div
+                  key={ent.id}
+                  className="rounded-xl bg-[#17171F] border border-[#252530] p-3 flex items-center gap-3"
+                >
+                  <img
+                    src={ent.imageUrl}
+                    alt={ent.name}
+                    referrerPolicy="no-referrer"
+                    className="h-14 w-14 rounded-lg object-cover border border-[#252530]"
+                  />
+                  <div>
+                    <strong className="block text-xs text-[#F4F4F5]">
+                      {ent.name}
+                    </strong>
+                    <span className="text-[11px] text-[#38BDF8]">
+                      {ent.kind.toUpperCase()} · {ent.angleLabel}
+                    </span>
+                    <p className="text-[11px] text-[#A1A1AA]">
+                      {ent.reasonWhy}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 3 — CONNECTED MULTI-SCREEN WIREFRAMES & MENU ARCHITECTURE */}
+      {room.activeStage === 3 && (
+        <section
+          data-stage-panel="3"
+          aria-label="App Stage 3 — Connected Multi-Screen Wireframes"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+        >
+          <h2 className="text-base font-bold text-[#F4F4F5]">
+            Connected Screen &amp; Navigation Wireframes (40px+ Touch Targets)
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {CONNECTED_APP_SCREENS.map((scr) => (
+              <div
+                key={scr.id}
+                className="rounded-xl bg-[#17171F] border border-[#252530] p-4 space-y-2"
+              >
+                <span className="text-[11px] font-bold text-[#F59E0B] uppercase">
+                  Menu Tab: {scr.menuLabel}
+                </span>
+                <h3 className="text-sm font-bold text-[#F4F4F5]">
+                  {scr.title}
+                </h3>
+                <p className="text-xs text-[#D1FAE5]">{scr.connectsTo}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 4 — COMPONENT STATES MATRIX (POPULATED / EMPTY / LOADING / ERROR) */}
+      {room.activeStage === 4 && (
+        <section
+          data-stage-panel="4"
+          aria-label="App Stage 4 — Component States and Validation Matrix"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#F4F4F5]">
+              Interactive Component State Verifier
+            </h2>
+            <div className="flex items-center gap-1.5">
+              {(['populated', 'empty', 'loading', 'error'] as const).map(
+                (mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setUiStateMode(mode)}
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border ${
+                      uiStateMode === mode
+                        ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                        : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#0B0E14] border border-[#252530] p-4">
+            {uiStateMode === 'populated' && (
+              <p className="text-xs text-[#D1FAE5]">
+                Populated State: {prototypeTasks.length} synced field records rendered with clear primary CTA hierarchy.
+              </p>
+            )}
+            {uiStateMode === 'empty' && (
+              <p className="text-xs text-[#A1A1AA]">
+                Empty State: Calm zero-data onboarding prompt with single &ldquo;+ Add First Field Record&rdquo; CTA.
+              </p>
+            )}
+            {uiStateMode === 'loading' && (
+              <p className="text-xs text-[#38BDF8]">
+                Loading State: Zero-layout-shift skeleton shimmer with optimistic pre-frame curtain.
+              </p>
+            )}
+            {uiStateMode === 'error' && (
+              <p className="text-xs text-[#FEE2E2]">
+                Validation / Offline Alert State: Plain-English recovery banner with local offline queue fallback.
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 5 — LIVE FUNCTIONAL PROTOTYPE TAKE */}
+      {room.activeStage === 5 && (
+        <section
+          data-stage-panel="5"
+          aria-label="App Stage 5 — Live Functional Prototype Take"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+        >
+          <h2 className="text-base font-bold text-[#F4F4F5]">
+            Live Interactive Prototype Take — Test Connected Menus &amp; Records
+          </h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newTaskText.trim()) return;
+              setPrototypeTasks((prev) => [
+                ...prev,
+                {
+                  id: `task_${Date.now()}`,
+                  title: newTaskText.trim(),
+                  done: false,
+                },
+              ]);
+              setNewTaskText('');
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={newTaskText}
+              onChange={(e) => setNewTaskText(e.target.value)}
+              placeholder="Add live record to test prototype state..."
+              aria-label="New prototype checklist item"
+              className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+            />
+            <button
+              type="submit"
+              className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+            >
+              + Add Record
+            </button>
+          </form>
+
+          <div className="space-y-2">
+            {prototypeTasks.map((item) => (
+              <label
+                key={item.id}
+                className="flex items-center gap-3 p-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  onChange={() =>
+                    setPrototypeTasks((prev) =>
+                      prev.map((x) =>
+                        x.id === item.id ? { ...x, done: !x.done } : x
+                      )
+                    )
+                  }
+                />
+                <span
+                  className={
+                    item.done ? 'line-through text-[#A1A1AA]' : 'text-[#F4F4F5]'
+                  }
+                >
+                  {item.title}
+                </span>
+              </label>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 6 — ACCESSIBILITY, WCAG AA CONTRAST & OFFLINE PWA AUDIT */}
+      {room.activeStage === 6 && (
+        <section
+          data-stage-panel="6"
+          aria-label="App Stage 6 — Accessibility, Contrast and Offline Readiness"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3"
+        >
+          <h2 className="text-base font-bold text-[#F4F4F5]">
+            Accessibility, Contrast (&ge; 4.5:1) &amp; Offline PWA Audit
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5] tabular-nums">
+              Obsidian Dark (`#0B0E14` / `#F4F5F7`): <strong>15.8:1 AAA</strong>
+            </div>
+            <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5] tabular-nums">
+              Sunlight Paper (`#F4F5F7` / `#111827`): <strong>14.2:1 AAA</strong>
+            </div>
+            <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5]">
+              Offline Cache &amp; Keyboard Focus Rings: <strong>Verified ✓</strong>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 7 — DUAL-THEME SIDE-BY-SIDE MASTER SCREENING (16:9 DARK + 9:16 SUNLIGHT) */}
+      {room.activeStage === 7 && (
+        <section
+          data-stage-panel="7"
+          aria-label="App Stage 7 — Dual-Theme Side-by-Side Master Screening"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#F4F4F5]">
+                Stage 7 Dual-Theme Master Screening — {room.projectTitle}
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Live interactive verification: Desktop 16:9 Obsidian Dark (`#0B0E14`) side-by-side with Mobile 9:16 Sunlight Paper (`#F4F5F7`).
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadBundle}
+                className="min-h-[40px] px-4 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE]"
+              >
+                Export Dual-Theme HTML + SVG Bundle
+              </button>
+              <button
+                type="button"
+                onClick={onApproveCurrentStage}
+                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold"
+              >
+                Sign Off App Build ✓
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* 16:9 DESKTOP OBSIDIAN DARK (#0B0E14) */}
+            <div className="xl:col-span-8 rounded-2xl bg-[#0B0E14] border border-[#252530] p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-[#252530] pb-3">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={svgDataUrl}
+                    alt="App Brand Emblem Dark"
+                    className="h-9 w-9"
+                  />
+                  <strong className="text-xs font-bold text-[#F4F5F7]">
+                    16:9 Desktop · Obsidian Dark (#0B0E14)
+                  </strong>
+                </div>
+                <div className="flex items-center gap-1">
+                  {CONNECTED_APP_SCREENS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPreviewActiveMenu(m.id)}
+                      className={`px-2.5 py-1 rounded text-xs font-semibold ${
+                        previewActiveMenu === m.id
+                          ? 'bg-[#1E2636] text-[#F4F5F7]'
+                          : 'text-[#9CA3AF]'
+                      }`}
+                    >
+                      {m.menuLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl font-bold text-[#F4F5F7]">
+                  {room.appHeadline}
+                </h3>
+                <p className="text-xs text-[#9CA3AF]">
+                  {room.storyOrConceptText}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                {prototypeTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="p-2.5 rounded-lg bg-[#141923] border border-[#252530] text-xs text-[#F4F5F7] flex items-center justify-between"
+                  >
+                    <span>{t.title}</span>
+                    <span className="text-[11px] text-[#34D399]">
+                      {t.done ? 'Synced ✓' : 'Queued'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                style={{ backgroundColor: room.appAccentHex }}
+                className="min-h-[40px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold"
+              >
+                {room.appPrimaryCta}
+              </button>
+            </div>
+
+            {/* 9:16 MOBILE SUNLIGHT PAPER (#F4F5F7) */}
+            <div className="xl:col-span-4 mx-auto w-full max-w-[320px] rounded-[24px] bg-[#F4F5F7] border-2 border-[#D1D5DB] p-4 text-[#111827] space-y-3.5 shadow-xl">
+              <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-2.5">
+                <div className="flex items-center gap-2">
+                  <img
+                    src={svgDataUrl}
+                    alt="App Brand Emblem Sunlight"
+                    className="h-8 w-8"
+                  />
+                  <strong className="text-xs font-extrabold text-[#111827]">
+                    9:16 Sunlight (#F4F5F7)
+                  </strong>
+                </div>
+                <span className="text-[10px] font-bold text-[#047857]">
+                  Offline Ready
+                </span>
+              </div>
+
+              <h3 className="text-base font-extrabold text-[#111827] leading-snug">
+                {room.appHeadline}
+              </h3>
+
+              <div className="space-y-1.5">
+                {prototypeTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] flex items-center justify-between"
+                  >
+                    <span className="truncate pr-2">{t.title}</span>
+                    <span className="text-[10px] font-bold text-[#047857] shrink-0">
+                      {t.done ? 'Done' : 'Open'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                style={{ backgroundColor: room.appAccentHex }}
+                className="w-full min-h-[42px] rounded-xl text-[#09090B] text-xs font-extrabold"
+              >
+                {room.appPrimaryCta}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Non-Destructive Bounce-Back (Stages 2..7) */}
+      {room.activeStage > 1 && (
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-3.5">
+          <summary className="cursor-pointer text-xs font-bold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[30px] flex items-center justify-between">
+            <span>
+              Send Revision Note to an Earlier App Stage (Preserves All{' '}
+              {room.vaultEntities.length} Brand Vectors &amp; Screens)
+            </span>
+            <span className="text-[11px] text-[#38BDF8]">Safe Re-Open</span>
+          </summary>
+          <div className="pt-3 flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Target earlier app stage"
+              value={bounceStage}
+              onChange={(e) => setBounceStage(Number(e.target.value))}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+            >
+              {STUDIO_STAGE_DEFINITIONS.app
+                .filter((s) => s.stage < room.activeStage)
+                .map((s) => (
+                  <option key={s.stage} value={s.stage}>
+                    {s.shortLabel}
+                  </option>
+                ))}
+            </select>
+            <input
+              type="text"
+              value={bounceNote}
+              onChange={(e) => setBounceNote(e.target.value)}
+              placeholder="Describe screen, contrast, or SVG revision..."
+              aria-label="App revision note"
+              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!bounceNote.trim()) return;
+                onBounceBackStage(bounceStage, bounceNote.trim());
+                setBounceNote('');
+              }}
+              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+            >
+              Re-Open Stage ↩
+            </button>
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}

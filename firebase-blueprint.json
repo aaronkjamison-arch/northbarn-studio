@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "StudioRoomBlueprint": {
+      "title": "StudioRoomBlueprint",
+      "description": "Isolated front-to-back stage blueprint and progression state for a single North Barn studio room (film, game, or app).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the studio director.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studioId": {
+          "type": "string",
+          "description": "Isolated studio room identifier.",
+          "enum": ["film", "game", "app"],
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "projectTitle": {
+          "type": "string",
+          "description": "Human-readable project title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "kindTag": {
+          "type": "string",
+          "description": "Short project format tag.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "activeStage": {
+          "type": "integer",
+          "description": "Currently active stage number (1..7)."
+        },
+        "highestApprovedStage": {
+          "type": "integer",
+          "description": "Highest sequentially approved stage number (0..7)."
+        },
+        "directorMode": {
+          "type": "string",
+          "description": "Step-by-step co-directing or one-shot auto-directing mode.",
+          "enum": ["co_direct", "one_shot"],
+          "minLength": 8,
+          "maxLength": 16
+        },
+        "storyOrConceptText": {
+          "type": "string",
+          "description": "Full world, gameplay loop, or product architecture blueprint.",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "lockedStyleId": {
+          "type": "string",
+          "description": "Locked visual Art Style Pack identifier.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "gameRuleFence": {
+          "type": "string",
+          "description": "Game physics rule fence enforcing HBHL Honest Sim vs Pure Beef Arcade separation.",
+          "enum": ["standard", "hbhl_sim", "pure_beef"],
+          "minLength": 8,
+          "maxLength": 16
+        },
+        "appHeadline": {
+          "type": "string",
+          "description": "Dual-Theme App & Web headline text.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "appPrimaryCta": {
+          "type": "string",
+          "description": "Dual-Theme App & Web primary action button label.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "studioId",
+        "projectTitle",
+        "kindTag",
+        "activeStage",
+        "highestApprovedStage",
+        "directorMode",
+        "storyOrConceptText",
+        "lockedStyleId",
+        "gameRuleFence",
+        "appHeadline",
+        "appPrimaryCta",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContinuityEntity": {
+      "title": "ContinuityEntity",
+      "description": "Isolated character, scene location, prop, menu, or SVG brand asset locked into a specific studio room's continuity vault.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the studio director.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Parent studioRooms document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studioId": {
+          "type": "string",
+          "description": "Isolated studio room identifier.",
+          "enum": ["film", "game", "app"],
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "kind": {
+          "type": "string",
+          "description": "Continuity asset category.",
+          "enum": ["character", "place", "prop", "vector"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "name": {
+          "type": "string",
+          "description": "Canonical entity name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "angleLabel": {
+          "type": "string",
+          "description": "Turnaround angle or screen/menu state label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "description": "Visual wardrobe, lighting, or layout continuity specification.",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "reasonWhy": {
+          "type": "string",
+          "description": "How this entity connects across scenes, menus, or stages.",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Compact asset URL or Drive reference URI (never raw base64 blobs).",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "pinnedToWorldBible": {
+          "type": "boolean",
+          "description": "Whether pinned to the 2x2 primary World Bible grid."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "roomId",
+        "studioId",
+        "kind",
+        "name",
+        "angleLabel",
+        "description",
+        "reasonWhy",
+        "imageUrl",
+        "pinnedToWorldBible",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgentMemoryRule": {
+      "title": "AgentMemoryRule",
+      "description": "Persistent agent memory, permanent operational rule, or scoped Jarvis conversation turn isolated by studio scope.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the studio director.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetScope": {
+          "type": "string",
+          "description": "Isolated Jarvis brain scope.",
+          "enum": ["hub", "film", "game", "app"],
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "kind": {
+          "type": "string",
+          "description": "Memory entry classification.",
+          "enum": ["rule", "note", "chat_turn"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "role": {
+          "type": "string",
+          "description": "Authoring persona.",
+          "enum": ["user", "jarvis", "director"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "description": "Concise rule or turn title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "description": "Persistent memory content fed to that studio's Jarvis.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "stageContext": {
+          "type": "integer",
+          "description": "Stage number active when this memory was recorded (1..7)."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether pinned to top of Jarvis permanent memory."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "targetScope",
+        "kind",
+        "role",
+        "title",
+        "text",
+        "stageContext",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/studioRooms/{roomId}": {
+      "schema": { "$ref": "StudioRoomBlueprint" },
+      "description": "Per-studio front-to-back stage blueprints isolated by ownerId and studioId."
+    },
+    "/studioRooms/{roomId}/continuityEntities/{entityId}": {
+      "schema": { "$ref": "ContinuityEntity" },
+      "description": "Scalable subcollection of characters, scenes, props, menus, and SVG brand vectors belonging to a studio room."
+    },
+    "/agentMemories/{memoryId}": {
+      "schema": { "$ref": "AgentMemoryRule" },
+      "description": "Persistent per-studio Jarvis agent memories, permanent rules, and conversation turns."
+    }
+  }
+}

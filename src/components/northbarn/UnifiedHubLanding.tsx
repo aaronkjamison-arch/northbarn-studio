@@ -1,0 +1,1638 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  REFERENCE_CONTACT_SHEETS,
+  STUDIO_PROJECTS_CATALOG,
+  STUDIO_STAGE_DEFINITIONS,
+  TEN_STAGE_MAGIC_TRICKS,
+  type GameDivisionRuleFence,
+  type IsolatedStudioId,
+  type JarvisAttachment,
+  type JarvisScopeId,
+  type NorthBarnMultiStudioState,
+  type ReferenceContactSheetItem,
+  type StageMagicTrick,
+  type VaultEntitySheet,
+} from '../../hub/northBarnStudioStore';
+import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
+import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
+
+export interface UnifiedHubLandingProps {
+  state: NorthBarnMultiStudioState;
+  driveConnected: boolean;
+  driveUserEmail: string | null;
+  driveAuthBusy: boolean;
+  driveScanBusy: boolean;
+  driveError: string | null;
+  driveScan: DriveWorkspaceScanResult | null;
+  driveSearchResults: StudioDriveFileItem[] | null;
+  cloudSyncedCount: number;
+  hubJarvisBusy: boolean;
+  onOpenStudio: (studioId: IsolatedStudioId) => void;
+  onSelectProjectPreset?: (studioId: IsolatedStudioId, projectId: string) => void;
+  onOpen3DCinemaStage: () => void;
+  onOpen3DSculptor: () => void;
+  onOpen3DGameEngine: () => void;
+  onGoogleSignIn: () => void;
+  onGoogleSignOut: () => void;
+  onScanDrive: () => void;
+  onSearchDrive: (query: string) => void;
+  onImportDriveToStudio: (studioId: IsolatedStudioId, file: StudioDriveFileItem) => void;
+  onAddPermanentNote: (params: {
+    targetScope: JarvisScopeId;
+    kind: 'rule' | 'note';
+    title: string;
+    text: string;
+    pinned: boolean;
+  }) => void;
+  onDeletePermanentNote: (id: string) => void;
+  onCreateOrAutoProduceProject: (params: {
+    studioId: IsolatedStudioId;
+    kindTag: string;
+    title: string;
+    conceptSummary: string;
+    autoProduce: boolean;
+  }) => void;
+  onToggleStageMagicArm: (studioId: IsolatedStudioId, trickId: string) => string | null;
+  onChangeGameRuleFence: (fence: GameDivisionRuleFence) => void;
+  onMarkOsProofDone: () => void;
+  onBounceOsProof: (fixNote: string) => void;
+  onTestTaskGuardSpoofBlock: () => void;
+  onToggleHubJarvis: () => void;
+  onSendHubJarvisMessage: (text: string, attachments: JarvisAttachment[]) => void;
+  onStopHubJarvis: () => void;
+}
+
+export function UnifiedHubLanding({
+  state,
+  driveConnected,
+  driveUserEmail,
+  driveAuthBusy,
+  driveScanBusy,
+  driveError,
+  driveScan,
+  driveSearchResults,
+  cloudSyncedCount,
+  hubJarvisBusy,
+  onOpenStudio,
+  onSelectProjectPreset,
+  onOpen3DCinemaStage,
+  onOpen3DSculptor,
+  onOpen3DGameEngine,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onScanDrive,
+  onSearchDrive,
+  onImportDriveToStudio,
+  onAddPermanentNote,
+  onDeletePermanentNote,
+  onCreateOrAutoProduceProject,
+  onToggleStageMagicArm,
+  onChangeGameRuleFence,
+  onMarkOsProofDone,
+  onBounceOsProof,
+  onTestTaskGuardSpoofBlock,
+  onToggleHubJarvis,
+  onSendHubJarvisMessage,
+  onStopHubJarvis,
+}: UnifiedHubLandingProps) {
+  const [selectedReceiptStage, setSelectedReceiptStage] = useState<number | null>(
+    null
+  );
+  const [zoomContactSheet, setZoomContactSheet] =
+    useState<ReferenceContactSheetItem | null>(null);
+  const [osBounceOpen, setOsBounceOpen] = useState(false);
+  const [osBounceText, setOsBounceText] = useState('');
+
+  // Permanent Notes filter & form
+  const [notesSearch, setNotesSearch] = useState('');
+  const [notesScopeFilter, setNotesScopeFilter] = useState<'all' | JarvisScopeId>(
+    'all'
+  );
+  const [noteKind, setNoteKind] = useState<'rule' | 'note'>('rule');
+  const [noteTarget, setNoteTarget] = useState<JarvisScopeId>('film');
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteText, setNoteText] = useState('');
+  const [notePinned, setNotePinned] = useState(true);
+
+  // Quick Create / 100% Auto-Produce form
+  const [newStudio, setNewStudio] = useState<IsolatedStudioId>('film');
+  const [newKindTag, setNewKindTag] = useState('Full Multi-Scene Music Video');
+  const [newTitle, setNewTitle] = useState('');
+  const [newConcept, setNewConcept] = useState('');
+
+  // Cross-studio Asset Search
+  const [assetQuery, setAssetQuery] = useState('');
+  const [assetStudioFilter, setAssetStudioFilter] = useState<
+    'all' | IsolatedStudioId
+  >('all');
+
+  // Drive Search
+  const [driveQuery, setDriveQuery] = useState('runway');
+  const [importTargetStudio, setImportTargetStudio] =
+    useState<IsolatedStudioId>('film');
+
+  // Stage Magic Library & 60fps Live Sandbox Modal
+  const [magicStudioFilter, setMagicStudioFilter] = useState<
+    'all' | IsolatedStudioId
+  >('all');
+  const [magicTargetStudio, setMagicTargetStudio] =
+    useState<IsolatedStudioId>('game');
+  const [magicSearch, setMagicSearch] = useState('');
+  const [magicConflictAlert, setMagicConflictAlert] = useState<string | null>(
+    null
+  );
+  const [activeSandboxTrick, setActiveSandboxTrick] =
+    useState<StageMagicTrick | null>(null);
+  const [clearCupReveal, setClearCupReveal] = useState(false);
+  const [illusionIntensity, setIllusionIntensity] = useState(76);
+
+  // Hub Floating Jarvis composer
+  const [hubDraft, setHubDraft] = useState('');
+
+  const magicCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // 60fps Live Stage Magic Optical & Timing Canvas Simulation
+  useEffect(() => {
+    if (!activeSandboxTrick) return;
+    const canvas = magicCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    const tStart = performance.now();
+
+    const draw = (now: number) => {
+      const t = (now - tStart) / 1000;
+      const w = canvas.width;
+      const h = canvas.height;
+      const strength = illusionIntensity / 100;
+
+      ctx.fillStyle = '#09090B';
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle architectural grid in Clear-Cup Reveal mode
+      if (clearCupReveal) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < w; gx += 40) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, h);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < h; gy += 40) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+      }
+
+      const phase = (t * 0.9) % 1;
+      const cx = w * 0.5 + Math.sin(t * 1.8) * 110 * strength;
+      const cy = h * 0.52;
+
+      if (activeSandboxTrick.canvasMode === 'peppers_ghost') {
+        // Timber room stage floor
+        ctx.fillStyle = '#17171F';
+        ctx.fillRect(40, h - 70, w - 80, 44);
+        if (clearCupReveal) {
+          // Show 45-degree angled glass pane & off-stage projector source
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(w * 0.36, h - 70);
+          ctx.lineTo(w * 0.62, 54);
+          ctx.stroke();
+          ctx.fillStyle = '#38BDF8';
+          ctx.font = '12px monospace';
+          ctx.fillText('45° Glass Pane (38% Screen Blend)', w * 0.38, 46);
+          ctx.fillStyle = '#F59E0B';
+          ctx.fillRect(72, h - 130, 32, 32);
+          ctx.fillText('Off-Stage Source', 52, h - 140);
+        }
+        const grad = ctx.createRadialGradient(cx, cy - 16, 4, cx, cy - 16, 72);
+        grad.addColorStop(0, `rgba(253, 230, 138, ${0.78 * strength})`);
+        grad.addColorStop(0.5, `rgba(56, 189, 248, ${0.34 * strength})`);
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 16, 72, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeSandboxTrick.canvasMode === 'hit_stop_freeze') {
+        // Freeze for 3 frames near center impact
+        const rawWave = Math.sin(t * 3.2);
+        const frozen = Math.abs(rawWave) < 0.16;
+        const px = frozen ? w * 0.5 : w * 0.5 + rawWave * 170;
+        const shake = frozen ? Math.sin(t * 90) * 5 * strength : 0;
+        ctx.fillStyle = frozen ? '#F59E0B' : '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(px + shake, cy, 26, 0, Math.PI * 2);
+        ctx.fill();
+        if (clearCupReveal) {
+          ctx.fillStyle = '#FEE2E2';
+          ctx.font = '12px monospace';
+          ctx.fillText(
+            frozen
+              ? 'HIT-STOP ACTIVE (48ms Velocity Pause — Blocked in HBHL Sim)'
+              : 'Normal 60fps Velocity Integration',
+            44,
+            42
+          );
+        }
+      } else {
+        // Universal multi-plane / pre-beat anticipation / retinal halo visualizer
+        for (let plane = 0; plane < 3; plane += 1) {
+          const speed = [0.22, 0.55, 1.0][plane];
+          const px =
+            ((w * 0.5 + Math.sin(t * 1.5 * speed + plane) * 160 * strength) +
+              w) %
+            w;
+          const radius = [56, 36, 20][plane];
+          ctx.fillStyle =
+            plane === 2
+              ? '#F59E0B'
+              : plane === 1
+                ? 'rgba(56, 189, 248, 0.55)'
+                : 'rgba(30, 41, 59, 0.85)';
+          ctx.beginPath();
+          ctx.arc(px, cy + (plane - 1) * 28, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (clearCupReveal) {
+          ctx.strokeStyle = '#34D399';
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(w * (0.2 + phase * 0.6), 36);
+          ctx.lineTo(w * (0.2 + phase * 0.6), h - 36);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#D1FAE5';
+          ctx.font = '12px monospace';
+          ctx.fillText(
+            `Mechanism Vector · Ruskin Ceiling <= 84% (${Math.round(strength * 84)}%)`,
+            36,
+            34
+          );
+        }
+      }
+
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeSandboxTrick, clearCupReveal, illusionIntensity]);
+
+  const playShepardAudioPreview = () => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [110, 220, 440].forEach((baseFreq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 2, now + 1.4);
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(i === 1 ? 0.08 : 0.04, now + 0.7);
+      gain.gain.linearRampToValueAtTime(0.001, now + 1.4);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.45);
+    });
+  };
+
+  const verifiedOsCount = state.osProofStages.filter(
+    (s) => s.status === 'verified'
+  ).length;
+  const activeReceipt = state.osProofStages.find(
+    (s) => s.stage === selectedReceiptStage
+  );
+
+  const filteredNotes = useMemo(() => {
+    const q = notesSearch.trim().toLowerCase();
+    return state.permanentNotes
+      .filter((n) =>
+        notesScopeFilter === 'all' ? true : n.targetScope === notesScopeFilter
+      )
+      .filter((n) =>
+        !q
+          ? true
+          : n.title.toLowerCase().includes(q) ||
+            n.text.toLowerCase().includes(q)
+      );
+  }, [state.permanentNotes, notesSearch, notesScopeFilter]);
+
+  const allVaultAssets = useMemo(() => {
+    const combined: VaultEntitySheet[] = [
+      ...state.studios.film.vaultEntities,
+      ...state.studios.game.vaultEntities,
+      ...state.studios.app.vaultEntities,
+    ];
+    const q = assetQuery.trim().toLowerCase();
+    return combined
+      .filter((a) =>
+        assetStudioFilter === 'all' ? true : a.studioId === assetStudioFilter
+      )
+      .filter((a) =>
+        !q
+          ? true
+          : a.name.toLowerCase().includes(q) ||
+            a.description.toLowerCase().includes(q) ||
+            a.kind.toLowerCase().includes(q)
+      );
+  }, [state.studios, assetQuery, assetStudioFilter]);
+
+  const filteredMagicTricks = useMemo(() => {
+    const q = magicSearch.trim().toLowerCase();
+    return TEN_STAGE_MAGIC_TRICKS.filter((t) =>
+      magicStudioFilter === 'all'
+        ? true
+        : t.studios.includes(magicStudioFilter)
+    ).filter((t) =>
+      !q
+        ? true
+        : t.title.toLowerCase().includes(q) ||
+          t.magicianSummary.toLowerCase().includes(q) ||
+          t.category.toLowerCase().includes(q)
+    );
+  }, [magicStudioFilter, magicSearch]);
+
+  const driveDisplayList =
+    driveSearchResults ?? driveScan?.recentStudioFiles ?? [];
+
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5]">
+      <main className="max-w-[1360px] mx-auto px-6 py-7 space-y-6">
+        {/* 1. 6-STAGE OS PROOF RELAY BAR + TASK GUARD */}
+        <section
+          id="hub-os-proof-bar"
+          aria-labelledby="hub-os-proof-heading"
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <strong
+                id="hub-os-proof-heading"
+                className="text-sm font-bold text-[#F4F4F5]"
+              >
+                6-Stage OS Proof Relay
+              </strong>
+              <span className="text-xs text-[#A1A1AA]">
+                {state.osProofTicketTitle}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#A1A1AA] tabular-nums">
+              <span className="text-[#D1FAE5]">
+                Verified {verifiedOsCount}/6 Stages
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Strikes {state.osProofStrikes}/3</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#38BDF8]">
+                {state.osProofSpoofsBlocked} Spoofs Blocked
+              </span>
+              <button
+                type="button"
+                onClick={onTestTaskGuardSpoofBlock}
+                className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+              >
+                Test Anti-Cheat Guard
+              </button>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Click any OS stage to inspect its verifiable receipt"
+            className="flex flex-wrap items-center gap-2"
+          >
+            {state.osProofStages.map((st) => {
+              const selected = selectedReceiptStage === st.stage;
+              return (
+                <button
+                  key={st.stage}
+                  type="button"
+                  aria-expanded={selected}
+                  onClick={() =>
+                    setSelectedReceiptStage((prev) =>
+                      prev === st.stage ? null : st.stage
+                    )
+                  }
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                    selected
+                      ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#E0F2FE]'
+                      : st.status === 'verified'
+                        ? 'bg-[#0E221B] border-[#34D399]/50 text-[#D1FAE5]'
+                        : st.status === 'bounced'
+                          ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
+                          : 'bg-[#17171F] border-[#F59E0B]/60 text-[#FEF3C7]'
+                  }`}
+                >
+                  {st.label}{' '}
+                  {st.status === 'verified'
+                    ? '✓'
+                    : st.status === 'bounced'
+                      ? '↩'
+                      : '· Gate'}
+                </button>
+              );
+            })}
+
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onMarkOsProofDone}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+              >
+                Mark Done ✓
+              </button>
+              <button
+                type="button"
+                aria-expanded={osBounceOpen}
+                onClick={() => setOsBounceOpen((v) => !v)}
+                className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+              >
+                Send Back with Fixes
+              </button>
+            </div>
+          </div>
+
+          {osBounceOpen && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <label htmlFor="os-bounce-input" className="sr-only">
+                Describe what needs fixing before sign-off
+              </label>
+              <input
+                id="os-bounce-input"
+                type="text"
+                value={osBounceText}
+                onChange={(e) => setOsBounceText(e.target.value)}
+                placeholder="Describe what needs fixing before Stage 6 sign-off..."
+                className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!osBounceText.trim()) return;
+                  onBounceOsProof(osBounceText.trim());
+                  setOsBounceText('');
+                  setOsBounceOpen(false);
+                }}
+                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              >
+                Send Back →
+              </button>
+            </div>
+          )}
+
+          {activeReceipt && (
+            <div className="rounded-lg bg-[#09090B] border border-[#252530] p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-mono text-[#38BDF8] tabular-nums">
+                  {activeReceipt.label} · Receipt SHA {activeReceipt.shaShort}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedReceiptStage(null)}
+                  className="text-[#A1A1AA] hover:text-[#F4F4F5]"
+                >
+                  Close Receipt
+                </button>
+              </div>
+              <pre className="text-xs font-mono text-[#D1FAE5] whitespace-pre-wrap">
+                {activeReceipt.receiptOutput}
+              </pre>
+            </div>
+          )}
+        </section>
+
+        {/* 2. HERO HEADER */}
+        <section className="max-w-3xl space-y-2">
+          <p className="text-xs font-bold text-[#F59E0B] tracking-wide">
+            One Hub · Self-Contained Multi-Stage Studios · Persistent Agent Memory
+          </p>
+          <h1
+            className="text-3xl font-bold text-[#F4F4F5] tracking-tight"
+            style={{ textWrap: 'balance' }}
+          >
+            Direct Full-Length Videos, Games, and Dual-Theme Apps Front to Back.
+          </h1>
+          <p className="text-sm text-[#A1A1AA] leading-relaxed">
+            Every studio keeps its own isolated Continuity Vault (characters, scenes, props, menus, and art style links) and persistent Jarvis memory in Firestore — so your agents remember every creative decision from Stage 1 planning to final master export.
+          </p>
+        </section>
+
+        {/* 3. THREE ISOLATED SELF-CONTAINED STUDIO CARDS */}
+        <section
+          aria-label="North Barn Isolated Studios"
+          className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch"
+        >
+          {(
+            [
+              {
+                id: 'film' as const,
+                title: 'Music & Video Studio',
+                dbBadge: 'Isolated Film Vault · 7 Stages',
+                summary:
+                  'Plan the full story & song beat map, lock multi-angle character & prop sheets, stage 3D camera moves in Loom3D (no heavy Blender), and finish 4K masters.',
+                cta: 'Open Music & Video Studio →',
+                snapAction: onOpen3DCinemaStage,
+                snapLabel: 'Open Live 3D Cinema Stage',
+              },
+              {
+                id: 'game' as const,
+                title: 'Game Studio',
+                dbBadge: 'Isolated Game Vault · 6 Stages',
+                summary:
+                  'Plan the complete game loop, menus, arenas, and rosters with strict separation between HBHL Honest Barn Sim physics and Pure Beef 3D Arcade.',
+                cta: 'Open Game Studio →',
+                snapAction: onOpen3DGameEngine,
+                snapLabel: 'Launch 60fps 3D Game Engine',
+              },
+              {
+                id: 'app' as const,
+                title: 'App & Web Studio',
+                dbBadge: 'Isolated App Vault · 7 Stages',
+                summary:
+                  'Architect complete multi-screen apps, menus, and editable SVG brand vectors verified side-by-side in Obsidian Dark (#0B0E14) and Sunlight Paper (#F4F5F7).',
+                cta: 'Open App & Web Studio →',
+                snapAction: onOpen3DSculptor,
+                snapLabel: 'Open 3D Hero & Asset Forge',
+              },
+            ] as const
+          ).map((card) => {
+            const room = state.studios[card.id];
+            const totalStages = STUDIO_STAGE_DEFINITIONS[card.id].length;
+            const memoryCount = state.permanentNotes.filter(
+              (n) => n.targetScope === card.id || n.targetScope === 'hub'
+            ).length;
+
+            return (
+              <article
+                key={card.id}
+                className="rounded-xl bg-[#111116] border border-[#252530] p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs text-[#A1A1AA] tabular-nums">
+                    <span className="text-[#38BDF8] font-semibold">
+                      {card.dbBadge}
+                    </span>
+                    <span>
+                      {room.vaultEntities.length} Vault Sheets · {memoryCount} Rules
+                    </span>
+                  </div>
+
+                  <h2 className="text-xl font-bold text-[#F4F4F5]">
+                    {card.title}
+                  </h2>
+                  <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                    {card.summary}
+                  </p>
+
+                  {/* Projects Inside This Studio (Matches :4900 Hub) */}
+                  <div className="pt-2 border-t border-[#252530] space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-[#A1A1AA]">
+                      <span>Projects Inside This Studio</span>
+                      <span className="text-[#F59E0B] font-semibold tabular-nums">
+                        {STUDIO_PROJECTS_CATALOG[card.id].length} Projects
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {STUDIO_PROJECTS_CATALOG[card.id].map((preset) => {
+                        const isActivePreset = room.activeProjectId === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              if (onSelectProjectPreset) {
+                                onSelectProjectPreset(card.id, preset.id);
+                              } else {
+                                onOpenStudio(card.id);
+                              }
+                            }}
+                            className={`w-full min-h-[40px] px-3 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors ${
+                              isActivePreset
+                                ? 'bg-[#17171F] border-[#F59E0B]/70 hover:border-[#F59E0B]'
+                                : 'bg-[#0D0D12] hover:bg-[#17171F] border-[#252530] hover:border-[#38BDF8]/60'
+                            }`}
+                          >
+                            <span className="text-xs font-bold text-[#F4F4F5] truncate">
+                              {isActivePreset ? room.projectTitle : preset.projectTitle}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#38BDF8] whitespace-nowrap tabular-nums">
+                              {isActivePreset
+                                ? `Stage ${room.activeStage}/${totalStages}`
+                                : preset.kindTag}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenStudio(card.id)}
+                    className="w-full min-h-[42px] rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-bold transition-colors"
+                  >
+                    {card.cta}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={card.snapAction}
+                    className="w-full min-h-[38px] rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#E0F2FE] transition-colors"
+                  >
+                    {card.snapLabel}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+
+        {/* 3B. REFERENCE ARCHITECTURE CONTACT SHEETS (HIGGSFIELD · GOOGLE FLOW · RUNWAY) */}
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
+          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+            <span>
+              Reference Architecture Contact Sheets · Higgsfield · Google Flow · Runway
+            </span>
+            <span className="text-xs text-[#38BDF8] font-semibold">
+              3 Embedded Reference Sheets · Click to Zoom
+            </span>
+          </summary>
+          <div className="pt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+            {REFERENCE_CONTACT_SHEETS.map((sheet) => (
+              <button
+                key={sheet.id}
+                type="button"
+                onClick={() => setZoomContactSheet(sheet)}
+                className="text-left rounded-xl bg-[#17171F] hover:bg-[#1E1E29] border border-[#252530] hover:border-[#F59E0B]/70 overflow-hidden flex flex-col transition-colors"
+              >
+                <img
+                  src={sheet.imageUrl}
+                  alt={sheet.sourceName}
+                  referrerPolicy="no-referrer"
+                  className="h-36 w-full object-cover border-b border-[#252530]"
+                />
+                <div className="p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-bold text-[#38BDF8]">
+                    {sheet.badge}
+                  </p>
+                  <strong className="block text-xs text-[#FEF3C7]">
+                    {sheet.sourceName}
+                  </strong>
+                  <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                    {sheet.summary}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </details>
+
+        {/* 4. GOOGLE DRIVE & PERSISTENT CLOUD MEMORY DRAWER */}
+        <details
+          open
+          className="rounded-xl bg-[#111116] border border-[#252530] p-4"
+        >
+          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+            <span>
+              Google Drive Reference Bridge & Persistent Firestore Agent Memory
+            </span>
+            <span className="text-xs text-[#38BDF8] font-semibold tabular-nums">
+              {driveUserEmail
+                ? `Signed in: ${driveUserEmail} (${cloudSyncedCount} cloud docs)`
+                : 'Sign in to sync Google Drive + Firestore Memory'}
+            </span>
+          </summary>
+
+          <div className="pt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[#F4F4F5]">
+                1-Click Google Account Connection
+              </h3>
+              <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                Signing in links your Google Drive (`NorthBarn-Cloud-GPU`, Runway, Higgsfield & Google Flow reference sheets, songs, and 3D `.glb` models) AND activates persistent Firestore agent memory across all three studios.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {!driveConnected ? (
+                  <button
+                    type="button"
+                    disabled={driveAuthBusy}
+                    onClick={onGoogleSignIn}
+                    className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+                  >
+                    {driveAuthBusy
+                      ? 'Connecting Google Account...'
+                      : 'Sign in with Google Drive & Cloud Memory'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={driveScanBusy}
+                      onClick={onScanDrive}
+                      className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+                    >
+                      {driveScanBusy ? 'Scanning Drive...' : 'Rescan Google Drive'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onGoogleSignOut}
+                      className="min-h-[40px] px-3 rounded-lg bg-[#09090B] border border-[#252530] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                    >
+                      Sign Out
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {driveError && (
+                <p
+                  role="alert"
+                  className="text-xs text-[#FEE2E2] bg-[#291015] border border-[#F87171] rounded-lg p-2.5"
+                >
+                  {driveError}
+                </p>
+              )}
+
+              {driveScan?.duplicateWarning && (
+                <p
+                  role="alert"
+                  className="text-xs text-[#FEF3C7] bg-[#F59E0B]/15 border border-[#F59E0B] rounded-lg p-2.5"
+                >
+                  {driveScan.duplicateWarning.message}
+                </p>
+              )}
+
+              {driveScan?.workerHeartbeat && (
+                <div className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/50 rounded-lg p-2.5 tabular-nums">
+                  96 GB Cloud GPU Worker: {driveScan.workerHeartbeat.gpuName ?? 'Active'} ·{' '}
+                  {driveScan.workerHeartbeat.freeVramMib
+                    ? `${Math.round(driveScan.workerHeartbeat.freeVramMib / 1024)} GB Free VRAM`
+                    : 'ComfyUI Ready'}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-sm text-[#F4F4F5]">
+                  Find Runway / Higgsfield / Flow Sheets on Drive
+                </strong>
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="drive-import-target"
+                    className="text-[11px] text-[#A1A1AA]"
+                  >
+                    Target Vault:
+                  </label>
+                  <select
+                    id="drive-import-target"
+                    value={importTargetStudio}
+                    onChange={(e) =>
+                      setImportTargetStudio(e.target.value as IsolatedStudioId)
+                    }
+                    className="min-h-[34px] px-2 rounded bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  >
+                    <option value="film">Music & Video</option>
+                    <option value="game">Game Studio</option>
+                    <option value="app">App & Web</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="drive-search-box" className="sr-only">
+                  Search your Google Drive files
+                </label>
+                <input
+                  id="drive-search-box"
+                  type="search"
+                  value={driveQuery}
+                  onChange={(e) => setDriveQuery(e.target.value)}
+                  placeholder="Search runway, higgsfield, flow, sister, .glb, .wav..."
+                  className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <button
+                  type="button"
+                  disabled={!driveConnected || driveScanBusy}
+                  onClick={() => onSearchDrive(driveQuery)}
+                  className="min-h-[40px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold disabled:opacity-50"
+                >
+                  Search Drive
+                </button>
+              </div>
+
+              {driveDisplayList.length === 0 ? (
+                <p className="text-xs text-[#A1A1AA]">
+                  {driveConnected
+                    ? 'Click Search Drive or Rescan to list reference images, Markdown blueprints, songs, and 3D assets.'
+                    : 'Sign in on the left to browse and route your Google Drive files into any isolated studio vault.'}
+                </p>
+              ) : (
+                <div className="max-h-44 overflow-y-auto space-y-1.5">
+                  {driveDisplayList.slice(0, 12).map((file) => (
+                    <div
+                      key={file.id}
+                      className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#09090B] border border-[#252530]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#F4F4F5] truncate">
+                          {file.name}
+                        </p>
+                        <p className="text-[11px] text-[#A1A1AA]">
+                          {file.category.replace('_', ' ')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onImportDriveToStudio(importTargetStudio, file)
+                        }
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold shrink-0"
+                      >
+                        + {importTargetStudio.toUpperCase()} Vault
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </details>
+
+        {/* 5. PERMANENT STUDIO RULES & PERSISTENT AGENT MEMORY */}
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
+          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+            <span>
+              Permanent Studio Rules & Operational Notes · Persistent Jarvis Memory
+            </span>
+            <span className="text-xs text-[#A1A1AA] tabular-nums">
+              {state.permanentNotes.length} Saved Rules
+            </span>
+          </summary>
+
+          <div className="pt-4 space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="hub-notes-search" className="sr-only">
+                Search permanent rules and operational notes
+              </label>
+              <input
+                id="hub-notes-search"
+                type="search"
+                value={notesSearch}
+                onChange={(e) => setNotesSearch(e.target.value)}
+                placeholder="Search persistent rules across studios..."
+                className="flex-1 min-w-[220px] min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+              <select
+                aria-label="Filter rules by studio scope"
+                value={notesScopeFilter}
+                onChange={(e) =>
+                  setNotesScopeFilter(
+                    e.target.value as 'all' | JarvisScopeId
+                  )
+                }
+                className="min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              >
+                <option value="all">All Studios</option>
+                <option value="hub">Studio Hub (Global)</option>
+                <option value="film">Music & Video Only</option>
+                <option value="game">Game Studio Only</option>
+                <option value="app">App & Web Only</option>
+              </select>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!noteText.trim()) return;
+                onAddPermanentNote({
+                  targetScope: noteTarget,
+                  kind: noteKind,
+                  title: noteTitle.trim() || 'Studio Continuity Rule',
+                  text: noteText.trim(),
+                  pinned: notePinned,
+                });
+                setNoteTitle('');
+                setNoteText('');
+              }}
+              className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-[#17171F] p-3 rounded-lg border border-[#252530]"
+            >
+              <select
+                aria-label="Rule or Note kind"
+                value={noteKind}
+                onChange={(e) =>
+                  setNoteKind(e.target.value as 'rule' | 'note')
+                }
+                className="md:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              >
+                <option value="rule">Permanent Rule</option>
+                <option value="note">Studio Note</option>
+              </select>
+              <select
+                aria-label="Target studio brain"
+                value={noteTarget}
+                onChange={(e) =>
+                  setNoteTarget(e.target.value as JarvisScopeId)
+                }
+                className="md:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              >
+                <option value="film">Music & Video</option>
+                <option value="game">Game Studio</option>
+                <option value="app">App & Web</option>
+                <option value="hub">All (Global Hub)</option>
+              </select>
+              <input
+                type="text"
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                placeholder="Short title (e.g. Ranger Cloak Continuity)"
+                aria-label="Short rule title"
+                className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+              <input
+                type="text"
+                required
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder="Rule Jarvis must remember across every stage & session..."
+                aria-label="Permanent rule text"
+                className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+              <div className="md:col-span-2 flex items-center gap-2">
+                <label className="flex items-center gap-1 text-xs text-[#A1A1AA] whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={notePinned}
+                    onChange={(e) => setNotePinned(e.target.checked)}
+                  />
+                  Pin
+                </label>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold whitespace-nowrap"
+                >
+                  Save Memory
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {filteredNotes.map((n) => (
+                <div
+                  key={n.id}
+                  className="rounded-lg bg-[#17171F] border border-[#252530] p-3 flex items-start justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-[11px] text-[#38BDF8]">
+                      <span className="font-bold uppercase">{n.targetScope}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{n.kind === 'rule' ? 'Permanent Rule' : 'Note'}</span>
+                      {n.pinned && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#F59E0B]">Pinned</span>
+                        </>
+                      )}
+                    </div>
+                    <strong className="block text-xs text-[#F4F4F5]">
+                      {n.title}
+                    </strong>
+                    <p className="text-xs text-[#A1A1AA]">{n.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Delete memory ${n.title}`}
+                    onClick={() => onDeletePermanentNote(n.id)}
+                    className="px-2 py-1 rounded text-xs text-[#A1A1AA] hover:text-[#FEE2E2] border border-[#252530]"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </details>
+
+        {/* 6. QUICK START OR 100% AUTO-PRODUCE FULL PRODUCTION */}
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
+          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+            <span>
+              Start or 100% Auto-Produce a Full Front-to-Back Production in Any Studio
+            </span>
+            <span className="text-xs text-[#F59E0B]">Co-Direct or One-Shot</span>
+          </summary>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newTitle.trim()) return;
+              onCreateOrAutoProduceProject({
+                studioId: newStudio,
+                kindTag: newKindTag.trim() || 'Full Studio Production',
+                title: newTitle.trim(),
+                conceptSummary:
+                  newConcept.trim() ||
+                  'Complete front-to-back studio production with connected characters, scenes, and style.',
+                autoProduce: false,
+              });
+            }}
+            className="pt-4 space-y-3"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="hub-new-studio"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Target Self-Contained Studio
+                </label>
+                <select
+                  id="hub-new-studio"
+                  value={newStudio}
+                  onChange={(e) =>
+                    setNewStudio(e.target.value as IsolatedStudioId)
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                >
+                  <option value="film">Music & Video Studio (7 Stages)</option>
+                  <option value="game">Game Studio (6 Stages)</option>
+                  <option value="app">App & Web Studio (7 Stages)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="hub-new-kind"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Production Format
+                </label>
+                <input
+                  id="hub-new-kind"
+                  type="text"
+                  value={newKindTag}
+                  onChange={(e) => setNewKindTag(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="hub-new-title"
+                  className="text-xs font-semibold text-[#A1A1AA]"
+                >
+                  Project Title
+                </label>
+                <input
+                  id="hub-new-title"
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="e.g. Northern Lights Feature Video or Barn League 26"
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="hub-new-concept"
+                className="text-xs font-semibold text-[#A1A1AA]"
+              >
+                Full Production Vision (Characters, Scenes, Menus & Style Connections)
+              </label>
+              <textarea
+                id="hub-new-concept"
+                rows={2}
+                value={newConcept}
+                onChange={(e) => setNewConcept(e.target.value)}
+                placeholder="Describe the complete story, game loop, or app architecture you want Jarvis to plan and build stage by stage..."
+                className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] p-3 text-xs text-[#F4F4F5]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                className="min-h-[40px] px-4 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold"
+              >
+                Create & Co-Direct Stage 1 →
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newTitle.trim()) return;
+                  onCreateOrAutoProduceProject({
+                    studioId: newStudio,
+                    kindTag: newKindTag.trim() || 'Full Studio Production',
+                    title: newTitle.trim(),
+                    conceptSummary:
+                      newConcept.trim() ||
+                      'Complete front-to-back auto-produced build.',
+                    autoProduce: true,
+                  });
+                }}
+                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              >
+                100% Auto-Produce All Stages →
+              </button>
+            </div>
+          </form>
+        </details>
+
+        {/* 7. CROSS-STUDIO CONTINUITY ASSET SEARCH */}
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
+          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+            <span>
+              Search Saved Characters, Scenes, Props & Brand Vectors Across Studios
+            </span>
+            <span className="text-xs text-[#A1A1AA] tabular-nums">
+              {allVaultAssets.length} Continuity Sheets
+            </span>
+          </summary>
+
+          <div className="pt-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="hub-asset-search" className="sr-only">
+                Search saved continuity sheets
+              </label>
+              <input
+                id="hub-asset-search"
+                type="search"
+                value={assetQuery}
+                onChange={(e) => setAssetQuery(e.target.value)}
+                placeholder="Search Aiyla, Ranger, Lantern, Arena, Crest SVG..."
+                className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              />
+              {(
+                [
+                  { id: 'all', label: 'All Studios' },
+                  { id: 'film', label: 'Music & Video' },
+                  { id: 'game', label: 'Game Studio' },
+                  { id: 'app', label: 'App & Web' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={assetStudioFilter === f.id}
+                  onClick={() => setAssetStudioFilter(f.id)}
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold border ${
+                    assetStudioFilter === f.id
+                      ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
+                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {allVaultAssets.map((asset) => (
+                <div
+                  key={asset.id}
+                  className="rounded-lg bg-[#17171F] border border-[#252530] overflow-hidden flex flex-col"
+                >
+                  <img
+                    src={asset.imageUrl}
+                    alt={asset.name}
+                    referrerPolicy="no-referrer"
+                    className="h-32 w-full object-cover"
+                  />
+                  <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-bold text-[#38BDF8] uppercase">
+                        {asset.studioId} · {asset.kind}
+                      </p>
+                      <strong className="text-xs text-[#F4F4F5]">
+                        {asset.name}
+                      </strong>
+                      <p className="text-[11px] text-[#A1A1AA] line-clamp-2 mt-0.5">
+                        {asset.reasonWhy}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenStudio(asset.studioId)}
+                      className="min-h-[34px] rounded bg-[#09090B] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#F4F4F5]"
+                    >
+                      Open in {asset.studioId.toUpperCase()} →
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </details>
+
+        {/* 8. 10-TRICK STAGE MAGIC & ILLUSIONS LIBRARY */}
+        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
+          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+            <span>
+              Stage Magic & Illusions Library · 10 Executable 60fps Optical, Audio & Timing Tricks
+            </span>
+            <span className="text-xs text-[#38BDF8] tabular-nums">
+              10 Tricks · HBHL Honest Sim Guard Active
+            </span>
+          </summary>
+
+          <div className="pt-4 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="magic-target-studio"
+                  className="text-xs text-[#A1A1AA]"
+                >
+                  Arm Tricks Onto Studio
+                </label>
+                <select
+                  id="magic-target-studio"
+                  value={magicTargetStudio}
+                  onChange={(e) => {
+                    setMagicTargetStudio(e.target.value as IsolatedStudioId);
+                    setMagicConflictAlert(null);
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                >
+                  <option value="film">Music & Video Studio</option>
+                  <option value="game">Game Studio</option>
+                  <option value="app">App & Web Studio</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="magic-rule-fence"
+                  className="text-xs text-[#A1A1AA]"
+                >
+                  Game Mode Rule Fence
+                </label>
+                <select
+                  id="magic-rule-fence"
+                  value={state.studios.game.gameRuleFence}
+                  onChange={(e) => {
+                    onChangeGameRuleFence(
+                      e.target.value as GameDivisionRuleFence
+                    );
+                    setMagicConflictAlert(null);
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                >
+                  <option value="hbhl_sim">HBHL Sim Honest Physics</option>
+                  <option value="pure_beef">Pure Beef Arcade Only</option>
+                  <option value="standard">Standard Studio Profile</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-2 space-y-1">
+                <label htmlFor="magic-search" className="text-xs text-[#A1A1AA]">
+                  Search Optical, Psychoacoustic & Timing Illusions
+                </label>
+                <input
+                  id="magic-search"
+                  type="search"
+                  value={magicSearch}
+                  onChange={(e) => setMagicSearch(e.target.value)}
+                  placeholder="Search Pepper's Ghost, Shepard riser, hit-stop, parallax..."
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: 'All Studios' },
+                  { id: 'film', label: 'Music & Video' },
+                  { id: 'game', label: 'Game Studio' },
+                  { id: 'app', label: 'App & Web' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={magicStudioFilter === f.id}
+                  onClick={() => setMagicStudioFilter(f.id)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                    magicStudioFilter === f.id
+                      ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#E0F2FE]'
+                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {magicConflictAlert && (
+              <div
+                role="alert"
+                className="rounded-lg bg-[#291015] border border-[#F87171] p-3 text-xs text-[#FEE2E2]"
+              >
+                {magicConflictAlert}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredMagicTricks.map((trick) => {
+                const armed =
+                  state.studios[magicTargetStudio].armedMagicTrickIds.includes(
+                    trick.id
+                  );
+                return (
+                  <div
+                    key={trick.id}
+                    className="rounded-lg bg-[#17171F] border border-[#252530] p-3.5 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#A1A1AA]">
+                        <span className="text-[#F59E0B] font-bold tabular-nums">
+                          Trick #{trick.number} · {trick.category}
+                        </span>
+                        <span>{trick.studios.join(' · ').toUpperCase()}</span>
+                      </div>
+                      <strong className="block text-sm text-[#F4F4F5]">
+                        {trick.title}
+                      </strong>
+                      <p className="text-xs text-[#A1A1AA]">
+                        {trick.magicianSummary}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSandboxTrick(trick);
+                          setClearCupReveal(false);
+                        }}
+                        className="min-h-[38px] px-3 rounded-lg bg-[#09090B] border border-[#38BDF8]/50 text-xs font-semibold text-[#E0F2FE] hover:bg-[#131B26]"
+                      >
+                        Test Live 60fps Sandbox
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={armed}
+                        onClick={() => {
+                          const err = onToggleStageMagicArm(
+                            magicTargetStudio,
+                            trick.id
+                          );
+                          setMagicConflictAlert(err);
+                        }}
+                        className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
+                          armed
+                            ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
+                            : 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                        }`}
+                      >
+                        {armed
+                          ? `Armed on ${magicTargetStudio.toUpperCase()} ✓`
+                          : `Arm on ${magicTargetStudio.toUpperCase()}`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </details>
+      </main>
+
+      {/* FLOATING HUB JARVIS DRAWER */}
+      {state.hubJarvisOpen && (
+        <aside
+          aria-label="Hub Jarvis Chat Window"
+          className="fixed right-5 bottom-5 w-[390px] max-w-[calc(100vw-24px)] h-[480px] rounded-xl bg-[#111116] border border-[#F59E0B]/60 shadow-2xl flex flex-col z-40"
+        >
+          <div className="p-3 border-b border-[#252530] flex items-center justify-between">
+            <div>
+              <strong className="text-sm font-bold text-[#FEF3C7]">
+                Studio Hub Jarvis
+              </strong>
+              <p className="text-[11px] text-[#A1A1AA]">
+                Coordinates across all 3 isolated studios
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleHubJarvis}
+              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs text-[#A1A1AA] hover:text-[#F4F4F5]"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 bg-[#09090B]">
+            {state.hubChatLog.map((m) => (
+              <div
+                key={m.id}
+                className={`p-2.5 rounded-lg text-xs border ${
+                  m.role === 'user'
+                    ? 'bg-[#38BDF8]/10 border-[#38BDF8]/40 ml-4'
+                    : 'bg-[#17171F] border-[#252530] mr-2'
+                }`}
+              >
+                <p className="whitespace-pre-wrap">{m.text}</p>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!hubDraft.trim()) return;
+              onSendHubJarvisMessage(hubDraft.trim(), []);
+              setHubDraft('');
+            }}
+            className="p-3 border-t border-[#252530] flex items-center gap-2"
+          >
+            <label htmlFor="hub-jarvis-box" className="sr-only">
+              Ask Hub Jarvis
+            </label>
+            <input
+              id="hub-jarvis-box"
+              type="text"
+              value={hubDraft}
+              onChange={(e) => setHubDraft(e.target.value)}
+              placeholder="Ask Hub Jarvis which studio to open..."
+              className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+            />
+            {hubJarvisBusy ? (
+              <button
+                type="button"
+                onClick={onStopHubJarvis}
+                className="min-h-[40px] px-3 rounded-lg bg-[#291015] border border-[#F87171] text-xs font-bold text-[#FEE2E2]"
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              >
+                Send
+              </button>
+            )}
+          </form>
+        </aside>
+      )}
+
+      {/* STAGE MAGIC 60FPS LIVE SANDBOX MODAL */}
+      {activeSandboxTrick && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="magic-modal-title"
+          className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50"
+        >
+          <div className="max-w-2xl w-full rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="magic-modal-title"
+                  className="text-lg font-bold text-[#F4F4F5]"
+                >
+                  {activeSandboxTrick.title}
+                </h2>
+                <p className="text-xs text-[#A1A1AA]">
+                  60fps Live Optical & Timing Sandbox · Toggle Clear-Cup Reveal to inspect the mechanism
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSandboxTrick(null)}
+                className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
+              <canvas
+                ref={magicCanvasRef}
+                width={640}
+                height={280}
+                data-testid="stage-magic-live-canvas"
+                className="w-full h-auto block"
+              />
+            </div>
+
+            <p className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/40 rounded-lg p-3">
+              {clearCupReveal
+                ? `Clear-Cup Mechanism: ${activeSandboxTrick.clearCupMechanism}`
+                : `Audience Effect: ${activeSandboxTrick.magicianSummary}`}
+            </p>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={clearCupReveal}
+                  onClick={() => setClearCupReveal((v) => !v)}
+                  className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                >
+                  {clearCupReveal
+                    ? 'Clear-Cup Reveal (Mechanism Exposed)'
+                    : 'Magician Mode (Illusion ON)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={playShepardAudioPreview}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                >
+                  Hear Psychoacoustic Riser
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <label htmlFor="illusion-intensity" className="text-[#A1A1AA]">
+                  Intensity
+                </label>
+                <input
+                  id="illusion-intensity"
+                  type="range"
+                  min={20}
+                  max={100}
+                  value={illusionIntensity}
+                  onChange={(e) => setIllusionIntensity(Number(e.target.value))}
+                  className="accent-[#F59E0B]"
+                />
+                <span className="font-mono text-[#38BDF8] tabular-nums">
+                  {illusionIntensity}%
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {zoomContactSheet && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hub-contact-zoom-title"
+          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50"
+        >
+          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="hub-contact-zoom-title"
+                  className="text-lg font-bold text-[#FEF3C7]"
+                >
+                  {zoomContactSheet.sourceName}
+                </h2>
+                <p className="text-xs text-[#38BDF8]">
+                  {zoomContactSheet.badge}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomContactSheet(null)}
+                className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+              >
+                Close
+              </button>
+            </div>
+            <img
+              src={zoomContactSheet.imageUrl}
+              alt={zoomContactSheet.sourceName}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[60vh] object-contain rounded-xl border border-[#252530] bg-[#09090B]"
+            />
+            <p className="text-xs text-[#A1A1AA]">
+              {zoomContactSheet.summary}
+            </p>
+            <ul className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+              {zoomContactSheet.patternsMapped.map((pat) => (
+                <li
+                  key={pat}
+                  className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 text-[#D1FAE5]"
+                >
+                  ✓ {pat}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

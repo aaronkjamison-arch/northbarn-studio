@@ -1,0 +1,286 @@
+export type WorldGenre =
+  | 'Alpine Fantasy'
+  | 'Sci-Fi Desert'
+  | 'Volcanic Obsidian'
+  | 'Bioluminescent Tropics'
+  | 'Arctic Frontier'
+  | 'Mythic Sky-Citadel';
+
+export type LandmarkKind =
+  | 'monolith_arch'
+  | 'citadel_spire'
+  | 'observatory_dome'
+  | 'aqueduct_span'
+  | 'orbital_ring'
+  | 'basalt_temple';
+
+export type FloraStyle = 'pine' | 'palm' | 'cypress' | 'crystal' | 'ash_pine';
+
+export type WaterStyle = 'ocean' | 'lava' | 'glacier_ice' | 'cloud_sea';
+
+export type CinemaRigMode = 'free' | 'crane' | 'dolly' | 'orbit' | 'canyon';
+
+export type GeologyObjective =
+  | 'hydraulic_erosion'
+  | 'thermal_weathering'
+  | 'carve_game_paths'
+  | 'tectonic_uplift';
+
+export interface TerrainParams {
+  seed: number;
+  elevation: number; // 6..32m max vertical relief
+  roughness: number; // 0.3..0.85 fractal persistence
+  frequency: number; // 0.012..0.036 base spatial frequency
+  ridgeWeight: number; // 0..1 sharp ridged multifractal blend
+  terraceSteps: number; // 0 = smooth, 3..10 = stepped mesas/plateaus
+  basinDepth: number; // 0..1 central valley/caldera depression
+  waterLevel: number; // -2..10m water/lava/cloud plane height
+  erosionPasses: number; // accumulated zero-token hydraulic erosion passes
+  pathCarveStrength: number; // 0..1 walkable arena & trail flattening
+}
+
+export interface AtmosphereParams {
+  timeOfDay: number; // 0..24 hours (6.5 dawn, 12 noon, 17.8 golden hour, 22 night)
+  sunAzimuth: number; // 0..360 deg
+  fogDensity: number; // 0.002..0.018
+  skyZenith: string;
+  skyHorizon: string;
+  fogColor: string;
+  sunColor: string;
+  waterColor: string;
+  waterStyle: WaterStyle;
+  moteColor: string;
+}
+
+export interface BiomePalette {
+  lowland: string; // shore / valley floor
+  midland: string; // grass / sand / tundra
+  highland: string; // cliff / rock
+  peak: string; // snow / ash / bleached stone
+  floraPrimary: string;
+  floraAccent: string;
+  floraStyle: FloraStyle;
+  floraDensity: number; // 0.1..1.0
+  rockColor: string;
+  landmarkPrimary: string;
+  landmarkAccent: string;
+}
+
+export interface WorldLandmark {
+  id: string;
+  name: string;
+  kind: LandmarkKind;
+  x: number; // -48..48m
+  z: number; // -48..48m
+  scale: number; // 0.7..2.2
+  rotationY: number; // radians
+}
+
+export interface WorldActorSpec {
+  id: string;
+  archetypeId: string; // references Loom3D SEED_ARCHETYPES id
+  motionMode: 'walk' | 'flight' | 'surge';
+  count: number; // 1..4 instances patrolling
+  patrolRadius: number; // 10..42m
+  altitudeOffset: number; // 0 for ground walkers, 6..18m for fliers
+  scale: number; // 0.7..1.8
+}
+
+export interface WorldGenome {
+  id: string;
+  name: string;
+  genre: WorldGenre;
+  description: string;
+  latentCoords: [number, number]; // [-1, 1] x [-1, 1] (Wild<->Constructed, Arid/Volcanic<->Lush/Aquatic)
+  terrain: TerrainParams;
+  atmosphere: AtmosphereParams;
+  biome: BiomePalette;
+  landmarks: WorldLandmark[];
+  actors: WorldActorSpec[];
+}
+
+export interface CinemaState {
+  rigMode: CinemaRigMode;
+  playing: boolean;
+  progress: number; // 0..1 along camera spline
+  focalLengthMm: 24 | 35 | 50 | 85;
+  letterbox: boolean;
+}
+
+export const DEFAULT_CINEMA_STATE: CinemaState = {
+  rigMode: 'free',
+  playing: false,
+  progress: 0.15,
+  focalLengthMm: 35,
+  letterbox: false,
+};
+
+const VALID_LANDMARKS = new Set<LandmarkKind>([
+  'monolith_arch',
+  'citadel_spire',
+  'observatory_dome',
+  'aqueduct_span',
+  'orbital_ring',
+  'basalt_temple',
+]);
+
+const VALID_FLORA = new Set<FloraStyle>([
+  'pine',
+  'palm',
+  'cypress',
+  'crystal',
+  'ash_pine',
+]);
+
+const VALID_WATER = new Set<WaterStyle>([
+  'ocean',
+  'lava',
+  'glacier_ice',
+  'cloud_sea',
+]);
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo;
+}
+
+function safeHex(val: unknown, fallback: string): string {
+  if (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())) {
+    return val.trim();
+  }
+  return fallback;
+}
+
+export function sanitizeWorldGenome(
+  raw: Partial<WorldGenome>,
+  fallbackName = 'Synthesized World'
+): WorldGenome {
+  const t = raw.terrain ?? ({} as Partial<TerrainParams>);
+  const a = raw.atmosphere ?? ({} as Partial<AtmosphereParams>);
+  const b = raw.biome ?? ({} as Partial<BiomePalette>);
+
+  const landmarks: WorldLandmark[] = Array.isArray(raw.landmarks) && raw.landmarks.length > 0
+    ? raw.landmarks.slice(0, 7).map((lm, i) => ({
+        id: typeof lm?.id === 'string' && lm.id ? lm.id : `lm_${i}`,
+        name: typeof lm?.name === 'string' && lm.name ? lm.name.slice(0, 36) : `Landmark ${i + 1}`,
+        kind: VALID_LANDMARKS.has(lm?.kind as LandmarkKind)
+          ? (lm.kind as LandmarkKind)
+          : 'monolith_arch',
+        x: clamp(Number(lm?.x ?? 0), -46, 46),
+        z: clamp(Number(lm?.z ?? 0), -46, 46),
+        scale: clamp(Number(lm?.scale ?? 1.2), 0.65, 2.3),
+        rotationY: Number.isFinite(Number(lm?.rotationY)) ? Number(lm.rotationY) : i * 1.1,
+      }))
+    : [
+        {
+          id: 'lm_0',
+          name: 'Horizon Gate',
+          kind: 'monolith_arch',
+          x: 0,
+          z: -14,
+          scale: 1.4,
+          rotationY: 0.2,
+        },
+        {
+          id: 'lm_1',
+          name: 'Ridge Spire',
+          kind: 'citadel_spire',
+          x: 22,
+          z: -24,
+          scale: 1.25,
+          rotationY: -0.6,
+        },
+      ];
+
+  const validArchetypes = new Set([
+    'mantis_automaton',
+    'valkyrie_vtol',
+    'alpine_stag',
+    'kestrel_mech',
+    'abyssal_manta',
+    'monolith_sentinel',
+  ]);
+
+  const actors: WorldActorSpec[] = Array.isArray(raw.actors) && raw.actors.length > 0
+    ? raw.actors.slice(0, 3).map((ac, i) => ({
+        id: typeof ac?.id === 'string' && ac.id ? ac.id : `act_${i}`,
+        archetypeId: validArchetypes.has(ac?.archetypeId ?? '')
+          ? ac.archetypeId
+          : 'valkyrie_vtol',
+        motionMode:
+          ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
+            ? ac.motionMode
+            : 'flight',
+        count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
+        patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
+        altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
+        scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
+      }))
+    : [
+        {
+          id: 'act_0',
+          archetypeId: 'valkyrie_vtol',
+          motionMode: 'flight',
+          count: 2,
+          patrolRadius: 26,
+          altitudeOffset: 11,
+          scale: 1.25,
+        },
+      ];
+
+  const lx = Array.isArray(raw.latentCoords) ? clamp(Number(raw.latentCoords[0] ?? 0), -1, 1) : 0;
+  const ly = Array.isArray(raw.latentCoords) ? clamp(Number(raw.latentCoords[1] ?? 0), -1, 1) : 0;
+
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `world_${Date.now()}`,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 42) : fallbackName,
+    genre: (raw.genre as WorldGenre) || 'Alpine Fantasy',
+    description:
+      typeof raw.description === 'string' && raw.description.trim()
+        ? raw.description.trim().slice(0, 180)
+        : 'Procedural 3D world compiled from symbolic latent topology.',
+    latentCoords: [lx, ly],
+    terrain: {
+      seed: Math.round(clamp(Number(t.seed ?? 101), 1, 99999)),
+      elevation: clamp(Number(t.elevation ?? 18), 6, 34),
+      roughness: clamp(Number(t.roughness ?? 0.54), 0.25, 0.85),
+      frequency: clamp(Number(t.frequency ?? 0.022), 0.011, 0.038),
+      ridgeWeight: clamp(Number(t.ridgeWeight ?? 0.45), 0, 1),
+      terraceSteps: Math.round(clamp(Number(t.terraceSteps ?? 0), 0, 12)),
+      basinDepth: clamp(Number(t.basinDepth ?? 0.35), 0, 1),
+      waterLevel: clamp(Number(t.waterLevel ?? 2.4), -3, 12),
+      erosionPasses: Math.round(clamp(Number(t.erosionPasses ?? 0), 0, 12)),
+      pathCarveStrength: clamp(Number(t.pathCarveStrength ?? 0.25), 0, 1),
+    },
+    atmosphere: {
+      timeOfDay: clamp(Number(a.timeOfDay ?? 16.4), 0, 24),
+      sunAzimuth: clamp(Number(a.sunAzimuth ?? 42), 0, 360),
+      fogDensity: clamp(Number(a.fogDensity ?? 0.0075), 0.002, 0.02),
+      skyZenith: safeHex(a.skyZenith, '#3b6ea8'),
+      skyHorizon: safeHex(a.skyHorizon, '#d8e3ec'),
+      fogColor: safeHex(a.fogColor, '#cfdbe5'),
+      sunColor: safeHex(a.sunColor, '#ffe9c4'),
+      waterColor: safeHex(a.waterColor, '#2e6f7e'),
+      waterStyle: VALID_WATER.has(a.waterStyle as WaterStyle)
+        ? (a.waterStyle as WaterStyle)
+        : 'ocean',
+      moteColor: safeHex(a.moteColor, '#fff4d6'),
+    },
+    biome: {
+      lowland: safeHex(b.lowland, '#b8ab8e'),
+      midland: safeHex(b.midland, '#54734d'),
+      highland: safeHex(b.highland, '#666b73'),
+      peak: safeHex(b.peak, '#e6ebf0'),
+      floraPrimary: safeHex(b.floraPrimary, '#2f5239'),
+      floraAccent: safeHex(b.floraAccent, '#4a6b48'),
+      floraStyle: VALID_FLORA.has(b.floraStyle as FloraStyle)
+        ? (b.floraStyle as FloraStyle)
+        : 'pine',
+      floraDensity: clamp(Number(b.floraDensity ?? 0.65), 0.08, 1),
+      rockColor: safeHex(b.rockColor, '#6e737b'),
+      landmarkPrimary: safeHex(b.landmarkPrimary, '#cfd4da'),
+      landmarkAccent: safeHex(b.landmarkAccent, '#b8864b'),
+    },
+    landmarks,
+    actors,
+  };
+}
