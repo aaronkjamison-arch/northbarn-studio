@@ -52,6 +52,12 @@ import {
   runLocalOllamaJson,
   unloadOllamaModels,
 } from './src/hub/localAiRouter';
+import {
+  inspectProjectAudioManifest,
+  MediaValidationError,
+  resolveProjectAudioFilePath,
+  saveUploadedProjectAudio,
+} from './src/hub/projectMediaStore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2113,6 +2119,86 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       res.status(400).json({ error: msg });
     }
   });
+
+  // =========================================================================
+  // REAL DISK AUDIO & 4-STEM MEDIA ROUTES (Zero Fake Fallbacks)
+  // =========================================================================
+  const mediaRootDir = path.resolve(__dirname, 'data', 'media');
+
+  app.get('/api/media/:projectId/manifest', (req, res) => {
+    try {
+      const manifest = inspectProjectAudioManifest(
+        req.params.projectId,
+        mediaRootDir
+      );
+      res.json(manifest);
+    } catch (err: unknown) {
+      const status = err instanceof MediaValidationError ? err.statusCode : 500;
+      const msg =
+        err instanceof Error ? err.message : 'Failed to inspect project audio.';
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.get('/api/media/:projectId/file/:fileName', (req, res) => {
+    try {
+      const resolved = resolveProjectAudioFilePath(
+        req.params.projectId,
+        req.params.fileName,
+        mediaRootDir
+      );
+      if (!resolved) {
+        res.status(404).json({ error: 'Audio file not found on disk.' });
+        return;
+      }
+      res.setHeader('Content-Type', resolved.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(resolved.absPath);
+    } catch (err: unknown) {
+      const status = err instanceof MediaValidationError ? err.statusCode : 500;
+      const msg =
+        err instanceof Error ? err.message : 'Failed to serve project audio.';
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post(
+    '/api/media/:projectId/upload',
+    express.raw({
+      type: ['audio/*', 'application/octet-stream'],
+      limit: '80mb',
+    }),
+    (req, res) => {
+      try {
+        if (!Buffer.isBuffer(req.body)) {
+          throw new MediaValidationError(
+            'Binary audio upload body is required.',
+            400
+          );
+        }
+        const rawFileName =
+          typeof req.query.filename === 'string'
+            ? req.query.filename
+            : String(req.headers['x-file-name'] ?? '');
+        const slot =
+          typeof req.query.slot === 'string' ? req.query.slot : 'master';
+
+        const manifest = saveUploadedProjectAudio({
+          projectId: req.params.projectId,
+          rawFileName,
+          slot,
+          bytes: req.body,
+          mediaRootDir,
+        });
+        res.json({ ok: true, manifest });
+      } catch (err: unknown) {
+        const status = err instanceof MediaValidationError ? err.statusCode : 500;
+        const msg =
+          err instanceof Error ? err.message : 'Audio upload failed.';
+        res.status(status).json({ error: msg });
+      }
+    }
+  );
 
   const distPath = path.resolve(__dirname, 'dist');
   const isProdStatic =

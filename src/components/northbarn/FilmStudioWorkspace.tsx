@@ -24,9 +24,15 @@ import {
   type StoryThoughtItem,
   type ThoughtDecision,
   type ToolMixPillId,
+  type StudioDriveFileItem,
   type VideoBeatCard,
   type VideoProjectPlan,
 } from '../../hub/studioHubPlanner';
+import type { ProjectAudioManifest } from '../../hub/projectMediaStore';
+import {
+  StudioAudioPlayer,
+  type StudioAudioPlayerSnapshot,
+} from '../../hub/studioAudioPlayer';
 import type { ImportedGlbAsset } from '../../engine/importedGlbStore';
 import type { SemanticGenome } from '../../engine/semanticGenome';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
@@ -130,13 +136,6 @@ const SCENE_PREVIEW_METADATA: Record<
   },
 };
 
-const WAVEFORM_BARS = [
-  24, 34, 52, 78, 92, 60, 38, 44, 58, 42, 32, 48, 64, 54, 40, 36, 48, 72, 86,
-  96, 82, 68, 56, 74, 88, 64, 52, 60, 76, 84, 70, 54, 38, 30, 44, 62, 78, 90,
-  74, 58, 46, 54, 68, 82, 94, 76, 62, 50, 58, 72, 86, 92, 80, 66, 52, 44, 60,
-  74, 64, 48, 36, 28, 22, 18,
-];
-
 const DOP_CAMERA_MOTIONS = [
   {
     id: 'Slow 50mm Dolly Push-In (VACE 0.62)',
@@ -228,7 +227,23 @@ export function FilmStudioWorkspace({
   const [popOutReaderOpen, setPopOutReaderOpen] = useState(false);
   const [sampleModalStyle, setSampleModalStyle] =
     useState<ArtStylePackCard | null>(null);
-  const [songPlaying, setSongPlaying] = useState(false);
+  const [audioSnap, setAudioSnap] = useState<StudioAudioPlayerSnapshot>({
+    status: 'idle',
+    projectId: '',
+    isPlaying: false,
+    currentTimeSec: 0,
+    durationSec: 0,
+    bpm: 0,
+    errorMessage: null,
+    waveformBars64: [],
+    stemEnvelopes44: null,
+    activeGains: { drums: 1, bass: 1, melodics: 1, vocals: 1 },
+    activeFileLabel: null,
+  });
+  const [audioManifest, setAudioManifest] =
+    useState<ProjectAudioManifest | null>(null);
+  const [audioUploadBusy, setAudioUploadBusy] = useState(false);
+  const [audioErrorBanner, setAudioErrorBanner] = useState<string | null>(null);
   const [runpodConfigured, setRunpodConfigured] = useState(false);
   const [runpodHasApiKey, setRunpodHasApiKey] = useState(false);
   const [runpodRunningPods, setRunpodRunningPods] = useState(0);
@@ -292,6 +307,10 @@ export function FilmStudioWorkspace({
   const teaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const vaultFileRef = useRef<HTMLInputElement | null>(null);
+  const songUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const audioPlayerRef = useRef<StudioAudioPlayer | null>(null);
+  const onUpdateRoomRef = useRef(onUpdateRoom);
+  onUpdateRoomRef.current = onUpdateRoom;
 
   const stageDef =
     STUDIO_STAGE_DEFINITIONS.film.find((s) => s.stage === room.activeStage) ??
@@ -337,45 +356,95 @@ export function FilmStudioWorkspace({
     };
   }, []);
 
-  // Web Audio beat pulse preview when Play button is toggled on the Song Waveform card
+  // Real Web Audio 4-stem & master playback controller (zero fake oscillators)
   useEffect(() => {
-    if (!songPlaying) return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    const ctx = AudioCtx ? new AudioCtx() : null;
-    const beatIntervalMs = Math.round((60 / Math.max(80, room.bpm)) * 1000);
-
-    const timer = window.setInterval(() => {
-      if (ctx && ctx.state !== 'closed') {
-        const now = ctx.currentTime;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(132, now);
-        osc.frequency.exponentialRampToValueAtTime(58, now + 0.09);
-        gain.gain.setValueAtTime(0.05, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.1);
+    const player = new StudioAudioPlayer();
+    audioPlayerRef.current = player;
+    let wasPlaying = false;
+    const unsubscribe = player.subscribe((snap) => {
+      setAudioSnap(snap);
+      if (snap.isPlaying) {
+        wasPlaying = true;
+        onUpdateRoomRef.current({
+          playheadSec: Number(snap.currentTimeSec.toFixed(2)),
+        });
+      } else if (wasPlaying) {
+        wasPlaying = false;
+        onUpdateRoomRef.current({
+          playheadSec: Number(snap.currentTimeSec.toFixed(2)),
+        });
       }
-      onUpdateRoom({
-        playheadSec: (room.playheadSec + 1) % room.durationSec,
+    });
+    return () => {
+      unsubscribe();
+      player.dispose();
+      audioPlayerRef.current = null;
+    };
+  }, []);
+
+  // Load real disk audio manifest & decode FLAC stems / master audio when project changes
+  useEffect(() => {
+    const player = audioPlayerRef.current;
+    if (!player) return;
+    let cancelled = false;
+    setAudioErrorBanner(null);
+
+    fetch(`/api/media/${encodeURIComponent(room.activeProjectId)}/manifest`)
+      .then(async (r) => {
+        const data = (await r.json().catch(() => ({}))) as
+          | ProjectAudioManifest
+          | { error?: string };
+        if (!r.ok) {
+          throw new Error(
+            ('error' in data && data.error) ||
+              `Media manifest lookup failed (HTTP ${r.status}).`
+          );
+        }
+        return data as ProjectAudioManifest;
+      })
+      .then(async (manifest) => {
+        if (cancelled) return;
+        setAudioManifest(manifest);
+        await player.loadManifest(manifest);
+        if (cancelled) return;
+        const snap = player.getSnapshot();
+        if (snap.status === 'ready_stems' || snap.status === 'ready_master') {
+          const nextDuration = Math.max(1, Math.round(snap.durationSec));
+          const nextBpm =
+            manifest.stemScore?.bpm && manifest.stemScore.bpm > 0
+              ? Math.round(manifest.stemScore.bpm)
+              : undefined;
+          onUpdateRoomRef.current({
+            durationSec: nextDuration,
+            ...(nextBpm ? { bpm: nextBpm } : {}),
+            playheadSec: 0,
+          });
+        } else if (snap.status === 'empty') {
+          onUpdateRoomRef.current({ playheadSec: 0 });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAudioManifest(null);
+          setAudioErrorBanner(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load audio manifest for this project.'
+          );
+        }
       });
-    }, beatIntervalMs);
 
     return () => {
-      window.clearInterval(timer);
-      if (ctx && ctx.state !== 'closed') {
-        void ctx.close();
-      }
+      cancelled = true;
     };
-  }, [songPlaying, room.bpm, room.playheadSec, room.durationSec, onUpdateRoom]);
+  }, [room.activeProjectId]);
 
-  // Tea Ride 4-Stem Highway Canvas (Stage 1)
+  // Apply 4-stem dB and Solo mix levels live without interrupting playback
+  useEffect(() => {
+    audioPlayerRef.current?.applyMix(room.teaMix);
+  }, [room.teaMix]);
+
+  // Tea Ride 4-Stem Highway Canvas (Stage 1 — real decoded stem envelopes only)
   useEffect(() => {
     const canvas = teaCanvasRef.current;
     if (!canvas || room.activeStage !== 1) return;
@@ -386,35 +455,72 @@ export function FilmStudioWorkspace({
     ctx.fillStyle = '#09090B';
     ctx.fillRect(0, 0, w, h);
 
+    if (audioSnap.status !== 'ready_stems' || !audioSnap.stemEnvelopes44) {
+      ctx.fillStyle = '#A1A1AA';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(
+        audioSnap.status === 'loading'
+          ? 'Decoding 4 lossless stem envelopes...'
+          : '4-stem highway awaits stems (drums / bass / melodics / vocals).',
+        16,
+        Math.round(h / 2)
+      );
+      return;
+    }
+
+    const totalDur = Math.max(1, audioSnap.durationSec || room.durationSec);
     const lanes = [
-      { label: 'DRUMS', color: '#F59E0B', db: room.teaMix.drumsDb },
-      { label: 'BASS', color: '#38BDF8', db: room.teaMix.bassDb },
-      { label: 'MELODICS', color: '#34D399', db: room.teaMix.melodicsDb },
-      { label: 'VOCALS', color: '#E8C988', db: room.teaMix.vocalsDb },
+      {
+        label: 'DRUMS',
+        color: '#F59E0B',
+        gain: audioSnap.activeGains.drums,
+        env: audioSnap.stemEnvelopes44.drums,
+      },
+      {
+        label: 'BASS',
+        color: '#38BDF8',
+        gain: audioSnap.activeGains.bass,
+        env: audioSnap.stemEnvelopes44.bass,
+      },
+      {
+        label: 'MELODICS',
+        color: '#34D399',
+        gain: audioSnap.activeGains.melodics,
+        env: audioSnap.stemEnvelopes44.melodics,
+      },
+      {
+        label: 'VOCALS',
+        color: '#E8C988',
+        gain: audioSnap.activeGains.vocals,
+        env: audioSnap.stemEnvelopes44.vocals,
+      },
     ];
 
     lanes.forEach((lane, idx) => {
       const yTop = idx * 32 + 8;
-      ctx.fillStyle = '#A1A1AA';
+      ctx.fillStyle = lane.gain <= 0 ? '#52525B' : '#A1A1AA';
       ctx.font = '10px monospace';
       ctx.fillText(lane.label, 10, yTop + 16);
 
-      const scale = Math.max(0.3, Math.min(1.3, 1 + lane.db / 18));
-      for (let b = 0; b < 44; b += 1) {
+      const barCount = Math.min(44, lane.env.length);
+      for (let b = 0; b < barCount; b += 1) {
         const bx = 86 + b * 14;
-        const energy =
-          (Math.sin(b * (idx + 1.4) * 0.7) + 1.15) * 0.42 * scale;
-        const bh = Math.max(4, Math.min(22, Math.round(energy * 20)));
+        const amp = Math.max(0, Math.min(1, lane.env[b] ?? 0));
+        const scaled = amp * Math.min(1.4, lane.gain);
+        const bh = lane.gain <= 0 ? 2 : Math.max(3, Math.round(scaled * 22));
         ctx.fillStyle = lane.color;
         ctx.globalAlpha =
-          bx / w <= room.playheadSec / room.durationSec ? 0.95 : 0.38;
+          lane.gain <= 0
+            ? 0.14
+            : bx / w <= room.playheadSec / totalDur
+              ? 0.95
+              : 0.42;
         ctx.fillRect(bx, yTop + 22 - bh, 9, bh);
       }
       ctx.globalAlpha = 1;
     });
 
-    const px =
-      86 + (room.playheadSec / Math.max(1, room.durationSec)) * (w - 98);
+    const px = 86 + (room.playheadSec / totalDur) * (w - 98);
     ctx.strokeStyle = '#FEF3C7';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -426,7 +532,10 @@ export function FilmStudioWorkspace({
     room.stage1SubStep,
     room.playheadSec,
     room.durationSec,
-    room.teaMix,
+    audioSnap.status,
+    audioSnap.durationSec,
+    audioSnap.stemEnvelopes44,
+    audioSnap.activeGains,
   ]);
 
   // Stage 3 Draw-Over-Frame Canvas renderer
@@ -495,6 +604,95 @@ export function FilmStudioWorkspace({
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const displayDurationSec =
+    audioSnap.durationSec > 0 ? audioSnap.durationSec : room.durationSec;
+  const audioCanPlay =
+    audioSnap.status === 'ready_stems' || audioSnap.status === 'ready_master';
+  const audioIsLoading = audioSnap.status === 'loading';
+
+  const handleJumpPlayhead = (
+    sec: number,
+    sceneKey?: IsolatedStudioRoomState['activeSceneKey']
+  ) => {
+    onUpdateRoom({
+      playheadSec: sec,
+      ...(sceneKey ? { activeSceneKey: sceneKey } : {}),
+    });
+    void audioPlayerRef.current?.seek(sec);
+  };
+
+  const handleToggleSongPlay = async () => {
+    const player = audioPlayerRef.current;
+    if (!player) return;
+    setAudioErrorBanner(null);
+    try {
+      if (audioSnap.isPlaying) {
+        player.pause();
+      } else {
+        const startAt =
+          room.playheadSec >= Math.max(0.5, displayDurationSec - 0.5)
+            ? 0
+            : room.playheadSec;
+        await player.play(startAt);
+      }
+    } catch (err) {
+      setAudioErrorBanner(
+        err instanceof Error ? err.message : 'Unable to start audio playback.'
+      );
+    }
+  };
+
+  const handleUploadSongFile = async (file: File) => {
+    const player = audioPlayerRef.current;
+    if (!player || audioUploadBusy) return;
+    setAudioUploadBusy(true);
+    setAudioErrorBanner(null);
+    try {
+      const bytes = await file.arrayBuffer();
+      const res = await fetch(
+        `/api/media/${encodeURIComponent(
+          room.activeProjectId
+        )}/upload?slot=master&filename=${encodeURIComponent(file.name)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-file-name': file.name,
+          },
+          body: bytes,
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        manifest?: ProjectAudioManifest;
+        error?: string;
+      };
+      if (!res.ok || !data.manifest) {
+        throw new Error(
+          data.error || `Audio upload failed (HTTP ${res.status}).`
+        );
+      }
+      setAudioManifest(data.manifest);
+      await player.loadManifest(data.manifest);
+      const snap = player.getSnapshot();
+      const cleanLabel = file.name.replace(/\.[^.]+$/, '');
+      onUpdateRoom({
+        songLabel: cleanLabel,
+        durationSec:
+          snap.durationSec > 0
+            ? Math.max(1, Math.round(snap.durationSec))
+            : room.durationSec,
+        playheadSec: 0,
+      });
+    } catch (err) {
+      setAudioErrorBanner(
+        err instanceof Error ? err.message : 'Song upload failed.'
+      );
+    } finally {
+      setAudioUploadBusy(false);
+    }
   };
 
   const handleApplyVisualIdea = (idea: VisualStoryIdeaCard) => {
@@ -1297,10 +1495,10 @@ export function FilmStudioWorkspace({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateRoom({
-                                  activeSceneKey: idea.sceneKey,
-                                  playheadSec: idea.beatJumpSec,
-                                })
+                                handleJumpPlayhead(
+                                  idea.beatJumpSec,
+                                  idea.sceneKey
+                                )
                               }
                               aria-label={`Preview ${idea.title}`}
                               className="shrink-0 rounded-lg overflow-hidden border border-[#252530]"
@@ -1566,10 +1764,7 @@ export function FilmStudioWorkspace({
                           key={sc.id}
                           type="button"
                           onClick={() =>
-                            onUpdateRoom({
-                              playheadSec: sc.startSec + 1,
-                              activeSceneKey: sc.sceneKey,
-                            })
+                            handleJumpPlayhead(sc.startSec + 1, sc.sceneKey)
                           }
                           className={`text-left p-2 rounded-xl border transition-colors ${
                             active
@@ -1596,40 +1791,110 @@ export function FilmStudioWorkspace({
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
+                        disabled={!audioCanPlay}
                         aria-label={
-                          songPlaying
-                            ? 'Pause beat pulse preview'
-                            : 'Play beat pulse preview'
+                          audioSnap.isPlaying
+                            ? 'Pause song playback'
+                            : audioCanPlay
+                              ? 'Play song playback'
+                              : 'No audio loaded'
                         }
-                        onClick={() => setSongPlaying((p) => !p)}
-                        className="h-10 w-10 rounded-full bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] font-extrabold text-sm flex items-center justify-center shrink-0"
+                        onClick={() => void handleToggleSongPlay()}
+                        className="h-10 w-10 rounded-full bg-[#F59E0B] hover:bg-[#FBBF24] disabled:bg-[#27272A] disabled:text-[#71717A] disabled:cursor-not-allowed text-[#09090B] font-extrabold text-sm flex items-center justify-center shrink-0"
                       >
-                        {songPlaying ? '❚❚' : '▶'}
+                        {audioSnap.isPlaying ? '❚❚' : '▶'}
                       </button>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <strong className="text-sm font-bold text-[#F4F4F5]">
                             {room.songLabel}
                           </strong>
-                          <span className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[11px] font-bold text-[#38BDF8]">
-                            4 Stems Synced
-                          </span>
+                          {audioSnap.status === 'ready_stems' && (
+                            <span
+                              data-testid="audio-status-badge"
+                              className="px-2 py-0.5 rounded-md bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5]"
+                            >
+                              4 Lossless Stems Ready
+                            </span>
+                          )}
+                          {audioSnap.status === 'ready_master' && (
+                            <span
+                              data-testid="audio-status-badge"
+                              className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[11px] font-bold text-[#38BDF8]"
+                            >
+                              Master Track Ready (No Stems)
+                            </span>
+                          )}
+                          {audioSnap.status === 'loading' && (
+                            <span
+                              data-testid="audio-status-badge"
+                              className="px-2 py-0.5 rounded-md bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[11px] font-bold text-[#FEF3C7]"
+                            >
+                              Decoding Audio...
+                            </span>
+                          )}
+                          {audioSnap.status === 'error' && (
+                            <span
+                              data-testid="audio-status-badge"
+                              className="px-2 py-0.5 rounded-md bg-[#291015] border border-[#F87171] text-[11px] font-bold text-[#FEE2E2]"
+                            >
+                              Audio Load Error
+                            </span>
+                          )}
+                          {(audioSnap.status === 'empty' ||
+                            audioSnap.status === 'idle') && (
+                            <span
+                              data-testid="audio-status-badge"
+                              className="px-2 py-0.5 rounded-md bg-[#291015] border border-[#F87171]/60 text-[11px] font-bold text-[#FECACA]"
+                            >
+                              No Audio on Disk
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-[#A1A1AA] tabular-nums">
-                          3:00 ·{' '}
+                          {audioCanPlay
+                            ? formatTimecode(displayDurationSec)
+                            : '0:00'}{' '}
+                          ·{' '}
                           <span className="text-[#F59E0B] font-bold">
-                            157.89 BPM ({room.bpm} BPM) · 335 Beats
+                            {audioManifest?.stemScore?.bpm
+                              ? `${audioManifest.stemScore.bpm} BPM`
+                              : `${room.bpm} BPM`}
                           </span>{' '}
-                          · 400ms Tea-Ride Look-Ahead
+                          · {room.teaMix.lookAheadMs}ms Tea-Ride Look-Ahead
+                          {audioSnap.activeFileLabel
+                            ? ` · ${audioSnap.activeFileLabel}`
+                            : ''}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-[#252530] font-mono text-xs text-[#F4F4F5] tabular-nums">
                         {formatTimecode(room.playheadSec)} /{' '}
-                        {formatTimecode(room.durationSec)}
+                        {formatTimecode(audioCanPlay ? displayDurationSec : 0)}
                       </span>
+                      <input
+                        ref={songUploadInputRef}
+                        type="file"
+                        accept=".mp3,.flac,.wav,.ogg,.m4a,audio/*"
+                        hidden
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void handleUploadSongFile(file);
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={audioUploadBusy}
+                        onClick={() => songUploadInputRef.current?.click()}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/50 hover:border-[#38BDF8] text-xs font-semibold text-[#E0F2FE] disabled:opacity-50"
+                      >
+                        {audioUploadBusy ? 'Uploading...' : 'Upload Song'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => onOpenSnapTab('tools')}
@@ -1640,34 +1905,51 @@ export function FilmStudioWorkspace({
                     </div>
                   </div>
 
-                  {/* Clickable 64-Bar Waveform Scrubber */}
+                  {(audioSnap.errorMessage || audioErrorBanner) && (
+                    <div
+                      role="alert"
+                      className="rounded-lg bg-[#291015] border border-[#F87171] px-3 py-2 text-xs text-[#FEE2E2]"
+                    >
+                      {audioErrorBanner || audioSnap.errorMessage}
+                    </div>
+                  )}
+
+                  {/* Clickable 64-Bar Real RMS Waveform Scrubber */}
                   <div
                     role="group"
                     aria-label="Song Beat Waveform Scrubber"
                     className="h-14 rounded-xl bg-[#09090B] border border-[#252530] px-3 flex items-center justify-between gap-0.5"
                   >
-                    {WAVEFORM_BARS.map((heightPct, idx) => {
-                      const barSec = Math.round(
-                        (idx / WAVEFORM_BARS.length) * room.durationSec
-                      );
-                      const passed = barSec <= room.playheadSec;
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          aria-label={`Jump to ${formatTimecode(barSec)}`}
-                          onClick={() => onUpdateRoom({ playheadSec: barSec })}
-                          style={{
-                            height: `${Math.max(16, heightPct * 0.62)}%`,
-                          }}
-                          className={`flex-1 rounded-full transition-colors ${
-                            passed
-                              ? 'bg-[#F59E0B]'
-                              : 'bg-[#3F3F4E] hover:bg-[#38BDF8]'
-                          }`}
-                        />
-                      );
-                    })}
+                    {audioCanPlay && audioSnap.waveformBars64.length > 0 ? (
+                      audioSnap.waveformBars64.map((amp, idx) => {
+                        const barSec = Math.round(
+                          (idx / audioSnap.waveformBars64.length) *
+                            displayDurationSec
+                        );
+                        const passed = barSec <= room.playheadSec;
+                        const heightPct = Math.max(12, Math.round(amp * 88));
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            aria-label={`Jump to ${formatTimecode(barSec)}`}
+                            onClick={() => handleJumpPlayhead(barSec)}
+                            style={{ height: `${heightPct}%` }}
+                            className={`flex-1 rounded-full transition-colors ${
+                              passed
+                                ? 'bg-[#F59E0B]'
+                                : 'bg-[#3F3F4E] hover:bg-[#38BDF8]'
+                            }`}
+                          />
+                        );
+                      })
+                    ) : (
+                      <div className="w-full text-center text-xs text-[#A1A1AA]">
+                        {audioIsLoading
+                          ? 'Decoding project audio buffers...'
+                          : 'No audio loaded for this project — click "Upload Song" (.mp3, .flac, .wav) to add a real track.'}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2435,6 +2717,8 @@ export function FilmStudioWorkspace({
             customActorGenome={customActorGenome}
             importedGlb={importedGlb}
             markGlbSlots={markGlbSlots}
+            hasAllFourStems={audioSnap.status === 'ready_stems'}
+            stemEnvelopes44={audioSnap.stemEnvelopes44}
             onOpenRunpodGpu={onOpenRunpodGpu}
             onUpdateScene={onUpdateFilmScene}
             onSeekPlayhead={(sec) => onUpdateRoom({ playheadSec: sec })}

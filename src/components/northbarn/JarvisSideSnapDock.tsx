@@ -962,51 +962,96 @@ export function JarvisSideSnapDock({
           <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
             {/* Snap-On 1: Tea Ride 4-Stem Resonator */}
             <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <strong className="text-xs font-bold text-[#FEF3C7]">
                   Tea Ride 4-Stem Resonator
                 </strong>
-                <span className="text-[11px] text-[#38BDF8] font-semibold tabular-nums">
-                  {room.teaMix.lookAheadMs}ms Wind-Up
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#38BDF8] font-semibold tabular-nums">
+                    {room.teaMix.lookAheadMs}ms Wind-Up
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateTeaMix({
+                        drumsDb: 0,
+                        bassDb: 0,
+                        melodicsDb: 0,
+                        vocalsDb: 0,
+                        soloLane: 'all',
+                      })
+                    }
+                    className="px-2 py-0.5 rounded bg-[#09090B] border border-[#252530] hover:border-[#38BDF8]/60 text-[10px] font-bold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                  >
+                    Reset Mix
+                  </button>
+                </div>
               </div>
 
               {(
                 [
-                  { key: 'drumsDb', label: 'Drums' },
-                  { key: 'bassDb', label: 'Bass' },
-                  { key: 'melodicsDb', label: 'Melodics' },
-                  { key: 'vocalsDb', label: 'Vocals' },
-                ] as const
-              ).map((stem) => (
-                <div
-                  key={stem.key}
-                  className="grid grid-cols-[68px_1fr_48px] items-center gap-2 text-xs"
-                >
-                  <label
-                    htmlFor={`slider-${stem.key}`}
-                    className="text-[#A1A1AA]"
+                  { lane: 'drums' as const, key: 'drumsDb' as const, label: 'Drums' },
+                  { lane: 'bass' as const, key: 'bassDb' as const, label: 'Bass' },
+                  {
+                    lane: 'melodics' as const,
+                    key: 'melodicsDb' as const,
+                    label: 'Melodics',
+                  },
+                  { lane: 'vocals' as const, key: 'vocalsDb' as const, label: 'Vocals' },
+                ]
+              ).map((stem) => {
+                const dbVal = room.teaMix[stem.key];
+                const isMuted = dbVal <= -35.5;
+                const isSolo = room.teaMix.soloLane === stem.lane;
+                const dimmedBySolo = room.teaMix.soloLane !== 'all' && !isSolo;
+                return (
+                  <div
+                    key={stem.key}
+                    className="grid grid-cols-[60px_1fr_48px_44px] items-center gap-2 text-xs"
                   >
-                    {stem.label}
-                  </label>
-                  <input
-                    id={`slider-${stem.key}`}
-                    type="range"
-                    min={-12}
-                    max={6}
-                    step={0.5}
-                    value={room.teaMix[stem.key]}
-                    onChange={(e) =>
-                      onUpdateTeaMix({ [stem.key]: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#F59E0B]"
-                  />
-                  <span className="text-right font-mono text-[11px] text-[#38BDF8] tabular-nums">
-                    {room.teaMix[stem.key] > 0 ? '+' : ''}
-                    {room.teaMix[stem.key].toFixed(1)}dB
-                  </span>
-                </div>
-              ))}
+                    <label
+                      htmlFor={`slider-${stem.key}`}
+                      className={dimmedBySolo ? 'text-[#52525B]' : 'text-[#A1A1AA]'}
+                    >
+                      {stem.label}
+                    </label>
+                    <input
+                      id={`slider-${stem.key}`}
+                      type="range"
+                      min={-36}
+                      max={6}
+                      step={0.5}
+                      value={dbVal}
+                      onChange={(e) =>
+                        onUpdateTeaMix({ [stem.key]: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#F59E0B]"
+                    />
+                    <span className="text-right font-mono text-[11px] text-[#38BDF8] tabular-nums">
+                      {isMuted
+                        ? 'MUTE'
+                        : `${dbVal > 0 ? '+' : ''}${dbVal.toFixed(1)}dB`}
+                    </span>
+                    <button
+                      type="button"
+                      aria-pressed={isSolo}
+                      aria-label={`Solo ${stem.label}`}
+                      onClick={() =>
+                        onUpdateTeaMix({
+                          soloLane: isSolo ? 'all' : stem.lane,
+                        })
+                      }
+                      className={`min-h-[26px] px-1.5 rounded text-[10px] font-extrabold border ${
+                        isSolo
+                          ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                          : 'bg-[#09090B] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                      }`}
+                    >
+                      Solo
+                    </button>
+                  </div>
+                );
+              })}
 
               <div className="grid grid-cols-[68px_1fr_48px] items-center gap-2 text-xs pt-1 border-t border-[#252530]">
                 <label htmlFor="slider-lookahead" className="text-[#A1A1AA]">

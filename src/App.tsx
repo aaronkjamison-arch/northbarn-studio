@@ -1024,9 +1024,15 @@ export default function App() {
 
   const handleUpdateStudioRoom = useCallback(
     (studioId: IsolatedStudioId, patch: Partial<IsolatedStudioRoomState>) => {
+      const patchKeys = Object.keys(patch);
+      const isTransientTransportOnly =
+        patchKeys.length > 0 &&
+        patchKeys.every((k) => k === 'playheadSec' || k === 'activeSceneKey');
       setNbState((prev) => {
         const nextRoom = { ...prev.studios[studioId], ...patch };
-        scheduleSaveRoomBlueprint(nextRoom);
+        if (!isTransientTransportOnly) {
+          scheduleSaveRoomBlueprint(nextRoom);
+        }
         return {
           ...prev,
           studios: {

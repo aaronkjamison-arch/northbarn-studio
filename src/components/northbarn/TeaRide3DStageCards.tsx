@@ -7,6 +7,8 @@ import {
   type FilmSceneBlockCard,
   type IsolatedStudioRoomState,
 } from '../../hub/northBarnStudioStore';
+import type { StemLaneId } from '../../hub/projectMediaStore';
+import { computeEffectiveStemGains } from '../../hub/studioAudioPlayer';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
 import {
   createTeaRide3DStageController,
@@ -25,6 +27,8 @@ export interface TeaRide3DStageCardsProps {
   customActorGenome?: SemanticGenome | null;
   importedGlb?: ImportedGlbAsset | null;
   markGlbSlots?: Record<string, ImportedGlbAsset>;
+  hasAllFourStems?: boolean;
+  stemEnvelopes44?: Record<StemLaneId, number[]> | null;
   onOpenRunpodGpu?: () => void;
   onUpdateScene: (
     beatNumber: number,
@@ -95,6 +99,8 @@ export function TeaRide3DStageCards({
   customActorGenome,
   importedGlb,
   markGlbSlots,
+  hasAllFourStems = false,
+  stemEnvelopes44 = null,
   onOpenRunpodGpu,
   onUpdateScene,
   onSeekPlayhead,
@@ -459,24 +465,46 @@ export function TeaRide3DStageCards({
     }
   };
 
-  const beatPhase = ((room.playheadSec * room.bpm) / 60) % 1;
-  const beatPulse = Math.max(0, 1 - beatPhase * 1.6);
+  const envRatio = Math.max(
+    0,
+    Math.min(0.9999, room.playheadSec / Math.max(1, room.durationSec))
+  );
+  const envIdx = Math.min(43, Math.floor(envRatio * 44));
+  const activeGains = computeEffectiveStemGains(room.teaMix);
   const stemBars = [
-    { name: 'DRUMS', color: '#F59E0B', level: 0.55 + beatPulse * 0.35 },
     {
-      name: 'BASS',
+      name: hasAllFourStems ? 'DRUMS' : 'DRUMS (NO STEMS)',
+      color: '#F59E0B',
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.drums[envIdx] ?? 0) * Math.min(1.4, activeGains.drums)
+          : 0,
+    },
+    {
+      name: hasAllFourStems ? 'BASS' : 'BASS (NO STEMS)',
       color: '#38BDF8',
-      level: 0.62 + Math.sin(room.playheadSec * 2) * 0.2,
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.bass[envIdx] ?? 0) * Math.min(1.4, activeGains.bass)
+          : 0,
     },
     {
-      name: 'MELODICS',
+      name: hasAllFourStems ? 'MELODICS' : 'MELODICS (NO STEMS)',
       color: '#34D399',
-      level: 0.58 + Math.cos(room.playheadSec * 1.7) * 0.2,
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.melodics[envIdx] ?? 0) *
+            Math.min(1.4, activeGains.melodics)
+          : 0,
     },
     {
-      name: 'VOCALS (SILENT ACTING)',
+      name: hasAllFourStems ? 'VOCALS (SILENT ACTING)' : 'VOCALS (NO STEMS)',
       color: '#E8C988',
-      level: 0.5 + Math.sin(room.playheadSec * 1.3) * 0.22,
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.vocals[envIdx] ?? 0) *
+            Math.min(1.4, activeGains.vocals)
+          : 0,
     },
   ];
 
@@ -576,7 +604,7 @@ export function TeaRide3DStageCards({
           <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 rounded-lg bg-[#09090B]/90 border border-[#252530] px-3 py-1.5 grid grid-cols-2 sm:grid-cols-4 gap-3">
             {stemBars.map((st) => {
               const pct = Math.round(
-                Math.max(15, Math.min(95, st.level * 100))
+                Math.max(0, Math.min(100, st.level * 100))
               );
               return (
                 <div key={st.name} className="space-y-1">
