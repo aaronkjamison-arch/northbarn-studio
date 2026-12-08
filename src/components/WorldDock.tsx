@@ -3,8 +3,8 @@ import {
   ArrowRight,
   Camera,
   Check,
-  ChevronDown,
-  ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Compass,
   Copy,
@@ -51,6 +51,12 @@ import type {
 } from '../world/worldGenome';
 import { evolveWorldVariants, type WorldVariant } from '../world/worldLatent';
 import { LatentWorldPad } from './LatentWorldPad';
+import { FilmDirectorPanel } from './FilmDirectorPanel';
+import type {
+  EvaluatedFilmFrame,
+  FilmDirectorProject,
+} from '../world/filmDirectorStudio';
+import type { BlockingPassMode } from './WorldViewport';
 import type { WorldDockTab } from './WorldTopBar';
 
 interface WorldDockProps {
@@ -96,6 +102,18 @@ interface WorldDockProps {
   onFocusLandmark: (landmarkId: string) => void;
   onExitPlaytest: () => void;
   onSendWorldToGameEngine: () => void;
+  filmProject: FilmDirectorProject;
+  onChangeFilmProject: (next: FilmDirectorProject) => void;
+  liveFilmFrame: EvaluatedFilmFrame;
+  filmPlaying: boolean;
+  filmPlayheadSec: number;
+  onToggleFilmPlay: () => void;
+  onSeekFilmPlayhead: (sec: number) => void;
+  onBakeSceneToRealismOverlay: (sceneId: string) => Promise<void>;
+  onExportDirectedMovie: (options: {
+    scope: 'active_scene' | 'full_film';
+    passMode: BlockingPassMode;
+  }) => Promise<void>;
 }
 
 const ACTOR_SOURCE_OPTIONS: { id: CastActorSource; label: string }[] = [
@@ -151,6 +169,15 @@ export function WorldDock({
   onFocusLandmark,
   onExitPlaytest,
   onSendWorldToGameEngine,
+  filmProject,
+  onChangeFilmProject,
+  liveFilmFrame,
+  filmPlaying,
+  filmPlayheadSec,
+  onToggleFilmPlay,
+  onSeekFilmPlayhead,
+  onBakeSceneToRealismOverlay,
+  onExportDirectedMovie,
 }: WorldDockProps) {
   const [prompt, setPrompt] = useState('');
   const [synthMode, setSynthMode] = useState<'generate' | 'mutate'>('generate');
@@ -260,45 +287,121 @@ export function WorldDock({
     updateSelectedMark({ enabled: true, x: worldX, z: worldZ });
   };
 
-  return (
-    <div className="fixed bottom-4 left-[calc((100vw-var(--xray-offset,0px))/2)] -translate-x-1/2 z-20 w-[min(980px,calc(100vw-var(--xray-offset,0px)-32px))] transition-[left,width] duration-200 flex flex-col items-center pointer-events-none">
-      {/* Collapse / Expand Handle */}
-      <button
-        type="button"
-        onClick={onToggleCollapsed}
-        aria-expanded={!collapsed}
-        aria-label={collapsed ? 'Show world controls' : 'Hide world controls'}
-        className={`pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3.5 py-1 rounded-lg text-xs font-medium border shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
-          isDarkSky
-            ? 'bg-[#151922] border-slate-700 text-slate-200 hover:bg-[#222836]'
-            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-        }`}
-      >
-        {collapsed ? (
-          <>
-            <ChevronUp className="w-3.5 h-3.5" />
-            <span>Show Controls</span>
-          </>
-        ) : (
-          <>
-            <ChevronDown className="w-3.5 h-3.5" />
-            <span>Hide Controls</span>
-          </>
-        )}
-      </button>
+  const sidebarTabs: { id: WorldDockTab; label: string }[] = [
+    { id: 'director', label: 'Film Director' },
+    { id: 'stage', label: 'Stage & Cast' },
+    { id: 'cinema', label: 'Camera & FX' },
+    { id: 'synthesize', label: 'Synthesize' },
+    { id: 'latent', label: 'World & Wire' },
+    { id: 'playtest', label: 'Playtest' },
+  ];
 
-      {/* Main Collapsible Studio Dock */}
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Cinema Stage Controls (Collapsed)"
+        className={`w-full h-11 md:w-12 md:h-full border-t md:border-t-0 md:border-r flex md:flex-col items-center justify-between md:justify-start px-3 md:px-0 md:py-3 gap-2 shrink-0 ${panelBg}`}
+      >
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={false}
+          aria-label="Show world controls"
+          title="Expand Cinema Stage Sidebar [H]"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 md:p-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${subtleSurface}`}
+        >
+          <ChevronRight className="w-4 h-4" />
+          <span className="md:hidden">Show Controls</span>
+        </button>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      aria-label="Cinema Stage Controls"
+      className={`w-full md:w-[396px] xl:w-[424px] h-[45vh] md:h-full border-t md:border-t-0 md:border-r flex flex-col overflow-hidden shrink-0 ${panelBg}`}
+    >
+      {/* Sidebar Header */}
       <div
-        className={`pointer-events-auto w-full rounded-2xl border shadow-lg transition-all duration-200 ease-out overflow-hidden ${panelBg} ${
-          collapsed
-            ? 'opacity-0 translate-y-6 max-h-0 border-transparent shadow-none pointer-events-none'
-            : 'opacity-100 translate-y-0 max-h-[435px]'
+        className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${
+          isDarkSky ? 'border-slate-800' : 'border-slate-200'
         }`}
       >
-        <div className="p-4">
-          {/* TAB 0: BLENDER-FREE STAGE & MULTI-CHARACTER FLOOR-PLAN CAST */}
-          {activeTab === 'stage' && (
-            <div className="flex flex-col gap-3">
+        <span className="text-xs font-semibold tracking-tight truncate">
+          Cinema Stage Controls
+        </span>
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={true}
+          aria-label="Hide world controls"
+          title="Collapse Sidebar [H]"
+          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${subtleSurface}`}
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Hide</span>
+        </button>
+      </div>
+
+      {/* Sidebar Section Tabs */}
+      <div
+        role="tablist"
+        aria-label="Cinema inspector sections"
+        className={`px-3 py-2 border-b flex flex-wrap gap-1 shrink-0 ${
+          isDarkSky ? 'border-slate-800/90' : 'border-slate-200/90'
+        }`}
+      >
+        {sidebarTabs.map((t) => {
+          const active =
+            activeTab === t.id || (t.id === 'latent' && activeTab === 'geology');
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onSelectTab(t.id)}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                active
+                  ? isDarkSky
+                    ? 'bg-slate-100 text-slate-950 font-semibold'
+                    : 'bg-slate-900 text-white font-semibold'
+                  : mutedText
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable Sidebar Controls Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        {/* TAB -1: MULTI-SCENE FILM DIRECTOR & MUSIC VIDEO BASE -> REALISM OVERLAY */}
+        {activeTab === 'director' && (
+          <FilmDirectorPanel
+            project={filmProject}
+            onChangeProject={onChangeFilmProject}
+            liveFrame={liveFilmFrame}
+            playing={filmPlaying}
+            playheadSec={filmPlayheadSec}
+            onTogglePlay={onToggleFilmPlay}
+            onSeekPlayhead={onSeekFilmPlayhead}
+            stageMarks={stageConfig.marks}
+            markGlbSlots={markGlbSlots}
+            onOpenCharacterForge={onOpenCharacterForge}
+            onBakeSceneToRealismOverlay={onBakeSceneToRealismOverlay}
+            onExportDirectedMovie={onExportDirectedMovie}
+            recordingMovie={recordingControlVideo}
+            recordingPct={controlVideoPct}
+            isDarkSky={isDarkSky}
+          />
+        )}
+
+        {/* TAB 0: BLENDER-FREE STAGE & MULTI-CHARACTER FLOOR-PLAN CAST */}
+        {activeTab === 'stage' && (
+          <div className="flex flex-col gap-3.5">
               {/* Top Row: Indoor Room vs Outdoor World + Room Presets + Blocking Formations */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -410,10 +513,10 @@ export function WorldDock({
                 </div>
               </div>
 
-              {/* Bottom Row: Interactive Top-Down (x, z) Floor-Plan Map + Selected Cast Mark Inspector */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+              {/* Interactive Top-Down (x, z) Floor-Plan Map + Selected Cast Mark Inspector */}
+              <div className="flex flex-col gap-3.5">
                 {/* Interactive 2D Top-Down Architectural Floor Plan */}
-                <div className="md:col-span-4 flex items-center gap-3">
+                <div className="flex items-center gap-3">
                   <div className="shrink-0">
                     <svg
                       ref={floorSvgRef}
@@ -548,7 +651,7 @@ export function WorldDock({
                 </div>
 
                 {/* Cast Slot Selector + Actor Picker + Sliders */}
-                <div className="md:col-span-8 flex flex-col gap-2">
+                <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {stageConfig.marks.map((mark) => {
@@ -614,7 +717,7 @@ export function WorldDock({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                  <div className="grid grid-cols-2 gap-3 items-end">
                     <label className="flex flex-col gap-1">
                       <span className={`text-[11px] ${mutedText}`}>Actor Model</span>
                       <select
@@ -1010,11 +1113,11 @@ export function WorldDock({
 
               {/* Row 2: 60fps Beat-Reactive FX Presets + BPM + Ruskin Intensity + Shot Scrub */}
               <div
-                className={`grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-2 border-t ${
+                className={`flex flex-col gap-3 pt-2.5 border-t ${
                   isDarkSky ? 'border-slate-800' : 'border-slate-200'
                 }`}
               >
-                <div className="md:col-span-6 flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <span className={`text-xs font-medium mr-1 ${mutedText}`}>
                     60fps Beat FX:
                   </span>
@@ -1048,7 +1151,7 @@ export function WorldDock({
                   })}
                 </div>
 
-                <div className="md:col-span-6 grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 gap-2.5">
                   <label className="flex flex-col gap-1">
                     <div className="flex justify-between text-[11px]">
                       <span className={mutedText}>Tempo</span>
@@ -1160,7 +1263,7 @@ export function WorldDock({
             <div className="flex flex-col gap-3">
               <form
                 onSubmit={handleSubmit}
-                className="flex flex-wrap sm:flex-nowrap items-center gap-2"
+                className="flex flex-wrap items-center gap-2"
               >
                 <div
                   className={`flex items-center p-0.5 rounded-lg border shrink-0 ${subtleSurface}`}
@@ -1305,7 +1408,7 @@ export function WorldDock({
               </div>
 
               {variants.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   {variants.map((v) => (
                     <button
                       key={v.id}
@@ -1423,8 +1526,8 @@ export function WorldDock({
               </div>
 
               {latentSubView === 'manifold' && (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-                  <div className="md:col-span-5">
+                <div className="flex flex-col gap-4">
+                  <div>
                     <LatentWorldPad
                       coords={world.latentCoords}
                       onChange={(coords) => {
@@ -1436,7 +1539,7 @@ export function WorldDock({
                     />
                   </div>
 
-                  <div className="md:col-span-7 grid grid-cols-2 gap-x-5 gap-y-2.5 pt-1">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                     <label className="flex flex-col gap-1">
                       <div className="flex justify-between text-xs">
                         <span className={mutedText}>Elevation Relief</span>
@@ -1570,7 +1673,7 @@ export function WorldDock({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {(
                       [
                         {
@@ -1725,8 +1828,7 @@ export function WorldDock({
               )}
             </div>
           )}
-        </div>
       </div>
-    </div>
+    </aside>
   );
 }

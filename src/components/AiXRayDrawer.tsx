@@ -50,6 +50,7 @@ interface AiXRayDrawerProps {
   contextBreakdown: ContextWindowBreakdown;
   toolStats: ToolStatRow[];
   groundTruthSummary: string | null;
+  docked?: boolean;
 }
 
 export function AiXRayDrawer({
@@ -70,6 +71,7 @@ export function AiXRayDrawer({
   contextBreakdown,
   toolStats,
   groundTruthSummary,
+  docked = false,
 }: AiXRayDrawerProps) {
   const [tab, setTab] = useState<XRayTab>('pair');
   const [promptInput, setPromptInput] = useState('');
@@ -119,7 +121,11 @@ export function AiXRayDrawer({
   return (
     <aside
       aria-label="AI X-Ray and Live Pair Drawer"
-      className={`fixed top-14 right-0 bottom-0 z-30 w-[392px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`}
+      className={
+        docked
+          ? `h-full w-full md:w-[376px] xl:w-[392px] shrink-0 border-t md:border-t-0 md:border-l flex flex-col overflow-hidden ${panelBg}`
+          : `fixed top-14 right-0 bottom-0 z-30 w-[392px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`
+      }
     >
       {/* Header: Live Paired Status + Disconnect toggle */}
       <div

@@ -1,11 +1,10 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import { FirestoreErrorBoundary } from './components/northbarn/FirestoreErrorBoundary';
+import { StudioErrorBoundary } from './components/northbarn/StudioErrorBoundary';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
-  <FirestoreErrorBoundary>
+  <StudioErrorBoundary>
     <App />
-  </FirestoreErrorBoundary>
+  </StudioErrorBoundary>
 );
-

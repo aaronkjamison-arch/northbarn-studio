@@ -1081,7 +1081,7 @@ export const EcsGraphViewport = forwardRef<
       {hud.phase === 'playing' && hpPct <= 30 && (
         <div
           aria-hidden="true"
-          className="fixed inset-0 top-14 pointer-events-none"
+          className="absolute inset-0 pointer-events-none"
           style={{
             boxShadow: 'inset 0 0 90px rgba(225, 29, 72, 0.42)',
           }}
@@ -1092,7 +1092,7 @@ export const EcsGraphViewport = forwardRef<
       {showCenterReticle && (
         <div
           aria-hidden="true"
-          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10"
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10"
         >
           <svg viewBox="0 0 48 48" className="w-10 h-10 opacity-80">
             <circle
@@ -1118,7 +1118,7 @@ export const EcsGraphViewport = forwardRef<
       {/* TITLE SCREEN OVERLAY (Live 3D World Flyover + Bespoke SVG Lockup)   */}
       {/* =================================================================== */}
       {hud.phase === 'title' && (
-        <div className="fixed inset-x-0 top-14 bottom-0 z-10 pointer-events-none flex flex-col justify-between p-6 md:p-10">
+        <div className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-6 md:p-10">
           <div
             className="pointer-events-auto max-w-md rounded-xl p-6 border"
             style={{
@@ -1176,7 +1176,7 @@ export const EcsGraphViewport = forwardRef<
       {/* ACTIVE PLAYING HUD (<= 3 Perimeter Clusters, >= 85% Clear Viewport) */}
       {/* =================================================================== */}
       {hud.phase !== 'title' && (
-        <div className="fixed inset-x-0 top-16 z-10 px-5 pointer-events-none flex items-start justify-between gap-4">
+        <div className="absolute inset-x-0 top-3.5 z-10 px-5 pointer-events-none flex items-start justify-between gap-4">
           {/* Cluster 1 (Top-Left): Vitality Sockets + Trailing Ghost Bar + Boost */}
           <div
             className="px-3.5 py-2.5 rounded-lg border flex flex-col gap-1.5 min-w-[200px]"
@@ -1371,7 +1371,7 @@ export const EcsGraphViewport = forwardRef<
       {/* SINGLE FOCUSED PAUSE MODAL CARD                                     */}
       {/* =================================================================== */}
       {hud.phase === 'paused' && (
-        <div className="fixed inset-0 top-14 z-20 flex items-center justify-center bg-slate-950/65 p-4">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 p-4">
           <div
             role="dialog"
             aria-modal="true"
@@ -1438,7 +1438,7 @@ export const EcsGraphViewport = forwardRef<
       {/* SINGLE FOCUSED VICTORY / GAME OVER MODAL CARD                       */}
       {/* =================================================================== */}
       {hud.phase === 'gameover' && hud.endSummary && (
-        <div className="fixed inset-0 top-14 z-20 flex items-center justify-center bg-slate-950/70 p-4">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/70 p-4">
           <div
             role="dialog"
             aria-modal="true"

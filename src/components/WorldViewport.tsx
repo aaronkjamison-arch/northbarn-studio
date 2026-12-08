@@ -26,9 +26,17 @@ import {
   DEFAULT_CINEMA_STAGE_CONFIG,
   evaluateStageCinemaShot,
   getIndoorRoomPreset,
+  resolveMarkFloorY,
   type CinemaStageConfig,
   type Wan22ShotPack,
 } from '../world/cinemaStageStudio';
+import { FilmDirectorAudioEngine } from '../world/filmDirectorAudio';
+import {
+  evaluateFilmProjectAtTime,
+  getSceneStartOffsetSec,
+  getTotalFilmDurationSec,
+  type FilmDirectorProject,
+} from '../world/filmDirectorStudio';
 import {
   buildIndoorStageRoom,
   buildStageCastMarks3D,
@@ -118,12 +126,30 @@ export interface WorldViewportHandle {
     downloadControlVideo?: boolean;
     onProgress?: (pct: number) => void;
   }) => Promise<Wan22ShotPack>;
+  captureDirectedSceneShotPack: (options: {
+    sceneId: string;
+    sculptLabel: string;
+    fps?: number;
+    onProgress?: (pct: number) => void;
+  }) => Promise<Wan22ShotPack>;
+  recordDirectedFilmVideo: (options: {
+    scope: 'active_scene' | 'full_film';
+    passMode: BlockingPassMode;
+    fps?: number;
+    download?: boolean;
+    onProgress?: (pct: number) => void;
+  }) => Promise<RecordedBlockingVideoResult>;
 }
 
 interface WorldViewportProps {
   world: WorldGenome;
   compiled: CompiledWorld;
   stageConfig?: CinemaStageConfig;
+  filmDirectorActive?: boolean;
+  filmProject?: FilmDirectorProject | null;
+  filmPlayheadSec?: number;
+  filmPlaying?: boolean;
+  onFilmPlayheadChange?: (nextSec: number) => void;
   cameraMode: WorldCameraMode;
   cinema: CinemaState;
   showDiagnostics: boolean;
@@ -237,6 +263,11 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       world,
       compiled,
       stageConfig = DEFAULT_CINEMA_STAGE_CONFIG,
+      filmDirectorActive = false,
+      filmProject = null,
+      filmPlayheadSec = 0,
+      filmPlaying = false,
+      onFilmPlayheadChange,
       cameraMode,
       cinema,
       showDiagnostics,
@@ -254,6 +285,11 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
     ref
   ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
+    const subtitleTextRef = useRef<HTMLSpanElement | null>(null);
+    const subtitleSpeakerRef = useRef<HTMLSpanElement | null>(null);
+    const subtitleBoxRef = useRef<HTMLDivElement | null>(null);
+    const timecodeRef = useRef<HTMLSpanElement | null>(null);
+    const audioEngineRef = useRef<FilmDirectorAudioEngine | null>(null);
     const [contextLost, setContextLost] = useState(false);
     const [activeBackendState, setActiveBackendState] =
       useState<ActiveRendererBackend>('webgl2');
@@ -286,12 +322,44 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
             .join(', ')}. Placeholder and default archetype fallbacks are disabled.`
         : null);
 
+    const evaluatedDirectorFrame =
+      filmDirectorActive && filmProject
+        ? evaluateFilmProjectAtTime(
+            filmProject,
+            filmPlayheadSec,
+            compiled.grid,
+            world
+          )
+        : null;
+
+    const effectiveStageMode = evaluatedDirectorFrame
+      ? evaluatedDirectorFrame.scene.stageMode
+      : stageConfig.mode;
+    const effectiveRoomId = evaluatedDirectorFrame
+      ? evaluatedDirectorFrame.scene.roomId
+      : stageConfig.roomId;
+    const effectiveBeatFx = evaluatedDirectorFrame
+      ? {
+          ...stageConfig.beatFx,
+          preset: evaluatedDirectorFrame.scene.beatFxPreset,
+          bpm: evaluatedDirectorFrame.scene.bpm,
+        }
+      : stageConfig.beatFx;
+
     const worldRef = useRef(world);
     worldRef.current = world;
     const compiledRef = useRef(compiled);
     compiledRef.current = compiled;
     const stageRef = useRef(stageConfig);
     stageRef.current = stageConfig;
+    const filmDirectorActiveRef = useRef(filmDirectorActive);
+    filmDirectorActiveRef.current = filmDirectorActive;
+    const filmProjectRef = useRef(filmProject);
+    filmProjectRef.current = filmProject;
+    const filmPlayingRef = useRef(filmPlaying);
+    filmPlayingRef.current = filmPlaying;
+    const onFilmPlayheadChangeRef = useRef(onFilmPlayheadChange);
+    onFilmPlayheadChangeRef.current = onFilmPlayheadChange;
     const cameraModeRef = useRef(cameraMode);
     cameraModeRef.current = cameraMode;
     const cinemaRef = useRef(cinema);
@@ -334,6 +402,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       resetOverviewCamera: () => void;
       focusLandmark: (landmarkId: string) => void;
       cinemaProgress: number;
+      filmPlayheadSec: number;
+      lastHudSyncMs: number;
       worldTimeSec: number;
       lastStageKey: string;
       // Playtest FPS state
@@ -342,6 +412,29 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       playerPitch: number;
       keys: Set<string>;
     } | null>(null);
+
+    useEffect(() => {
+      if (!audioEngineRef.current) {
+        audioEngineRef.current = new FilmDirectorAudioEngine();
+      }
+      return () => {
+        audioEngineRef.current?.dispose();
+        audioEngineRef.current = null;
+      };
+    }, []);
+
+    // Keep internal 60fps playhead synchronized when user scrubs the slider
+    useEffect(() => {
+      const ctx = ctxRef.current;
+      if (!ctx) return;
+      if (!filmPlaying || Math.abs(ctx.filmPlayheadSec - filmPlayheadSec) > 0.25) {
+        ctx.filmPlayheadSec = filmPlayheadSec;
+      }
+      if (!filmPlaying || !filmDirectorActive) {
+        audioEngineRef.current?.silence();
+      }
+      ctx.requestRender();
+    }, [filmPlayheadSec, filmPlaying, filmDirectorActive, filmProject]);
 
     // Initialize WebGPURenderer or WebGLRenderer & world studio
     useEffect(() => {
@@ -557,7 +650,51 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
             const curWorld = worldRef.current;
             const stg = stageRef.current;
 
-            const fxActive = stg.beatFx.preset !== 'off';
+            const directorOn =
+              filmDirectorActiveRef.current && filmProjectRef.current !== null;
+            const directorProj = filmProjectRef.current;
+
+            let dirFrame =
+              directorOn && directorProj
+                ? evaluateFilmProjectAtTime(
+                    directorProj,
+                    ctx.filmPlayheadSec,
+                    comp.grid,
+                    curWorld
+                  )
+                : null;
+
+            if (directorOn && directorProj && filmPlayingRef.current) {
+              const totalDur = getTotalFilmDurationSec(directorProj);
+              ctx.filmPlayheadSec = (ctx.filmPlayheadSec + dt) % totalDur;
+              dirFrame = evaluateFilmProjectAtTime(
+                directorProj,
+                ctx.filmPlayheadSec,
+                comp.grid,
+                curWorld
+              );
+              needsMore = true;
+              if (now - ctx.lastHudSyncMs > 85) {
+                ctx.lastHudSyncMs = now;
+                onFilmPlayheadChangeRef.current?.(
+                  Number(ctx.filmPlayheadSec.toFixed(2))
+                );
+              }
+            }
+
+            const activeStageMode = dirFrame
+              ? dirFrame.scene.stageMode
+              : stg.mode;
+            const activeRoomId = dirFrame ? dirFrame.scene.roomId : stg.roomId;
+            const activeBeatFx = dirFrame
+              ? {
+                  ...stg.beatFx,
+                  preset: dirFrame.scene.beatFxPreset,
+                  bpm: dirFrame.scene.bpm,
+                }
+              : stg.beatFx;
+
+            const fxActive = activeBeatFx.preset !== 'off';
             const hasAnimatedCastGlb = ctx.castMarkHandles.some(
               (h) => h.mixer !== null
             );
@@ -565,6 +702,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
               fxActive ||
               hasAnimatedCastGlb ||
               liveActorsRef.current ||
+              (directorOn && filmPlayingRef.current) ||
               (mode === 'cinema' && cin.playing) ||
               mode === 'playtest';
 
@@ -573,7 +711,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
               needsMore = true;
             }
 
-            if (stg.mode === 'outdoor_world') {
+            if (activeStageMode === 'outdoor_world') {
               for (const actor of ctx.actorHandles) {
                 updateLivingActorFrame(
                   actor,
@@ -584,19 +722,77 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
               }
             }
 
+            const animClockSec = dirFrame
+              ? ctx.filmPlayheadSec
+              : ctx.worldTimeSec;
+
             updateStageCastActorsFrame(
               ctx.castMarkHandles,
-              ctx.worldTimeSec,
-              stg.beatFx.bpm
+              animClockSec,
+              activeBeatFx.bpm,
+              dirFrame ? dirFrame.actors : null,
+              (x, z) =>
+                resolveMarkFloorY(
+                  { ...stg, mode: activeStageMode, roomId: activeRoomId },
+                  x,
+                  z,
+                  comp.grid,
+                  curWorld.terrain.waterLevel
+                )
             );
 
             updateBeatFxRigFrame(
               ctx.beatFxHandle,
-              stg.beatFx,
-              ctx.worldTimeSec
+              activeBeatFx,
+              animClockSec
             );
 
-            if (mode === 'cinema' && cin.rigMode !== 'free') {
+            if (dirFrame && directorProj) {
+              audioEngineRef.current?.updateFrame(
+                dirFrame,
+                Boolean(filmPlayingRef.current && directorProj.vocalGuideAudio)
+              );
+
+              if (Math.abs(camera.fov - dirFrame.fovDeg) > 0.15) {
+                camera.fov = dirFrame.fovDeg;
+                camera.updateProjectionMatrix();
+              }
+              camera.position.set(
+                dirFrame.cameraPosition[0],
+                dirFrame.cameraPosition[1],
+                dirFrame.cameraPosition[2]
+              );
+              camera.lookAt(
+                dirFrame.cameraTarget[0],
+                dirFrame.cameraTarget[1],
+                dirFrame.cameraTarget[2]
+              );
+
+              // Direct DOM update for 60fps timecode & karaoke/dialogue subtitle (zero 60Hz React re-renders!)
+              if (timecodeRef.current) {
+                timecodeRef.current.textContent = `CUT ${dirFrame.sceneIndex + 1}/${dirFrame.sceneCount} · ${dirFrame.scene.title} · ${dirFrame.globalTimeSec.toFixed(1)}s / ${dirFrame.totalDurationSec.toFixed(1)}s`;
+              }
+              if (
+                subtitleBoxRef.current &&
+                subtitleSpeakerRef.current &&
+                subtitleTextRef.current
+              ) {
+                if (directorProj.showSubtitles && dirFrame.activeSubtitle) {
+                  const sub = dirFrame.activeSubtitle;
+                  const roleLabel =
+                    stg.marks.find((m) => m.id === sub.speakerMarkId)
+                      ?.roleLabel ?? 'Actor';
+                  subtitleBoxRef.current.style.display = 'flex';
+                  subtitleSpeakerRef.current.textContent =
+                    sub.vocalMode === 'singing'
+                      ? `♪ ${roleLabel}`
+                      : `${roleLabel}:`;
+                  subtitleTextRef.current.textContent = sub.line;
+                } else {
+                  subtitleBoxRef.current.style.display = 'none';
+                }
+              }
+            } else if (mode === 'cinema' && cin.rigMode !== 'free') {
               if (cin.playing) {
                 ctx.cinemaProgress = (ctx.cinemaProgress + dt * 0.055) % 1;
                 needsMore = true;
@@ -903,6 +1099,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         resetOverviewCamera,
         focusLandmark,
         cinemaProgress: cinemaRef.current.progress,
+        filmPlayheadSec,
+        lastHudSyncMs: 0,
         worldTimeSec: 0,
         lastStageKey: '',
         playerPos: new THREE.Vector3(sx, sy + 1.85, sz),
@@ -982,29 +1180,29 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       ctx.actorHandles = [];
       ctx.landmarkPickables = [];
 
-      const stageKey = `${stageConfig.mode}:${stageConfig.roomId}`;
+      const stageKey = `${effectiveStageMode}:${effectiveRoomId}`;
       const stageSwitched = ctx.lastStageKey !== stageKey;
       ctx.lastStageKey = stageKey;
 
-      if (stageConfig.mode === 'indoor_room') {
+      if (effectiveStageMode === 'indoor_room') {
         const floorTex =
-          stageConfig.roomId === 'recording_loft' ||
-          stageConfig.roomId === 'barn_workshop'
+          effectiveRoomId === 'recording_loft' ||
+          effectiveRoomId === 'barn_workshop'
             ? ctx.plankTex
             : ctx.slateTex;
         const roomGroup = buildIndoorStageRoom(
-          stageConfig.roomId,
+          effectiveRoomId,
           floorTex,
           ctx.isSoftwareGl
         );
         ctx.worldGroup.add(roomGroup);
 
-        const room = getIndoorRoomPreset(stageConfig.roomId);
+        const room = getIndoorRoomPreset(effectiveRoomId);
         ctx.playerPos.set(0, 1.72, room.depthM * 0.42);
         ctx.playerYaw = Math.PI;
         ctx.playerPitch = -0.02;
 
-        if (stageSwitched) {
+        if (stageSwitched && !filmDirectorActiveRef.current) {
           ctx.camera.position.set(3.8, 2.55, room.depthM * 0.56);
           ctx.controls.target.set(0, 1.38, -0.6);
           ctx.controls.update();
@@ -1150,8 +1348,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       ctx.requestRender();
     }, [
       activeBackendState,
-      stageConfig.mode,
-      stageConfig.roomId,
+      effectiveStageMode,
+      effectiveRoomId,
       compiled,
       world.biome,
       world.atmosphere.waterColor,
@@ -1174,6 +1372,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
 
       const sanitizedStageConfig: CinemaStageConfig = {
         ...stageConfig,
+        mode: effectiveStageMode,
+        roomId: effectiveRoomId,
         marks: stageConfig.marks.map((m) => {
           const requiresSlotGlb =
             m.actorSource === 'custom_glb' || requireCharacterGlb;
@@ -1192,15 +1392,32 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         ctx.isSoftwareGl,
         requireCharacterGlb ? null : customActorGenome,
         importedGlb,
-        mergedSlots
+        mergedSlots,
+        Boolean(filmProject)
       );
-      updateStageCastActorsFrame(handles, ctx.worldTimeSec, stageConfig.beatFx.bpm);
+      updateStageCastActorsFrame(
+        handles,
+        ctx.worldTimeSec,
+        effectiveBeatFx.bpm,
+        evaluatedDirectorFrame ? evaluatedDirectorFrame.actors : null,
+        (x, z) =>
+          resolveMarkFloorY(
+            sanitizedStageConfig,
+            x,
+            z,
+            compiled.grid,
+            world.terrain.waterLevel
+          )
+      );
       ctx.castGroup.add(group);
       ctx.castMarkHandles = handles;
       ctx.requestRender();
     }, [
       activeBackendState,
       stageConfig,
+      effectiveStageMode,
+      effectiveRoomId,
+      Boolean(filmProject),
       compiled.grid,
       world.terrain.waterLevel,
       customActorGenome,
@@ -1215,22 +1432,29 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       const ctx = ctxRef.current;
       if (!ctx) return;
 
+      const effectiveStage: CinemaStageConfig = {
+        ...stageConfig,
+        mode: effectiveStageMode,
+        roomId: effectiveRoomId,
+        beatFx: effectiveBeatFx,
+      };
+
       disposeObjectTree(ctx.fxGroup);
       const handle = buildBeatFxRig3D(
-        stageConfig,
+        effectiveStage,
         compiled.grid,
         world.terrain.waterLevel
       );
-      updateBeatFxRigFrame(handle, stageConfig.beatFx, ctx.worldTimeSec);
+      updateBeatFxRigFrame(handle, effectiveBeatFx, ctx.worldTimeSec);
       ctx.fxGroup.add(handle.group);
       ctx.beatFxHandle = handle;
       ctx.requestRender();
     }, [
-      stageConfig.mode,
-      stageConfig.roomId,
+      effectiveStageMode,
+      effectiveRoomId,
       stageConfig.marks,
-      stageConfig.beatFx.preset,
-      stageConfig.beatFx.accentHex,
+      effectiveBeatFx.preset,
+      effectiveBeatFx.accentHex,
       compiled.grid,
       world.terrain.waterLevel,
     ]);
@@ -1240,8 +1464,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       const ctx = ctxRef.current;
       if (!ctx) return;
 
-      if (stageConfig.mode === 'indoor_room') {
-        const room = getIndoorRoomPreset(stageConfig.roomId);
+      if (effectiveStageMode === 'indoor_room') {
+        const room = getIndoorRoomPreset(effectiveRoomId);
         ctx.skyMesh.visible = false;
         ctx.scene.background = new THREE.Color(room.backdropHex);
         ctx.scene.fog = new THREE.FogExp2(room.backdropHex, 0.014);
@@ -1328,8 +1552,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
 
       ctx.requestRender();
     }, [
-      stageConfig.mode,
-      stageConfig.roomId,
+      effectiveStageMode,
+      effectiveRoomId,
       world.atmosphere,
       world.biome.midland,
     ]);
@@ -1340,7 +1564,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       if (!ctx) return;
       disposeObjectTree(ctx.diagGroup);
 
-      if (!showDiagnostics || stageConfig.mode === 'indoor_room') {
+      if (!showDiagnostics || effectiveStageMode === 'indoor_room') {
         ctx.requestRender();
         return;
       }
@@ -1417,16 +1641,17 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       }
 
       ctx.requestRender();
-    }, [showDiagnostics, stageConfig.mode, compiled, world, cinema.rigMode]);
+    }, [showDiagnostics, effectiveStageMode, compiled, world, cinema.rigMode]);
 
     // Sync Camera Mode, Cinema Lens Focal Length & OrbitControls enablement
     useEffect(() => {
       const ctx = ctxRef.current;
       if (!ctx) return;
 
-      ctx.controls.enabled = cameraMode === 'orbit';
-      const targetFov =
-        cameraMode === 'cinema'
+      ctx.controls.enabled = cameraMode === 'orbit' && !filmDirectorActive;
+      const targetFov = evaluatedDirectorFrame
+        ? evaluatedDirectorFrame.fovDeg
+        : cameraMode === 'cinema'
           ? focalLengthToVerticalFov(cinema.focalLengthMm)
           : cameraMode === 'playtest'
             ? 62
@@ -1437,7 +1662,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         ctx.camera.updateProjectionMatrix();
       }
       ctx.requestRender();
-    }, [cameraMode, cinema, liveActors]);
+    }, [cameraMode, cinema, liveActors, filmDirectorActive, evaluatedDirectorFrame?.fovDeg]);
 
     useImperativeHandle(
       ref,
@@ -1966,6 +2191,453 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
             },
           });
         },
+        async recordDirectedFilmVideo({
+          scope,
+          passMode,
+          fps = 24,
+          download = true,
+          onProgress,
+        }) {
+          const ctx = ctxRef.current;
+          const proj = filmProjectRef.current;
+          if (!ctx || !proj || proj.scenes.length === 0) {
+            throw new Error('Film Director project is not initialized.');
+          }
+
+          const canvas = ctx.renderer.domElement;
+          if (
+            typeof canvas.captureStream !== 'function' ||
+            typeof MediaRecorder === 'undefined'
+          ) {
+            throw new Error('MediaRecorder WebM capture is unavailable.');
+          }
+
+          const activeScene =
+            proj.scenes.find((s) => s.id === proj.selectedSceneId) ??
+            proj.scenes[0]!;
+          const startGlobalSec =
+            scope === 'active_scene'
+              ? getSceneStartOffsetSec(proj, activeScene.id)
+              : 0;
+          const durationSec =
+            scope === 'active_scene'
+              ? Math.max(1.5, activeScene.durationSec)
+              : getTotalFilmDurationSec(proj);
+
+          const stream = canvas.captureStream(fps);
+          if (passMode === 'pbr' && proj.vocalGuideAudio) {
+            const audioTrack = audioEngineRef.current?.getAudioStreamTrack();
+            if (audioTrack) {
+              stream.addTrack(audioTrack);
+            }
+          }
+
+          const mimeCandidates = [
+            'video/webm;codecs=vp9',
+            'video/webm;codecs=vp8',
+            'video/webm',
+          ];
+          const mimeType =
+            mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+          const recorder = mimeType
+            ? new MediaRecorder(stream, {
+                mimeType,
+                videoBitsPerSecond: 6_000_000,
+              })
+            : new MediaRecorder(stream);
+
+          const chunks: BlobPart[] = [];
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+
+          const prevCamPos = ctx.camera.position.clone();
+          const prevCamQuat = ctx.camera.quaternion.clone();
+          const prevFov = ctx.camera.fov;
+          const prevOverride = ctx.scene.overrideMaterial;
+          const prevSkyVis = ctx.skyMesh.visible;
+          const prevFxVis = ctx.fxGroup.visible;
+          const prevBg = ctx.scene.background;
+          const prevFog = ctx.scene.fog;
+          const prevDiagVis = ctx.diagGroup.visible;
+
+          let tempMat: THREE.Material | null = null;
+          ctx.diagGroup.visible = false;
+          if (passMode === 'aov_depth_normal') {
+            tempMat = createFusedDepthNormalAovMaterial(0.4, 28);
+            ctx.scene.overrideMaterial = tempMat;
+            ctx.fxGroup.visible = false;
+            ctx.skyMesh.visible = false;
+            ctx.scene.background = new THREE.Color('#14141f');
+            ctx.scene.fog = null;
+          } else if (passMode === 'clay_blocking') {
+            tempMat = new THREE.MeshStandardMaterial({
+              color: '#d4d8df',
+              roughness: 0.78,
+              metalness: 0.04,
+            });
+            ctx.scene.overrideMaterial = tempMat;
+            ctx.fxGroup.visible = false;
+            ctx.skyMesh.visible = false;
+            ctx.scene.background = new THREE.Color('#8c94a3');
+            ctx.scene.fog = null;
+          }
+
+          const stopPromise = new Promise<Blob>((resolve) => {
+            recorder.onstop = () =>
+              resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
+          });
+
+          let recordedRoomKey = '';
+          const w = worldRef.current;
+          const comp = compiledRef.current;
+          const stg = stageRef.current;
+
+          const ensureRoomForCut = (
+            cutMode: 'indoor_room' | 'outdoor_world',
+            cutRoomId: typeof stg.roomId
+          ) => {
+            const key = `${cutMode}:${cutRoomId}`;
+            if (key === recordedRoomKey) return;
+            recordedRoomKey = key;
+            if (cutMode === 'indoor_room') {
+              disposeObjectTree(ctx.worldGroup);
+              const floorTex =
+                cutRoomId === 'recording_loft' || cutRoomId === 'barn_workshop'
+                  ? ctx.plankTex
+                  : ctx.slateTex;
+              ctx.worldGroup.add(
+                buildIndoorStageRoom(cutRoomId, floorTex, ctx.isSoftwareGl)
+              );
+              if (passMode === 'pbr') {
+                const room = getIndoorRoomPreset(cutRoomId);
+                ctx.skyMesh.visible = false;
+                ctx.scene.background = new THREE.Color(room.backdropHex);
+                ctx.scene.fog = new THREE.FogExp2(room.backdropHex, 0.014);
+                ctx.sunLight.color.set(room.keyLightHex);
+                ctx.hemiLight.color.set(room.fillLightHex);
+                ctx.hemiLight.groundColor.set(room.floorHex);
+                ctx.rimLight.color.set(room.fillLightHex);
+              }
+            }
+          };
+
+          let frameCount = 0;
+          recorder.start(100);
+          const startMs = performance.now();
+          const totalMs = Math.max(1000, durationSec * 1000);
+
+          await new Promise<void>((resolve) => {
+            const step = () => {
+              const elapsedMs = performance.now() - startMs;
+              const u = Math.min(1, elapsedMs / totalMs);
+              const sampleSec = startGlobalSec + u * durationSec * 0.995;
+              onProgress?.(Math.round(u * 100));
+
+              const frame = evaluateFilmProjectAtTime(
+                proj,
+                sampleSec,
+                comp.grid,
+                w
+              );
+              ensureRoomForCut(frame.scene.stageMode, frame.scene.roomId);
+
+              ctx.camera.fov = frame.fovDeg;
+              ctx.camera.updateProjectionMatrix();
+              ctx.camera.position.set(
+                frame.cameraPosition[0],
+                frame.cameraPosition[1],
+                frame.cameraPosition[2]
+              );
+              ctx.camera.lookAt(
+                frame.cameraTarget[0],
+                frame.cameraTarget[1],
+                frame.cameraTarget[2]
+              );
+
+              updateStageCastActorsFrame(
+                ctx.castMarkHandles,
+                sampleSec,
+                frame.scene.bpm,
+                frame.actors,
+                (x, z) =>
+                  resolveMarkFloorY(
+                    {
+                      ...stg,
+                      mode: frame.scene.stageMode,
+                      roomId: frame.scene.roomId,
+                    },
+                    x,
+                    z,
+                    comp.grid,
+                    w.terrain.waterLevel
+                  )
+              );
+              if (passMode === 'pbr') {
+                updateBeatFxRigFrame(
+                  ctx.beatFxHandle,
+                  {
+                    ...stg.beatFx,
+                    preset: frame.scene.beatFxPreset,
+                    bpm: frame.scene.bpm,
+                  },
+                  sampleSec
+                );
+                audioEngineRef.current?.updateFrame(
+                  frame,
+                  Boolean(proj.vocalGuideAudio)
+                );
+              }
+
+              ctx.renderer.render(ctx.scene, ctx.camera);
+              frameCount += 1;
+
+              if (elapsedMs < totalMs) {
+                requestAnimationFrame(step);
+              } else {
+                resolve();
+              }
+            };
+            requestAnimationFrame(step);
+          });
+
+          audioEngineRef.current?.silence();
+          recorder.stop();
+          const blob = await stopPromise;
+          stream.getTracks().forEach((tr) => {
+            if (tr.kind === 'video') tr.stop();
+          });
+
+          ctx.lastStageKey = ''; // Force clean restore of current editor room
+          ctx.scene.overrideMaterial = prevOverride;
+          ctx.skyMesh.visible = prevSkyVis;
+          ctx.fxGroup.visible = prevFxVis;
+          ctx.scene.background = prevBg;
+          ctx.scene.fog = prevFog;
+          ctx.diagGroup.visible = prevDiagVis;
+          ctx.camera.position.copy(prevCamPos);
+          ctx.camera.quaternion.copy(prevCamQuat);
+          ctx.camera.fov = prevFov;
+          ctx.camera.updateProjectionMatrix();
+          tempMat?.dispose();
+          ctx.requestRender();
+
+          const slug =
+            (scope === 'active_scene' ? activeScene.title : proj.title)
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '_')
+              .replace(/^_|_$/g, '') || 'loom3d_film';
+          const cleanFilename = `${slug}_${passMode}.webm`;
+          const objectUrl = URL.createObjectURL(blob);
+          if (download) {
+            const a = document.createElement('a');
+            a.href = objectUrl;
+            a.download = cleanFilename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          }
+
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () =>
+              resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () =>
+              reject(new Error('Failed to encode directed film WebM.'));
+            reader.readAsDataURL(blob);
+          });
+
+          return {
+            blob,
+            dataUrl,
+            objectUrl,
+            filename: cleanFilename,
+            byteLength: blob.size,
+            durationSec,
+            fps,
+            frameCount: Math.max(frameCount, Math.round(durationSec * fps)),
+            mimeType: mimeType || 'video/webm',
+          };
+        },
+        async captureDirectedSceneShotPack({
+          sceneId,
+          sculptLabel,
+          fps = 24,
+          onProgress,
+        }) {
+          const ctx = ctxRef.current;
+          const proj = filmProjectRef.current;
+          if (!ctx || !proj) {
+            throw new Error('Film Director project is not initialized.');
+          }
+          const scene =
+            proj.scenes.find((s) => s.id === sceneId) ?? proj.scenes[0]!;
+          const sceneStart = getSceneStartOffsetSec(proj, scene.id);
+          const dur = Math.max(1.5, scene.durationSec);
+          const w = worldRef.current;
+          const comp = compiledRef.current;
+          const stg = stageRef.current;
+
+          const prevCamPos = ctx.camera.position.clone();
+          const prevCamQuat = ctx.camera.quaternion.clone();
+          const prevFov = ctx.camera.fov;
+          const prevOverride = ctx.scene.overrideMaterial;
+          const prevSkyVis = ctx.skyMesh.visible;
+          const prevFxVis = ctx.fxGroup.visible;
+          const prevDiagVis = ctx.diagGroup.visible;
+          const prevBg = ctx.scene.background;
+          const prevFog = ctx.scene.fog;
+
+          ctx.diagGroup.visible = false;
+
+          const snapAtFraction = (u: number): string => {
+            const sampleSec = sceneStart + u * dur;
+            const frame = evaluateFilmProjectAtTime(
+              proj,
+              sampleSec,
+              comp.grid,
+              w
+            );
+            ctx.camera.fov = frame.fovDeg;
+            ctx.camera.updateProjectionMatrix();
+            ctx.camera.position.set(
+              frame.cameraPosition[0],
+              frame.cameraPosition[1],
+              frame.cameraPosition[2]
+            );
+            ctx.camera.lookAt(
+              frame.cameraTarget[0],
+              frame.cameraTarget[1],
+              frame.cameraTarget[2]
+            );
+            updateStageCastActorsFrame(
+              ctx.castMarkHandles,
+              sampleSec,
+              frame.scene.bpm,
+              frame.actors,
+              (x, z) =>
+                resolveMarkFloorY(
+                  {
+                    ...stg,
+                    mode: frame.scene.stageMode,
+                    roomId: frame.scene.roomId,
+                  },
+                  x,
+                  z,
+                  comp.grid,
+                  w.terrain.waterLevel
+                )
+            );
+            ctx.renderer.render(ctx.scene, ctx.camera);
+            return ctx.renderer.domElement.toDataURL('image/png');
+          };
+
+          const startFrameDataUrl = snapAtFraction(0.04);
+          const midFrameDataUrl = snapAtFraction(0.5);
+          const endFrameDataUrl = snapAtFraction(0.96);
+
+          const aovMat = createFusedDepthNormalAovMaterial(0.4, 28);
+          ctx.fxGroup.visible = false;
+          ctx.skyMesh.visible = false;
+          ctx.scene.overrideMaterial = aovMat;
+          ctx.scene.background = new THREE.Color('#14141f');
+          ctx.scene.fog = null;
+          const aovDepthNormalDataUrl = snapAtFraction(0.5);
+          aovMat.dispose();
+
+          ctx.scene.overrideMaterial = prevOverride;
+          ctx.skyMesh.visible = prevSkyVis;
+          ctx.fxGroup.visible = prevFxVis;
+          ctx.diagGroup.visible = prevDiagVis;
+          ctx.scene.background = prevBg;
+          ctx.scene.fog = prevFog;
+          ctx.camera.position.copy(prevCamPos);
+          ctx.camera.quaternion.copy(prevCamQuat);
+          ctx.camera.fov = prevFov;
+          ctx.camera.updateProjectionMatrix();
+
+          const recordedAov = await viewportHandle.recordDirectedFilmVideo({
+            scope: 'active_scene',
+            passMode: 'aov_depth_normal',
+            fps,
+            download: false,
+            onProgress,
+          });
+
+          const midEval = evaluateFilmProjectAtTime(
+            proj,
+            sceneStart + dur * 0.5,
+            comp.grid,
+            w
+          );
+          const stageForManifest: CinemaStageConfig = {
+            ...stg,
+            mode: scene.stageMode,
+            roomId: scene.roomId,
+            beatFx: {
+              ...stg.beatFx,
+              preset: scene.beatFxPreset,
+              bpm: scene.bpm,
+            },
+            marks: stg.marks.map((m) => {
+              const a = midEval.actors[m.id];
+              return a
+                ? {
+                    ...m,
+                    enabled: a.enabled,
+                    x: Number(a.x.toFixed(2)),
+                    z: Number(a.z.toFixed(2)),
+                    yawDeg: Math.round(a.yawDeg),
+                  }
+                : m;
+            }),
+          };
+
+          const markGlbLabels = Object.fromEntries(
+            Object.entries(markGlbSlotsRef.current ?? {}).map(([id, asset]) => [
+              id,
+              asset.name,
+            ])
+          );
+
+          const pack = buildWan22ShotPackManifest({
+            world: w,
+            stage: stageForManifest,
+            rigMode: midEval.equivalentRigMode,
+            focalLengthMm: Math.round(scene.camera.focalLengthMm),
+            sculptLabel,
+            markGlbLabels,
+            startFrameDataUrl,
+            midFrameDataUrl,
+            endFrameDataUrl,
+            aovDepthNormalDataUrl,
+            controlVideo: {
+              dataUrl: recordedAov.dataUrl,
+              objectUrl: recordedAov.objectUrl,
+              filename: recordedAov.filename,
+              mimeType: recordedAov.mimeType,
+              durationSec: recordedAov.durationSec,
+              fps: recordedAov.fps,
+              frameCount: recordedAov.frameCount,
+              byteLength: recordedAov.byteLength,
+            },
+          });
+
+          const lyricLines = scene.actors
+            .filter((a) => a.enabled && a.vocalMode !== 'silent' && a.scriptLine.trim())
+            .map((a) => `${a.vocalMode}: "${a.scriptLine.trim()}"`)
+            .join(' | ');
+
+          const enrichedPrompt = `${scene.realismOverlayPrompt.trim()}${
+            lyricLines ? ` — vocal lip-sync performance (${lyricLines})` : ''
+          } — ${pack.enrichedPrompt}`;
+
+          return {
+            ...pack,
+            title: scene.title,
+            enrichedPrompt,
+          };
+        },
         };
         return viewportHandle;
       },
@@ -2000,7 +2672,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         {/* Active 3D Renderer Path Readout */}
         <div
           data-testid="world-renderer-backend-readout"
-          className="pointer-events-none absolute top-14 right-4 z-20 px-2.5 py-1 rounded-md bg-slate-950/90 border border-slate-700/80 text-[11px] font-mono-tabular text-slate-200"
+          className="pointer-events-none absolute top-3.5 right-4 z-20 px-2.5 py-1 rounded-md bg-slate-950/90 border border-slate-700/80 text-[11px] font-mono-tabular text-slate-200"
         >
           Renderer: {backendLabel}
           {mountedGlbSlotCount > 0
@@ -2013,7 +2685,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           <div
             role="alert"
             data-testid="character-glb-required-error"
-            className="absolute top-14 left-1/2 -translate-x-1/2 z-30 w-[min(600px,calc(100%-32px))] rounded-xl bg-slate-950/95 border-2 border-red-500/85 px-4 py-3.5 text-slate-100 shadow-xl"
+            className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[min(600px,calc(100%-32px))] rounded-xl bg-slate-950/95 border-2 border-red-500/85 px-4 py-3.5 text-slate-100 shadow-xl"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0 flex-1">
@@ -2049,17 +2721,78 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           </div>
         )}
 
-        {/* Optional 2.39:1 Anamorphic Film Letterbox Mask (Cinema Director Mode) */}
-        {cameraMode === 'cinema' && cinema.letterbox && (
+        {/* Optional 2.39:1 Anamorphic Film Letterbox Mask (Cinema Director & Film Director Mode) */}
+        {((cameraMode === 'cinema' && cinema.letterbox) ||
+          (filmDirectorActive && filmProject?.letterbox)) && (
           <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-0 inset-x-0 h-[10vh] bg-black z-10 transition-opacity"
+              className="pointer-events-none absolute top-0 inset-x-0 h-[8vh] bg-black z-10 transition-opacity"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-0 inset-x-0 h-[10vh] bg-black z-10 transition-opacity"
+              className="pointer-events-none absolute bottom-0 inset-x-0 h-[8vh] bg-black z-10 transition-opacity"
             />
+          </>
+        )}
+
+        {/* Film Director Live Timecode & Lyric/Dialogue Subtitle Overlay (confined strictly inside working area) */}
+        {filmDirectorActive && evaluatedDirectorFrame && (
+          <>
+            <div
+              data-testid="film-director-timecode-hud"
+              className="pointer-events-none absolute bottom-3 right-4 z-20 px-3 py-1 rounded-md bg-slate-950/90 border border-slate-700/80 text-[11px] font-mono-tabular text-sky-300"
+            >
+              <span ref={timecodeRef}>
+                CUT {evaluatedDirectorFrame.sceneIndex + 1}/
+                {evaluatedDirectorFrame.sceneCount} ·{' '}
+                {evaluatedDirectorFrame.scene.title} ·{' '}
+                {evaluatedDirectorFrame.globalTimeSec.toFixed(1)}s /{' '}
+                {evaluatedDirectorFrame.totalDurationSec.toFixed(1)}s
+              </span>
+            </div>
+
+            <div
+              ref={subtitleBoxRef}
+              data-testid="film-director-subtitle-hud"
+              style={{
+                display:
+                  filmProject?.showSubtitles &&
+                  evaluatedDirectorFrame.activeSubtitle
+                    ? 'flex'
+                    : 'none',
+              }}
+              className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-20 max-w-[min(680px,calc(100%-40px))] px-4 py-2 rounded-xl bg-slate-950/92 border border-slate-700/85 text-white shadow-xl items-center gap-2.5"
+            >
+              <span
+                ref={subtitleSpeakerRef}
+                className="text-xs font-bold tracking-wide text-amber-300 whitespace-nowrap"
+              >
+                {evaluatedDirectorFrame.activeSubtitle
+                  ? evaluatedDirectorFrame.activeSubtitle.vocalMode === 'singing'
+                    ? `♪ ${
+                        stageConfig.marks.find(
+                          (m) =>
+                            m.id ===
+                            evaluatedDirectorFrame.activeSubtitle?.speakerMarkId
+                        )?.roleLabel ?? 'Lead'
+                      }`
+                    : `${
+                        stageConfig.marks.find(
+                          (m) =>
+                            m.id ===
+                            evaluatedDirectorFrame.activeSubtitle?.speakerMarkId
+                        )?.roleLabel ?? 'Lead'
+                      }:`
+                  : ''}
+              </span>
+              <span
+                ref={subtitleTextRef}
+                className="text-sm font-medium text-slate-100 leading-snug"
+              >
+                {evaluatedDirectorFrame.activeSubtitle?.line ?? ''}
+              </span>
+            </div>
           </>
         )}
 

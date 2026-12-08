@@ -1705,7 +1705,7 @@ export const PhysicsEngineViewport = forwardRef<
 
       {/* TITLE OVERLAY (Clean top-center crest + Start Match CTA with zero dock collision and unobstructed 3D arena) */}
       {phase === 'title' && (
-        <div className="fixed inset-x-0 top-14 z-10 pointer-events-none flex flex-col items-center pt-4 px-6">
+        <div className="absolute inset-x-0 top-0 z-10 pointer-events-none flex flex-col items-center pt-4 px-6">
           <div className="flex flex-wrap items-center justify-center gap-4 px-5 py-2.5 rounded-xl bg-[#0d1320]/94 border border-slate-700/90 shadow-xl pointer-events-auto">
             <div className="flex items-center gap-3">
               <svg
@@ -1761,7 +1761,7 @@ export const PhysicsEngineViewport = forwardRef<
 
       {/* ACTIVE PLAYING HUD (>= 85% unobstructed viewport, solid/rgba surfaces, zero backdrop-blur) */}
       {phase !== 'title' && (
-        <div className="fixed inset-x-0 top-14 bottom-0 z-10 pointer-events-none">
+        <div className="absolute inset-0 z-10 pointer-events-none">
           {/* Top-Center Broadcast Scoreboard + Teamwork IQ Badge */}
           <div className="flex flex-col items-center gap-1.5 pt-3">
             <div className="flex items-center gap-4 px-4 py-2 rounded-lg bg-[#0d1320]/92 border border-slate-700/90 text-white shadow-lg">
@@ -1835,7 +1835,7 @@ export const PhysicsEngineViewport = forwardRef<
           </div>
 
           {/* Top-Right Compact Utility Buttons (Time-Travel [T], Mute [M], Pause [P], Restart [R]) */}
-          <div className="fixed top-[68px] right-5 flex items-center gap-2 pointer-events-auto">
+          <div className="absolute top-3.5 right-5 flex items-center gap-2 pointer-events-auto">
             <button
               type="button"
               tabIndex={-1}
@@ -1908,7 +1908,7 @@ export const PhysicsEngineViewport = forwardRef<
 
           {/* Goal / Score Event Banner */}
           {bannerText && (
-            <div className="fixed top-32 inset-x-0 flex justify-center">
+            <div className="absolute top-20 inset-x-0 flex justify-center">
               <div className="px-6 py-2.5 rounded-lg bg-[#0d1320]/95 border-2 border-sky-400 text-white font-display text-xl font-bold tracking-wide shadow-2xl">
                 {bannerText}
               </div>
@@ -1916,7 +1916,7 @@ export const PhysicsEngineViewport = forwardRef<
           )}
 
           {/* Bottom-Left Compact Telemetry Cluster (Speed + Charge + Stamina) */}
-          <div className="fixed bottom-16 left-5 flex items-end gap-3 px-3.5 py-2.5 rounded-lg bg-[#0d1320]/90 border border-slate-700/80 text-white">
+          <div className="absolute bottom-4 left-5 flex items-end gap-3 px-3.5 py-2.5 rounded-lg bg-[#0d1320]/90 border border-slate-700/80 text-white">
             <div className="flex flex-col">
               <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 KM/H
@@ -1966,7 +1966,7 @@ export const PhysicsEngineViewport = forwardRef<
           role="dialog"
           aria-modal="true"
           aria-label="Match paused"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/70"
+          className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70"
         >
           <div className="w-full max-w-sm rounded-xl bg-[#121826] border border-slate-700 p-6 text-white shadow-2xl">
             <h2 className="font-display text-xl font-bold">Match Paused</h2>
@@ -2006,7 +2006,7 @@ export const PhysicsEngineViewport = forwardRef<
           role="dialog"
           aria-modal="true"
           aria-label="Match finished"
-          className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75"
+          className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/75"
         >
           <div className="w-full max-w-md rounded-xl bg-[#121826] border border-slate-700 p-6 text-white shadow-2xl">
             <h2 className="font-display text-2xl font-bold">

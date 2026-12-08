@@ -372,17 +372,13 @@ export function TeaRide3DStageCards({
         passed?: boolean;
         score?: number;
         summary?: string;
+        model?: string;
       };
 
       if (!res.ok) {
-        const fallbackAudit = evaluateFilmSceneContinuity(
-          scene,
-          room.teaMix.silentActingLocked
-        );
         onUpdateScene(scene.beatNumber, {
-          criticScore: fallbackAudit.score,
-          criticStatus: fallbackAudit.passed ? 'verified' : 'needs_fix',
-          criticNote: `${fallbackAudit.summary} (Live Decisions API note: ${data.error || `HTTP ${res.status}`})`,
+          criticStatus: 'needs_fix',
+          criticNote: `STOPPED (Blind Critic Error): ${data.error || `HTTP ${res.status}`}`,
           ...(freshSnap
             ? {
                 start3DSnapUrl: freshSnap.start3DSnapUrl,
@@ -392,17 +388,20 @@ export function TeaRide3DStageCards({
             : {}),
         });
         setStatusBanner(
-          data.error || `Blind Critic returned HTTP ${res.status}.`
+          data.error || `Blind Critic stopped with HTTP ${res.status}.`
         );
         return;
       }
 
       onUpdateScene(scene.beatNumber, {
-        criticScore: Number(data.score) || 90,
+        criticScore:
+          typeof data.score === 'number' && Number.isFinite(data.score)
+            ? data.score
+            : 0,
         criticStatus: data.passed ? 'verified' : 'needs_fix',
         criticNote:
           data.summary ||
-          'Blind Continuity Critic verified 3D blocking & World Bible rules.',
+          'Blind Continuity Critic completed evaluation.',
         ...(freshSnap
           ? {
               start3DSnapUrl: freshSnap.start3DSnapUrl,
@@ -412,7 +411,7 @@ export function TeaRide3DStageCards({
           : {}),
       });
       setStatusBanner(
-        `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by gemini-decision-1: ${data.summary}`
+        `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'ollama:qwen3:14b'}: ${data.summary}`
       );
     } catch (err) {
       setStatusBanner(

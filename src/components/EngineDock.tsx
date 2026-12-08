@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { EcsPlayabilityAudit } from '../ecs-engine/ecsSim';
 import {
   ECS_GAME_CARTRIDGES,
@@ -56,6 +57,7 @@ export type EngineRuntimeMode = 'ecs' | 'hbhl';
 
 interface EngineDockProps {
   activeTab: EngineDockTab;
+  onSelectTab?: (tab: EngineDockTab) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   engineMode: EngineRuntimeMode;
@@ -146,6 +148,7 @@ const SYNTH_EXAMPLES = [
 
 export function EngineDock({
   activeTab,
+  onSelectTab,
   collapsed,
   onToggleCollapsed,
   engineMode,
@@ -289,28 +292,92 @@ export function EngineDock({
     });
   };
 
-  return (
-    <div className="fixed bottom-4 left-[calc((100vw-var(--xray-offset,0px))/2)] -translate-x-1/2 z-20 w-[min(940px,calc(100vw-var(--xray-offset,0px)-32px))] transition-[left,width] duration-200 pointer-events-none">
-      {/* Collapse / Expand Handle */}
-      <div className="flex justify-center mb-1.5 pointer-events-auto">
+  const sidebarTabs: { id: EngineDockTab; label: string }[] = [
+    { id: 'play', label: 'Games' },
+    { id: 'academy', label: 'Academy' },
+    { id: 'physics', label: 'Physics Lab' },
+    { id: 'trainer', label: 'AI Trainer' },
+    { id: 'synthesize', label: 'Synthesize' },
+  ];
+
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Physics Game Engine Controls (Collapsed)"
+        className="w-full h-11 md:w-12 md:h-full border-t md:border-t-0 md:border-r border-slate-800 bg-[#121722] text-slate-100 flex md:flex-col items-center justify-between md:justify-start px-3 md:px-0 md:py-3 gap-2 shrink-0"
+      >
         <button
           type="button"
           onClick={onToggleCollapsed}
-          aria-expanded={!collapsed}
-          className="px-3.5 py-1 rounded-t-lg text-xs font-medium bg-[#141925]/95 border border-slate-700/90 text-slate-200 hover:text-white hover:bg-[#1c2333] cursor-pointer shadow-md"
+          aria-expanded={false}
+          aria-label="Show Engine Controls [H]"
+          title="Expand Engine Controls Sidebar [H]"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 md:p-2 rounded-lg text-xs font-medium bg-[#1a2232] border border-slate-700 text-slate-200 hover:text-white hover:bg-[#232d42] cursor-pointer whitespace-nowrap"
         >
-          {collapsed ? 'Show Engine Controls [H]' : 'Hide Engine Controls [H]'}
+          <ChevronRight className="w-4 h-4" />
+          <span className="md:hidden">Show Engine Controls [H]</span>
+        </button>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      aria-label="Physics Game Engine Controls"
+      className="w-full md:w-[396px] xl:w-[424px] h-[45vh] md:h-full border-t md:border-t-0 md:border-r border-slate-800 bg-[#121722] text-slate-100 flex flex-col overflow-hidden shrink-0"
+    >
+      {/* Sidebar Header */}
+      <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <span className="text-xs font-semibold tracking-tight truncate">
+          Game Engine Controls
+        </span>
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={true}
+          aria-label="Hide Engine Controls [H]"
+          title="Collapse Sidebar [H]"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-[#1a2232] border border-slate-700 text-slate-200 hover:text-white hover:bg-[#232d42] cursor-pointer whitespace-nowrap"
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Hide [H]</span>
         </button>
       </div>
 
-      {!collapsed && (
-        <section
-          aria-label="Physics Game Engine Controls"
-          className="pointer-events-auto rounded-xl bg-[#121722]/96 border border-slate-700/90 text-slate-100 shadow-2xl px-4 py-3.5"
+      {/* Sidebar Section Tabs */}
+      {onSelectTab && (
+        <div
+          role="tablist"
+          aria-label="Game engine inspector sections"
+          className="px-3 py-2 border-b border-slate-800/90 flex flex-wrap gap-1 shrink-0"
         >
-          {/* TAB 1: PLAY & GAME CARTRIDGES (UNIVERSAL ECS + HBHL ARENAS) */}
-          {activeTab === 'play' && (
-            <div className="flex flex-col gap-2.5">
+          {sidebarTabs.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectTab(t.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-slate-100 text-slate-950 font-semibold'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Scrollable Sidebar Controls Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        {/* TAB 1: PLAY & GAME CARTRIDGES (UNIVERSAL ECS + HBHL ARENAS) */}
+        {activeTab === 'play' && (
+          <div className="flex flex-col gap-3">
               {/* Runtime Mode Switcher: Universal Composable ECS vs. HBHL & Sports Arenas */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
                 <div
@@ -1012,7 +1079,7 @@ export function EngineDock({
             (engineMode === 'ecs' ? (
               <div className="flex flex-col gap-2.5">
                 {/* ECS World & Controller Dials */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                   <label className="flex flex-col gap-1 text-[11px] text-slate-300">
                     <span className="flex justify-between">
                       <span>World Gravity</span>
@@ -1530,7 +1597,7 @@ export function EngineDock({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1 text-[11px] text-slate-300">
                   <span className="flex justify-between">
                     <span>Gravity</span>
@@ -1872,9 +1939,7 @@ export function EngineDock({
               )}
             </div>
           )}
-
-        </section>
-      )}
-    </div>
+      </div>
+    </aside>
   );
 }

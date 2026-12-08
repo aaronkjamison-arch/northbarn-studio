@@ -26,6 +26,8 @@ interface TopBarProps {
   xrayDriving: boolean;
   onToggleXRay: () => void;
   isDarkTheme: boolean;
+  returnToStudioLabel?: string;
+  onReturnToStudio?: () => void;
 }
 
 const HUB_TABS: { id: HubSectionTab; label: string }[] = [
@@ -43,6 +45,7 @@ const ASSET_TABS: { id: DockTab; label: string }[] = [
 ];
 
 const WORLD_TABS: { id: WorldDockTab; label: string }[] = [
+  { id: 'director', label: 'Film Director' },
   { id: 'stage', label: 'Stage & Cast' },
   { id: 'cinema', label: 'Camera & FX' },
   { id: 'synthesize', label: 'Synthesize' },
@@ -77,6 +80,8 @@ export function TopBar({
   xrayDriving,
   onToggleXRay,
   isDarkTheme,
+  returnToStudioLabel,
+  onReturnToStudio,
 }: TopBarProps) {
   const workspaceButtons: { id: StudioWorkspace; label: string }[] = [
     { id: 'hub', label: 'Hub & Jarvis' },
@@ -123,14 +128,24 @@ export function TopBar({
 
   return (
     <header
-      className={`fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-6 px-6 h-14 border-b transition-colors ${
+      className={`relative z-20 w-full shrink-0 flex items-center justify-between gap-2.5 px-3 h-14 border-b transition-colors ${
         isDarkTheme
-          ? 'bg-[#0B0E14]/95 border-slate-800 text-slate-100'
-          : 'bg-white/95 border-slate-200/90 text-slate-900'
+          ? 'bg-[#0B0E14] border-slate-800 text-slate-100'
+          : 'bg-white border-slate-200/90 text-slate-900'
       }`}
     >
-      {/* Zone 1: Brand Wordmark + Unified Swiss-Army Suite Switcher (Sculpt | Cinema | Game Engine) */}
-      <div className="flex items-center gap-3.5 shrink-0">
+      {/* Zone 1: Return Action + Brand Wordmark + Unified Suite Switcher (Sculpt | Cinema | Game Engine) */}
+      <div className="flex items-center gap-2 shrink-0">
+        {onReturnToStudio && returnToStudioLabel && (
+          <button
+            type="button"
+            onClick={onReturnToStudio}
+            title={`Return to ${returnToStudioLabel}`}
+            className="h-8 px-2.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/70 text-[#FEF3C7] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            ← {returnToStudioLabel}
+          </button>
+        )}
         <span className="font-display text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
           Loom3D
         </span>
@@ -152,7 +167,7 @@ export function TopBar({
                 type="button"
                 onClick={() => onSelectWorkspace(ws.id)}
                 aria-pressed={selected}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   selected
                     ? isDarkTheme
                       ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -169,15 +184,15 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Zone 2: 5 Clean Single-Line Navigation Links for Active Workspace */}
-      <nav aria-label="Workspace sections" className="flex items-center gap-6 overflow-x-auto">
+      {/* Zone 2: Clean Single-Line Navigation Links for Active Workspace */}
+      <nav aria-label="Workspace sections" className="hidden xl:flex items-center gap-2.5 overflow-x-auto min-w-0">
         {activeNavList.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={tab.onClick}
             aria-current={tab.active ? 'page' : undefined}
-            className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm ${
+            className={`relative py-1 text-xs xl:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm ${
               tab.active
                 ? isDarkTheme
                   ? 'text-white'

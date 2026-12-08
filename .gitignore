@@ -2,6 +2,11 @@ node_modules/
 build/
 dist/
 coverage/
+data/
+*.db
+*.db-wal
+*.db-shm
+.playwright-cli/
 .DS_Store
 *.log
 .env
@@ -12,3 +17,4 @@ coverage/
 *.pem
 *.bak
 .aistudio/
+.agents/

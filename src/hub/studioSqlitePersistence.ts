@@ -1,0 +1,417 @@
+import type {
+  FilmSceneBlockCard,
+  IsolatedStudioId,
+  IsolatedStudioRoomState,
+  JarvisScopeId,
+  NorthBarnMultiStudioState,
+  PermanentStudioNote,
+  RevisionHistoryEntry,
+  StudioChatEntry,
+  TeaStemMixLevels,
+  VaultEntitySheet,
+} from './northBarnStudioStore';
+
+export interface ClientSqliteHubStatus {
+  engine: 'node:sqlite';
+  dbPath: string;
+  runpodTargetDbPath: string;
+  journalMode: string;
+  foreignKeysEnabled: boolean;
+  strictTables: string[];
+  counts: {
+    rooms: number;
+    entities: number;
+    memories: number;
+    total: number;
+  };
+}
+
+interface SqliteRoomPayload {
+  studioId: IsolatedStudioId;
+  projectTitle: string;
+  kindTag: string;
+  activeStage: number;
+  highestApprovedStage: number;
+  directorMode: 'co_direct' | 'one_shot';
+  storyOrConceptText: string;
+  lockedStyleId: string;
+  gameRuleFence: 'standard' | 'hbhl_sim' | 'pure_beef';
+  appHeadline: string;
+  appPrimaryCta: string;
+  roomExtraJson: string;
+  updatedAt: string;
+}
+
+interface SqliteEntityPayload {
+  id: string;
+  studioId: IsolatedStudioId;
+  kind: VaultEntitySheet['kind'];
+  name: string;
+  angleLabel: string;
+  description: string;
+  reasonWhy: string;
+  imageUrl: string;
+  pinnedToWorldBible: boolean;
+  sourceLabel: string;
+  updatedAt: string;
+}
+
+interface SqliteMemoryPayload {
+  id: string;
+  targetScope: JarvisScopeId;
+  kind: 'rule' | 'note' | 'chat_turn';
+  role: 'user' | 'jarvis';
+  title: string;
+  text: string;
+  stageContext: number;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface PersistedRoomExtra {
+  guideVisible?: boolean;
+  armedMagicTrickIds?: string[];
+  teaMix?: TeaStemMixLevels;
+  filmScenes?: FilmSceneBlockCard[];
+  historyLog?: RevisionHistoryEntry[];
+}
+
+export async function fetchSqliteHubStatus(): Promise<ClientSqliteHubStatus | null> {
+  try {
+    const res = await fetch('/api/hub/sqlite-status');
+    if (!res.ok) return null;
+    return (await res.json()) as ClientSqliteHubStatus;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStudioRoomBlueprintToSqlite(
+  room: IsolatedStudioRoomState
+): Promise<ClientSqliteHubStatus | null> {
+  try {
+    const roomExtra: PersistedRoomExtra = {
+      guideVisible: room.guideVisible,
+      armedMagicTrickIds: room.armedMagicTrickIds,
+      teaMix: room.teaMix,
+      filmScenes: room.filmScenes,
+      historyLog: room.historyLog,
+    };
+
+    const res = await fetch(
+      `/api/hub/rooms/${encodeURIComponent(room.studioId)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectTitle: room.projectTitle,
+          kindTag: room.kindTag,
+          activeStage: room.activeStage,
+          highestApprovedStage: room.highestApprovedStage,
+          directorMode: room.directorMode,
+          storyOrConceptText: room.storyOrConceptText,
+          lockedStyleId: room.lockedStyleId,
+          gameRuleFence: room.gameRuleFence,
+          appHeadline: room.appHeadline,
+          appPrimaryCta: room.appPrimaryCta,
+          roomExtra,
+        }),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
+    return json.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveContinuityEntityToSqlite(
+  studioId: IsolatedStudioId,
+  entity: VaultEntitySheet
+): Promise<ClientSqliteHubStatus | null> {
+  try {
+    const res = await fetch(
+      `/api/hub/entities/${encodeURIComponent(entity.id)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studioId,
+          kind: entity.kind,
+          name: entity.name,
+          angleLabel: entity.angleLabel,
+          description: entity.description,
+          reasonWhy: entity.reasonWhy,
+          imageUrl: entity.imageUrl,
+          pinnedToWorldBible: entity.pinnedToWorldBible,
+          sourceLabel: entity.sourceLabel || 'SQLite Vault',
+        }),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
+    return json.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveContinuityEntitiesBatchToSqlite(
+  studioId: IsolatedStudioId,
+  entities: VaultEntitySheet[]
+): Promise<ClientSqliteHubStatus | null> {
+  if (entities.length === 0) return null;
+  try {
+    const res = await fetch('/api/hub/entities/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studioId,
+        entities: entities.map((entity) => ({
+          id: entity.id,
+          studioId,
+          kind: entity.kind,
+          name: entity.name,
+          angleLabel: entity.angleLabel,
+          description: entity.description,
+          reasonWhy: entity.reasonWhy,
+          imageUrl: entity.imageUrl,
+          pinnedToWorldBible: entity.pinnedToWorldBible,
+          sourceLabel: entity.sourceLabel || 'SQLite Vault',
+        })),
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
+    return json.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAgentMemoryToSqlite(params: {
+  id: string;
+  targetScope: JarvisScopeId;
+  kind: 'rule' | 'note' | 'chat_turn';
+  role: 'user' | 'jarvis';
+  title: string;
+  text: string;
+  stageContext: number;
+  pinned: boolean;
+}): Promise<ClientSqliteHubStatus | null> {
+  try {
+    const res = await fetch(
+      `/api/hub/memories/${encodeURIComponent(params.id)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
+    return json.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteContinuityEntityFromSqlite(
+  id: string
+): Promise<ClientSqliteHubStatus | null> {
+  try {
+    const res = await fetch(`/api/hub/entities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
+    return json.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteAgentMemoryFromSqlite(
+  id: string
+): Promise<ClientSqliteHubStatus | null> {
+  try {
+    const res = await fetch(`/api/hub/memories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
+    return json.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hydrates NorthBarn Hub state from built-in server SQLite (WAL + STRICT tables)
+ * immediately on page load / Refresh with zero Firebase or sign-in gate.
+ */
+export async function loadAllPersistedStudioStateFromSqlite(
+  baseState: NorthBarnMultiStudioState
+): Promise<{
+  hydratedState: NorthBarnMultiStudioState;
+  loadedDocsCount: number;
+  status: ClientSqliteHubStatus | null;
+}> {
+  const res = await fetch('/api/hub/state');
+  if (!res.ok) {
+    return { hydratedState: baseState, loadedDocsCount: 0, status: null };
+  }
+
+  const data = (await res.json()) as {
+    status?: ClientSqliteHubStatus;
+    rooms?: SqliteRoomPayload[];
+    entities?: SqliteEntityPayload[];
+    memories?: SqliteMemoryPayload[];
+  };
+
+  const rooms = Array.isArray(data.rooms) ? data.rooms : [];
+  const entities = Array.isArray(data.entities) ? data.entities : [];
+  const memories = Array.isArray(data.memories) ? data.memories : [];
+
+  const nextStudios = structuredClone(baseState.studios);
+
+  for (const r of rooms) {
+    const sId = r.studioId;
+    if (sId !== 'film' && sId !== 'game' && sId !== 'app') continue;
+
+    let extra: PersistedRoomExtra = {};
+    try {
+      extra = JSON.parse(r.roomExtraJson || '{}') as PersistedRoomExtra;
+    } catch {
+      extra = {};
+    }
+
+    nextStudios[sId] = {
+      ...nextStudios[sId],
+      projectTitle: r.projectTitle || nextStudios[sId].projectTitle,
+      kindTag: r.kindTag || nextStudios[sId].kindTag,
+      activeStage: Number(r.activeStage) || 1,
+      highestApprovedStage: Number(r.highestApprovedStage) || 0,
+      directorMode: r.directorMode === 'one_shot' ? 'one_shot' : 'co_direct',
+      storyOrConceptText:
+        r.storyOrConceptText || nextStudios[sId].storyOrConceptText,
+      lockedStyleId: r.lockedStyleId || nextStudios[sId].lockedStyleId,
+      gameRuleFence:
+        r.gameRuleFence === 'hbhl_sim' || r.gameRuleFence === 'pure_beef'
+          ? r.gameRuleFence
+          : 'standard',
+      appHeadline: r.appHeadline ?? nextStudios[sId].appHeadline,
+      appPrimaryCta: r.appPrimaryCta ?? nextStudios[sId].appPrimaryCta,
+      guideVisible:
+        typeof extra.guideVisible === 'boolean'
+          ? extra.guideVisible
+          : nextStudios[sId].guideVisible,
+      armedMagicTrickIds: Array.isArray(extra.armedMagicTrickIds)
+        ? extra.armedMagicTrickIds
+        : nextStudios[sId].armedMagicTrickIds,
+      teaMix:
+        extra.teaMix && typeof extra.teaMix === 'object'
+          ? { ...nextStudios[sId].teaMix, ...extra.teaMix }
+          : nextStudios[sId].teaMix,
+      filmScenes:
+        Array.isArray(extra.filmScenes) && extra.filmScenes.length > 0
+          ? extra.filmScenes
+          : nextStudios[sId].filmScenes,
+      historyLog:
+        Array.isArray(extra.historyLog) && extra.historyLog.length > 0
+          ? extra.historyLog
+          : nextStudios[sId].historyLog,
+    };
+  }
+
+  // Merge continuity entities per studio
+  for (const sId of ['film', 'game', 'app'] as const) {
+    const studioEntities: VaultEntitySheet[] = entities
+      .filter((e) => e.studioId === sId)
+      .map((e) => ({
+        id: e.id,
+        studioId: sId,
+        kind: e.kind || 'prop',
+        name: e.name || 'Saved Sheet',
+        angleLabel: e.angleLabel || 'Front',
+        description: e.description || '',
+        reasonWhy: e.reasonWhy || '',
+        imageUrl:
+          e.imageUrl ||
+          '/src/assets/images/starlight_clearing_hero_1796693436652.jpg',
+        pinnedToWorldBible: Boolean(e.pinnedToWorldBible),
+        sourceLabel: e.sourceLabel || 'SQLite Vault',
+      }));
+
+    if (studioEntities.length > 0) {
+      const seen = new Set(studioEntities.map((x) => x.id));
+      nextStudios[sId].vaultEntities = [
+        ...studioEntities,
+        ...nextStudios[sId].vaultEntities.filter((x) => !seen.has(x.id)),
+      ];
+    }
+  }
+
+  // Merge permanent rules/notes and scoped chat turns
+  let nextNotes = [...baseState.permanentNotes];
+  let nextHubChat = [...baseState.hubChatLog];
+
+  if (memories.length > 0) {
+    const persistedRules: PermanentStudioNote[] = [];
+    for (const m of memories) {
+      const scope = m.targetScope || 'hub';
+      if (m.kind === 'chat_turn') {
+        const entry: StudioChatEntry = {
+          id: m.id,
+          role: m.role === 'user' ? 'user' : 'jarvis',
+          text: m.text || '',
+          stageContext: Number(m.stageContext) || 1,
+          timestamp: 'SQLite WAL',
+        };
+        if (scope === 'hub') {
+          if (!nextHubChat.some((c) => c.id === entry.id)) {
+            nextHubChat = [...nextHubChat, entry];
+          }
+        } else if (nextStudios[scope]) {
+          if (!nextStudios[scope].chatLog.some((c) => c.id === entry.id)) {
+            nextStudios[scope].chatLog = [
+              ...nextStudios[scope].chatLog,
+              entry,
+            ];
+          }
+        }
+      } else {
+        persistedRules.push({
+          id: m.id,
+          targetScope: scope,
+          kind: m.kind === 'rule' ? 'rule' : 'note',
+          title: m.title || 'Studio Rule',
+          text: m.text || '',
+          pinned: Boolean(m.pinned),
+          createdAt: 'SQLite WAL',
+        });
+      }
+    }
+
+    const seenNoteIds = new Set(persistedRules.map((r) => r.id));
+    nextNotes = [
+      ...persistedRules,
+      ...nextNotes.filter((n) => !seenNoteIds.has(n.id)),
+    ];
+  }
+
+  const loadedDocsCount = rooms.length + entities.length + memories.length;
+
+  return {
+    hydratedState: {
+      ...baseState,
+      permanentNotes: nextNotes,
+      hubChatLog: nextHubChat,
+      studios: nextStudios,
+    },
+    loadedDocsCount,
+    status: data.status ?? null,
+  };
+}

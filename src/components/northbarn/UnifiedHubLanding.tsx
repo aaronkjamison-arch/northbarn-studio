@@ -25,7 +25,9 @@ export interface UnifiedHubLandingProps {
   driveError: string | null;
   driveScan: DriveWorkspaceScanResult | null;
   driveSearchResults: StudioDriveFileItem[] | null;
-  cloudSyncedCount: number;
+  sqliteSyncedCount: number;
+  sqliteDbPath?: string;
+  onOpenAgentManual?: () => void;
   hubJarvisBusy: boolean;
   onOpenStudio: (studioId: IsolatedStudioId) => void;
   onSelectProjectPreset?: (studioId: IsolatedStudioId, projectId: string) => void;
@@ -71,7 +73,9 @@ export function UnifiedHubLanding({
   driveError,
   driveScan,
   driveSearchResults,
-  cloudSyncedCount,
+  sqliteSyncedCount,
+  sqliteDbPath = '/workspace/data/northbarn-hub.db',
+  onOpenAgentManual,
   hubJarvisBusy,
   onOpenStudio,
   onSelectProjectPreset,
@@ -516,9 +520,9 @@ export function UnifiedHubLanding({
         </section>
 
         {/* 2. HERO HEADER */}
-        <section className="max-w-3xl space-y-2">
+        <section className="max-w-3xl space-y-2.5">
           <p className="text-xs font-bold text-[#F59E0B] tracking-wide">
-            One Hub · Self-Contained Multi-Stage Studios · Persistent Agent Memory
+            One Hub · Self-Contained Multi-Stage Studios · Built-In SQLite WAL + STRICT Memory
           </p>
           <h1
             className="text-3xl font-bold text-[#F4F4F5] tracking-tight"
@@ -527,8 +531,19 @@ export function UnifiedHubLanding({
             Direct Full-Length Videos, Games, and Dual-Theme Apps Front to Back.
           </h1>
           <p className="text-sm text-[#A1A1AA] leading-relaxed">
-            Every studio keeps its own isolated Continuity Vault (characters, scenes, props, menus, and art style links) and persistent Jarvis memory in Firestore — so your agents remember every creative decision from Stage 1 planning to final master export.
+            Every studio keeps its own isolated Continuity Vault (characters, scenes, props, menus, and art style links) and persistent Jarvis memory in built-in Node 22 SQLite (WAL + STRICT tables at <code className="text-xs text-[#38BDF8]">/workspace/data/northbarn-hub.db</code> on RunPod) — zero Firebase, zero sign-in walls.
           </p>
+          {onOpenAgentManual && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onOpenAgentManual}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE] hover:bg-[#1E2533] transition-colors"
+              >
+                Open Extensive AI Agent Field Manual (AGENTS.md)
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 3. THREE ISOLATED SELF-CONTAINED STUDIO CARDS */}
@@ -702,29 +717,27 @@ export function UnifiedHubLanding({
           </div>
         </details>
 
-        {/* 4. GOOGLE DRIVE & PERSISTENT CLOUD MEMORY DRAWER */}
+        {/* 4. BUILT-IN SQLITE WAL PERSISTENCE & OPTIONAL GOOGLE DRIVE BRIDGE DRAWER */}
         <details
           open
           className="rounded-xl bg-[#111116] border border-[#252530] p-4"
         >
           <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
             <span>
-              Google Drive Reference Bridge & Persistent Firestore Agent Memory
+              Built-In SQLite (WAL + STRICT) Agent Memory & Optional Google Drive Reference Bridge
             </span>
-            <span className="text-xs text-[#38BDF8] font-semibold tabular-nums">
-              {driveUserEmail
-                ? `Signed in: ${driveUserEmail} (${cloudSyncedCount} cloud docs)`
-                : 'Sign in to sync Google Drive + Firestore Memory'}
+            <span className="text-xs text-[#6EE7B7] font-semibold tabular-nums">
+              SQLite WAL Active · {sqliteSyncedCount} persisted rows ({sqliteDbPath})
             </span>
           </summary>
 
           <div className="pt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-lg bg-[#17171F] border border-[#252530] p-4 space-y-3">
               <h3 className="text-sm font-bold text-[#F4F4F5]">
-                1-Click Google Account Connection
+                Zero-Firebase Local & RunPod SQLite Persistence + Optional Drive Link
               </h3>
               <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                Signing in links your Google Drive (`NorthBarn-Cloud-GPU`, Runway, Higgsfield & Google Flow reference sheets, songs, and 3D `.glb` models) AND activates persistent Firestore agent memory across all three studios.
+                All studio blueprints, Continuity Vault sheets, and permanent Jarvis rules persist automatically to <code className="text-[#38BDF8]">{sqliteDbPath}</code> via <code className="text-[#38BDF8]">node:sqlite</code> (WAL + STRICT tables) with zero login required. Optionally connect Google Drive (`NorthBarn-Cloud-GPU`) to import external sheets, songs, and 3D `.glb` models.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -736,8 +749,8 @@ export function UnifiedHubLanding({
                     className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
                   >
                     {driveAuthBusy
-                      ? 'Connecting Google Account...'
-                      : 'Sign in with Google Drive & Cloud Memory'}
+                      ? 'Connecting Google Drive...'
+                      : 'Connect Optional Google Drive Bridge'}
                   </button>
                 ) : (
                   <>
@@ -747,14 +760,14 @@ export function UnifiedHubLanding({
                       onClick={onScanDrive}
                       className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
                     >
-                      {driveScanBusy ? 'Scanning Drive...' : 'Rescan Google Drive'}
+                      {driveScanBusy ? 'Scanning Drive...' : `Rescan Google Drive (${driveUserEmail ?? 'Connected'})`}
                     </button>
                     <button
                       type="button"
                       onClick={onGoogleSignOut}
                       className="min-h-[40px] px-3 rounded-lg bg-[#09090B] border border-[#252530] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
                     >
-                      Sign Out
+                      Disconnect Drive
                     </button>
                   </>
                 )}

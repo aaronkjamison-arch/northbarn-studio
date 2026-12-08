@@ -67,6 +67,7 @@ interface CloudGpuDrawerProps {
   injectedShotPack?: Wan22ShotPack | null;
   onCaptureViewportPng: () => string | null;
   onMountForgedGlb: (file: File) => Promise<void>;
+  docked?: boolean;
 }
 
 const ENDPOINT_STORAGE_KEY = 'loom3d_cloud48_endpoint_url';
@@ -82,6 +83,7 @@ export function CloudGpuDrawer({
   injectedShotPack,
   onCaptureViewportPng,
   onMountForgedGlb,
+  docked = false,
 }: CloudGpuDrawerProps) {
   const [tab, setTab] = useState<CloudDrawerTab>('forge');
   const [selectedCardId, setSelectedCardId] = useState<CloudGpuCardId>(() => {
@@ -183,7 +185,13 @@ export function CloudGpuDrawer({
       setDiscoveredPods(list);
       setHasRunpodApiKey(true);
       if (list.length === 0) {
-        setPodsMessage('RunPod connected — 0 active pods on this account right now.');
+        const balanceLabel =
+          typeof data?.clientBalance === 'number'
+            ? ` ($${data.clientBalance.toFixed(2)} credit · $0.00/hr idle)`
+            : '';
+        setPodsMessage(
+          `RunPod connected${balanceLabel} — 0 active pods on this account right now.`
+        );
       }
     } catch {
       setPodsMessage('Could not reach RunPod discovery endpoint.');
@@ -566,7 +574,11 @@ export function CloudGpuDrawer({
   return (
     <aside
       aria-label="48 GB Cloud GPU Render Bridge"
-      className={`fixed top-14 right-0 bottom-0 z-30 w-[392px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`}
+      className={
+        docked
+          ? `h-full w-full md:w-[376px] xl:w-[392px] shrink-0 border-t md:border-t-0 md:border-l flex flex-col overflow-hidden ${panelBg}`
+          : `fixed top-14 right-0 bottom-0 z-30 w-[392px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`
+      }
     >
       {/* Header */}
       <div

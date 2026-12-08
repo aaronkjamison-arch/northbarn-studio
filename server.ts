@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { encodeSmgWire, parseSmgWire } from './src/engine/smgWire';
 import { sanitizeGenome } from './src/engine/semanticGenome';
 import { encodeSwgWire, parseSwgWire } from './src/world/swgWire';
@@ -22,7 +21,6 @@ import {
 import { auditEcsWorldPlayability } from './src/ecs-engine/ecsSim';
 import dns from 'node:dns/promises';
 import {
-  buildLocalDirectorPlan,
   LIVE_TOOL_SPECS,
   parseAgentToolPlan,
 } from './src/agent/pairRuntime';
@@ -42,54 +40,34 @@ import {
   type VideoBeatCard,
 } from './src/hub/studioHubPlanner';
 import { evaluateFilmSceneContinuity } from './src/hub/northBarnStudioStore';
+import { getSharedNorthBarnSqliteStore } from './src/hub/sqliteHubDb';
+import {
+  LocalAiError,
+  assertValidEcsWireOutput,
+  assertValidSmgWireOutput,
+  assertValidSpgWireOutput,
+  assertValidSwgWireOutput,
+  getOllamaStatus,
+  runLocalOllamaChat,
+  runLocalOllamaJson,
+  unloadOllamaModels,
+} from './src/hub/localAiRouter';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-let _aiClient: GoogleGenAI | null = null;
-let _decisionsAiClient: GoogleGenAI | null = null;
-
-function getAi(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in your RunPod Pod Environment Variables or .env.local.'
-    );
-  }
-  if (!_aiClient) {
-    _aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'northbarn-studio',
-        },
-      },
-    });
-  }
-  return _aiClient;
-}
-
-function getDecisionsAi(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in your RunPod Pod Environment Variables or .env.local.'
-    );
-  }
-  if (!_decisionsAiClient) {
-    _decisionsAiClient = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'northbarn-studio',
-        },
-      },
-    });
-  }
-  return _decisionsAiClient;
+function sendAiRouteError(
+  res: express.Response,
+  routeLabel: string,
+  err: unknown
+): void {
+  const msg =
+    err instanceof Error ? err.message : `${routeLabel} failed without fallback.`;
+  const status = err instanceof LocalAiError ? err.statusCode : 500;
+  console.error(`[Loom3D ${routeLabel} error]`, err);
+  res.status(status).json({ error: msg });
 }
 
 function getConfiguredComfyUrl(): string | undefined {
@@ -137,32 +115,35 @@ const SWG_WIRE_SYSTEM_INSTRUCTION = `You are Loom3D's native AI 3D World Morphog
 You DO NOT generate heightmaps, raw meshes, or verbose JSON. You synthesize complete playable & filmable 156m x 156m 3D worlds directly in SWG-Wire (~180 tokens total).
 
 EXACT SWG-WIRE GRAMMAR (output ONLY raw SWG-Wire lines, no markdown fences, no commentary):
-Line 1 (header):
+Line 1 (header, '|' separated):
 #WorldName|Genre|lx,ly|One-sentence cinematic world pitch
 - Genre: Fantasy | Sci-Fi | Volcanic | Oceanic | Arctic | Mythic
 - lx in [-1,1] (-1 Wild to +1 Constructed), ly in [-1,1] (-1 Arid/Volcanic to +1 Lush/Aquatic)
 
-Line 2 (Terrain tectonics):
-T:seed|baseHeight|ridgeWeight|canyonDepth|terraceSteps|erosionIter|waterLevel|roughness|plateauFlatness
-- seed: int 1..9999, baseHeight: 16..42, ridgeWeight: 0..1, canyonDepth: 0..1, terraceSteps: 0..8, erosionIter: 0..2400, waterLevel: -4..14, roughness: 0.2..1, plateauFlatness: 0..0.9
+Line 2 (Terrain tectonics, COMMA-separated):
+T:seed,elevation,roughness,frequency,ridgeWeight,terraceSteps,basinDepth,waterLevel,erosionPasses,pathCarveStrength
+- Example: T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35
 
-Line 3 (Atmosphere & solar lighting):
-A:timeOfDay|sunAzimuth|fogDensity|skyZenith|skyHorizon|fogColor|sunColor|waterColor|waterStyle|moteColor
+Line 3 (Atmosphere & solar lighting, COMMA-separated):
+A:timeOfDay,sunAzimuth,fogDensity,skyZenithHex,skyHorizonHex,fogHex,sunHex,waterHex,waterCode,moteHex
 - timeOfDay: 0..24 (hours), sunAzimuth: 0..360 (deg), fogDensity: 0.002..0.015
-- waterStyle: ocean | lava | glacier_ice | cloud_sea
+- waterCode: OC | LV | IC | CL (OC=ocean, LV=lava, IC=glacier_ice, CL=cloud_sea)
+- Example: A:16.5,50,0.006,#1d3557,#a8dadc,#bde0fe,#ffe5b4,#1d4e89,OC,#fff5dc
 
-Line 4 (Biome palette):
-B:lowlandHex|midlandHex|rockHex|peakHex|floraPrimaryHex|floraAccentHex|floraStyle|floraDensity|landmarkPrimaryHex|landmarkAccentHex
-- floraStyle: pine | palm | cypress | crystal | ash_pine
+Line 4 (Biome palette, COMMA-separated):
+B:lowlandHex,midlandHex,highlandHex,peakHex,floraPrimaryHex,floraAccentHex,floraCode,floraDensity,rockHex,landmarkPrimaryHex,landmarkAccentHex
+- floraCode: PN | PM | CY | CR | AP (PN=pine, PM=palm, CY=cypress, CR=crystal, AP=ash_pine)
 - floraDensity: 0.15..0.95
+- Example: B:#b9ac90,#4d7049,#696f78,#e8eef3,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752
 
-Lines 5..8 (2 to 4 Hero Landmarks):
-L:id|LandmarkName|kind|x,z|scale|rotY
-- kind: monolith_arch | citadel_spire | observatory_dome | aqueduct_span | orbital_ring | basalt_temple
-- x,z in [-42, 42], scale in [0.8, 1.9]
+Lines 5..8 (2 to 4 Hero Landmarks, '|' separated):
+L:id|LandmarkName|kindCode|x,z,scale,rotY
+- kindCode: MA | CS | OD | AQ | OR | BT (MA=monolith_arch, CS=citadel_spire, OD=observatory_dome, AQ=aqueduct_span, OR=orbital_ring, BT=basalt_temple)
+- x,z in [-42, 42], scale in [0.8, 1.9], rotY in [0, 6.28]
+- Example: L:arch_1|Starlit Arch|MA|0,-16,1.3,0.4
 
-Lines 9..10 (1 to 3 Living Auto-Rigged Actors):
-E:id|archetypeId|motionMode|count|patrolRadius|altitudeOffset|scale
+Lines 9..10 (1 to 3 Living Auto-Rigged Actors, '|' separated):
+E:id|archetypeId|motionMode|count,patrolRadius,altitudeOffset,scale
 - archetypeId: mantis_automaton | valkyrie_vtol | alpine_stag | kestrel_mech | abyssal_manta | monolith_vessel
 - motionMode: walk | flight | surge
 - count: 1..3, patrolRadius: 12..38, altitudeOffset: 0 (walkers) or 8..18 (fliers), scale: 0.9..1.8`;
@@ -282,11 +263,21 @@ function buildCloudGpuHeaders(
  * or ~/.runpod/config.toml. Never logged or exposed.
  */
 function readRunpodApiKey(): string | null {
-  const direct =
-    process.env.RUNPOD_API_KEY?.trim() ||
-    process.env['Loom3D-48GB']?.trim() ||
-    process.env.LOOM3D_48GB?.trim();
-  if (direct) return direct;
+  const acceptedNames = new Set([
+    'runpod_api_key',
+    'runpod',
+    'loom3d-48gb',
+    'loom3d_48gb',
+    'northbarn_runpod_key',
+    'runpod_key',
+    'runpod_secret',
+  ]);
+
+  for (const [k, v] of Object.entries(process.env)) {
+    if (acceptedNames.has(k.toLowerCase()) && v?.trim()) {
+      return v.trim();
+    }
+  }
 
   for (const pid of [process.ppid, 1]) {
     if (!pid) continue;
@@ -295,12 +286,11 @@ function readRunpodApiKey(): string | null {
       if (!fs.existsSync(envPath)) continue;
       const entries = fs.readFileSync(envPath, 'utf8').split('\0');
       for (const entry of entries) {
-        if (
-          entry.startsWith('RUNPOD_API_KEY=') ||
-          entry.startsWith('Loom3D-48GB=') ||
-          entry.startsWith('LOOM3D_48GB=')
-        ) {
-          const val = entry.slice(entry.indexOf('=') + 1).trim();
+        const eqIdx = entry.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const key = entry.slice(0, eqIdx).trim().toLowerCase();
+        if (acceptedNames.has(key)) {
+          const val = entry.slice(eqIdx + 1).trim();
           if (val) return val;
         }
       }
@@ -318,6 +308,140 @@ function readRunpodApiKey(): string | null {
   } catch {
     return null;
   }
+}
+
+interface NormalizedRunpodPod {
+  id: string;
+  name: string;
+  desiredStatus: string;
+  gpuDisplayName: string;
+  costPerHr: number;
+  comfyProxyUrl: string | null;
+}
+
+interface NormalizedRunpodEndpoint {
+  id: string;
+  name: string;
+  gpuIds: string;
+  workersMax: number;
+}
+
+interface RunpodMyselfSnapshot {
+  accountVerified: boolean;
+  clientBalance: number | null;
+  pods: NormalizedRunpodPod[];
+  endpoints: NormalizedRunpodEndpoint[];
+}
+
+async function queryRunpodMyselfGraphql(
+  apiKey: string,
+  timeoutMs = 8000
+): Promise<RunpodMyselfSnapshot> {
+  const rpRes = await fetch('https://api.runpod.io/graphql', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      query:
+        'query { myself { id clientBalance pods { id name desiredStatus costPerHr machine { gpuDisplayName } } endpoints { id name gpuIds workersMax } } }',
+    }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (!rpRes.ok) {
+    throw new Error(
+      `RunPod GraphQL API returned HTTP ${rpRes.status}. Verify your RunPod credentials.`
+    );
+  }
+
+  const rawJson = (await rpRes.json()) as {
+    data?: {
+      myself?: {
+        id?: string;
+        clientBalance?: number;
+        pods?: unknown[];
+        endpoints?: unknown[];
+      } | null;
+    };
+    errors?: Array<{ message?: string }>;
+  };
+
+  if (Array.isArray(rawJson?.errors) && rawJson.errors.length > 0) {
+    throw new Error(
+      rawJson.errors[0]?.message || 'RunPod GraphQL rejected credentials.'
+    );
+  }
+
+  const myself = rawJson?.data?.myself;
+  if (!myself || typeof myself !== 'object') {
+    throw new Error('RunPod account query returned an empty profile.');
+  }
+
+  const rawPods = Array.isArray(myself.pods) ? myself.pods : [];
+  const pods: NormalizedRunpodPod[] = rawPods
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === 'object')
+    )
+    .map((pod) => {
+      const id =
+        typeof pod.id === 'string' && /^[a-zA-Z0-9_-]{4,40}$/.test(pod.id)
+          ? pod.id
+          : '';
+      const name = typeof pod.name === 'string' ? pod.name.slice(0, 80) : id;
+      const desiredStatus =
+        typeof pod.desiredStatus === 'string' ? pod.desiredStatus : 'UNKNOWN';
+      const costPerHr = Number(pod.costPerHr ?? 0) || 0;
+      const machine =
+        pod.machine && typeof pod.machine === 'object'
+          ? (pod.machine as Record<string, unknown>)
+          : {};
+      const gpuDisplayName =
+        (typeof machine.gpuDisplayName === 'string' &&
+          machine.gpuDisplayName) ||
+        'RunPod GPU';
+      return {
+        id,
+        name,
+        desiredStatus,
+        gpuDisplayName,
+        costPerHr: Number(costPerHr.toFixed(3)),
+        comfyProxyUrl: id ? `https://${id}-8188.proxy.runpod.net` : null,
+      };
+    })
+    .filter((p) => Boolean(p.id));
+
+  const rawEndpoints = Array.isArray(myself.endpoints) ? myself.endpoints : [];
+  const endpoints: NormalizedRunpodEndpoint[] = rawEndpoints
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === 'object')
+    )
+    .map((ep) => ({
+      id:
+        typeof ep.id === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(ep.id)
+          ? ep.id
+          : '',
+      name: typeof ep.name === 'string' ? ep.name.slice(0, 80) : '',
+      gpuIds: typeof ep.gpuIds === 'string' ? ep.gpuIds : '',
+      workersMax: Number(ep.workersMax ?? 0) || 0,
+    }))
+    .filter((ep) => Boolean(ep.id));
+
+  const clientBalance =
+    typeof myself.clientBalance === 'number' &&
+    Number.isFinite(myself.clientBalance)
+      ? Number(myself.clientBalance.toFixed(2))
+      : null;
+
+  return {
+    accountVerified: Boolean(myself.id),
+    clientBalance,
+    pods,
+    endpoints,
+  };
 }
 
 interface ExtractedComfyArtifact {
@@ -368,6 +492,28 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '8mb' }));
 
+  app.get('/api/ai/status', async (_req, res) => {
+    try {
+      const status = await getOllamaStatus();
+      const ready =
+        status.reachable &&
+        status.textModelInstalled &&
+        status.visionModelInstalled;
+      res.status(ready ? 200 : 503).json(status);
+    } catch (err: unknown) {
+      sendAiRouteError(res, 'GET /api/ai/status', err);
+    }
+  });
+
+  app.post('/api/ai/unload', async (_req, res) => {
+    try {
+      const result = await unloadOllamaModels();
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      sendAiRouteError(res, 'POST /api/ai/unload', err);
+    }
+  });
+
   app.post('/api/synthesize', async (req, res) => {
     try {
       const {
@@ -393,23 +539,8 @@ async function startServer() {
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured. Check your Settings > Secrets panel.',
-        });
-        return;
-      }
-
-      const t0 = Date.now();
-      let contents:
-        | string
-        | {
-            parts: Array<
-              | { inlineData: { mimeType: string; data: string } }
-              | { text: string }
-            >;
-          };
+      let userText: string;
+      let imagesBase64: string[] | undefined;
 
       if (hasImage) {
         const guidance = trimmedPrompt
@@ -419,21 +550,10 @@ async function startServer() {
           mode === 'mutate' && currentGenome
             ? `\n\nEvolve from this existing SMG-Wire:\n${encodeSmgWire(sanitizeGenome(currentGenome))}`
             : '';
-        contents = {
-          parts: [
-            {
-              inlineData: {
-                mimeType: referenceImage.mimeType,
-                data: referenceImage.data,
-              },
-            },
-            {
-              text: `Trace this reference sketch/photo directly into a complete, multi-part, structurally grounded 3D sculpture in SMG-Wire (using topo=C negative carve parts for any hollow visors, eye sockets, arches, vents, or cockpits). ${guidance}${mutateContext}\nOutput ONLY valid SMG-Wire lines.`,
-            },
-          ],
-        };
+        userText = `Trace this reference sketch/photo directly into a complete, multi-part, structurally grounded 3D sculpture in SMG-Wire (using topo=C negative carve parts for any hollow visors, eye sockets, arches, vents, or cockpits). ${guidance}${mutateContext}\nOutput ONLY valid SMG-Wire lines.`;
+        imagesBase64 = [referenceImage.data];
       } else {
-        contents =
+        userText =
           mode === 'mutate' && currentGenome
             ? `Evolve this SMG-Wire 3D sculpture according to the instruction: "${trimmedPrompt}".
 Preserve coherent structure while boldly transforming geometry, adding/re-sculpting parts, negative carve cuts (topo=C), cross-sections, or materials. Output ONLY valid SMG-Wire lines.
@@ -443,50 +563,28 @@ ${encodeSmgWire(sanitizeGenome(currentGenome))}`
             : `Synthesize a breathtaking, experimental, structurally coherent 3D sculpture in SMG-Wire for: "${trimmedPrompt}". Use topo=C negative carve parts where hollow cutouts (visors, vents, arches, cockpits, eye sockets) enrich the silhouette. Output ONLY valid SMG-Wire lines.`;
       }
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction: SMG_WIRE_SYSTEM_INSTRUCTION,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-        },
+      const aiRes = await runLocalOllamaChat({
+        systemInstruction: SMG_WIRE_SYSTEM_INSTRUCTION,
+        userText,
+        imagesBase64,
+        temperature: 0.25,
       });
 
-      const wireText = (response.text ?? '').trim();
-      if (!wireText) {
-        res
-          .status(502)
-          .json({ error: 'Synthesis returned an empty response. Please try again.' });
-        return;
-      }
-
+      const validWire = assertValidSmgWireOutput(aiRes.text);
       const fallbackTitle = trimmedPrompt
         ? trimmedPrompt.slice(0, 38)
         : 'Traced Reference Form';
-      const genome = parseSmgWire(wireText, fallbackTitle);
-      const latencyMs = Date.now() - t0;
-      const usage = response.usageMetadata;
+      const genome = parseSmgWire(validWire, fallbackTitle);
 
       res.json({
         genome,
         wire: encodeSmgWire(genome),
-        latencyMs,
-        outputTokens:
-          usage?.candidatesTokenCount ?? Math.ceil(wireText.length / 3.6),
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+        outputTokens: aiRes.outputTokens,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to synthesize 3D mesh.';
-      console.error('[Loom3D /api/synthesize error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/synthesize', err);
     }
   });
 
@@ -500,17 +598,7 @@ ${encodeSmgWire(sanitizeGenome(currentGenome))}`
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured. Check your Settings > Secrets panel.',
-        });
-        return;
-      }
-
       const trimmedPrompt = prompt.trim().slice(0, 600);
-      const t0 = Date.now();
-
       const userContent =
         mode === 'mutate' && currentWorld
           ? `Transform this SWG-Wire 3D world according to the director's instruction: "${trimmedPrompt}".
@@ -520,47 +608,24 @@ Current SWG-Wire:
 ${encodeSwgWire(sanitizeWorldGenome(currentWorld))}`
           : `Synthesize an atmospheric, playable, film-ready 3D world in SWG-Wire for: "${trimmedPrompt}". Output ONLY valid SWG-Wire lines.`;
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: userContent,
-        config: {
-          systemInstruction: SWG_WIRE_SYSTEM_INSTRUCTION,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-        },
+      const aiRes = await runLocalOllamaChat({
+        systemInstruction: SWG_WIRE_SYSTEM_INSTRUCTION,
+        userText: userContent,
+        temperature: 0.25,
       });
 
-      const wireText = (response.text ?? '').trim();
-      if (!wireText) {
-        res.status(502).json({
-          error: 'World synthesis returned an empty response. Please try again.',
-        });
-        return;
-      }
-
-      const world = parseSwgWire(wireText, trimmedPrompt.slice(0, 42));
-      const latencyMs = Date.now() - t0;
-      const usage = response.usageMetadata;
+      const validWire = assertValidSwgWireOutput(aiRes.text);
+      const world = parseSwgWire(validWire, trimmedPrompt.slice(0, 42));
 
       res.json({
         world,
         wire: encodeSwgWire(world),
-        latencyMs,
-        outputTokens:
-          usage?.candidatesTokenCount ?? Math.ceil(wireText.length / 3.6),
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+        outputTokens: aiRes.outputTokens,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to synthesize 3D world.';
-      console.error('[Loom3D /api/synthesize-world error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/synthesize-world', err);
     }
   });
 
@@ -574,17 +639,7 @@ ${encodeSwgWire(sanitizeWorldGenome(currentWorld))}`
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured. Check your Settings > Secrets panel.',
-        });
-        return;
-      }
-
       const trimmedPrompt = prompt.trim().slice(0, 600);
-      const t0 = Date.now();
-
       const userContent =
         mode === 'mutate' && currentGame
           ? `Evolve this SPG-Wire v2 3D physics game according to the designer's instruction: "${trimmedPrompt}".
@@ -594,47 +649,24 @@ Current SPG-Wire:
 ${encodeSpgWire(sanitizeGameGenome(currentGame))}`
           : `Synthesize a thrilling, well-balanced, playable 3D physics game in SPG-Wire v2 for: "${trimmedPrompt}". Output ONLY valid SPG-Wire v2 lines.`;
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: userContent,
-        config: {
-          systemInstruction: SPG_WIRE_SYSTEM_INSTRUCTION,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-        },
+      const aiRes = await runLocalOllamaChat({
+        systemInstruction: SPG_WIRE_SYSTEM_INSTRUCTION,
+        userText: userContent,
+        temperature: 0.25,
       });
 
-      const wireText = (response.text ?? '').trim();
-      if (!wireText) {
-        res.status(502).json({
-          error: 'Game synthesis returned an empty response. Please try again.',
-        });
-        return;
-      }
-
-      const game = parseSpgWire(wireText, trimmedPrompt.slice(0, 42));
-      const latencyMs = Date.now() - t0;
-      const usage = response.usageMetadata;
+      const validWire = assertValidSpgWireOutput(aiRes.text);
+      const game = parseSpgWire(validWire, trimmedPrompt.slice(0, 42));
 
       res.json({
         game,
         wire: encodeSpgWire(game),
-        latencyMs,
-        outputTokens:
-          usage?.candidatesTokenCount ?? Math.ceil(wireText.length / 3.6),
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+        outputTokens: aiRes.outputTokens,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to synthesize physics game.';
-      console.error('[Loom3D /api/synthesize-game error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/synthesize-game', err);
     }
   });
 
@@ -648,17 +680,7 @@ ${encodeSpgWire(sanitizeGameGenome(currentGame))}`
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured. Check your Settings > Secrets panel.',
-        });
-        return;
-      }
-
       const trimmedPrompt = prompt.trim().slice(0, 650);
-      const t0 = Date.now();
-
       const userContent =
         mode === 'mutate' && currentEcs
           ? `Evolve this ECS-Wire v1 3D game & behavior rule graph according to the director's instruction: "${trimmedPrompt}".
@@ -669,49 +691,33 @@ ${encodeEcsWire(sanitizeEcsGenome(currentEcs))}`
           : `Synthesize a complete, playable, multi-archetype 3D video game & WHEN -> DO behavior rule graph in ECS-Wire v1 for: "${trimmedPrompt}".
 Choose the best matching spaceType, cameraRig, player controller, >=2 distinct enemy AI brains (or platforming hazards + summit goal), and coherent scoring/win rules. Output ONLY valid ECS-Wire v1 lines.`;
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: userContent,
-        config: {
-          systemInstruction: ECS_WIRE_SYSTEM_INSTRUCTION,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-        },
+      const aiRes = await runLocalOllamaChat({
+        systemInstruction: ECS_WIRE_SYSTEM_INSTRUCTION,
+        userText: userContent,
+        temperature: 0.25,
       });
 
-      const wireText = (response.text ?? '').trim();
-      if (!wireText) {
-        res.status(502).json({
-          error: 'ECS synthesis returned an empty response. Please try again.',
+      const validWire = assertValidEcsWireOutput(aiRes.text);
+      const ecsGenome = parseEcsWire(validWire, trimmedPrompt.slice(0, 42));
+      const audit = auditEcsWorldPlayability(ecsGenome);
+      if (audit.status !== 'PASS') {
+        res.status(422).json({
+          error: `Synthesized ECS game failed 3-second playability audit: ${audit.notes.join('; ') || 'unplayable state'}. Stopped without fallback.`,
+          audit,
         });
         return;
       }
-
-      const ecsGenome = parseEcsWire(wireText, trimmedPrompt.slice(0, 42));
-      const audit = auditEcsWorldPlayability(ecsGenome);
-      const latencyMs = Date.now() - t0;
-      const usage = response.usageMetadata;
 
       res.json({
         ecsGenome,
         wire: encodeEcsWire(ecsGenome),
         audit,
-        latencyMs,
-        outputTokens:
-          usage?.candidatesTokenCount ?? Math.ceil(wireText.length / 3.7),
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+        outputTokens: aiRes.outputTokens,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to synthesize ECS game.';
-      console.error('[Loom3D /api/synthesize-ecs error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/synthesize-ecs', err);
     }
   });
 
@@ -727,20 +733,6 @@ Choose the best matching spaceType, cameraRig, player controller, >=2 distinct e
 
       if (!trimmedPrompt) {
         res.status(400).json({ error: 'Enter a director instruction to drive live tools.' });
-        return;
-      }
-
-      const t0 = Date.now();
-      if (!process.env.GEMINI_API_KEY) {
-        const steps = buildLocalDirectorPlan(trimmedPrompt);
-        res.json({
-          steps,
-          source: 'local_fallback',
-          latencyMs: Date.now() - t0,
-          promptTokens: Math.ceil(trimmedPrompt.length / 3.8),
-          outputTokens: 0,
-          cachedTokens: 0,
-        });
         return;
       }
 
@@ -774,47 +766,53 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         ? `\nLive Ground-Truth Bus:\n${JSON.stringify(groundTruthPacket).slice(0, 900)}`
         : '';
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Active workspace: ${activeWorkspace}\nDirector command: "${trimmedPrompt}"${groundTruthStr}\nReturn ONLY the JSON tool plan.`,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
+      const agentDriveSchema = {
+        type: 'object',
+        properties: {
+          steps: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                tool: { type: 'string' },
+                args: { type: 'object' },
+                reason: { type: 'string' },
+              },
+              required: ['tool', 'args', 'reason'],
+            },
           },
         },
+        required: ['steps'],
+      };
+
+      const aiRes = await runLocalOllamaJson<{ steps?: unknown[] }>({
+        systemInstruction,
+        userText: `Active workspace: ${activeWorkspace}\nDirector command: "${trimmedPrompt}"${groundTruthStr}\nReturn ONLY the JSON tool plan.`,
+        jsonSchema: agentDriveSchema,
+        temperature: 0.1,
       });
 
-      const rawText = (response.text ?? '').trim();
-      let steps = parseAgentToolPlan(rawText);
+      const steps = parseAgentToolPlan(aiRes.rawText);
       if (steps.length === 0) {
-        steps = buildLocalDirectorPlan(trimmedPrompt);
+        res.status(422).json({
+          error:
+            'Local Ollama emitted 0 valid studio tool calls for that prompt. Stopped without fallback.',
+        });
+        return;
       }
 
-      const usage = response.usageMetadata;
       res.json({
         steps,
-        rawText,
-        source: 'gemini',
-        latencyMs: Date.now() - t0,
-        promptTokens: usage?.promptTokenCount ?? Math.ceil(trimmedPrompt.length / 3.8),
-        outputTokens: usage?.candidatesTokenCount ?? Math.ceil(rawText.length / 3.8),
-        cachedTokens: usage?.cachedContentTokenCount ?? 0,
-      });
-    } catch (err: unknown) {
-      console.error('[Loom3D /api/agent-drive error]', err);
-      const trimmedPrompt =
-        typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-      const steps = buildLocalDirectorPlan(trimmedPrompt || 'audit hockey play');
-      res.json({
-        steps,
-        source: 'local_fallback',
-        latencyMs: 5,
-        promptTokens: Math.ceil(trimmedPrompt.length / 3.8),
-        outputTokens: 0,
+        rawText: aiRes.rawText,
+        source: 'ollama',
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+        promptTokens: aiRes.promptTokens,
+        outputTokens: aiRes.outputTokens,
         cachedTokens: 0,
       });
+    } catch (err: unknown) {
+      sendAiRouteError(res, 'POST /api/agent-drive', err);
     }
   });
 
@@ -843,64 +841,13 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
     }
 
     try {
-      const rpRes = await fetch('https://api.runpod.io/v2/pods', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          Accept: 'application/json',
-        },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
+      const snapshot = await queryRunpodMyselfGraphql(apiKey, 10000);
+      res.json({
+        pods: snapshot.pods,
+        accountVerified: snapshot.accountVerified,
+        clientBalance: snapshot.clientBalance,
+        serverlessEndpointsCount: snapshot.endpoints.length,
       });
-
-      if (!rpRes.ok) {
-        res.status(502).json({
-          error: `Runpod API returned HTTP ${rpRes.status}. Verify your Runpod credentials.`,
-        });
-        return;
-      }
-
-      const rawJson = (await rpRes.json()) as unknown;
-      const rows = Array.isArray(rawJson)
-        ? rawJson
-        : rawJson &&
-            typeof rawJson === 'object' &&
-            Array.isArray((rawJson as { pods?: unknown[] }).pods)
-          ? (rawJson as { pods: unknown[] }).pods
-          : [];
-      const pods = rows
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-        .map((pod) => {
-          const id = typeof pod.id === 'string' && /^[a-zA-Z0-9_-]{4,40}$/.test(pod.id) ? pod.id : '';
-          const name = typeof pod.name === 'string' ? pod.name.slice(0, 80) : id;
-          const desiredStatus =
-            typeof pod.desiredStatus === 'string' ? pod.desiredStatus : 'UNKNOWN';
-          const costPerHr = Number(pod.costPerHr ?? 0) || 0;
-          const machine =
-            pod.machine && typeof pod.machine === 'object'
-              ? (pod.machine as Record<string, unknown>)
-              : {};
-          const gpuObj =
-            pod.gpu && typeof pod.gpu === 'object'
-              ? (pod.gpu as Record<string, unknown>)
-              : {};
-          const gpuDisplayName =
-            (typeof machine.gpuDisplayName === 'string' && machine.gpuDisplayName) ||
-            (typeof gpuObj.displayName === 'string' && gpuObj.displayName) ||
-            (typeof pod.gpuTypeId === 'string' && pod.gpuTypeId) ||
-            'RunPod GPU';
-          return {
-            id,
-            name,
-            desiredStatus,
-            gpuDisplayName,
-            costPerHr: Number(costPerHr.toFixed(3)),
-            comfyProxyUrl: id ? `https://${id}-8188.proxy.runpod.net` : null,
-          };
-        })
-        .filter((p) => Boolean(p.id));
-
-      res.json({ pods });
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Unable to query RunPod pods.';
@@ -1289,14 +1236,6 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured. Check your Settings > Secrets panel.',
-        });
-        return;
-      }
-
       const safeDriveSummary =
         typeof driveFilesSummary === 'string' ? driveFilesSummary.slice(0, 1200) : '';
       const safeThoughtsSummary = Array.isArray(tunedThoughts)
@@ -1321,10 +1260,97 @@ CRITICAL OPERATING RULES:
    - Pass 2 (beats): Compile 4 concrete Beat Cards across the song/video arc with clickable Tool-Mix IDs from: loom3d_cinema_stage, beat_reactive_fx_60fps, cinema_motion_vace, vocal_lipsync_s2v, hero_mesh_autorig, stem_beat_map, master_4k_finish.
    - Hard Mechanical Bounds: fxIntensity MUST be <= 0.84 (Ruskin luminance ceiling), bpm in 60..180, and vaceStrength in 0.62..0.82 (0.62 for close-ups/singing, 0.72 balanced 35-50mm crane/dolly, 0.82 wide 24mm sweep — NEVER 0.96). Never invent fake visual quality scores.`;
 
-      const t0 = Date.now();
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Project: ${String(projectTitle).slice(0, 100)}
+      const planVideoSchema = {
+        type: 'object',
+        properties: {
+          jarvisReply: { type: 'string' },
+          projectTitle: { type: 'string' },
+          emotionalNorthStar: { type: 'string' },
+          bpm: { type: 'integer' },
+          thoughts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                kind: { type: 'string' },
+                label: { type: 'string' },
+                thought: { type: 'string' },
+                decision: { type: 'string' },
+              },
+              required: ['id', 'kind', 'label', 'thought', 'decision'],
+            },
+          },
+          beats: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                sectionLabel: { type: 'string' },
+                timeRange: { type: 'string' },
+                inSec: { type: 'number' },
+                outSec: { type: 'number' },
+                lyricOrCue: { type: 'string' },
+                plainAction: { type: 'string' },
+                stageMode: { type: 'string' },
+                roomId: { type: 'string' },
+                formationId: { type: 'string' },
+                rigMode: { type: 'string' },
+                focalLengthMm: { type: 'integer' },
+                fxPreset: { type: 'string' },
+                bpm: { type: 'integer' },
+                fxIntensity: { type: 'number' },
+                vaceStrength: { type: 'number' },
+                toolMix: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+                continuityLockNote: { type: 'string' },
+              },
+              required: [
+                'id',
+                'sectionLabel',
+                'timeRange',
+                'inSec',
+                'outSec',
+                'lyricOrCue',
+                'plainAction',
+                'stageMode',
+                'roomId',
+                'formationId',
+                'rigMode',
+                'focalLengthMm',
+                'fxPreset',
+                'bpm',
+                'fxIntensity',
+                'vaceStrength',
+                'toolMix',
+                'continuityLockNote',
+              ],
+            },
+          },
+        },
+        required: [
+          'jarvisReply',
+          'projectTitle',
+          'emotionalNorthStar',
+          'bpm',
+          'thoughts',
+          'beats',
+        ],
+      };
+
+      const aiRes = await runLocalOllamaJson<{
+        jarvisReply?: string;
+        projectTitle?: string;
+        emotionalNorthStar?: string;
+        bpm?: number;
+        thoughts?: Array<Record<string, unknown>>;
+        beats?: Array<Record<string, unknown>>;
+      }>({
+        systemInstruction,
+        userText: `Project: ${String(projectTitle).slice(0, 100)}
 Connected Google Drive files: ${safeDriveSummary || 'None linked yet'}
 Current Story Thought Tuner state: ${safeThoughtsSummary}
 Recent conversation:
@@ -1333,115 +1359,11 @@ ${safeHistory}
 Aaron says: "${trimmedMessage}"
 
 Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so Aaron can review or click "Stage Beat on 3D Set" immediately.`,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              jarvisReply: {
-                type: Type.STRING,
-                description:
-                  '2-4 clear, encouraging plain-English sentences answering Aaron and summarizing the updated plan.',
-              },
-              projectTitle: { type: Type.STRING },
-              emotionalNorthStar: { type: Type.STRING },
-              bpm: { type: Type.INTEGER },
-              thoughts: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    kind: { type: Type.STRING },
-                    label: { type: Type.STRING },
-                    thought: { type: Type.STRING },
-                    decision: { type: Type.STRING },
-                  },
-                  required: ['id', 'kind', 'label', 'thought', 'decision'],
-                },
-              },
-              beats: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    sectionLabel: { type: Type.STRING },
-                    timeRange: { type: Type.STRING },
-                    inSec: { type: Type.NUMBER },
-                    outSec: { type: Type.NUMBER },
-                    lyricOrCue: { type: Type.STRING },
-                    plainAction: { type: Type.STRING },
-                    stageMode: { type: Type.STRING },
-                    roomId: { type: Type.STRING },
-                    formationId: { type: Type.STRING },
-                    rigMode: { type: Type.STRING },
-                    focalLengthMm: { type: Type.INTEGER },
-                    fxPreset: { type: Type.STRING },
-                    bpm: { type: Type.INTEGER },
-                    fxIntensity: { type: Type.NUMBER },
-                    vaceStrength: { type: Type.NUMBER },
-                    toolMix: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    continuityLockNote: { type: Type.STRING },
-                  },
-                  required: [
-                    'id',
-                    'sectionLabel',
-                    'timeRange',
-                    'inSec',
-                    'outSec',
-                    'lyricOrCue',
-                    'plainAction',
-                    'stageMode',
-                    'roomId',
-                    'formationId',
-                    'rigMode',
-                    'focalLengthMm',
-                    'fxPreset',
-                    'bpm',
-                    'fxIntensity',
-                    'vaceStrength',
-                    'toolMix',
-                    'continuityLockNote',
-                  ],
-                },
-              },
-            },
-            required: [
-              'jarvisReply',
-              'projectTitle',
-              'emotionalNorthStar',
-              'bpm',
-              'thoughts',
-              'beats',
-            ],
-          },
-        },
+        jsonSchema: planVideoSchema,
+        temperature: 0.25,
       });
 
-      const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        res.status(502).json({
-          error: 'Jarvis returned an empty response. Please try again.',
-        });
-        return;
-      }
-
-      const parsed = JSON.parse(rawText) as {
-        jarvisReply?: string;
-        projectTitle?: string;
-        emotionalNorthStar?: string;
-        bpm?: number;
-        thoughts?: Array<Record<string, unknown>>;
-        beats?: Array<Record<string, unknown>>;
-      };
+      const parsed = aiRes.data;
 
       const validKinds = new Set([
         'first_trope_throwaway',
@@ -1514,31 +1436,30 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
         }));
 
       const sanitizedBeats = sanitizeBeatCards(rawBeats);
+      const replyText = String(parsed.jarvisReply ?? '').trim();
+      if (!replyText || cleanThoughts.length === 0 || sanitizedBeats.length === 0) {
+        res.status(422).json({
+          error:
+            'Jarvis returned an incomplete video plan (missing reply, thoughts, or beats). Stopped without fallback.',
+        });
+        return;
+      }
+
       const continuityAudit = runContinuityCriticAudit(cleanThoughts, sanitizedBeats);
 
       res.json({
-        jarvisReply:
-          parsed.jarvisReply ||
-          "I updated the Story Thoughts and Beat Cards for your video. Click 'Stage Beat on 3D Set' on any beat to preview it live in Loom3D.",
+        jarvisReply: replyText,
         projectTitle: String(parsed.projectTitle || projectTitle).slice(0, 90),
         emotionalNorthStar: String(parsed.emotionalNorthStar || '').slice(0, 220),
         bpm: Math.round(Math.max(60, Math.min(180, Number(parsed.bpm) || 92))),
         thoughts: cleanThoughts,
         beats: sanitizedBeats,
         continuityAudit,
-        latencyMs: Date.now() - t0,
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Jarvis could not plan the video right now.';
-      console.error('[Loom3D /api/jarvis/plan-video error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/jarvis/plan-video', err);
     }
   });
 
@@ -1570,14 +1491,6 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured. Check your Settings > Secrets panel.',
-        });
-        return;
-      }
-
       const personaByScope: Record<string, string> = {
         hub: 'You are North Barn Studio Hub Jarvis. Help Aaron coordinate across his 3 isolated studios (Music & Video, Game Studio, App & Web) without bleeding assets across studios.',
         film: `You are Music & Video 4-Agent Producer Crew Jarvis (Showrunner + World Bible Keeper + Board Operator + Blind Continuity Critic), isolated strictly to the 7-stage Music & Video Studio for Aaron's sister's 3:00 music video "Where Starlight Falls" (prj_90f9526b6de8, 157.89 BPM, 335 beats, 12 scenes x 15s across Acts I–IV, locked look: Mythic Oil & Chiaroscuro).
@@ -1601,11 +1514,7 @@ You are an agentic Board Operator: when Aaron asks to adjust a beat/scene, draft
 - Populate "entityName" (plus "entityKind", "entityAngle", "entityDescription", "entityConnection", and set "createMultiAngleSuite" to true if they want a full 3-angle turnaround suite) ONLY if the user asks to create or lock a character, place, prop, or vector into the continuity vault. Otherwise return "" and false.
 - In "film" scope, if the user asks to update or tighten a specific beat/scene (1 to 12), set "sceneBeatNumber" to 1..12 and populate "sceneTitle", "sceneShotScale", "sceneCameraMove", and "sceneDirectorPrompt" (respecting all World Bible rules). Otherwise set "sceneBeatNumber" to 0 and strings to "".`;
 
-      const parts: Array<
-        | { text: string }
-        | { inlineData: { mimeType: string; data: string } }
-      > = [];
-
+      const imagesBase64: string[] = [];
       for (const att of cleanAttachments) {
         if (
           att &&
@@ -1613,90 +1522,77 @@ You are an agentic Board Operator: when Aaron asks to adjust a beat/scene, draft
           typeof att.base64Data === 'string' &&
           att.base64Data.length > 16
         ) {
-          parts.push({
-            inlineData: {
-              mimeType: att.mimeType,
-              data: att.base64Data,
-            },
-          });
+          imagesBase64.push(att.base64Data);
         }
       }
 
-      parts.push({
-        text: `Active Studio Scope: ${cleanScope} (Stage ${Number(activeStage) || 1})
+      const studioChatSchema = {
+        type: 'object',
+        properties: {
+          reply: { type: 'string' },
+          updatedConceptText: { type: 'string' },
+          memoryKind: { type: 'string' },
+          memoryTitle: { type: 'string' },
+          memoryText: { type: 'string' },
+          entityKind: { type: 'string' },
+          entityName: { type: 'string' },
+          entityAngle: { type: 'string' },
+          entityDescription: { type: 'string' },
+          entityConnection: { type: 'string' },
+          createMultiAngleSuite: { type: 'boolean' },
+          sceneBeatNumber: { type: 'integer' },
+          sceneTitle: { type: 'string' },
+          sceneShotScale: { type: 'string' },
+          sceneCameraMove: { type: 'string' },
+          sceneDirectorPrompt: { type: 'string' },
+          quickChoices: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+        required: [
+          'reply',
+          'updatedConceptText',
+          'memoryKind',
+          'memoryTitle',
+          'memoryText',
+          'entityKind',
+          'entityName',
+          'entityAngle',
+          'entityDescription',
+          'entityConnection',
+          'createMultiAngleSuite',
+          'sceneBeatNumber',
+          'sceneTitle',
+          'sceneShotScale',
+          'sceneCameraMove',
+          'sceneDirectorPrompt',
+          'quickChoices',
+        ],
+      };
+
+      const aiRes = await runLocalOllamaJson<Record<string, unknown>>({
+        systemInstruction,
+        userText: `Active Studio Scope: ${cleanScope} (Stage ${Number(activeStage) || 1})
 Isolated Studio Continuity & Persistent Memory Snapshot:
 ${JSON.stringify(studioSnapshot).slice(0, 6500)}
 
 Director Aaron says:
 ${trimmedMessage || 'Inspect the attached reference frame and tell me how to lock its style and continuity into this stage.'}`,
+        imagesBase64: imagesBase64.length > 0 ? imagesBase64 : undefined,
+        jsonSchema: studioChatSchema,
+        temperature: 0.25,
       });
 
-      const t0 = Date.now();
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: { parts },
-        config: {
-          systemInstruction,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING },
-              updatedConceptText: { type: Type.STRING },
-              memoryKind: { type: Type.STRING },
-              memoryTitle: { type: Type.STRING },
-              memoryText: { type: Type.STRING },
-              entityKind: { type: Type.STRING },
-              entityName: { type: Type.STRING },
-              entityAngle: { type: Type.STRING },
-              entityDescription: { type: Type.STRING },
-              entityConnection: { type: Type.STRING },
-              createMultiAngleSuite: { type: Type.BOOLEAN },
-              sceneBeatNumber: { type: Type.INTEGER },
-              sceneTitle: { type: Type.STRING },
-              sceneShotScale: { type: Type.STRING },
-              sceneCameraMove: { type: Type.STRING },
-              sceneDirectorPrompt: { type: Type.STRING },
-              quickChoices: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-            },
-            required: [
-              'reply',
-              'updatedConceptText',
-              'memoryKind',
-              'memoryTitle',
-              'memoryText',
-              'entityKind',
-              'entityName',
-              'entityAngle',
-              'entityDescription',
-              'entityConnection',
-              'createMultiAngleSuite',
-              'sceneBeatNumber',
-              'sceneTitle',
-              'sceneShotScale',
-              'sceneCameraMove',
-              'sceneDirectorPrompt',
-              'quickChoices',
-            ],
-          },
-        },
-      });
-
-      const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        res.status(502).json({
-          error: 'Jarvis returned an empty response. Please try again.',
+      const parsed = aiRes.data;
+      const reply = String(parsed.reply ?? '').trim().slice(0, 1800);
+      if (!reply) {
+        res.status(422).json({
+          error: 'Jarvis returned an empty reply. Stopped without fallback.',
         });
         return;
       }
 
-      const parsed = JSON.parse(rawText) as Record<string, unknown>;
       const rawBeatNum = Number(parsed.sceneBeatNumber) || 0;
       const scenePatch =
         cleanScope === 'film' &&
@@ -1719,10 +1615,7 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
           : null;
 
       res.json({
-        reply: String(
-          parsed.reply ||
-            'Locked into this studio vault. Let me know when you are ready to approve this stage.'
-        ).slice(0, 1800),
+        reply,
         updatedConceptText: String(parsed.updatedConceptText || '')
           .trim()
           .slice(0, 3800),
@@ -1772,21 +1665,11 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
               .filter(Boolean)
               .slice(0, 3)
           : [],
-        latencyMs: Date.now() - t0,
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Jarvis could not complete that turn right now.';
-      console.error('[Loom3D /api/jarvis/studio-chat error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/jarvis/studio-chat', err);
     }
   });
 
@@ -1817,16 +1700,6 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
         Boolean(silentActingLocked)
       );
 
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(503).json({
-          error:
-            'Gemini API key is not configured in Settings > Secrets for live Blind Continuity Critic scoring.',
-          deterministic,
-        });
-        return;
-      }
-
-      const t0 = Date.now();
       const scenePayload = {
         beatNumber: cleanBeat,
         title: String(title || '').slice(0, 120),
@@ -1840,142 +1713,132 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
       };
 
       const rubricCriteria = [
-        'Major World Bible contradiction (lip-sync singing, torches or standing in water at Mirror Pond, merged dragon armor, or ghost apparitions).',
-        'Minor spatial or camera ambiguity that could drift during Wan 2.2 VACE 3D-to-Paint generation.',
-        'Solid 3D blocking with clear camera move, subject continuity, and lighting direction.',
-        'Production-locked Where Starlight Falls continuity: dry mossy bank, Silent Acting closed-lip emotion, Ruskin <= 84% contrast, and crisp 3D Start/End framing.',
+        '0: Major World Bible contradiction (lip-sync singing while Silent Acting locked, torches or standing in water at Mirror Pond, merged dragon armor, or ghost apparitions).',
+        '1: Minor spatial or camera ambiguity that could drift during Wan 2.2 VACE 3D-to-Paint generation.',
+        '2: Solid 3D blocking with clear camera move, subject continuity, and lighting direction.',
+        '3: Production-locked Where Starlight Falls continuity: dry mossy bank, Silent Acting closed-lip emotion, Ruskin <= 84% contrast, and crisp 3D Start/End framing.',
       ];
 
-      const decisionRes = await getDecisionsAi().decisions.create({
-        model: 'gemini-decision-1',
-        input: [
-          {
-            type: 'text',
-            text: `Where Starlight Falls World Bible Scene Audit:\n${JSON.stringify(scenePayload)}`,
-          },
-        ],
-        questions: {
-          continuity_pass: {
-            type: 'noul',
-            instructions:
-              'Does this scene block respect Where Starlight Falls continuity (Silent Acting zero lip-sync when locked, dry mossy Mirror Pond bank with zero torches in Beats 1 & 12, separate Wraith-King and unarmored Fell-Dragon in Beats 5 & 7, and grounded stillness without ghosts in Beats 11–12)?',
-            criteria: {
-              true_description:
-                'Follows all character, geography, lighting, and silent-acting rules with clear 3D camera blocking.',
-              false_description:
-                'Violates silent acting, Mirror Pond dry bank / zero torches, two-foe separation, or timing rules.',
-            },
-          },
-          blocking_rubric: {
-            type: 'score',
-            instructions:
-              'Rate the 3D-to-Paint spatial blocking clarity and World Bible fidelity of this scene.',
-            criteria: rubricCriteria,
-          },
+      const criticSchema = {
+        type: 'object',
+        properties: {
+          continuityPass: { type: 'boolean' },
+          rubricLevel: { type: 'integer', enum: [0, 1, 2, 3] },
+          confidence: { type: 'number' },
+          fixCoachSentence: { type: 'string' },
         },
+        required: [
+          'continuityPass',
+          'rubricLevel',
+          'confidence',
+          'fixCoachSentence',
+        ],
+      };
+
+      const aiRes = await runLocalOllamaJson<{
+        continuityPass?: boolean;
+        rubricLevel?: number;
+        confidence?: number;
+        fixCoachSentence?: string;
+      }>({
+        systemInstruction: `You are the Blind Continuity Critic for "Where Starlight Falls".
+Audit the scene strictly against these invariants:
+- Silent Acting ON (when silentActingLocked=true): closed lips, zero singing or lip-sync.
+- Beats 1 & 12 Mirror Pond: dry mossy stone bank ONLY under cool indigo starlight, NEVER standing in water, ZERO torches or fire.
+- Beats 5 & 7: Shadow Wraith-King (spiked steel armor) and Winged Fell-Dragon (unarmored beast) MUST remain separate foes.
+- Beats 11–12: grounded stillness with ZERO ghost apparitions.
+- Any non-empty deterministicIssues MUST fail continuityPass=false with rubricLevel=0 or 1.
+
+Rubric levels:
+${rubricCriteria.join('\n')}
+
+Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English words (empty string "" if continuityPass=true).`,
+        userText: `Where Starlight Falls World Bible Scene Audit:\n${JSON.stringify(scenePayload)}`,
+        jsonSchema: criticSchema,
+        temperature: 0.1,
       });
 
-      const passAns = decisionRes.answers?.continuity_pass;
-      const scoreAns = decisionRes.answers?.blocking_rubric;
-      if (!passAns || passAns.type !== 'noul' || !scoreAns || scoreAns.type !== 'score') {
-        res.status(502).json({
-          error: 'Blind Continuity Critic returned an incomplete decision payload.',
-        });
-        return;
-      }
-
-      const calibratedRatio = scoreAns.score / (rubricCriteria.length - 1);
+      const parsed = aiRes.data;
+      const rubricLevel = Math.max(
+        0,
+        Math.min(3, Math.round(Number(parsed.rubricLevel) || 0))
+      );
+      const calibratedRatio = rubricLevel / 3;
       const decisionScore = Math.round(55 + calibratedRatio * 43);
-      const finalPassed = deterministic.passed && passAns.noul >= 0.55;
+      const finalPassed =
+        deterministic.passed &&
+        Boolean(parsed.continuityPass) &&
+        rubricLevel >= 2;
       const finalScore = finalPassed
         ? Math.max(88, decisionScore)
         : Math.min(76, Math.min(deterministic.score, decisionScore));
+      const confidence = Math.max(
+        0,
+        Math.min(1, Number(parsed.confidence) || 0)
+      );
 
-      let coachNote = deterministic.summary;
+      let coachNote: string;
       if (!finalPassed) {
-        const fixRes = await getAi().models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `In one short plain-English sentence (max 28 words), tell Director Aaron how to fix Beat ${cleanBeat} ("${scenePayload.title}") so it passes Where Starlight Falls continuity. Current prompt: "${cleanPrompt}". Known issues: ${deterministic.issues.join('; ') || 'ambiguous continuity'}.`,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        });
-        const fixText = (fixRes.text ?? '').trim();
-        coachNote = `NEEDS FIX (${finalScore}/100): ${fixText || deterministic.issues.join(' ')}`;
+        const fixText = String(parsed.fixCoachSentence || '').trim();
+        coachNote = `NEEDS FIX (${finalScore}/100): ${
+          fixText ||
+          deterministic.issues.join(' ') ||
+          'Resolve World Bible continuity issue before rendering.'
+        }`;
       } else {
-        coachNote = `Blind Continuity Critic ${finalScore}/100 (P=${passAns.noul.toFixed(2)}) · World Bible, Silent Acting & 3D VACE blocking verified.`;
+        coachNote = `Blind Continuity Critic ${finalScore}/100 (P=${calibratedRatio.toFixed(2)}) · World Bible, Silent Acting & 3D VACE blocking verified.`;
       }
 
       res.json({
         passed: finalPassed,
         score: finalScore,
-        noulProbability: passAns.noul,
-        confidence: passAns.confidence,
+        noulProbability: calibratedRatio,
+        confidence,
         summary: coachNote,
         deterministicIssues: deterministic.issues,
-        latencyMs: Date.now() - t0,
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Blind Continuity Critic could not evaluate this scene right now.';
-      console.error('[Loom3D /api/jarvis/critic-scene error]', err);
-      const status =
-        msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')
-          ? 403
-          : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
-            ? 429
-            : 500;
-      res.status(status).json({ error: msg });
+      sendAiRouteError(res, 'POST /api/jarvis/critic-scene', err);
     }
   });
 
   app.get('/api/runpod/config-status', async (_req, res) => {
     const apiKey = readRunpodApiKey();
     const hasApiKey = Boolean(apiKey);
-    const hasEndpointId = Boolean(process.env.RUNPOD_ENDPOINT_ID?.trim());
+    const envEndpointId = process.env.RUNPOD_ENDPOINT_ID?.trim();
     const hasComfyUrl = Boolean(getConfiguredComfyUrl());
+    let accountVerified = false;
+    let clientBalance: number | null = null;
     let runningPodsCount = 0;
     let totalPodsCount = 0;
+    let serverlessEndpointsCount = 0;
     if (apiKey) {
       try {
-        const rpRes = await fetch('https://api.runpod.io/v2/pods', {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            Accept: 'application/json',
-          },
-          redirect: 'error',
-          signal: AbortSignal.timeout(4500),
-        });
-        if (rpRes.ok) {
-          const rawJson = (await rpRes.json()) as unknown;
-          const rows = Array.isArray(rawJson)
-            ? rawJson
-            : rawJson &&
-                typeof rawJson === 'object' &&
-                Array.isArray((rawJson as { pods?: unknown[] }).pods)
-              ? (rawJson as { pods: unknown[] }).pods
-              : [];
-          totalPodsCount = rows.length;
-          runningPodsCount = rows.filter(
-            (p) =>
-              Boolean(p && typeof p === 'object') &&
-              (p as { desiredStatus?: string }).desiredStatus === 'RUNNING'
-          ).length;
-        }
+        const snapshot = await queryRunpodMyselfGraphql(apiKey, 5000);
+        accountVerified = snapshot.accountVerified;
+        clientBalance = snapshot.clientBalance;
+        totalPodsCount = snapshot.pods.length;
+        runningPodsCount = snapshot.pods.filter(
+          (p) => p.desiredStatus === 'RUNNING'
+        ).length;
+        serverlessEndpointsCount = snapshot.endpoints.length;
       } catch {
         // Keep config-status non-blocking if RunPod API times out
       }
     }
+    const hasEndpointId = Boolean(envEndpointId) || serverlessEndpointsCount > 0;
     res.json({
       configured: hasApiKey && (hasEndpointId || runningPodsCount > 0),
       hasApiKey,
+      accountVerified,
+      clientBalance,
       hasEndpointId,
       hasComfyUrl,
       totalPodsCount,
       runningPodsCount,
+      serverlessEndpointsCount,
       runnerModes: [
         'runpod_serverless',
         'runpod_pod_comfyui',
@@ -2000,7 +1863,7 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
       }
 
       const apiKey = readRunpodApiKey();
-      const endpointId = process.env.RUNPOD_ENDPOINT_ID?.trim();
+      let endpointId = process.env.RUNPOD_ENDPOINT_ID?.trim() || '';
 
       if (!apiKey) {
         res.json({
@@ -2012,6 +1875,17 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
             'RunPod API key is not attached yet — Shot Pack JSON is packaged for 1-click Google Drive / Antigravity worker pickup.',
         });
         return;
+      }
+
+      if (!endpointId) {
+        try {
+          const snapshot = await queryRunpodMyselfGraphql(apiKey, 5000);
+          if (snapshot.endpoints.length > 0) {
+            endpointId = snapshot.endpoints[0].id;
+          }
+        } catch {
+          // fall back to idle status below if no serverless endpoint is provisioned
+        }
       }
 
       if (!endpointId) {
@@ -2081,13 +1955,171 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
     }
   });
 
-  const distPath = path.resolve(__dirname, 'dist');
-  const isCloudRunOrProd =
-    process.env.NODE_ENV === 'production' ||
-    (Boolean(process.env.RUNPOD_POD_ID || process.env.K_SERVICE) &&
-      fs.existsSync(path.join(distPath, 'index.html')));
+  // =========================================================================
+  // BUILT-IN SQLITE (node:sqlite · WAL + STRICT TABLES) HUB PERSISTENCE ROUTES
+  // =========================================================================
+  const sqliteStore = getSharedNorthBarnSqliteStore();
 
-  if (!isCloudRunOrProd) {
+  app.get('/api/hub/sqlite-status', (_req, res) => {
+    try {
+      res.json(sqliteStore.getStatus());
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to query SQLite status.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.get('/api/hub/state', (_req, res) => {
+    try {
+      res.json(sqliteStore.loadSnapshot());
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to load SQLite Hub state.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.put('/api/hub/rooms/:studioId', (req, res) => {
+    try {
+      const studioId = req.params.studioId;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const saved = sqliteStore.upsertStudioRoom({
+        studioId,
+        projectTitle: body.projectTitle,
+        kindTag: body.kindTag,
+        activeStage: body.activeStage,
+        highestApprovedStage: body.highestApprovedStage,
+        directorMode: body.directorMode,
+        storyOrConceptText: body.storyOrConceptText,
+        lockedStyleId: body.lockedStyleId,
+        gameRuleFence: body.gameRuleFence,
+        appHeadline: body.appHeadline,
+        appPrimaryCta: body.appPrimaryCta,
+        roomExtra: body.roomExtra,
+      });
+      res.json({ ok: true, room: saved, status: sqliteStore.getStatus() });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to save studio room.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.put('/api/hub/entities/:id', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const saved = sqliteStore.upsertContinuityEntity({
+        id: req.params.id,
+        studioId: body.studioId,
+        kind: body.kind,
+        name: body.name,
+        angleLabel: body.angleLabel,
+        description: body.description,
+        reasonWhy: body.reasonWhy,
+        imageUrl: body.imageUrl,
+        pinnedToWorldBible: body.pinnedToWorldBible,
+        sourceLabel: body.sourceLabel,
+      });
+      res.json({ ok: true, entity: saved, status: sqliteStore.getStatus() });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to save continuity entity.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/hub/entities/batch', (req, res) => {
+    try {
+      const { studioId, entities } = (req.body ?? {}) as {
+        studioId?: unknown;
+        entities?: unknown;
+      };
+      if (!Array.isArray(entities) || entities.length > 60) {
+        res.status(400).json({
+          error: 'entities array (1..60 items) is required.',
+        });
+        return;
+      }
+      const saved = entities.map((item) => {
+        const obj = (item ?? {}) as Record<string, unknown>;
+        return sqliteStore.upsertContinuityEntity({
+          id: obj.id,
+          studioId: obj.studioId ?? studioId,
+          kind: obj.kind,
+          name: obj.name,
+          angleLabel: obj.angleLabel,
+          description: obj.description,
+          reasonWhy: obj.reasonWhy,
+          imageUrl: obj.imageUrl,
+          pinnedToWorldBible: obj.pinnedToWorldBible,
+          sourceLabel: obj.sourceLabel,
+        });
+      });
+      res.json({ ok: true, entities: saved, status: sqliteStore.getStatus() });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to save continuity entity batch.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/hub/entities/:id', (req, res) => {
+    try {
+      const deleted = sqliteStore.deleteContinuityEntity(req.params.id);
+      res.json({ ok: true, deleted, status: sqliteStore.getStatus() });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to delete continuity entity.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.put('/api/hub/memories/:id', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const saved = sqliteStore.upsertAgentMemory({
+        id: req.params.id,
+        targetScope: body.targetScope,
+        kind: body.kind,
+        role: body.role,
+        title: body.title,
+        text: body.text,
+        stageContext: body.stageContext,
+        pinned: body.pinned,
+        createdAt: body.createdAt,
+      });
+      res.json({ ok: true, memory: saved, status: sqliteStore.getStatus() });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to save agent memory.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/hub/memories/:id', (req, res) => {
+    try {
+      const deleted = sqliteStore.deleteAgentMemory(req.params.id);
+      res.json({ ok: true, deleted, status: sqliteStore.getStatus() });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to delete agent memory.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  const distPath = path.resolve(__dirname, 'dist');
+  const isProdStatic =
+    process.env.NODE_ENV === 'production' &&
+    fs.existsSync(path.join(distPath, 'index.html'));
+
+  if (!isProdStatic) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2106,7 +2138,9 @@ ${trimmedMessage || 'Inspect the attached reference frame and tell me how to loc
     (process.env.RUNPOD_POD_ID || process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
 
   app.listen(PORT, HOST, () => {
-    console.log(`Loom3D server running at http://${HOST}:${PORT}`);
+    console.log(
+      `NorthBarn Studio Hub running at http://${HOST}:${PORT} (SQLite WAL: ${sqliteStore.dbPath})`
+    );
   });
 }
 

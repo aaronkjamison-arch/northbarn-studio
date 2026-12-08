@@ -1,4 +1,5 @@
 export type WorldDockTab =
+  | 'director'
   | 'stage'
   | 'cinema'
   | 'synthesize'
@@ -14,6 +15,7 @@ interface WorldTopBarProps {
 }
 
 const NAV_TABS: { id: WorldDockTab; label: string }[] = [
+  { id: 'director', label: 'Film Director' },
   { id: 'stage', label: 'Stage & Cast' },
   { id: 'cinema', label: 'Camera & FX' },
   { id: 'synthesize', label: 'Synthesize' },

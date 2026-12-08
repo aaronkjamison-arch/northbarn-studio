@@ -1,0 +1,614 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export type PersistedStudioId = 'film' | 'game' | 'app';
+export type PersistedScopeId = 'hub' | PersistedStudioId;
+export type PersistedMemoryKind = 'rule' | 'note' | 'chat_turn';
+export type PersistedMemoryRole = 'user' | 'jarvis';
+
+export interface SqliteStudioRoomRecord {
+  studioId: PersistedStudioId;
+  projectTitle: string;
+  kindTag: string;
+  activeStage: number;
+  highestApprovedStage: number;
+  directorMode: 'co_direct' | 'one_shot';
+  storyOrConceptText: string;
+  lockedStyleId: string;
+  gameRuleFence: 'standard' | 'hbhl_sim' | 'pure_beef';
+  appHeadline: string;
+  appPrimaryCta: string;
+  roomExtraJson: string;
+  updatedAt: string;
+}
+
+export interface SqliteContinuityEntityRecord {
+  id: string;
+  studioId: PersistedStudioId;
+  kind: string;
+  name: string;
+  angleLabel: string;
+  description: string;
+  reasonWhy: string;
+  imageUrl: string;
+  pinnedToWorldBible: boolean;
+  sourceLabel: string;
+  updatedAt: string;
+}
+
+export interface SqliteAgentMemoryRecord {
+  id: string;
+  targetScope: PersistedScopeId;
+  kind: PersistedMemoryKind;
+  role: PersistedMemoryRole;
+  title: string;
+  text: string;
+  stageContext: number;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SqliteHubStatus {
+  engine: 'node:sqlite';
+  dbPath: string;
+  runpodTargetDbPath: '/workspace/data/northbarn-hub.db';
+  journalMode: string;
+  foreignKeysEnabled: boolean;
+  strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'];
+  counts: {
+    rooms: number;
+    entities: number;
+    memories: number;
+    total: number;
+  };
+}
+
+export interface SqliteHubSnapshot {
+  status: SqliteHubStatus;
+  rooms: SqliteStudioRoomRecord[];
+  entities: SqliteContinuityEntityRecord[];
+  memories: SqliteAgentMemoryRecord[];
+}
+
+const VALID_STUDIOS = new Set<string>(['film', 'game', 'app']);
+const VALID_SCOPES = new Set<string>(['hub', 'film', 'game', 'app']);
+const VALID_MEMORY_KINDS = new Set<string>(['rule', 'note', 'chat_turn']);
+const VALID_ROLES = new Set<string>(['user', 'jarvis']);
+const VALID_RULE_FENCES = new Set<string>(['standard', 'hbhl_sim', 'pure_beef']);
+
+export const RUNPOD_DEFAULT_DB_PATH = '/workspace/data/northbarn-hub.db';
+
+/**
+ * Resolves the active SQLite database path:
+ * 1. Explicit override argument (for isolated unit tests)
+ * 2. NORTHBARN_DB_PATH environment variable
+ * 3. /workspace/data/northbarn-hub.db automatically when /workspace exists on RunPod
+ * 4. <cwd>/data/northbarn-hub.db in local development / container preview
+ */
+export function resolveNorthBarnDbPath(overridePath?: string): string {
+  if (overridePath && overridePath.trim()) {
+    return path.resolve(overridePath.trim());
+  }
+  const envPath = process.env.NORTHBARN_DB_PATH?.trim();
+  if (envPath) {
+    return path.resolve(envPath);
+  }
+  if (process.platform !== 'win32' && fs.existsSync('/workspace')) {
+    return RUNPOD_DEFAULT_DB_PATH;
+  }
+  return path.resolve(process.cwd(), 'data', 'northbarn-hub.db');
+}
+
+function clampStr(val: unknown, maxLen: number, fallback = ''): string {
+  if (typeof val !== 'string') return fallback;
+  return val.trim().slice(0, maxLen) || fallback;
+}
+
+function clampImageUrl(val: unknown): string {
+  const fallback = '/src/assets/images/starlight_clearing_hero_1796693436652.jpg';
+  if (typeof val !== 'string' || !val.trim()) return fallback;
+  const trimmed = val.trim();
+  // Guard against multi-megabyte raw data URLs bloating SQLite rows; allow compact thumbnails <= 256 KB
+  if (trimmed.startsWith('data:image/') && trimmed.length > 262144) {
+    return fallback;
+  }
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/')
+  ) {
+    return trimmed.slice(0, 262144);
+  }
+  return fallback;
+}
+
+function sanitizeId(raw: unknown, prefix: string): string {
+  const str = typeof raw === 'string' ? raw.trim() : '';
+  const cleaned = str.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128);
+  return cleaned || `${prefix}_${Date.now()}`;
+}
+
+export class NorthBarnSqliteHubStore {
+  public readonly dbPath: string;
+  private readonly db: DatabaseSync;
+
+  constructor(overridePath?: string) {
+    this.dbPath = resolveNorthBarnDbPath(overridePath);
+    fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+    this.db = new DatabaseSync(this.dbPath);
+    this.initializeSchema();
+  }
+
+  private initializeSchema(): void {
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+
+      CREATE TABLE IF NOT EXISTS studio_rooms (
+        studio_id TEXT PRIMARY KEY CHECK (studio_id IN ('film', 'game', 'app')),
+        project_title TEXT NOT NULL,
+        kind_tag TEXT NOT NULL,
+        active_stage INTEGER NOT NULL CHECK (active_stage >= 1 AND active_stage <= 10),
+        highest_approved_stage INTEGER NOT NULL CHECK (highest_approved_stage >= 0 AND highest_approved_stage <= 10),
+        director_mode TEXT NOT NULL CHECK (director_mode IN ('co_direct', 'one_shot')),
+        story_or_concept_text TEXT NOT NULL,
+        locked_style_id TEXT NOT NULL,
+        game_rule_fence TEXT NOT NULL CHECK (game_rule_fence IN ('standard', 'hbhl_sim', 'pure_beef')),
+        app_headline TEXT NOT NULL,
+        app_primary_cta TEXT NOT NULL,
+        room_extra_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS continuity_entities (
+        id TEXT PRIMARY KEY,
+        studio_id TEXT NOT NULL CHECK (studio_id IN ('film', 'game', 'app')),
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        angle_label TEXT NOT NULL,
+        description TEXT NOT NULL,
+        reason_why TEXT NOT NULL,
+        image_url TEXT NOT NULL,
+        pinned_to_world_bible INTEGER NOT NULL CHECK (pinned_to_world_bible IN (0, 1)),
+        source_label TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS idx_continuity_entities_studio
+        ON continuity_entities (studio_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS agent_memories (
+        id TEXT PRIMARY KEY,
+        target_scope TEXT NOT NULL CHECK (target_scope IN ('hub', 'film', 'game', 'app')),
+        kind TEXT NOT NULL CHECK (kind IN ('rule', 'note', 'chat_turn')),
+        role TEXT NOT NULL CHECK (role IN ('user', 'jarvis')),
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        stage_context INTEGER NOT NULL,
+        pinned INTEGER NOT NULL CHECK (pinned IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS idx_agent_memories_scope
+        ON agent_memories (target_scope, updated_at DESC);
+    `);
+  }
+
+  public getStatus(): SqliteHubStatus {
+    const jmRow = this.db.prepare('PRAGMA journal_mode').get();
+    const fkRow = this.db.prepare('PRAGMA foreign_keys').get();
+    const roomsCount = Number(
+      this.db.prepare('SELECT COUNT(*) AS cnt FROM studio_rooms').get()?.cnt ?? 0
+    );
+    const entitiesCount = Number(
+      this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM continuity_entities')
+        .get()?.cnt ?? 0
+    );
+    const memoriesCount = Number(
+      this.db.prepare('SELECT COUNT(*) AS cnt FROM agent_memories').get()?.cnt ??
+        0
+    );
+
+    return {
+      engine: 'node:sqlite',
+      dbPath: this.dbPath,
+      runpodTargetDbPath: RUNPOD_DEFAULT_DB_PATH,
+      journalMode: String(jmRow?.journal_mode ?? 'wal').toLowerCase(),
+      foreignKeysEnabled: Number(fkRow?.foreign_keys ?? 1) === 1,
+      strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
+      counts: {
+        rooms: roomsCount,
+        entities: entitiesCount,
+        memories: memoriesCount,
+        total: roomsCount + entitiesCount + memoriesCount,
+      },
+    };
+  }
+
+  public verifyStrictTablesInSchema(): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name IN ('studio_rooms', 'continuity_entities', 'agent_memories') ORDER BY name ASC`
+      )
+      .all();
+    return rows
+      .filter((r) => /\bSTRICT\s*$/i.test(String(r.sql ?? '').trim()))
+      .map((r) => String(r.name));
+  }
+
+  public upsertStudioRoom(input: {
+    studioId: unknown;
+    projectTitle?: unknown;
+    kindTag?: unknown;
+    activeStage?: unknown;
+    highestApprovedStage?: unknown;
+    directorMode?: unknown;
+    storyOrConceptText?: unknown;
+    lockedStyleId?: unknown;
+    gameRuleFence?: unknown;
+    appHeadline?: unknown;
+    appPrimaryCta?: unknown;
+    roomExtra?: unknown;
+  }): SqliteStudioRoomRecord {
+    const studioIdRaw = typeof input.studioId === 'string' ? input.studioId.trim() : '';
+    if (!VALID_STUDIOS.has(studioIdRaw)) {
+      throw new Error(`Invalid studioId "${studioIdRaw}". Must be film, game, or app.`);
+    }
+    const studioId = studioIdRaw as PersistedStudioId;
+    const activeStage = Math.max(1, Math.min(10, Math.trunc(Number(input.activeStage) || 1)));
+    const highestApprovedStage = Math.max(
+      0,
+      Math.min(10, Math.trunc(Number(input.highestApprovedStage) || 0))
+    );
+    const directorMode: 'co_direct' | 'one_shot' =
+      input.directorMode === 'one_shot' ? 'one_shot' : 'co_direct';
+    const fenceRaw = typeof input.gameRuleFence === 'string' ? input.gameRuleFence : 'standard';
+    const gameRuleFence = (
+      VALID_RULE_FENCES.has(fenceRaw) ? fenceRaw : 'standard'
+    ) as SqliteStudioRoomRecord['gameRuleFence'];
+
+    let roomExtraJson = '{}';
+    if (input.roomExtra && typeof input.roomExtra === 'object') {
+      try {
+        const serialized = JSON.stringify(input.roomExtra);
+        if (serialized.length <= 524288) {
+          roomExtraJson = serialized;
+        }
+      } catch {
+        roomExtraJson = '{}';
+      }
+    } else if (typeof input.roomExtra === 'string' && input.roomExtra.length <= 524288) {
+      roomExtraJson = input.roomExtra;
+    }
+
+    const updatedAt = new Date().toISOString();
+    const record: SqliteStudioRoomRecord = {
+      studioId,
+      projectTitle: clampStr(input.projectTitle, 180, 'Untitled NorthBarn Project'),
+      kindTag: clampStr(input.kindTag, 120, 'Studio Project'),
+      activeStage,
+      highestApprovedStage,
+      directorMode,
+      storyOrConceptText: clampStr(input.storyOrConceptText, 12000, ''),
+      lockedStyleId: clampStr(input.lockedStyleId, 120, 'mythic_oil'),
+      gameRuleFence,
+      appHeadline: clampStr(input.appHeadline, 240, ''),
+      appPrimaryCta: clampStr(input.appPrimaryCta, 120, ''),
+      roomExtraJson,
+      updatedAt,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO studio_rooms (
+        studio_id,
+        project_title,
+        kind_tag,
+        active_stage,
+        highest_approved_stage,
+        director_mode,
+        story_or_concept_text,
+        locked_style_id,
+        game_rule_fence,
+        app_headline,
+        app_primary_cta,
+        room_extra_json,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(studio_id) DO UPDATE SET
+        project_title = excluded.project_title,
+        kind_tag = excluded.kind_tag,
+        active_stage = excluded.active_stage,
+        highest_approved_stage = excluded.highest_approved_stage,
+        director_mode = excluded.director_mode,
+        story_or_concept_text = excluded.story_or_concept_text,
+        locked_style_id = excluded.locked_style_id,
+        game_rule_fence = excluded.game_rule_fence,
+        app_headline = excluded.app_headline,
+        app_primary_cta = excluded.app_primary_cta,
+        room_extra_json = excluded.room_extra_json,
+        updated_at = excluded.updated_at
+    `);
+
+    stmt.run(
+      record.studioId,
+      record.projectTitle,
+      record.kindTag,
+      record.activeStage,
+      record.highestApprovedStage,
+      record.directorMode,
+      record.storyOrConceptText,
+      record.lockedStyleId,
+      record.gameRuleFence,
+      record.appHeadline,
+      record.appPrimaryCta,
+      record.roomExtraJson,
+      record.updatedAt
+    );
+
+    return record;
+  }
+
+  public upsertContinuityEntity(input: {
+    id?: unknown;
+    studioId: unknown;
+    kind?: unknown;
+    name?: unknown;
+    angleLabel?: unknown;
+    description?: unknown;
+    reasonWhy?: unknown;
+    imageUrl?: unknown;
+    pinnedToWorldBible?: unknown;
+    sourceLabel?: unknown;
+  }): SqliteContinuityEntityRecord {
+    const studioIdRaw = typeof input.studioId === 'string' ? input.studioId.trim() : '';
+    if (!VALID_STUDIOS.has(studioIdRaw)) {
+      throw new Error(`Invalid studioId "${studioIdRaw}" for continuity entity.`);
+    }
+    const studioId = studioIdRaw as PersistedStudioId;
+    const id = sanitizeId(input.id, `vault_${studioId}`);
+    const updatedAt = new Date().toISOString();
+
+    const record: SqliteContinuityEntityRecord = {
+      id,
+      studioId,
+      kind: clampStr(input.kind, 48, 'character'),
+      name: clampStr(input.name, 160, 'Saved Continuity Sheet'),
+      angleLabel: clampStr(input.angleLabel, 80, 'Front'),
+      description: clampStr(input.description, 4000, ''),
+      reasonWhy: clampStr(input.reasonWhy, 2000, ''),
+      imageUrl: clampImageUrl(input.imageUrl),
+      pinnedToWorldBible: Boolean(input.pinnedToWorldBible),
+      sourceLabel: clampStr(input.sourceLabel, 80, 'SQLite Vault'),
+      updatedAt,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO continuity_entities (
+        id,
+        studio_id,
+        kind,
+        name,
+        angle_label,
+        description,
+        reason_why,
+        image_url,
+        pinned_to_world_bible,
+        source_label,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        studio_id = excluded.studio_id,
+        kind = excluded.kind,
+        name = excluded.name,
+        angle_label = excluded.angle_label,
+        description = excluded.description,
+        reason_why = excluded.reason_why,
+        image_url = excluded.image_url,
+        pinned_to_world_bible = excluded.pinned_to_world_bible,
+        source_label = excluded.source_label,
+        updated_at = excluded.updated_at
+    `);
+
+    stmt.run(
+      record.id,
+      record.studioId,
+      record.kind,
+      record.name,
+      record.angleLabel,
+      record.description,
+      record.reasonWhy,
+      record.imageUrl,
+      record.pinnedToWorldBible ? 1 : 0,
+      record.sourceLabel,
+      record.updatedAt
+    );
+
+    return record;
+  }
+
+  public deleteContinuityEntity(id: string): boolean {
+    const cleanId = sanitizeId(id, 'none');
+    const res = this.db
+      .prepare('DELETE FROM continuity_entities WHERE id = ?')
+      .run(cleanId);
+    return Number(res.changes) > 0;
+  }
+
+  public upsertAgentMemory(input: {
+    id?: unknown;
+    targetScope?: unknown;
+    kind?: unknown;
+    role?: unknown;
+    title?: unknown;
+    text?: unknown;
+    stageContext?: unknown;
+    pinned?: unknown;
+    createdAt?: unknown;
+  }): SqliteAgentMemoryRecord {
+    const scopeRaw = typeof input.targetScope === 'string' ? input.targetScope.trim() : 'hub';
+    const targetScope = (
+      VALID_SCOPES.has(scopeRaw) ? scopeRaw : 'hub'
+    ) as PersistedScopeId;
+
+    const kindRaw = typeof input.kind === 'string' ? input.kind.trim() : 'note';
+    const kind = (
+      VALID_MEMORY_KINDS.has(kindRaw) ? kindRaw : 'note'
+    ) as PersistedMemoryKind;
+
+    const roleRaw = typeof input.role === 'string' ? input.role.trim() : 'user';
+    const role = (VALID_ROLES.has(roleRaw) ? roleRaw : 'user') as PersistedMemoryRole;
+
+    const id = sanitizeId(input.id, `mem_${targetScope}`);
+    const nowIso = new Date().toISOString();
+    const createdAt = clampStr(input.createdAt, 64, nowIso);
+    const stageContext = Math.max(1, Math.min(10, Math.trunc(Number(input.stageContext) || 1)));
+
+    const record: SqliteAgentMemoryRecord = {
+      id,
+      targetScope,
+      kind,
+      role,
+      title: clampStr(input.title, 180, 'Studio Memory'),
+      text: clampStr(input.text, 16000, ''),
+      stageContext,
+      pinned: Boolean(input.pinned),
+      createdAt,
+      updatedAt: nowIso,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO agent_memories (
+        id,
+        target_scope,
+        kind,
+        role,
+        title,
+        text,
+        stage_context,
+        pinned,
+        created_at,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        target_scope = excluded.target_scope,
+        kind = excluded.kind,
+        role = excluded.role,
+        title = excluded.title,
+        text = excluded.text,
+        stage_context = excluded.stage_context,
+        pinned = excluded.pinned,
+        updated_at = excluded.updated_at
+    `);
+
+    stmt.run(
+      record.id,
+      record.targetScope,
+      record.kind,
+      record.role,
+      record.title,
+      record.text,
+      record.stageContext,
+      record.pinned ? 1 : 0,
+      record.createdAt,
+      record.updatedAt
+    );
+
+    return record;
+  }
+
+  public deleteAgentMemory(id: string): boolean {
+    const cleanId = sanitizeId(id, 'none');
+    const res = this.db
+      .prepare('DELETE FROM agent_memories WHERE id = ?')
+      .run(cleanId);
+    return Number(res.changes) > 0;
+  }
+
+  public loadSnapshot(): SqliteHubSnapshot {
+    const roomRows = this.db
+      .prepare('SELECT * FROM studio_rooms ORDER BY studio_id ASC')
+      .all();
+    const entityRows = this.db
+      .prepare(
+        'SELECT * FROM continuity_entities ORDER BY updated_at DESC LIMIT 200'
+      )
+      .all();
+    const memoryRows = this.db
+      .prepare('SELECT * FROM agent_memories ORDER BY updated_at ASC LIMIT 300')
+      .all();
+
+    const rooms: SqliteStudioRoomRecord[] = roomRows.map((r) => ({
+      studioId: String(r.studio_id) as PersistedStudioId,
+      projectTitle: String(r.project_title),
+      kindTag: String(r.kind_tag),
+      activeStage: Number(r.active_stage),
+      highestApprovedStage: Number(r.highest_approved_stage),
+      directorMode:
+        String(r.director_mode) === 'one_shot' ? 'one_shot' : 'co_direct',
+      storyOrConceptText: String(r.story_or_concept_text),
+      lockedStyleId: String(r.locked_style_id),
+      gameRuleFence:
+        r.game_rule_fence === 'hbhl_sim' || r.game_rule_fence === 'pure_beef'
+          ? (r.game_rule_fence as 'hbhl_sim' | 'pure_beef')
+          : 'standard',
+      appHeadline: String(r.app_headline),
+      appPrimaryCta: String(r.app_primary_cta),
+      roomExtraJson: String(r.room_extra_json || '{}'),
+      updatedAt: String(r.updated_at),
+    }));
+
+    const entities: SqliteContinuityEntityRecord[] = entityRows.map((e) => ({
+      id: String(e.id),
+      studioId: String(e.studio_id) as PersistedStudioId,
+      kind: String(e.kind),
+      name: String(e.name),
+      angleLabel: String(e.angle_label),
+      description: String(e.description),
+      reasonWhy: String(e.reason_why),
+      imageUrl: String(e.image_url),
+      pinnedToWorldBible: Number(e.pinned_to_world_bible) === 1,
+      sourceLabel: String(e.source_label),
+      updatedAt: String(e.updated_at),
+    }));
+
+    const memories: SqliteAgentMemoryRecord[] = memoryRows.map((m) => ({
+      id: String(m.id),
+      targetScope: String(m.target_scope) as PersistedScopeId,
+      kind: String(m.kind) as PersistedMemoryKind,
+      role: String(m.role) === 'jarvis' ? 'jarvis' : 'user',
+      title: String(m.title),
+      text: String(m.text),
+      stageContext: Number(m.stage_context),
+      pinned: Number(m.pinned) === 1,
+      createdAt: String(m.created_at),
+      updatedAt: String(m.updated_at),
+    }));
+
+    return {
+      status: this.getStatus(),
+      rooms,
+      entities,
+      memories,
+    };
+  }
+
+  public close(): void {
+    this.db.close();
+  }
+}
+
+let _singletonStore: NorthBarnSqliteHubStore | null = null;
+
+export function getSharedNorthBarnSqliteStore(): NorthBarnSqliteHubStore {
+  if (!_singletonStore) {
+    _singletonStore = new NorthBarnSqliteHubStore();
+  }
+  return _singletonStore;
+}

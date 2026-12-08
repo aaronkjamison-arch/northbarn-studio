@@ -48,7 +48,6 @@ import {
 import { AiXRayDrawer } from './components/AiXRayDrawer';
 import { CloudGpuDrawer } from './components/CloudGpuDrawer';
 import {
-  buildLocalDirectorPlan,
   computeContextBreakdown,
   estimateTokens,
   formatArgsSummary,
@@ -118,15 +117,17 @@ import {
   type SnapDockTabId,
   type VaultEntitySheet,
 } from './hub/northBarnStudioStore';
+import { AgentManualModal } from './components/northbarn/AgentManualModal';
 import {
-  deleteAgentMemoryFromFirestore,
-  loadAllPersistedStudioState,
-  saveAgentMemoryToFirestore,
-  saveContinuityEntityToFirestore,
-  saveStudioRoomBlueprintToFirestore,
-  subscribeToFirebaseAuthReady,
-  testFirestoreConnectionOnce,
-} from './hub/studioFirestorePersistence';
+  deleteAgentMemoryFromSqlite,
+  deleteContinuityEntityFromSqlite,
+  loadAllPersistedStudioStateFromSqlite,
+  saveAgentMemoryToSqlite,
+  saveContinuityEntitiesBatchToSqlite,
+  saveContinuityEntityToSqlite,
+  saveStudioRoomBlueprintToSqlite,
+  type ClientSqliteHubStatus,
+} from './hub/studioSqlitePersistence';
 import {
   buildNorthBarnDriveJobPayload,
   clampSafeVace,
@@ -154,9 +155,15 @@ import { WorldExportModal } from './components/WorldExportModal';
 import type { WorldDockTab } from './components/WorldTopBar';
 import {
   WorldViewport,
+  type BlockingPassMode,
   type WorldCameraMode,
   type WorldViewportHandle,
 } from './components/WorldViewport';
+import {
+  createDefaultMusicVideoFilmProject,
+  evaluateFilmProjectAtTime,
+  type FilmDirectorProject,
+} from './world/filmDirectorStudio';
 import {
   DEFAULT_ANTI_CHEAT_RULES,
   DEFAULT_TRAINED_POLICY,
@@ -245,7 +252,7 @@ export default function App() {
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
   // =========================================================================
-  // NORTH BARN MULTI-STUDIO ISOLATED ROOMS, SNAP DOCK & FIRESTORE MEMORY
+  // NORTH BARN MULTI-STUDIO ISOLATED ROOMS, SNAP DOCK & SQLITE WAL MEMORY
   // =========================================================================
   const [nbState, setNbState] = useState<NorthBarnMultiStudioState>(() => {
     const init = createInitialNorthBarnMultiStudioState();
@@ -261,10 +268,11 @@ export default function App() {
     }
     return init;
   });
-  const [cloudMemoryEmail, setCloudMemoryEmail] = useState<string | null>(null);
-  const [cloudSyncedCount, setCloudSyncedCount] = useState<number>(0);
+  const [sqliteStatus, setSqliteStatus] =
+    useState<ClientSqliteHubStatus | null>(null);
+  const [sqliteSyncedCount, setSqliteSyncedCount] = useState<number>(0);
+  const [agentManualOpen, setAgentManualOpen] = useState<boolean>(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
-  const hydratedUidRef = useRef<string | null>(null);
   const jarvisAbortRef = useRef<AbortController | null>(null);
   const blueprintSaveTimerRef = useRef<number | null>(null);
 
@@ -338,7 +346,25 @@ export default function App() {
   const [world, setWorld] = useState<WorldGenome>(() =>
     structuredClone(WORLD_ARCHETYPES[0])
   );
-  const [worldTab, setWorldTab] = useState<WorldDockTab>('stage');
+  const [worldTab, setWorldTab] = useState<WorldDockTab>('director');
+  const [filmProject, setFilmProject] = useState<FilmDirectorProject>(() => {
+    try {
+      const saved = window.localStorage.getItem('loom3d_film_director_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as FilmDirectorProject;
+        if (parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Fallback to default music video base
+    }
+    return createDefaultMusicVideoFilmProject();
+  });
+  const [filmPlaying, setFilmPlaying] = useState(false);
+  const [filmPlayheadSec, setFilmPlayheadSec] = useState(0);
+  const [recordingControlVideo, setRecordingControlVideo] = useState(false);
+  const [controlVideoPct, setControlVideoPct] = useState(0);
   const [cinemaStage, setCinemaStage] = useState<CinemaStageConfig>(() =>
     structuredClone(DEFAULT_CINEMA_STAGE_CONFIG)
   );
@@ -500,6 +526,28 @@ export default function App() {
     () => computeWorldTokenEconomy(world, compiledWorld.totalTriangles),
     [world, compiledWorld.totalTriangles]
   );
+
+  const liveFilmFrame = useMemo(
+    () =>
+      evaluateFilmProjectAtTime(
+        filmProject,
+        filmPlayheadSec,
+        compiledWorld.grid,
+        world
+      ),
+    [filmProject, filmPlayheadSec, compiledWorld.grid, world]
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'loom3d_film_director_v1',
+        JSON.stringify(filmProject)
+      );
+    } catch {
+      // Ignore storage quota / private mode
+    }
+  }, [filmProject]);
 
   const worldCameraMode: WorldCameraMode =
     worldTab === 'playtest'
@@ -769,8 +817,11 @@ export default function App() {
   const handleSelectWorldTab = (tab: WorldDockTab) => {
     setWorldTab(tab);
     setDockCollapsed(false);
+    if (tab !== 'director') {
+      setFilmPlaying(false);
+    }
     if (tab === 'geology') setShowWorldDiagnostics(true);
-    else if (tab === 'cinema') setShowWorldDiagnostics(false);
+    else if (tab === 'cinema' || tab === 'director') setShowWorldDiagnostics(false);
   };
 
   const handleReplaceWorld = (nextWorld: WorldGenome) => {
@@ -835,14 +886,89 @@ export default function App() {
     [latestShotPack, handleCaptureWan22ShotPack]
   );
 
+  const handleCaptureShotPackWithControlVideo = useCallback(async () => {
+    if (!worldViewportRef.current || recordingControlVideo) return;
+    setRecordingControlVideo(true);
+    setControlVideoPct(0);
+    try {
+      const pack =
+        await worldViewportRef.current.captureWan22ShotPackWithControlVideo({
+          sculptLabel: sculptActorLabel,
+          durationSec: 2.2,
+          fps: 15,
+          onProgress: (pct) => setControlVideoPct(pct),
+        });
+      setLatestShotPack(pack);
+    } finally {
+      setRecordingControlVideo(false);
+      setControlVideoPct(0);
+    }
+  }, [recordingControlVideo, sculptActorLabel]);
+
+  const handleBakeSceneToRealismOverlay = useCallback(
+    async (sceneId: string) => {
+      if (!worldViewportRef.current || recordingControlVideo) return;
+      setFilmPlaying(false);
+      setRecordingControlVideo(true);
+      setControlVideoPct(0);
+      try {
+        const pack = await worldViewportRef.current.captureDirectedSceneShotPack({
+          sceneId,
+          sculptLabel: sculptActorLabel,
+          fps: 15,
+          onProgress: (pct) => setControlVideoPct(pct),
+        });
+        if (pack) {
+          setLatestShotPack(pack);
+          setXrayOpen(false);
+          setCloudGpuOpen(true);
+        }
+      } finally {
+        setRecordingControlVideo(false);
+        setControlVideoPct(0);
+      }
+    },
+    [recordingControlVideo, sculptActorLabel]
+  );
+
+  const handleExportDirectedMovie = useCallback(
+    async (opts: {
+      scope: 'active_scene' | 'full_film';
+      passMode: BlockingPassMode;
+    }) => {
+      if (!worldViewportRef.current || recordingControlVideo) return;
+      setFilmPlaying(false);
+      setRecordingControlVideo(true);
+      setControlVideoPct(0);
+      try {
+        await worldViewportRef.current.recordDirectedFilmVideo({
+          scope: opts.scope,
+          passMode: opts.passMode,
+          fps: 20,
+          download: true,
+          onProgress: (pct) => setControlVideoPct(pct),
+        });
+      } finally {
+        setRecordingControlVideo(false);
+        setControlVideoPct(0);
+      }
+    },
+    [recordingControlVideo]
+  );
+
   // =========================================================================
-  // GOOGLE DRIVE WORKSPACE BRIDGE & JARVIS CO-DIRECTOR HANDLERS
+  // BUILT-IN SQLITE (WAL + STRICT) PERSISTENCE & OPTIONAL GOOGLE DRIVE BRIDGE
   // =========================================================================
-  // =========================================================================
-  // GOOGLE DRIVE + FIRESTORE PERSISTENT CONTINUITY & ISOLATED JARVIS HANDLERS
-  // =========================================================================
+  const applySqliteStatus = useCallback(
+    (status: ClientSqliteHubStatus | null) => {
+      if (!status) return;
+      setSqliteStatus(status);
+      setSqliteSyncedCount(status.counts.total);
+    },
+    []
+  );
+
   useEffect(() => {
-    void testFirestoreConnectionOnce();
     const unsubDrive = initDriveAuth(
       (user) => {
         setDriveUserEmail(user.email);
@@ -853,36 +979,31 @@ export default function App() {
       }
     );
 
-    const unsubFirestoreAuth = subscribeToFirebaseAuthReady((fbUser) => {
-      if (fbUser) {
-        setCloudMemoryEmail(fbUser.email);
-        if (hydratedUidRef.current !== fbUser.uid) {
-          hydratedUidRef.current = fbUser.uid;
-          void loadAllPersistedStudioState(
-            createInitialNorthBarnMultiStudioState()
-          )
-            .then(({ hydratedState, loadedDocsCount }) => {
-              setCloudSyncedCount(loadedDocsCount);
-              setNbState((prev) => ({
-                ...hydratedState,
-                activeRoute: prev.activeRoute,
-                snapDockOpen: prev.snapDockOpen,
-                snapDockTab: prev.snapDockTab,
-              }));
-            })
-            .catch(() => {
-              // Structured error already logged via handleFirestoreError
-            });
+    void loadAllPersistedStudioStateFromSqlite(
+      createInitialNorthBarnMultiStudioState()
+    )
+      .then(({ hydratedState, loadedDocsCount, status }) => {
+        if (status) {
+          setSqliteStatus(status);
+          setSqliteSyncedCount(status.counts.total);
+        } else {
+          setSqliteSyncedCount(loadedDocsCount);
         }
-      } else {
-        hydratedUidRef.current = null;
-        setCloudMemoryEmail(null);
-      }
-    });
+        if (loadedDocsCount > 0) {
+          setNbState((prev) => ({
+            ...hydratedState,
+            activeRoute: prev.activeRoute,
+            snapDockOpen: prev.snapDockOpen,
+            snapDockTab: prev.snapDockTab,
+          }));
+        }
+      })
+      .catch(() => {
+        // Offline / unit harness fallback
+      });
 
     return () => {
       unsubDrive();
-      unsubFirestoreAuth();
       if (blueprintSaveTimerRef.current) {
         window.clearTimeout(blueprintSaveTimerRef.current);
       }
@@ -895,12 +1016,10 @@ export default function App() {
         window.clearTimeout(blueprintSaveTimerRef.current);
       }
       blueprintSaveTimerRef.current = window.setTimeout(() => {
-        void saveStudioRoomBlueprintToFirestore(room).then((ok) => {
-          if (ok) setCloudSyncedCount((c) => Math.max(1, c));
-        });
-      }, 1100);
+        void saveStudioRoomBlueprintToSqlite(room).then(applySqliteStatus);
+      }, 350);
     },
-    []
+    [applySqliteStatus]
   );
 
   const handleUpdateStudioRoom = useCallback(
@@ -920,21 +1039,31 @@ export default function App() {
     [scheduleSaveRoomBlueprint]
   );
 
-  const handleApproveNbStage = useCallback((studioId: IsolatedStudioId) => {
-    setNbState((prev) => {
-      const next = approveStudioStage(prev, studioId);
-      void saveStudioRoomBlueprintToFirestore(next.studios[studioId]);
-      return next;
-    });
-  }, []);
+  const handleApproveNbStage = useCallback(
+    (studioId: IsolatedStudioId) => {
+      setNbState((prev) => {
+        const next = approveStudioStage(prev, studioId);
+        void saveStudioRoomBlueprintToSqlite(next.studios[studioId]).then(
+          applySqliteStatus
+        );
+        return next;
+      });
+    },
+    [applySqliteStatus]
+  );
 
-  const handleAutoFinishNbStudio = useCallback((studioId: IsolatedStudioId) => {
-    setNbState((prev) => {
-      const next = autoFinishStudioStages(prev, studioId);
-      void saveStudioRoomBlueprintToFirestore(next.studios[studioId]);
-      return next;
-    });
-  }, []);
+  const handleAutoFinishNbStudio = useCallback(
+    (studioId: IsolatedStudioId) => {
+      setNbState((prev) => {
+        const next = autoFinishStudioStages(prev, studioId);
+        void saveStudioRoomBlueprintToSqlite(next.studios[studioId]).then(
+          applySqliteStatus
+        );
+        return next;
+      });
+    },
+    [applySqliteStatus]
+  );
 
   const handleBounceNbStage = useCallback(
     (studioId: IsolatedStudioId, targetStage: number, revisionNote: string) => {
@@ -946,11 +1075,13 @@ export default function App() {
           targetStage,
           revisionNote
         );
-        void saveStudioRoomBlueprintToFirestore(next.studios[studioId]);
+        void saveStudioRoomBlueprintToSqlite(next.studios[studioId]).then(
+          applySqliteStatus
+        );
         return next;
       });
     },
-    []
+    [applySqliteStatus]
   );
 
   const handleAddStudioVaultEntity = useCallback(
@@ -969,13 +1100,10 @@ export default function App() {
           ...room,
           vaultEntities: [newSheet, ...room.vaultEntities],
         };
-        // Persist parent room blueprint first so subcollection security rule check passes
         void (async () => {
-          const roomSaved = await saveStudioRoomBlueprintToFirestore(nextRoom);
-          if (roomSaved) {
-            await saveContinuityEntityToFirestore(studioId, newSheet);
-            setCloudSyncedCount((c) => c + 1);
-          }
+          await saveStudioRoomBlueprintToSqlite(nextRoom);
+          const status = await saveContinuityEntityToSqlite(studioId, newSheet);
+          applySqliteStatus(status);
         })();
         return {
           ...prev,
@@ -986,7 +1114,7 @@ export default function App() {
         };
       });
     },
-    []
+    [applySqliteStatus]
   );
 
   const handleTogglePinVaultEntity = useCallback(
@@ -1002,8 +1130,9 @@ export default function App() {
         const nextRoom = { ...room, vaultEntities: nextEntities };
         if (target) {
           void (async () => {
-            const ok = await saveStudioRoomBlueprintToFirestore(nextRoom);
-            if (ok) await saveContinuityEntityToFirestore(studioId, target);
+            await saveStudioRoomBlueprintToSqlite(nextRoom);
+            const status = await saveContinuityEntityToSqlite(studioId, target);
+            applySqliteStatus(status);
           })();
         }
         return {
@@ -1015,18 +1144,20 @@ export default function App() {
         };
       });
     },
-    []
+    [applySqliteStatus]
   );
 
   const handleSelectProjectPreset = useCallback(
     (studioId: IsolatedStudioId, projectId: string) => {
       setNbState((prev) => {
         const next = selectStudioProjectPreset(prev, studioId, projectId);
-        scheduleSaveRoomBlueprint(next.studios[studioId]);
+        void saveStudioRoomBlueprintToSqlite(next.studios[studioId]).then(
+          applySqliteStatus
+        );
         return next;
       });
     },
-    [scheduleSaveRoomBlueprint]
+    [applySqliteStatus]
   );
 
   const handleUpdateFilmScene = useCallback(
@@ -1055,13 +1186,12 @@ export default function App() {
           vaultEntities: [...normalized, ...room.vaultEntities],
         };
         void (async () => {
-          const roomSaved = await saveStudioRoomBlueprintToFirestore(nextRoom);
-          if (roomSaved) {
-            for (const sheet of normalized) {
-              await saveContinuityEntityToFirestore(studioId, sheet);
-            }
-            setCloudSyncedCount((c) => c + normalized.length);
-          }
+          await saveStudioRoomBlueprintToSqlite(nextRoom);
+          const status = await saveContinuityEntitiesBatchToSqlite(
+            studioId,
+            normalized
+          );
+          applySqliteStatus(status);
         })();
         return {
           ...prev,
@@ -1072,7 +1202,7 @@ export default function App() {
         };
       });
     },
-    []
+    [applySqliteStatus]
   );
 
   const handleRemoveStudioVaultEntity = useCallback(
@@ -1083,6 +1213,7 @@ export default function App() {
           ...room,
           vaultEntities: room.vaultEntities.filter((e) => e.id !== entityId),
         };
+        void deleteContinuityEntityFromSqlite(entityId).then(applySqliteStatus);
         scheduleSaveRoomBlueprint(nextRoom);
         return {
           ...prev,
@@ -1093,7 +1224,7 @@ export default function App() {
         };
       });
     },
-    [scheduleSaveRoomBlueprint]
+    [applySqliteStatus, scheduleSaveRoomBlueprint]
   );
 
   const handleAddPermanentNote = useCallback(
@@ -1120,11 +1251,11 @@ export default function App() {
         ...prev,
         permanentNotes: [note, ...prev.permanentNotes],
       }));
-      void saveAgentMemoryToFirestore({
+      void saveAgentMemoryToSqlite({
         id: note.id,
         targetScope: note.targetScope,
         kind: note.kind,
-        role: 'director',
+        role: 'user',
         title: note.title,
         text: note.text,
         stageContext:
@@ -1132,20 +1263,21 @@ export default function App() {
             ? 1
             : nbState.studios[note.targetScope].activeStage,
         pinned: note.pinned,
-      }).then((ok) => {
-        if (ok) setCloudSyncedCount((c) => c + 1);
-      });
+      }).then(applySqliteStatus);
     },
-    [nbState.studios]
+    [applySqliteStatus, nbState.studios]
   );
 
-  const handleDeletePermanentNote = useCallback((id: string) => {
-    setNbState((prev) => ({
-      ...prev,
-      permanentNotes: prev.permanentNotes.filter((n) => n.id !== id),
-    }));
-    void deleteAgentMemoryFromFirestore(id);
-  }, []);
+  const handleDeletePermanentNote = useCallback(
+    (id: string) => {
+      setNbState((prev) => ({
+        ...prev,
+        permanentNotes: prev.permanentNotes.filter((n) => n.id !== id),
+      }));
+      void deleteAgentMemoryFromSqlite(id).then(applySqliteStatus);
+    },
+    [applySqliteStatus]
+  );
 
   const handleStopScopedJarvis = useCallback(() => {
     if (jarvisAbortRef.current) {
@@ -1183,7 +1315,7 @@ export default function App() {
       );
 
       if (text.trim()) {
-        void saveAgentMemoryToFirestore({
+        void saveAgentMemoryToSqlite({
           id: userEntryId,
           targetScope: scope,
           kind: 'chat_turn',
@@ -1192,7 +1324,7 @@ export default function App() {
           text: text.trim(),
           stageContext: stageCtx,
           pinned: false,
-        });
+        }).then(applySqliteStatus);
       }
 
       handleStopScopedJarvis();
@@ -1395,7 +1527,7 @@ export default function App() {
               ...next,
               permanentNotes: [autoNote, ...next.permanentNotes],
             };
-            void saveAgentMemoryToFirestore({
+            void saveAgentMemoryToSqlite({
               id: autoNote.id,
               targetScope: scope,
               kind: autoNote.kind,
@@ -1404,7 +1536,7 @@ export default function App() {
               text: autoNote.text,
               stageContext: stageCtx,
               pinned: true,
-            });
+            }).then(applySqliteStatus);
           }
 
           if (
@@ -1461,19 +1593,19 @@ export default function App() {
               },
             };
             void (async () => {
-              const ok = await saveStudioRoomBlueprintToFirestore(updatedRoom);
-              if (ok) {
-                for (const ent of addedSheets) {
-                  await saveContinuityEntityToFirestore(scope, ent);
-                }
-              }
+              await saveStudioRoomBlueprintToSqlite(updatedRoom);
+              const status = await saveContinuityEntitiesBatchToSqlite(
+                scope,
+                addedSheets
+              );
+              applySqliteStatus(status);
             })();
           }
 
           return next;
         });
 
-        void saveAgentMemoryToFirestore({
+        void saveAgentMemoryToSqlite({
           id: jarvisEntryId,
           targetScope: scope,
           kind: 'chat_turn',
@@ -1482,7 +1614,7 @@ export default function App() {
           text: replyText,
           stageContext: stageCtx,
           pinned: false,
-        });
+        }).then(applySqliteStatus);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -1498,10 +1630,10 @@ export default function App() {
       }
     },
     [
+      applySqliteStatus,
       nbState.permanentNotes,
       nbState.studios,
       handleStopScopedJarvis,
-      scheduleSaveRoomBlueprint,
     ]
   );
 
@@ -1533,7 +1665,6 @@ export default function App() {
       const res = await googleDriveSignIn();
       if (res) {
         setDriveUserEmail(res.user.email);
-        setCloudMemoryEmail(res.user.email);
         setDriveConnected(true);
         await handleRefreshDriveScan(res.accessToken);
       }
@@ -2790,6 +2921,7 @@ export default function App() {
       if (!xrayPaired) return;
       setXrayDriving(true);
       setActiveDriveStepLabel('Checking Task Guard & planning tools...');
+      const t0 = performance.now();
       try {
         const res = await fetch('/api/agent-drive', {
           method: 'POST',
@@ -2800,11 +2932,20 @@ export default function App() {
             groundTruthPacket,
           }),
         });
-        const data = await res.json();
-        const rawCandidate: RawCandidateStep[] =
-          Array.isArray(data?.steps) && data.steps.length > 0
-            ? (data.steps as RawCandidateStep[])
-            : (buildLocalDirectorPlan(prompt) as unknown as RawCandidateStep[]);
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          steps?: unknown;
+          promptTokens?: number;
+          outputTokens?: number;
+          cachedTokens?: number;
+        };
+        if (!res.ok || !Array.isArray(data?.steps) || data.steps.length === 0) {
+          throw new Error(
+            data?.error ||
+              `Live Pair Driver failed (HTTP ${res.status}). Stopped without fallback.`
+          );
+        }
+        const rawCandidate = data.steps as RawCandidateStep[];
         const guarded = enforceTaskGuardOnPlan(prompt, rawCandidate);
         await executeLiveToolSteps(
           prompt,
@@ -2817,22 +2958,42 @@ export default function App() {
           },
           guarded.interventions
         );
-      } catch {
-        const fallback = buildLocalDirectorPlan(
-          prompt
-        ) as unknown as RawCandidateStep[];
-        const guarded = enforceTaskGuardOnPlan(prompt, fallback);
-        await executeLiveToolSteps(
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Live Pair Driver stopped.';
+        const errTurnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const promptTok = estimateTokens(prompt);
+        const failedTurn: TraceTurn = {
+          id: errTurnId,
+          timestamp: Date.now(),
           prompt,
-          guarded.steps,
-          'mission_preset',
-          {
-            promptTokens: estimateTokens(prompt),
-            outputTokens: 0,
-            cachedTokens: 0,
-          },
-          guarded.interventions
-        );
+          source: 'director_ai',
+          workspace,
+          totalDurationMs: Math.max(1, Math.round(performance.now() - t0)),
+          promptTokens: promptTok,
+          outputTokens: 0,
+          cachedTokens: 0,
+          status: 'error',
+          spans: [
+            {
+              id: `span_err_${Date.now()}`,
+              tool: 'agent_drive_stopped',
+              label: 'AI Driver Stopped (No Fallback)',
+              workspace,
+              status: 'error',
+              startOffsetMs: 0,
+              durationMs: 0,
+              argsSummary: prompt.slice(0, 80),
+              resultSummary: msg,
+              tokensIn: promptTok,
+              tokensOut: 0,
+            },
+          ],
+        };
+        setTraceTurns((prev) => [failedTurn, ...prev].slice(0, 24));
+        setJarvisError(msg);
+        setActiveDriveStepLabel(null);
+        setXrayDriving(false);
       }
     },
     [xrayPaired, workspace, groundTruthPacket, executeLiveToolSteps]
@@ -2961,6 +3122,12 @@ export default function App() {
       return `${label} — studio hero 3D asset, physically based materials, crisp edge bevels, subtle rim lighting`;
     }
     if (workspace === 'world') {
+      if (
+        worldTab === 'director' &&
+        liveFilmFrame.scene.realismOverlayPrompt.trim()
+      ) {
+        return liveFilmFrame.scene.realismOverlayPrompt.trim();
+      }
       return `${world.name} — ${world.description}`;
     }
     return engineMode === 'ecs'
@@ -2968,6 +3135,8 @@ export default function App() {
       : `${gameGenome.name} — ${gameGenome.pitch}`;
   }, [
     workspace,
+    worldTab,
+    liveFilmFrame.scene.realismOverlayPrompt,
     importedGlb,
     genome.name,
     world.name,
@@ -3057,7 +3226,7 @@ export default function App() {
           onOpenHistoryModal={() => setHistoryModalOpen(true)}
           onOpen3DCinemaStage={() => {
             setWorkspace('world');
-            setWorldTab('stage');
+            setWorldTab('director');
           }}
           onOpen3DSculptor={() => {
             setWorkspace('asset');
@@ -3069,7 +3238,9 @@ export default function App() {
             setEngineTab('academy');
           }}
           driveConnected={driveConnected}
-          cloudMemoryEmail={cloudMemoryEmail ?? driveUserEmail}
+          sqliteSavedCount={sqliteSyncedCount}
+          sqliteHydrated={sqliteStatus !== null}
+          onOpenAgentManual={() => setAgentManualOpen(true)}
           onGoogleSignIn={() => void handleSignInGoogleDrive()}
           runpodOpen={cloudGpuOpen}
           onOpenRunpodGpu={() => setCloudGpuOpen((v) => !v)}
@@ -3079,13 +3250,17 @@ export default function App() {
           <UnifiedHubLanding
             state={nbState}
             driveConnected={driveConnected}
-            driveUserEmail={driveUserEmail ?? cloudMemoryEmail}
+            driveUserEmail={driveUserEmail}
             driveAuthBusy={driveAuthBusy}
             driveScanBusy={driveScanBusy}
             driveError={driveError}
             driveScan={driveScan}
             driveSearchResults={driveSearchResults}
-            cloudSyncedCount={cloudSyncedCount}
+            sqliteSyncedCount={sqliteSyncedCount}
+            sqliteDbPath={
+              sqliteStatus?.dbPath ?? '/workspace/data/northbarn-hub.db'
+            }
+            onOpenAgentManual={() => setAgentManualOpen(true)}
             hubJarvisBusy={jarvisBusy}
             onOpenStudio={(studioId) =>
               setNbState((prev) => ({ ...prev, activeRoute: studioId }))
@@ -3093,7 +3268,7 @@ export default function App() {
             onSelectProjectPreset={handleSelectProjectPreset}
             onOpen3DCinemaStage={() => {
               setWorkspace('world');
-              setWorldTab('stage');
+              setWorldTab('director');
             }}
             onOpen3DSculptor={() => {
               setWorkspace('asset');
@@ -3119,12 +3294,14 @@ export default function App() {
                 const added = next.studios[studioId].vaultEntities[0];
                 if (added) {
                   void (async () => {
-                    const ok = await saveStudioRoomBlueprintToFirestore(
+                    await saveStudioRoomBlueprintToSqlite(
                       next.studios[studioId]
                     );
-                    if (ok) {
-                      await saveContinuityEntityToFirestore(studioId, added);
-                    }
+                    const status = await saveContinuityEntityToSqlite(
+                      studioId,
+                      added
+                    );
+                    applySqliteStatus(status);
                   })();
                 }
                 return next;
@@ -3145,7 +3322,9 @@ export default function App() {
                   activeStage: params.autoProduce ? maxStg : 1,
                   highestApprovedStage: params.autoProduce ? maxStg : 0,
                 };
-                void saveStudioRoomBlueprintToFirestore(updatedRoom);
+                void saveStudioRoomBlueprintToSqlite(updatedRoom).then(
+                  applySqliteStatus
+                );
                 return {
                   ...prev,
                   activeRoute: params.studioId,
@@ -3178,7 +3357,7 @@ export default function App() {
                         status: 'verified',
                         shaShort: 'f09a44b',
                         receiptOutput:
-                          'Stage 6 Human Gate Signed Off by Aaron · All 3 Studios & Firestore Memory Verified.',
+                          'Stage 6 Human Gate Signed Off by Aaron · All 3 Studios & SQLite WAL Memory Verified.',
                       }
                     : s
                 ),
@@ -3277,7 +3456,7 @@ export default function App() {
                 onStageBeatIn3D={(beat) => handleStageBeatIn3DCinema(beat, false)}
                 onOpenLive3DStage={() => {
                   setWorkspace('world');
-                  setWorldTab('stage');
+                  setWorldTab('director');
                 }}
                 onOpen3DSculptor={() => {
                   setWorkspace('asset');
@@ -3595,18 +3774,18 @@ export default function App() {
           onCaptureViewportPng={handleCaptureViewportPng}
           onMountForgedGlb={handleImportGlbFile}
         />
+        <AgentManualModal
+          open={agentManualOpen}
+          sqliteStatus={sqliteStatus}
+          onClose={() => setAgentManualOpen(false)}
+        />
       </div>
     );
   }
 
   return (
     <div
-      style={
-        {
-          '--xray-offset': xrayOpen || cloudGpuOpen ? '392px' : '0px',
-        } as React.CSSProperties
-      }
-      className={`relative w-screen h-screen overflow-hidden ${
+      className={`w-screen h-screen overflow-hidden flex flex-col ${
         isDarkTheme ? 'bg-[#0B0E14]' : 'bg-[#eceef2]'
       }`}
     >
@@ -3651,61 +3830,52 @@ export default function App() {
           })
         }
         isDarkTheme={isDarkTheme}
+        returnToStudioLabel={returnToStudioLabel}
+        onReturnToStudio={() => setWorkspace('hub')}
       />
 
-      {/* Persistent Return-to-Active-Studio Pill across all 3D Engines */}
-      <div className="fixed top-[64px] right-5 z-20">
-        <button
-          type="button"
-          onClick={() => setWorkspace('hub')}
-          className="min-h-[38px] px-3.5 rounded-lg bg-[#111116]/90 hover:bg-[#17171F] border border-[#F59E0B] text-[#FEF3C7] text-xs font-bold shadow-lg backdrop-blur-md"
+      {/* Workbench Split: Dedicated Left Controls Sidebar + Clean Unobstructed 3D Working Area (+ Optional Right Drawer) */}
+      <div className="flex-1 min-h-0 w-full flex flex-col md:flex-row overflow-hidden">
+        {/* Clean Unobstructed 3D Working Area */}
+        <main
+          data-testid="loom-working-area"
+          className="order-1 md:order-2 relative flex-1 min-w-0 min-h-0 h-full overflow-hidden"
         >
-          ← Return to {returnToStudioLabel}
-        </button>
-      </div>
-
-      {/* Full-Viewport 3D Canvas (single active WebGL context per 3D workspace) */}
-      <main className="w-full h-full pt-14">
-        {workspace === 'engine' ? (
-          engineMode === 'ecs' ? (
-            <EcsGraphViewport
-              ref={ecsViewportRef}
-              genome={ecsGenome}
-              cameraRigOverride={ecsCameraOverride}
-              timeScale={engineTimeScale}
-              aiDemoMode={aiDemoMode}
-              mountCustomHero={customHeroScope !== 'off'}
-              customHeroGenome={transferredAssetGenome ?? genome}
-              importedGlb={importedGlb}
-              onAuditResult={setEcsAudit}
-            />
-          ) : (
-            <PhysicsEngineViewport
-              ref={engineViewportRef}
-              genome={gameGenome}
-              cameraMode={engineCameraMode}
-              timeScale={engineTimeScale}
-              showVectors={showForceVectors}
-              aiDemoMode={aiDemoMode}
-              activePolicy={activePolicy}
-              ageTierId={ageTierId}
-              activePlay={activePlay}
-              showPlaybookOverlay={showPlaybookOverlay}
-              mirrorPlayY={mirrorPlayY}
-              customHeroGenome={transferredAssetGenome ?? genome}
-              importedGlb={importedGlb}
-              customHeroScope={customHeroScope}
-              transferredWorld={
-                worldMountedInEngine ? (transferredWorldGenome ?? world) : null
-              }
-              onPhaseChange={(nextPhase) => {
-                if (nextPhase === 'playing') {
-                  setDockCollapsed(true);
+          {workspace === 'engine' ? (
+            engineMode === 'ecs' ? (
+              <EcsGraphViewport
+                ref={ecsViewportRef}
+                genome={ecsGenome}
+                cameraRigOverride={ecsCameraOverride}
+                timeScale={engineTimeScale}
+                aiDemoMode={aiDemoMode}
+                mountCustomHero={customHeroScope !== 'off'}
+                customHeroGenome={transferredAssetGenome ?? genome}
+                importedGlb={importedGlb}
+                onAuditResult={setEcsAudit}
+              />
+            ) : (
+              <PhysicsEngineViewport
+                ref={engineViewportRef}
+                genome={gameGenome}
+                cameraMode={engineCameraMode}
+                timeScale={engineTimeScale}
+                showVectors={showForceVectors}
+                aiDemoMode={aiDemoMode}
+                activePolicy={activePolicy}
+                ageTierId={ageTierId}
+                activePlay={activePlay}
+                showPlaybookOverlay={showPlaybookOverlay}
+                mirrorPlayY={mirrorPlayY}
+                customHeroGenome={transferredAssetGenome ?? genome}
+                importedGlb={importedGlb}
+                customHeroScope={customHeroScope}
+                transferredWorld={
+                  worldMountedInEngine ? (transferredWorldGenome ?? world) : null
                 }
-              }}
-              onRequestTimeTravel={handleOpenTimeTravel}
-            />
-          )
+                onRequestTimeTravel={handleOpenTimeTravel}
+              />
+            )
         ) : workspace === 'asset' ? (
           <StudioViewport
             ref={assetViewportRef}
@@ -3744,6 +3914,11 @@ export default function App() {
             importedGlb={importedGlb}
             markGlbSlots={markGlbSlots}
             rendererBackend={rendererBackend}
+            filmDirectorActive={worldTab === 'director'}
+            filmProject={filmProject}
+            filmPlayheadSec={filmPlayheadSec}
+            filmPlaying={filmPlaying}
+            onFilmPlayheadChange={setFilmPlayheadSec}
             onBackendStatusChange={({ activeBackend, probe }) => {
               setActiveRendererBackend(activeBackend);
               setWebGpuReport(probe);
@@ -3777,85 +3952,93 @@ export default function App() {
               }
             }}
           />
-        )}
-      </main>
+          )}
 
-      {/* Quiet Unboxed Top-Left Metadata for Sculpt & Cinema */}
-      {workspace === 'asset' && (
-        <div
-          className={`fixed top-[72px] left-6 z-10 pointer-events-none select-none max-w-md ${
-            isDarkBackdrop ? 'text-slate-100' : 'text-slate-900'
-          }`}
-        >
-          <h1 className="font-display text-xl font-semibold tracking-tight leading-tight">
-            {importedGlb ? importedGlb.name : genome.name}
-          </h1>
-          <p
-            className={`mt-1 text-xs font-mono-tabular ${
-              isDarkBackdrop ? 'text-slate-400' : 'text-slate-500'
-            }`}
-          >
-            {importedGlb ? (
-              <>
-                Imported Blender GLB · {importedGlb.triangleCount.toLocaleString()} tris ·{' '}
-                {importedGlb.widthM}×{importedGlb.heightM}×{importedGlb.depthM}m
-              </>
-            ) : (
-              <>
-                {genome.category} · {assembly.parts.length} parts
-                {carveCount > 0 ? ` · ${carveCount} carve` : ''} ·{' '}
-                {assembly.totalTriangles.toLocaleString()} tris ·{' '}
-                {assetTokenEconomy.wireTokens} wire tokens
-              </>
-            )}
-          </p>
-        </div>
-      )}
+          {/* Quiet Unboxed Top-Left Metadata inside the clean 3D working area */}
+          {workspace === 'asset' && (
+            <div
+              className={`absolute top-3.5 left-5 z-10 pointer-events-none select-none max-w-md ${
+                isDarkBackdrop ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <h1 className="font-display text-xl font-semibold tracking-tight leading-tight">
+                {importedGlb ? importedGlb.name : genome.name}
+              </h1>
+              <p
+                className={`mt-1 text-xs font-mono-tabular ${
+                  isDarkBackdrop ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                {importedGlb ? (
+                  <>
+                    Imported Blender GLB · {importedGlb.triangleCount.toLocaleString()} tris ·{' '}
+                    {importedGlb.widthM}×{importedGlb.heightM}×{importedGlb.depthM}m
+                  </>
+                ) : (
+                  <>
+                    {genome.category} · {assembly.parts.length} parts
+                    {carveCount > 0 ? ` · ${carveCount} carve` : ''} ·{' '}
+                    {assembly.totalTriangles.toLocaleString()} tris ·{' '}
+                    {assetTokenEconomy.wireTokens} wire tokens
+                  </>
+                )}
+              </p>
+            </div>
+          )}
 
-      {workspace === 'world' && (
-        <div
-          className={`fixed top-[72px] left-6 z-10 pointer-events-none select-none max-w-lg ${
-            isDarkSky
-              ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
-              : 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.75)]'
-          }`}
-        >
-          <h1 className="font-display text-xl font-semibold tracking-tight leading-tight">
-            {activeVenueTitle}
-          </h1>
-          <p
-            className={`mt-1 text-xs font-mono-tabular ${
-              isDarkSky ? 'text-slate-200' : 'text-slate-700'
-            }`}
-          >
-            {cinemaStage.mode === 'indoor_room' ? (
-              <>
-                Blender-Free Stage · {activeCastCount} floor-plan marks ·{' '}
-                {cinema.focalLengthMm}mm {cinema.rigMode} ·{' '}
-                {cinemaStage.beatFx.preset === 'off'
-                  ? 'Clean lighting'
-                  : `60fps ${
-                      BEAT_FX_PRESETS.find((f) => f.id === cinemaStage.beatFx.preset)
-                        ?.label ?? 'Beat FX'
-                    } @ ${cinemaStage.beatFx.bpm} BPM`}
-              </>
-            ) : (
-              <>
-                {world.genre} · {activeCastCount} floor-plan marks ·{' '}
-                {compiledWorld.physics.walkablePct}% walkable ·{' '}
-                {worldTokenEconomy.wireTokens} SWG tokens
-              </>
-            )}
-          </p>
-        </div>
-      )}
+          {workspace === 'world' && (
+            <div
+              className={`absolute top-3 left-5 z-10 pointer-events-none select-none max-w-2xl ${
+                isDarkSky
+                  ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]'
+                  : 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.75)]'
+              }`}
+            >
+              <h1 className="font-display text-lg font-semibold tracking-tight leading-tight truncate">
+                {worldTab === 'director' ? filmProject.title : activeVenueTitle}
+              </h1>
+              <p
+                className={`mt-0.5 text-xs font-mono-tabular truncate ${
+                  isDarkSky ? 'text-slate-200' : 'text-slate-700'
+                }`}
+              >
+                {worldTab === 'director' ? (
+                  <>
+                    Cut {liveFilmFrame.sceneIndex + 1}/{liveFilmFrame.sceneCount} ·{' '}
+                    {liveFilmFrame.scene.title} · {liveFilmFrame.focalLengthMm}mm ·{' '}
+                    {filmProject.bpm} BPM · VACE {liveFilmFrame.recommendedVaceStrength.toFixed(2)}
+                  </>
+                ) : cinemaStage.mode === 'indoor_room' ? (
+                  <>
+                    Blender-Free Stage · {activeCastCount} floor-plan marks ·{' '}
+                    {cinema.focalLengthMm}mm {cinema.rigMode} ·{' '}
+                    {cinemaStage.beatFx.preset === 'off'
+                      ? 'Clean lighting'
+                      : `60fps ${
+                          BEAT_FX_PRESETS.find((f) => f.id === cinemaStage.beatFx.preset)
+                            ?.label ?? 'Beat FX'
+                        } @ ${cinemaStage.beatFx.bpm} BPM`}
+                  </>
+                ) : (
+                  <>
+                    {world.genre} · {activeCastCount} floor-plan marks ·{' '}
+                    {compiledWorld.physics.walkablePct}% walkable ·{' '}
+                    {worldTokenEconomy.wireTokens} SWG tokens
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+        </main>
 
-      {/* Collapsible Unified Bottom Control Dock */}
-      {workspace === 'engine' ? (
-        <EngineDock
-          activeTab={engineTab}
-          collapsed={dockCollapsed}
-          onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+        {/* Dedicated Left Controls Sidebar (never floats over the 3D working canvas) */}
+        <div className="order-2 md:order-1 shrink-0 flex flex-col min-h-0 md:h-full">
+          {workspace === 'engine' ? (
+            <EngineDock
+              activeTab={engineTab}
+              onSelectTab={handleSelectEngineTab}
+              collapsed={dockCollapsed}
+              onToggleCollapsed={() => setDockCollapsed((c) => !c)}
           engineMode={engineMode}
           onChangeEngineMode={(nextMode) => {
             setEngineMode(nextMode);
@@ -3970,6 +4153,7 @@ export default function App() {
       ) : workspace === 'asset' ? (
         <StudioDock
           activeTab={assetTab}
+          onSelectTab={handleSelectAssetTab}
           collapsed={dockCollapsed}
           onToggleCollapsed={() => setDockCollapsed((c) => !c)}
           genome={genome}
@@ -4061,6 +4245,9 @@ export default function App() {
               );
             }
           }}
+          onCaptureShotPackWithControlVideo={handleCaptureShotPackWithControlVideo}
+          recordingControlVideo={recordingControlVideo}
+          controlVideoPct={controlVideoPct}
           onSendShotPackToCloudGpu={() => handleSendShotPackToCloudGpu()}
           onReplaceWorld={handleReplaceWorld}
           onSampleLatent={handleSampleWorldLatent}
@@ -4082,8 +4269,68 @@ export default function App() {
           onFocusLandmark={(id) => worldViewportRef.current?.focusLandmark(id)}
           onExitPlaytest={() => setWorldTab('stage')}
           onSendWorldToGameEngine={handleSendWorldToGameEngine}
+          filmProject={filmProject}
+          onChangeFilmProject={setFilmProject}
+          liveFilmFrame={liveFilmFrame}
+          filmPlaying={filmPlaying}
+          filmPlayheadSec={filmPlayheadSec}
+          onToggleFilmPlay={() => setFilmPlaying((prev) => !prev)}
+          onSeekFilmPlayhead={(sec) => {
+            setFilmPlaying(false);
+            setFilmPlayheadSec(sec);
+          }}
+          onBakeSceneToRealismOverlay={handleBakeSceneToRealismOverlay}
+          onExportDirectedMovie={handleExportDirectedMovie}
         />
-      )}
+        )}
+        </div>
+
+        {/* Optional Right Docked Drawers (docked outside the 3D working area so nothing overlaps the canvas) */}
+        <div className="order-3 shrink-0 flex flex-col min-h-0 md:h-full">
+          <AiXRayDrawer
+            docked
+            open={xrayOpen}
+            onClose={() => setXrayOpen(false)}
+            isDarkTheme={isDarkTheme}
+            paired={xrayPaired}
+            onTogglePaired={() => {
+              setXrayPaired((prev) => {
+                if (prev) driveAbortRef.current = true;
+                return !prev;
+              });
+            }}
+            driving={xrayDriving}
+            activeStepLabel={activeDriveStepLabel}
+            onStopDriving={() => {
+              driveAbortRef.current = true;
+            }}
+            onRunDirectorPrompt={(prompt) => {
+              void handleRunDirectorPrompt(prompt);
+            }}
+            onRunMissionPreset={handleRunMissionPreset}
+            onTestCheaterCatch={handleTestCheaterCatch}
+            guardHistory={guardHistory}
+            turns={traceTurns}
+            onClearTurns={() => setTraceTurns([])}
+            contextBreakdown={contextBreakdown}
+            toolStats={toolStats}
+            groundTruthSummary={groundTruthSummary}
+          />
+
+          <CloudGpuDrawer
+            docked
+            open={cloudGpuOpen}
+            onClose={() => setCloudGpuOpen(false)}
+            isDarkTheme={isDarkTheme}
+            workspace={workspace}
+            defaultPromptSeed={cloudDefaultPromptSeed}
+            defaultSlug={cloudDefaultSlug}
+            injectedShotPack={latestShotPack}
+            onCaptureViewportPng={handleCaptureViewportPng}
+            onMountForgedGlb={handleImportGlbFile}
+          />
+        </div>
+      </div>
 
       {/* Export Dialogs */}
       <ExportModal
@@ -4138,49 +4385,6 @@ export default function App() {
         }}
       />
 
-      {/* Live Pair & AI X-Ray Slide-Over Drawer (pi-marimo + pi-viewer pattern) */}
-      <AiXRayDrawer
-        open={xrayOpen}
-        onClose={() => setXrayOpen(false)}
-        isDarkTheme={isDarkTheme}
-        paired={xrayPaired}
-        onTogglePaired={() => {
-          setXrayPaired((prev) => {
-            if (prev) driveAbortRef.current = true;
-            return !prev;
-          });
-        }}
-        driving={xrayDriving}
-        activeStepLabel={activeDriveStepLabel}
-        onStopDriving={() => {
-          driveAbortRef.current = true;
-        }}
-        onRunDirectorPrompt={(prompt) => {
-          void handleRunDirectorPrompt(prompt);
-        }}
-        onRunMissionPreset={handleRunMissionPreset}
-        onTestCheaterCatch={handleTestCheaterCatch}
-        guardHistory={guardHistory}
-        turns={traceTurns}
-        onClearTurns={() => setTraceTurns([])}
-        contextBreakdown={contextBreakdown}
-        toolStats={toolStats}
-        groundTruthSummary={groundTruthSummary}
-      />
-
-      {/* 48 GB Cloud GPU & Headless ComfyUI Bridge Slide-Over Drawer */}
-      <CloudGpuDrawer
-        open={cloudGpuOpen}
-        onClose={() => setCloudGpuOpen(false)}
-        isDarkTheme={isDarkTheme}
-        workspace={workspace}
-        defaultPromptSeed={cloudDefaultPromptSeed}
-        defaultSlug={cloudDefaultSlug}
-        injectedShotPack={latestShotPack}
-        onCaptureViewportPng={handleCaptureViewportPng}
-        onMountForgedGlb={handleImportGlbFile}
-      />
-
       {/* Organic Hero Character Forge Modal (264³ SDF + 2048² UV Projection + 79-Bone Rig + PBD Cloth & Braids) */}
       <CharacterForgeModal
         open={characterForgeOpen}
@@ -4198,6 +4402,13 @@ export default function App() {
         defaultTargetMarkId={characterForgeTargetMarkId}
         onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
         onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
+      />
+
+      {/* Extensive AI Agent Operational Field Manual (AGENTS.md + SQLite WAL Inspector) */}
+      <AgentManualModal
+        open={agentManualOpen}
+        sqliteStatus={sqliteStatus}
+        onClose={() => setAgentManualOpen(false)}
       />
     </div>
   );

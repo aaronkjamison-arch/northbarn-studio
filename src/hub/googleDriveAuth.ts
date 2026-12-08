@@ -1,12 +1,3 @@
-import { initializeApp, getApps } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  type User,
-} from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
 import {
   classifyStudioDriveFile,
   detectDuplicateDriveFolders,
@@ -15,48 +6,158 @@ import {
   type StudioDriveFileItem,
 } from './studioHubPlanner';
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+export interface DriveAuthUser {
+  email: string | null;
+  displayName?: string | null;
+}
 
-const provider = new GoogleAuthProvider();
-for (const scope of GOOGLE_DRIVE_SCOPES) {
-  provider.addScope(scope);
+interface GisTokenResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GisTokenClient {
+  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (resp: GisTokenResponse) => void;
+            error_callback?: (err: { message?: string; type?: string }) => void;
+          }) => GisTokenClient;
+          revoke?: (token: string, done?: () => void) => void;
+        };
+      };
+    };
+  }
 }
 
 // Strictly in-memory token cache (never stored in localStorage or sessionStorage)
-let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedDriveUser: DriveAuthUser | null = null;
+let gisLoadPromise: Promise<void> | null = null;
+
+function ensureGoogleIdentityScript(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  if (gisLoadPromise) return gisLoadPromise;
+
+  gisLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[data-northbarn-gis="1"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener(
+        'error',
+        () => reject(new Error('Failed to load Google Identity Services.')),
+        { once: true }
+      );
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.dataset.northbarnGis = '1';
+    script.onload = () => resolve();
+    script.onerror = () => {
+      gisLoadPromise = null;
+      reject(new Error('Failed to load Google Identity Services script.'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return gisLoadPromise;
+}
 
 export function initDriveAuth(
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: (user: User | null) => void
-) {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user && cachedAccessToken) {
-      onAuthSuccess?.(user, cachedAccessToken);
-    } else if (!isSigningIn) {
-      cachedAccessToken = null;
-      onAuthFailure?.(user);
-    }
-  });
+  onAuthSuccess?: (user: DriveAuthUser, token: string) => void,
+  onAuthFailure?: (user: DriveAuthUser | null) => void
+): () => void {
+  if (cachedDriveUser && cachedAccessToken) {
+    onAuthSuccess?.(cachedDriveUser, cachedAccessToken);
+  } else {
+    onAuthFailure?.(null);
+  }
+  return () => {
+    // No external Firebase listener teardown needed
+  };
 }
 
 export async function googleDriveSignIn(): Promise<{
-  user: User;
+  user: DriveAuthUser;
   accessToken: string;
 } | null> {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Google sign-in succeeded, but no Google Drive token was returned.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
+  const clientId = (
+    import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined
+  )?.trim();
+
+  if (!clientId) {
+    throw new Error(
+      'Optional Google Drive OAuth requires VITE_GOOGLE_CLIENT_ID in .env (Studio persistence already saves automatically to built-in SQLite WAL).'
+    );
   }
+
+  await ensureGoogleIdentityScript();
+  const oauth2 = window.google?.accounts?.oauth2;
+  if (!oauth2) {
+    throw new Error('Google Identity Services OAuth2 client is unavailable.');
+  }
+
+  const accessToken = await new Promise<string>((resolve, reject) => {
+    const tokenClient = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: [...GOOGLE_DRIVE_SCOPES, 'https://www.googleapis.com/auth/userinfo.email'].join(' '),
+      callback: (resp) => {
+        if (resp.error || !resp.access_token) {
+          reject(
+            new Error(
+              resp.error_description ||
+                resp.error ||
+                'Google Drive access token was not granted.'
+            )
+          );
+          return;
+        }
+        resolve(resp.access_token);
+      },
+      error_callback: (err) => {
+        reject(new Error(err.message || 'Google OAuth popup closed or blocked.'));
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: 'consent' });
+  });
+
+  let email: string | null = 'Google Drive Connected';
+  try {
+    const profileRes = await fetch(
+      'https://www.googleapis.com/oauth2/v3/userinfo',
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+    if (profileRes.ok) {
+      const profileJson = (await profileRes.json()) as {
+        email?: string;
+        name?: string;
+      };
+      email = profileJson.email || profileJson.name || email;
+    }
+  } catch {
+    // Non-fatal: Drive token itself is valid
+  }
+
+  cachedAccessToken = accessToken;
+  cachedDriveUser = { email };
+  return { user: cachedDriveUser, accessToken };
 }
 
 export function getDriveAccessToken(): string | null {
@@ -64,8 +165,12 @@ export function getDriveAccessToken(): string | null {
 }
 
 export async function googleDriveLogout(): Promise<void> {
-  await auth.signOut();
+  const token = cachedAccessToken;
   cachedAccessToken = null;
+  cachedDriveUser = null;
+  if (token && typeof window !== 'undefined') {
+    window.google?.accounts?.oauth2?.revoke?.(token);
+  }
 }
 
 interface RawDriveFile {

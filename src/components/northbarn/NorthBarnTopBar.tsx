@@ -23,7 +23,9 @@ export interface NorthBarnTopBarProps {
   onOpen3DSculptor: () => void;
   onOpen3DGameEngine: () => void;
   driveConnected: boolean;
-  cloudMemoryEmail: string | null;
+  sqliteSavedCount?: number;
+  sqliteHydrated?: boolean;
+  onOpenAgentManual?: () => void;
   onGoogleSignIn: () => void;
   runpodOpen?: boolean;
   onOpenRunpodGpu?: () => void;
@@ -44,9 +46,9 @@ export function NorthBarnTopBar({
   onOpenHistoryModal,
   onOpen3DCinemaStage,
   onOpen3DSculptor,
-  driveConnected,
-  cloudMemoryEmail,
-  onGoogleSignIn,
+  sqliteSavedCount = 0,
+  sqliteHydrated = true,
+  onOpenAgentManual,
   runpodOpen = false,
   onOpenRunpodGpu,
 }: NorthBarnTopBarProps) {
@@ -54,10 +56,10 @@ export function NorthBarnTopBar({
     return (
       <header
         id="studio-topbar"
-        className="h-[56px] min-h-[56px] w-full bg-[#111116] border-b border-[#252530] px-4 flex items-center justify-between gap-4 overflow-x-auto"
+        className="h-[56px] min-h-[56px] w-full bg-[#111116] border-b border-[#252530] px-3 flex items-center justify-between gap-2 overflow-x-auto"
       >
         {/* Zone 1: Brand wordmark */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onNavigateRoute('hub')}
@@ -65,7 +67,7 @@ export function NorthBarnTopBar({
           >
             NB · North Barn Studio
           </button>
-          <span className="text-xs text-[#A1A1AA] whitespace-nowrap hidden xl:inline">
+          <span className="text-xs text-[#A1A1AA] whitespace-nowrap hidden 2xl:inline">
             Single Hub · Isolated Studio Brains
           </span>
         </div>
@@ -90,7 +92,7 @@ export function NorthBarnTopBar({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onNavigateRoute(item.id)}
-                className={`h-9 px-3 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                className={`h-9 px-2.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#F59E0B]/16 border-[#F59E0B] text-[#FEF3C7]'
                     : 'bg-[#09090B] border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 hover:bg-[#17171F]'
@@ -103,33 +105,36 @@ export function NorthBarnTopBar({
           <button
             type="button"
             onClick={onOpen3DCinemaStage}
-            className="h-9 px-3 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 transition-colors whitespace-nowrap shrink-0"
+            className="h-9 px-2.5 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 transition-colors whitespace-nowrap shrink-0"
           >
             3D Stage
           </button>
           <button
             type="button"
             onClick={onOpen3DSculptor}
-            className="h-9 px-3 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 transition-colors whitespace-nowrap shrink-0"
+            className="h-9 px-2.5 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 transition-colors whitespace-nowrap shrink-0"
           >
             3D Rig & Sculpt
           </button>
         </nav>
 
-        {/* Zone 3: Cloud Memory / Google Drive + Hub Jarvis */}
-        <div className="flex items-center gap-2 shrink-0">
-          {cloudMemoryEmail ? (
-            <span className="text-xs text-[#D1FAE5] whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/50">
-              {driveConnected ? 'Drive + Memory Synced' : 'Cloud Memory Active'} ·{' '}
-              {cloudMemoryEmail.split('@')[0]}
-            </span>
-          ) : (
+        {/* Zone 3: Built-in SQLite WAL Status + AI Agent Guide + RunPod GPU + Hub Jarvis */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            title="Built-in Node 22 SQLite (WAL + STRICT tables)"
+            className="text-xs text-[#D1FAE5] whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/50 tabular-nums"
+          >
+            {sqliteHydrated
+              ? `SQLite WAL · ${sqliteSavedCount} saved`
+              : 'SQLite WAL · Syncing…'}
+          </span>
+          {onOpenAgentManual && (
             <button
               type="button"
-              onClick={onGoogleSignIn}
-              className="h-9 px-3 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#38BDF8]/50 text-[#E0F2FE] hover:bg-[#1E2533] transition-colors whitespace-nowrap shrink-0"
+              onClick={onOpenAgentManual}
+              className="h-9 px-2.5 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#38BDF8]/55 text-[#E0F2FE] hover:bg-[#1E2533] transition-colors whitespace-nowrap shrink-0"
             >
-              Sign in with Google
+              Agent Guide
             </button>
           )}
           {onOpenRunpodGpu && (
@@ -137,7 +142,7 @@ export function NorthBarnTopBar({
               type="button"
               aria-expanded={runpodOpen}
               onClick={onOpenRunpodGpu}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+              className={`h-9 px-2.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                 runpodOpen
                   ? 'bg-[#34D399] border-[#34D399] text-[#051B11]'
                   : 'bg-[#0E221B] border-[#34D399]/55 text-[#D1FAE5] hover:bg-[#132E24]'
@@ -150,7 +155,7 @@ export function NorthBarnTopBar({
             type="button"
             aria-expanded={hubJarvisOpen}
             onClick={onToggleHubJarvis}
-            className={`h-9 px-3.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
+            className={`h-9 px-3 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
               hubJarvisOpen
                 ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                 : 'bg-[#17171F] border-[#F59E0B]/60 text-[#FEF3C7] hover:bg-[#22222E]'

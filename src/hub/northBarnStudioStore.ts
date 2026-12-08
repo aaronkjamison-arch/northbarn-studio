@@ -2296,7 +2296,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         status: 'verified',
         shaShort: 'd15a93c',
         receiptOutput:
-          'Stage 4 OS Test Verified · Deterministic node:test state, Firestore rules, and Task Guard suites passing.',
+          'Stage 4 OS Test Verified · Deterministic node:test state, SQLite WAL + STRICT tables, and Task Guard suites passing.',
       },
       {
         stage: 5,

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Check,
   Gamepad2,
@@ -65,6 +65,7 @@ export interface ReferenceImagePayload {
 
 interface StudioDockProps {
   activeTab: DockTab;
+  onSelectTab?: (tab: DockTab) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   genome: SemanticGenome;
@@ -135,6 +136,7 @@ const RADIAL_OPTIONS = [1, 3, 4, 5, 6, 8];
 
 export function StudioDock({
   activeTab,
+  onSelectTab,
   collapsed,
   onToggleCollapsed,
   genome,
@@ -376,49 +378,104 @@ export function StudioDock({
     ? 'bg-[#232833] border-slate-700/80'
     : 'bg-slate-50 border-slate-200/90';
 
-  return (
-    <div className="fixed bottom-4 left-[calc((100vw-var(--xray-offset,0px))/2)] -translate-x-1/2 z-20 w-[min(940px,calc(100vw-var(--xray-offset,0px)-32px))] transition-[left,width] duration-200 flex flex-col items-center pointer-events-none">
-      {/* Attached Collapse / Expand Drawer Handle */}
-      <button
-        type="button"
-        onClick={onToggleCollapsed}
-        aria-expanded={!collapsed}
-        aria-label={collapsed ? 'Show studio controls' : 'Hide studio controls'}
-        className={`pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-medium border shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
-          isDark
-            ? 'bg-[#1b1f27]/95 border-slate-700 text-slate-200 hover:bg-[#252b36]'
-            : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-50'
-        }`}
-      >
-        {collapsed ? (
-          <>
-            <ChevronUp className="w-3.5 h-3.5" />
-            <span>Show Controls</span>
-          </>
-        ) : (
-          <>
-            <ChevronDown className="w-3.5 h-3.5" />
-            <span>Hide Controls</span>
-          </>
-        )}
-      </button>
+  const sidebarTabs: { id: DockTab; label: string }[] = [
+    { id: 'synthesize', label: 'Synthesize' },
+    { id: 'latent', label: 'Latent Space' },
+    { id: 'anatomy', label: 'Anatomy' },
+    { id: 'physics', label: 'Physics & Rig' },
+    { id: 'render', label: 'Render' },
+  ];
 
-      {/* Main Dock Container */}
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Sculpt and Rig Controls (Collapsed)"
+        className={`w-full h-11 md:w-12 md:h-full border-t md:border-t-0 md:border-r flex md:flex-col items-center justify-between md:justify-start px-3 md:px-0 md:py-3 gap-2 shrink-0 ${panelBg}`}
+      >
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={false}
+          aria-label="Show studio controls"
+          title="Expand Sculpt & Rig Sidebar [H]"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 md:p-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${subtleSurface}`}
+        >
+          <ChevronRight className="w-4 h-4" />
+          <span className="md:hidden">Show Controls</span>
+        </button>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      aria-label="Sculpt and Rig Controls"
+      className={`w-full md:w-[396px] xl:w-[424px] h-[45vh] md:h-full border-t md:border-t-0 md:border-r flex flex-col overflow-hidden shrink-0 ${panelBg}`}
+    >
+      {/* Sidebar Header */}
       <div
-        className={`pointer-events-auto w-full rounded-2xl border shadow-lg transition-all duration-200 ease-out overflow-hidden ${panelBg} ${
-          collapsed
-            ? 'opacity-0 translate-y-6 max-h-0 border-transparent shadow-none pointer-events-none'
-            : 'opacity-100 translate-y-0 max-h-[340px]'
+        className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${
+          isDark ? 'border-slate-800' : 'border-slate-200'
         }`}
       >
-        <div className="p-4">
-          {/* TAB 1: SYNTHESIZE (AI SMG-Wire + Zero-Token Offspring + Seed Archetypes) */}
-          {activeTab === 'synthesize' && (
-            <div className="flex flex-col gap-3">
-              <form
-                onSubmit={handleSubmitPrompt}
-                className="flex flex-wrap sm:flex-nowrap items-center gap-2"
+        <span className="text-xs font-semibold tracking-tight truncate">
+          Sculpt &amp; Rig Controls
+        </span>
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={true}
+          aria-label="Hide studio controls"
+          title="Collapse Sidebar [H]"
+          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${subtleSurface}`}
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Hide</span>
+        </button>
+      </div>
+
+      {/* Sidebar Section Tabs */}
+      {onSelectTab && (
+        <div
+          role="tablist"
+          aria-label="Sculpt inspector sections"
+          className={`px-3 py-2 border-b flex flex-wrap gap-1 shrink-0 ${
+            isDark ? 'border-slate-800/90' : 'border-slate-200/90'
+          }`}
+        >
+          {sidebarTabs.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectTab(t.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? isDark
+                      ? 'bg-slate-100 text-slate-950 font-semibold'
+                      : 'bg-slate-900 text-white font-semibold'
+                    : mutedText
+                }`}
               >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Scrollable Sidebar Controls Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        {/* TAB 1: SYNTHESIZE (AI SMG-Wire + Zero-Token Offspring + Seed Archetypes) */}
+        {activeTab === 'synthesize' && (
+          <div className="flex flex-col gap-3">
+            <form
+              onSubmit={handleSubmitPrompt}
+              className="flex flex-wrap items-center gap-2"
+            >
                 <div
                   className={`flex items-center p-0.5 rounded-lg border shrink-0 ${subtleSurface}`}
                   role="group"
@@ -680,7 +737,7 @@ export function StudioDock({
 
               {/* Zero-Token Morphogenetic Offspring Strip */}
               {offspring.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   {offspring.map((child) => (
                     <button
                       key={child.id}
@@ -727,8 +784,8 @@ export function StudioDock({
 
           {/* TAB 2: LATENT SPACE & NON-HUMAN MORPHOGENETIC FIELDS */}
           {activeTab === 'latent' && (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-              <div className="md:col-span-5">
+            <div className="flex flex-col gap-4">
+              <div>
                 <LatentManifoldPad
                   coords={genome.latentCoords}
                   onChange={onSampleLatent}
@@ -737,7 +794,7 @@ export function StudioDock({
                 />
               </div>
 
-              <div className="md:col-span-7 flex flex-col gap-3">
+              <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold">
                     Morphogenetic Field Operators
@@ -1020,9 +1077,9 @@ export function StudioDock({
               </div>
 
               {anatomySubView === 'nodes' && activePart && (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div className="flex flex-col gap-3.5">
                   {/* Parts selector column */}
-                  <div className="md:col-span-4 flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
+                  <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
                     {genome.parts.map((part) => {
                       const isSel = part.id === activePart.id;
                       const isCut = part.booleanOp === 'subtract';
@@ -1062,7 +1119,7 @@ export function StudioDock({
                   </div>
 
                   {/* Active part & node controls */}
-                  <div className="md:col-span-8 flex flex-col gap-2.5">
+                  <div className="flex flex-col gap-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-semibold">{activePart.name}</span>
@@ -1377,7 +1434,7 @@ export function StudioDock({
                 <div className="flex flex-col gap-3">
                   {/* Live Mechanics Readout Strip */}
                   <div
-                    className={`grid grid-cols-2 sm:grid-cols-4 gap-3 px-3 py-2 rounded-xl border ${subtleSurface}`}
+                    className={`grid grid-cols-2 gap-3 px-3 py-2 rounded-xl border ${subtleSurface}`}
                   >
                     <div>
                       <div className={`text-[11px] ${mutedText}`}>Stability</div>
@@ -1437,7 +1494,7 @@ export function StudioDock({
                   </div>
 
                   {/* 4 One-Click Differentiable Co-Evolution Solvers */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {(
                       [
                         {
@@ -1585,7 +1642,7 @@ export function StudioDock({
                   </div>
 
                   {/* Phase Scrub, Tempo, Amplitude Sliders */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 gap-3">
                     <label className="flex flex-col gap-1">
                       <div className="flex justify-between text-xs">
                         <span className={mutedText}>Phase Scrub</span>
@@ -1682,7 +1739,7 @@ export function StudioDock({
 
           {/* TAB 5: RENDER, COMPILER ENGINE & CAMERA */}
           {activeTab === 'render' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
                   <span className={`text-xs font-medium ${mutedText}`}>
@@ -1818,7 +1875,7 @@ export function StudioDock({
 
               {/* Row 2: WebGPU / WGSL Compute Mesh Relax + Blender-Free Auto-LOD Retopology */}
               <div
-                className={`md:col-span-2 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${
+                className={`pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${
                   isDark ? 'border-slate-800' : 'border-slate-200'
                 }`}
               >
@@ -1937,8 +1994,7 @@ export function StudioDock({
               </div>
             </div>
           )}
-        </div>
       </div>
-    </div>
+    </aside>
   );
 }

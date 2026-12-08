@@ -29,26 +29,27 @@ export HF_HOME="${WORKSPACE_DIR}/cache/huggingface"
 export HF_HUB_ENABLE_HF_TRANSFER=1
 export TORCHINDUCTOR_CACHE_DIR="${WORKSPACE_DIR}/cache/torchinductor"
 export TRITON_CACHE_DIR="${WORKSPACE_DIR}/cache/triton"
-mkdir -p "${HF_HOME}" "${TORCHINDUCTOR_CACHE_DIR}" "${TRITON_CACHE_DIR}" "${WORKSPACE_DIR}/models"
+export NORTHBARN_DB_PATH="${NORTHBARN_DB_PATH:-${WORKSPACE_DIR}/data/northbarn-hub.db}"
+mkdir -p "${HF_HOME}" "${TORCHINDUCTOR_CACHE_DIR}" "${TRITON_CACHE_DIR}" "${WORKSPACE_DIR}/models" "${WORKSPACE_DIR}/data"
 
-# Ensure Node.js >= 20 is installed
+# Ensure Node.js >= 22 is installed (required for built-in node:sqlite WAL + STRICT persistence)
 NEED_NODE=0
 if ! command -v node >/dev/null 2>&1; then
   NEED_NODE=1
 else
   NODE_MAJOR="$(node -p "parseInt(process.versions.node.split('.')[0], 10)")"
-  if [ "${NODE_MAJOR}" -lt 20 ]; then
+  if [ "${NODE_MAJOR}" -lt 22 ]; then
     NEED_NODE=1
   fi
 fi
 
 if [ "${NEED_NODE}" -eq 1 ]; then
-  echo "==> Installing Node.js 22 LTS..."
+  echo "==> Installing Node.js 22 LTS (built-in node:sqlite support)..."
   if command -v apt-get >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
     apt-get install -y nodejs
   else
-    echo "ERROR: Node.js >= 20 is required (could not auto-install)."
+    echo "ERROR: Node.js >= 22 is required for built-in node:sqlite (could not auto-install)."
     exit 1
   fi
 fi

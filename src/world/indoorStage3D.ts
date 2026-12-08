@@ -17,12 +17,40 @@ import {
   type IndoorRoomPresetId,
   type StageCastMark,
 } from './cinemaStageStudio';
+import type { EvaluatedActorFrame } from './filmDirectorStudio';
 import type { HeightfieldGrid } from './terrainSolver';
+
+export interface DiscoveredHumanoidRig {
+  bones: {
+    jaw?: THREE.Bone;
+    head?: THREE.Bone;
+    neck?: THREE.Bone;
+    spine1?: THREE.Bone;
+    spine2?: THREE.Bone;
+    leftArm?: THREE.Bone;
+    leftForeArm?: THREE.Bone;
+    rightArm?: THREE.Bone;
+    rightForeArm?: THREE.Bone;
+    leftBrow?: THREE.Bone;
+    rightBrow?: THREE.Bone;
+  };
+  restQuats: Map<THREE.Bone, THREE.Quaternion>;
+  morphTargets: Array<{
+    mesh: THREE.Mesh;
+    jawOpenIdx?: number;
+    spreadIdx?: number;
+    puckerIdx?: number;
+    browUpIdx?: number;
+  }>;
+}
 
 export interface StageMarkActorHandle {
   mark: StageCastMark;
   rootGroup: THREE.Group;
   actorPivot: THREE.Group;
+  basePivotY: number;
+  vocalRingMesh?: THREE.Mesh;
+  humanoidRig?: DiscoveredHumanoidRig;
   mixer?: THREE.AnimationMixer | null;
   clipDuration?: number;
   parts: Array<{
@@ -31,6 +59,61 @@ export interface StageMarkActorHandle {
     meta: PartKineticMeta;
   }>;
   assemblyCenterZ: number;
+}
+
+const _deltaQuat = new THREE.Quaternion();
+const _deltaEuler = new THREE.Euler();
+
+function discoverHumanoidRigOnObject(root: THREE.Object3D): DiscoveredHumanoidRig {
+  const bones: DiscoveredHumanoidRig['bones'] = {};
+  const restQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  const morphTargets: DiscoveredHumanoidRig['morphTargets'] = [];
+
+  root.traverse((obj) => {
+    if ((obj as THREE.Bone).isBone) {
+      const b = obj as THREE.Bone;
+      const n = b.name.toLowerCase();
+      const save = (key: keyof DiscoveredHumanoidRig['bones']) => {
+        if (!bones[key]) {
+          bones[key] = b;
+          restQuats.set(b, b.quaternion.clone());
+        }
+      };
+      if (/jaw|chin/.test(n)) save('jaw');
+      else if (/(^|[_:])head$/.test(n) || n === 'head') save('head');
+      else if (/neck/.test(n)) save('neck');
+      else if (/spine2|upperchest|chest/.test(n)) save('spine2');
+      else if (/spine1|spine/.test(n)) save('spine1');
+      else if (/leftforearm|forearm_l|lowerarm_l/.test(n)) save('leftForeArm');
+      else if (/rightforearm|forearm_r|lowerarm_r/.test(n)) save('rightForeArm');
+      else if (/leftarm|upperarm_l|arm_l/.test(n)) save('leftArm');
+      else if (/rightarm|upperarm_r|arm_r/.test(n)) save('rightArm');
+      else if (/lefteyebrowinner|brow.*l/.test(n)) save('leftBrow');
+      else if (/righteyebrowinner|brow.*r/.test(n)) save('rightBrow');
+    }
+
+    if (obj instanceof THREE.Mesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
+      const dict = obj.morphTargetDictionary;
+      const findKey = (re: RegExp): number | undefined => {
+        const hit = Object.keys(dict).find((k) => re.test(k));
+        return hit !== undefined ? dict[hit] : undefined;
+      };
+      const jawOpenIdx = findKey(/jawopen|mouthopen|viseme_aa|vrc\.v_aa/i);
+      const spreadIdx = findKey(/mouthsmile|mouthstretch|viseme_e|vrc\.v_e/i);
+      const puckerIdx = findKey(/mouthpucker|mouthfunnel|viseme_o|viseme_u/i);
+      const browUpIdx = findKey(/browinnerup|browouterup/i);
+      if (
+        jawOpenIdx !== undefined ||
+        spreadIdx !== undefined ||
+        puckerIdx !== undefined ||
+        browUpIdx !== undefined
+      ) {
+        morphTargets.push({ mesh: obj, jawOpenIdx, spreadIdx, puckerIdx, browUpIdx });
+      }
+    }
+  });
+
+  return { bones, restQuats, morphTargets };
 }
 
 /**
@@ -350,7 +433,8 @@ export function buildStageCastMarks3D(
   isSoftwareGl: boolean,
   customActorGenome?: SemanticGenome | null,
   importedGlb?: ImportedGlbAsset | null,
-  markGlbSlots?: Record<string, ImportedGlbAsset>
+  markGlbSlots?: Record<string, ImportedGlbAsset>,
+  includeAllMarks = false
 ): { group: THREE.Group; handles: StageMarkActorHandle[] } {
   const group = new THREE.Group();
   group.name = 'Cinema_StageCastMarks';
@@ -358,11 +442,12 @@ export function buildStageCastMarks3D(
   const compiledCache = new Map<string, ReturnType<typeof compileSemanticGenome>>();
 
   for (const mark of stage.marks) {
-    if (!mark.enabled) continue;
+    if (!mark.enabled && !includeAllMarks) continue;
 
     const floorY = resolveMarkFloorY(stage, mark.x, mark.z, grid, waterLevel);
     const rootGroup = new THREE.Group();
     rootGroup.name = `StageMark_${mark.id}`;
+    rootGroup.visible = mark.enabled;
     rootGroup.position.set(mark.x, floorY, mark.z);
     rootGroup.rotation.y = (mark.yawDeg * Math.PI) / 180;
 
@@ -419,6 +504,25 @@ export function buildStageCastMarks3D(
           ? dedicatedMarkGlb ?? importedGlb ?? null
           : null;
 
+    // Subtle floor vocal-resonance halo (lights up cleanly only when singing/talking in Director mode)
+    const vocalRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(mark.badgeColorHex),
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const vocalRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(1.12 * mark.scale, 1.24 * mark.scale, 28),
+      vocalRingMat
+    );
+    vocalRingMesh.rotation.x = -Math.PI / 2;
+    vocalRingMesh.position.y = 0.032;
+    rootGroup.add(vocalRingMesh);
+
     if (activeGlbForMark) {
       const glbClone = cloneNormalizedGlb(activeGlbForMark, 2.15 * mark.scale);
       glbClone.traverse((child) => {
@@ -427,6 +531,7 @@ export function buildStageCastMarks3D(
           child.receiveShadow = !isSoftwareGl;
         }
       });
+      const humanoidRig = discoverHumanoidRigOnObject(glbClone);
       actorPivot.add(glbClone);
 
       let mixer: THREE.AnimationMixer | null = null;
@@ -448,6 +553,9 @@ export function buildStageCastMarks3D(
         mark,
         rootGroup,
         actorPivot,
+        basePivotY: 0,
+        vocalRingMesh,
+        humanoidRig,
         mixer,
         clipDuration,
         parts: [],
@@ -486,8 +594,8 @@ export function buildStageCastMarks3D(
     }
 
     const minY = assembly.bounds.min[1];
-    const groundLift = -minY * mark.scale;
-    actorPivot.position.y = Math.max(0, groundLift);
+    const groundLift = Math.max(0, -minY * mark.scale);
+    actorPivot.position.y = groundLift;
     actorPivot.scale.setScalar(mark.scale);
 
     const parts: StageMarkActorHandle['parts'] = [];
@@ -535,6 +643,8 @@ export function buildStageCastMarks3D(
       mark,
       rootGroup,
       actorPivot,
+      basePivotY: groundLift,
+      vocalRingMesh,
       parts,
       assemblyCenterZ: assembly.bounds.center[2],
     });
@@ -543,37 +653,236 @@ export function buildStageCastMarks3D(
   return { group, handles };
 }
 
+function applyAdditiveBoneEuler(
+  bone: THREE.Bone | undefined,
+  rx: number,
+  ry: number,
+  rz: number,
+  restQuats?: Map<THREE.Bone, THREE.Quaternion>,
+  resetToRestFirst = false
+): void {
+  if (!bone) return;
+  if (resetToRestFirst && restQuats?.has(bone)) {
+    bone.quaternion.copy(restQuats.get(bone)!);
+  }
+  _deltaEuler.set(rx, ry, rz, 'XYZ');
+  _deltaQuat.setFromEuler(_deltaEuler);
+  bone.quaternion.multiply(_deltaQuat);
+}
+
 /**
  * Animates per-actor rigged SkinnedMesh AnimationMixers OR procedural kinetic rigs
- * deterministically at worldTimeSec (so live playback and AOV control_video match frame-for-frame).
+ * deterministically at worldTimeSec — plus full Film Director waypoint movement,
+ * camera/partner head gaze-lock, and 79-bone jaw/lip/brow/breath/gesture singing & talking articulation!
  */
 export function updateStageCastActorsFrame(
   handles: StageMarkActorHandle[],
   worldTimeSec: number,
-  bpm: number
+  bpm: number,
+  directedActors?: Record<string, EvaluatedActorFrame> | null,
+  resolveFloorY?: (x: number, z: number) => number
 ): void {
   const beatHz = Math.min(3.0, Math.max(0.8, bpm / 60));
   for (let i = 0; i < handles.length; i++) {
     const h = handles[i]!;
     const phaseOffset = i * 1.15;
+    const dir = directedActors?.[h.mark.id];
+
+    if (dir) {
+      h.rootGroup.visible = dir.enabled;
+      if (!dir.enabled) continue;
+      const fy = resolveFloorY ? resolveFloorY(dir.x, dir.z) : h.rootGroup.position.y;
+      h.rootGroup.position.set(dir.x, fy, dir.z);
+      h.rootGroup.rotation.y = (dir.yawDeg * Math.PI) / 180;
+    } else {
+      h.rootGroup.visible = h.mark.enabled;
+      if (!h.mark.enabled) continue;
+    }
+
+    // Subtle floor vocal ring feedback during singing/talking
+    if (h.vocalRingMesh) {
+      const mat = h.vocalRingMesh.material as THREE.MeshBasicMaterial;
+      if (dir && dir.viseme.isVoicing) {
+        mat.opacity = 0.28 + dir.viseme.jawOpen01 * 0.52;
+        const pulseScale = 1 + dir.viseme.jawOpen01 * 0.14;
+        h.vocalRingMesh.scale.set(pulseScale, pulseScale, 1);
+      } else {
+        mat.opacity = 0;
+      }
+    }
+
+    const effectiveMotion = dir
+      ? dir.isLocomoting || dir.action === 'walk'
+        ? 'walk'
+        : dir.action === 'surge'
+          ? 'surge'
+          : 'idle'
+      : h.mark.motionMode;
 
     if (h.mixer && h.clipDuration && h.clipDuration > 0) {
-      const speedScale = h.mark.motionMode === 'surge' ? 1.35 : h.mark.motionMode === 'walk' ? 1.0 : 0.72;
-      const loopedT = ((worldTimeSec * speedScale + i * 0.37) % h.clipDuration + h.clipDuration) % h.clipDuration;
+      const speedScale =
+        effectiveMotion === 'surge'
+          ? 1.35
+          : effectiveMotion === 'walk'
+            ? Math.max(0.9, Math.min(1.45, (dir?.travelSpeedMps ?? 1.0) * 0.85))
+            : 0.72;
+      const loopedT =
+        (((worldTimeSec * speedScale + i * 0.37) % h.clipDuration) +
+          h.clipDuration) %
+        h.clipDuration;
       h.mixer.setTime(loopedT);
+    }
+
+    // Apply 79-bone facial lip-sync, gaze-lock, vocal breath, and arm gestures on rigged .GLB actors
+    if (h.humanoidRig && dir) {
+      const { bones, restQuats, morphTargets } = h.humanoidRig;
+      const resetFirst = !h.mixer;
+      const v = dir.viseme;
+      const gestureWave = Math.sin(worldTimeSec * beatHz * Math.PI + phaseOffset);
+      const gestureCos = Math.cos(worldTimeSec * beatHz * Math.PI * 0.5 + phaseOffset);
+
+      // Neck & Head gaze toward camera/partner + rhythmic nod
+      applyAdditiveBoneEuler(
+        bones.neck,
+        dir.headLookPitchRad * 0.35,
+        dir.headLookYawRad * 0.4,
+        0,
+        restQuats,
+        resetFirst
+      );
+      applyAdditiveBoneEuler(
+        bones.head,
+        dir.headLookPitchRad * 0.65,
+        dir.headLookYawRad * 0.6,
+        v.isVoicing ? gestureWave * 0.04 : 0,
+        restQuats,
+        resetFirst
+      );
+
+      // Jaw phoneme-to-viseme opening (0 .. ~25 deg)
+      applyAdditiveBoneEuler(
+        bones.jaw,
+        v.jawOpen01 * 0.42,
+        0,
+        0,
+        restQuats,
+        resetFirst
+      );
+
+      // Expressive eyebrows
+      applyAdditiveBoneEuler(
+        bones.leftBrow,
+        -v.browLift01 * 0.12,
+        0,
+        v.browLift01 * 0.08,
+        restQuats,
+        resetFirst
+      );
+      applyAdditiveBoneEuler(
+        bones.rightBrow,
+        -v.browLift01 * 0.12,
+        0,
+        -v.browLift01 * 0.08,
+        restQuats,
+        resetFirst
+      );
+
+      // Chest / Spine vocal breathing & kneel/lean posture
+      const kneelLean = dir.action === 'kneel' ? 0.25 : 0;
+      applyAdditiveBoneEuler(
+        bones.spine1,
+        kneelLean - v.chestBreath01 * 0.05,
+        0,
+        0,
+        restQuats,
+        resetFirst
+      );
+      applyAdditiveBoneEuler(
+        bones.spine2,
+        -v.chestBreath01 * 0.06,
+        dir.action === 'turn_to_partner' ? dir.headLookYawRad * 0.25 : 0,
+        0,
+        restQuats,
+        resetFirst
+      );
+
+      // Singing / Talking / Reach expressive arm choreography
+      if (
+        dir.action === 'sing_perform' ||
+        dir.action === 'talk_gesture' ||
+        dir.action === 'reach'
+      ) {
+        const gAmp =
+          dir.action === 'reach'
+            ? 0.85
+            : Math.max(0.35, v.gestureAmp01);
+        applyAdditiveBoneEuler(
+          bones.rightArm,
+          -0.45 * gAmp + gestureWave * 0.14 * gAmp,
+          0,
+          -0.18 * gAmp,
+          restQuats,
+          resetFirst
+        );
+        applyAdditiveBoneEuler(
+          bones.rightForeArm,
+          -0.65 * gAmp + gestureCos * 0.2 * gAmp,
+          0.2 * gAmp,
+          0,
+          restQuats,
+          resetFirst
+        );
+        applyAdditiveBoneEuler(
+          bones.leftArm,
+          -0.28 * gAmp - gestureWave * 0.12 * gAmp,
+          0,
+          0.16 * gAmp,
+          restQuats,
+          resetFirst
+        );
+        applyAdditiveBoneEuler(
+          bones.leftForeArm,
+          -0.42 * gAmp - gestureCos * 0.18 * gAmp,
+          -0.15 * gAmp,
+          0,
+          restQuats,
+          resetFirst
+        );
+      }
+
+      // Blendshape / MorphTarget visemes if present on imported VRM/ReadyPlayerMe/Blender GLBs
+      for (const mt of morphTargets) {
+        const inf = mt.mesh.morphTargetInfluences;
+        if (!inf) continue;
+        if (mt.jawOpenIdx !== undefined) inf[mt.jawOpenIdx] = v.jawOpen01;
+        if (mt.spreadIdx !== undefined) inf[mt.spreadIdx] = v.lipSpread01;
+        if (mt.puckerIdx !== undefined) inf[mt.puckerIdx] = v.lipPucker01;
+        if (mt.browUpIdx !== undefined) inf[mt.browUpIdx] = v.browLift01;
+      }
+    }
+
+    if (h.mixer && h.clipDuration && h.clipDuration > 0) {
       continue;
     }
 
     if (h.parts.length === 0) {
-      // Static GLB without skeletal clips gets subtle beat breathing sway
       const sway = Math.sin(worldTimeSec * beatHz * Math.PI + phaseOffset) * 0.03;
-      h.actorPivot.rotation.y = sway;
+      h.actorPivot.rotation.y = dir ? dir.headLookYawRad * 0.25 + sway : sway;
       continue;
     }
 
-    const amp = h.mark.motionMode === 'idle' ? 0.28 : 0.85;
-    const mode = h.mark.motionMode === 'idle' ? 'walk' : h.mark.motionMode;
+    // Procedural Semantic Rig Articulation (also responds to Director walk, gaze, singing/talking visemes & gestures!)
+    const amp =
+      effectiveMotion === 'idle'
+        ? dir?.viseme.isVoicing
+          ? 0.45
+          : 0.28
+        : 0.88;
+    const mode = effectiveMotion === 'idle' ? 'breathe' : effectiveMotion;
     const kineticPhase = (worldTimeSec * beatHz * Math.PI + phaseOffset) % (Math.PI * 2);
+
+    h.actorPivot.position.y =
+      dir?.action === 'kneel' ? h.basePivotY * 0.72 : h.basePivotY;
 
     for (const p of h.parts) {
       const xf = evaluatePartKineticTransform(
@@ -583,13 +892,50 @@ export function updateStageCastActorsFrame(
         amp,
         h.assemblyCenterZ
       );
+
+      let extraRx = 0;
+      let extraRy = 0;
+      let extraRz = 0;
+      let extraSy = 1;
+
+      if (dir) {
+        const v = dir.viseme;
+        if (p.meta.role === 'sensor' || p.meta.role === 'crest') {
+          // Head gaze toward camera/partner + phoneme jaw/head articulation
+          extraRy = dir.headLookYawRad * 0.85;
+          extraRx = dir.headLookPitchRad + v.jawOpen01 * 0.22;
+          extraSy = 1 + v.jawOpen01 * 0.14;
+        } else if (p.meta.role === 'core') {
+          // Ribcage vocal breathing
+          extraSy = 1 + v.chestBreath01 * 0.05;
+        } else if (
+          p.meta.role === 'appendage' &&
+          (dir.action === 'sing_perform' ||
+            dir.action === 'talk_gesture' ||
+            dir.action === 'reach')
+        ) {
+          const side = p.meta.rootPos[0] < -0.02 || p.meta.isMirrored ? -1 : 1;
+          const gWave = Math.sin(worldTimeSec * beatHz * Math.PI + side);
+          extraRx = -0.38 - gWave * 0.22;
+          extraRz = side * (0.2 + v.jawOpen01 * 0.18);
+        }
+      }
+
       p.pivotGroup.position.set(
         p.rootPos[0] + xf.offset[0],
         p.rootPos[1] + xf.offset[1],
         p.rootPos[2] + xf.offset[2]
       );
-      p.pivotGroup.rotation.set(xf.rotation[0], xf.rotation[1], xf.rotation[2]);
-      p.pivotGroup.scale.set(xf.scale[0], xf.scale[1], xf.scale[2]);
+      p.pivotGroup.rotation.set(
+        xf.rotation[0] + extraRx,
+        xf.rotation[1] + extraRy,
+        xf.rotation[2] + extraRz
+      );
+      p.pivotGroup.scale.set(
+        xf.scale[0],
+        xf.scale[1] * extraSy,
+        xf.scale[2]
+      );
     }
   }
 }
