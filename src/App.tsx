@@ -284,6 +284,41 @@ export default function App() {
   );
   const [jarvisBusy, setJarvisBusy] = useState(false);
   const [jarvisError, setJarvisError] = useState<string | null>(null);
+  const [pendingJarvisProposals, setPendingJarvisProposals] = useState<
+    Record<
+      string,
+      {
+        msgId: string;
+        scope: JarvisScopeId;
+        stageCtx: number;
+        attachmentDataUrl?: string;
+        updatedConceptText?: string;
+        memoryToSave?: {
+          kind: 'rule' | 'note';
+          title: string;
+          text: string;
+        } | null;
+        newContinuityEntity?: {
+          kind: 'character' | 'place' | 'prop' | 'vector';
+          name: string;
+          angleLabel: string;
+          description: string;
+          reasonWhy: string;
+          createMultiAngleSuite: boolean;
+        } | null;
+        scenePatch?: {
+          beatNumber: number;
+          title?: string;
+          shotScale?: string;
+          cameraMove?: string;
+          vaceStrength?: number;
+          directorPrompt?: string;
+        } | null;
+        summaryLines: string[];
+        applied: boolean;
+      }
+    >
+  >({});
 
   const [driveUserEmail, setDriveUserEmail] = useState<string | null>(null);
   const [driveConnected, setDriveConnected] = useState(false);
@@ -1422,37 +1457,140 @@ export default function App() {
         }
 
         const jarvisEntryId = `chat_j_${scope}_${Date.now()}`;
-        const boardReceiptParts: string[] = [];
-        if (
+        const replyText = String(data?.reply ?? '').trim();
+        if (!replyText) {
+          setJarvisError('Jarvis returned an empty reply. Stopped without fallback.');
+          return;
+        }
+
+        const updatedConceptText =
+          scope !== 'hub' &&
+          typeof data.updatedConceptText === 'string' &&
+          data.updatedConceptText.trim().length > 10
+            ? data.updatedConceptText.trim()
+            : '';
+
+        const scenePatch =
           scope === 'film' &&
           data.scenePatch &&
-          typeof data.scenePatch.beatNumber === 'number'
-        ) {
-          boardReceiptParts.push(
-            `[Board Op updated Scene #${data.scenePatch.beatNumber}]`
-          );
-        }
-        if (
+          typeof data.scenePatch.beatNumber === 'number' &&
+          data.scenePatch.beatNumber >= 1 &&
+          data.scenePatch.beatNumber <= 12 &&
+          typeof data.scenePatch.directorPrompt === 'string' &&
+          data.scenePatch.directorPrompt.trim()
+            ? {
+                beatNumber: data.scenePatch.beatNumber as number,
+                title:
+                  typeof data.scenePatch.title === 'string'
+                    ? data.scenePatch.title.trim()
+                    : '',
+                shotScale:
+                  typeof data.scenePatch.shotScale === 'string'
+                    ? data.scenePatch.shotScale.trim()
+                    : '',
+                cameraMove:
+                  typeof data.scenePatch.cameraMove === 'string'
+                    ? data.scenePatch.cameraMove.trim()
+                    : '',
+                vaceStrength:
+                  typeof data.scenePatch.vaceStrength === 'number'
+                    ? (data.scenePatch.vaceStrength as number)
+                    : undefined,
+                directorPrompt: data.scenePatch.directorPrompt.trim(),
+              }
+            : null;
+
+        const memoryToSave =
+          data.memoryToSave &&
+          typeof data.memoryToSave.title === 'string' &&
+          data.memoryToSave.title.trim() &&
+          typeof data.memoryToSave.text === 'string' &&
+          data.memoryToSave.text.trim()
+            ? {
+                kind:
+                  data.memoryToSave.kind === 'rule'
+                    ? ('rule' as const)
+                    : ('note' as const),
+                title: String(data.memoryToSave.title).trim(),
+                text: String(data.memoryToSave.text).trim(),
+              }
+            : null;
+
+        const newContinuityEntity =
           scope !== 'hub' &&
           data.newContinuityEntity &&
-          typeof data.newContinuityEntity.name === 'string'
-        ) {
-          boardReceiptParts.push(
-            data.newContinuityEntity.createMultiAngleSuite
-              ? `[Board Op pinned 3-Angle Turnaround Suite: ${data.newContinuityEntity.name}]`
-              : `[Board Op pinned Reference Sheet: ${data.newContinuityEntity.name}]`
+          typeof data.newContinuityEntity.name === 'string' &&
+          data.newContinuityEntity.name.trim()
+            ? {
+                kind: (['character', 'place', 'prop', 'vector'].includes(
+                  String(data.newContinuityEntity.kind)
+                )
+                  ? String(data.newContinuityEntity.kind)
+                  : 'character') as 'character' | 'place' | 'prop' | 'vector',
+                name: String(data.newContinuityEntity.name).trim(),
+                angleLabel: String(
+                  data.newContinuityEntity.angleLabel || 'Front Sheet'
+                ).trim(),
+                description: String(
+                  data.newContinuityEntity.description || ''
+                ).trim(),
+                reasonWhy: String(
+                  data.newContinuityEntity.reasonWhy ||
+                    'Locked across stages by Jarvis.'
+                ).trim(),
+                createMultiAngleSuite: Boolean(
+                  data.newContinuityEntity.createMultiAngleSuite
+                ),
+              }
+            : null;
+
+        const summaryLines: string[] = [];
+        if (updatedConceptText) {
+          summaryLines.push(
+            `Concept/Story Box -> "${updatedConceptText.slice(0, 140)}${updatedConceptText.length > 140 ? '…' : ''}"`
           );
         }
-        const rawReply = String(
-          data.reply || 'Updated your studio plan and memory.'
-        );
-        const replyText =
-          boardReceiptParts.length > 0
-            ? `${rawReply}\n\n${boardReceiptParts.join(' · ')}`
-            : rawReply;
+        if (scenePatch) {
+          summaryLines.push(
+            `Scene #${scenePatch.beatNumber} (${scenePatch.title || 'Beat Update'} · ${scenePatch.shotScale || 'Keep scale'} · ${scenePatch.cameraMove || 'Keep camera'}): "${scenePatch.directorPrompt.slice(0, 120)}${scenePatch.directorPrompt.length > 120 ? '…' : ''}"`
+          );
+        }
+        if (memoryToSave) {
+          summaryLines.push(
+            `Save ${memoryToSave.kind === 'rule' ? 'Permanent Rule' : 'Memory Note'}: "${memoryToSave.title}" — ${memoryToSave.text.slice(0, 110)}${memoryToSave.text.length > 110 ? '…' : ''}`
+          );
+        }
+        if (newContinuityEntity) {
+          summaryLines.push(
+            `Continuity Vault (${newContinuityEntity.kind}): ${
+              newContinuityEntity.createMultiAngleSuite
+                ? '3-Angle Turnaround Suite'
+                : newContinuityEntity.angleLabel
+            } for "${newContinuityEntity.name}"`
+          );
+        }
 
-        setNbState((prev) => {
-          let next = appendScopedJarvisMessage(prev, scope, {
+        if (summaryLines.length > 0) {
+          setPendingJarvisProposals((prev) => ({
+            ...prev,
+            [jarvisEntryId]: {
+              msgId: jarvisEntryId,
+              scope,
+              stageCtx,
+              attachmentDataUrl: attachments[0]?.dataUrl,
+              updatedConceptText,
+              memoryToSave,
+              newContinuityEntity,
+              scenePatch,
+              summaryLines,
+              applied: false,
+            },
+          }));
+        }
+
+        // Propose-then-Apply gate: only append the chat bubble here (0 board/vault/rule SQLite writes until Apply).
+        setNbState((prev) =>
+          appendScopedJarvisMessage(prev, scope, {
             id: jarvisEntryId,
             role: 'jarvis',
             text: replyText,
@@ -1461,155 +1599,8 @@ export default function App() {
               minute: '2-digit',
             }),
             stageContext: stageCtx,
-          });
-
-          if (
-            scope !== 'hub' &&
-            typeof data.updatedConceptText === 'string' &&
-            data.updatedConceptText.trim().length > 10
-          ) {
-            const updatedRoom = {
-              ...next.studios[scope],
-              storyOrConceptText: data.updatedConceptText.trim(),
-            };
-            next = {
-              ...next,
-              studios: {
-                ...next.studios,
-                [scope]: updatedRoom,
-              },
-            };
-            scheduleSaveRoomBlueprint(updatedRoom);
-          }
-
-          if (
-            scope === 'film' &&
-            data.scenePatch &&
-            typeof data.scenePatch.beatNumber === 'number' &&
-            data.scenePatch.beatNumber >= 1 &&
-            data.scenePatch.beatNumber <= 12
-          ) {
-            const sp = data.scenePatch;
-            const validVace =
-              sp.vaceStrength === 0.62 ||
-              sp.vaceStrength === 0.72 ||
-              sp.vaceStrength === 0.82
-                ? sp.vaceStrength
-                : undefined;
-            next = updateFilmSceneBlock(next, sp.beatNumber, {
-              ...(typeof sp.title === 'string' && sp.title.trim()
-                ? { title: sp.title.trim() }
-                : {}),
-              ...(typeof sp.shotScale === 'string' && sp.shotScale.trim()
-                ? { shotScale: sp.shotScale.trim() }
-                : {}),
-              ...(typeof sp.cameraMove === 'string' && sp.cameraMove.trim()
-                ? { cameraMove: sp.cameraMove.trim() }
-                : {}),
-              ...(validVace ? { vaceStrength: validVace } : {}),
-              ...(typeof sp.directorPrompt === 'string' &&
-              sp.directorPrompt.trim()
-                ? { directorPrompt: sp.directorPrompt.trim() }
-                : {}),
-            });
-            scheduleSaveRoomBlueprint(next.studios.film);
-          }
-
-          if (
-            data.memoryToSave &&
-            typeof data.memoryToSave.title === 'string' &&
-            typeof data.memoryToSave.text === 'string'
-          ) {
-            const autoNote: PermanentStudioNote = {
-              id: `mem_auto_${Date.now()}`,
-              targetScope: scope,
-              kind: data.memoryToSave.kind === 'rule' ? 'rule' : 'note',
-              title: data.memoryToSave.title,
-              text: data.memoryToSave.text,
-              pinned: true,
-              createdAt: 'Jarvis Memory',
-            };
-            next = {
-              ...next,
-              permanentNotes: [autoNote, ...next.permanentNotes],
-            };
-            void saveAgentMemoryToSqlite({
-              id: autoNote.id,
-              targetScope: scope,
-              kind: autoNote.kind,
-              role: 'jarvis',
-              title: autoNote.title,
-              text: autoNote.text,
-              stageContext: stageCtx,
-              pinned: true,
-            }).then(applySqliteStatus);
-          }
-
-          if (
-            scope !== 'hub' &&
-            data.newContinuityEntity &&
-            typeof data.newContinuityEntity.name === 'string'
-          ) {
-            const lockedStyleTitle =
-              next.studios[scope].stylePacks.find(
-                (s) => s.id === next.studios[scope].lockedStyleId
-              )?.title ?? 'Mythic Oil & Chiaroscuro';
-            const imgUrl =
-              attachments[0]?.dataUrl ||
-              STUDIO_VISUAL_ASSETS.starlightClearingHero;
-            const addedSheets: VaultEntitySheet[] = data.newContinuityEntity
-              .createMultiAngleSuite
-              ? generateMultiAngleVaultSuite(scope, {
-                  name: data.newContinuityEntity.name,
-                  kind: data.newContinuityEntity.kind || 'character',
-                  description: data.newContinuityEntity.description || '',
-                  reasonWhy:
-                    data.newContinuityEntity.reasonWhy ||
-                    'Locked across stages by Jarvis.',
-                  imageUrl: imgUrl,
-                  lockedStyleTitle,
-                })
-              : [
-                  {
-                    id: `vault_ai_${scope}_${Date.now()}`,
-                    studioId: scope,
-                    kind: data.newContinuityEntity.kind || 'character',
-                    name: data.newContinuityEntity.name,
-                    angleLabel:
-                      data.newContinuityEntity.angleLabel || 'Front Sheet',
-                    description: data.newContinuityEntity.description || '',
-                    reasonWhy:
-                      data.newContinuityEntity.reasonWhy ||
-                      'Locked across stages by Jarvis.',
-                    imageUrl: imgUrl,
-                    pinnedToWorldBible: true,
-                    sourceLabel: 'Jarvis Continuity',
-                  },
-                ];
-
-            const updatedRoom = {
-              ...next.studios[scope],
-              vaultEntities: [...addedSheets, ...next.studios[scope].vaultEntities],
-            };
-            next = {
-              ...next,
-              studios: {
-                ...next.studios,
-                [scope]: updatedRoom,
-              },
-            };
-            void (async () => {
-              await saveStudioRoomBlueprintToSqlite(updatedRoom);
-              const status = await saveContinuityEntitiesBatchToSqlite(
-                scope,
-                addedSheets
-              );
-              applySqliteStatus(status);
-            })();
-          }
-
-          return next;
-        });
+          })
+        );
 
         void saveAgentMemoryToSqlite({
           id: jarvisEntryId,
@@ -1642,6 +1633,165 @@ export default function App() {
       handleStopScopedJarvis,
     ]
   );
+
+  const handleApplyJarvisProposal = useCallback(
+    (msgId: string) => {
+      const proposal = pendingJarvisProposals[msgId];
+      if (!proposal || proposal.applied) return;
+
+      if (blueprintSaveTimerRef.current) {
+        window.clearTimeout(blueprintSaveTimerRef.current);
+        blueprintSaveTimerRef.current = null;
+      }
+
+      setNbState((prev) => {
+        let next = prev;
+        const scope = proposal.scope;
+        let roomDirty = false;
+        let addedVaultSheets: VaultEntitySheet[] = [];
+
+        if (scope !== 'hub' && proposal.updatedConceptText) {
+          const updatedRoom = {
+            ...next.studios[scope],
+            storyOrConceptText: proposal.updatedConceptText,
+          };
+          next = {
+            ...next,
+            studios: {
+              ...next.studios,
+              [scope]: updatedRoom,
+            },
+          };
+          roomDirty = true;
+        }
+
+        if (scope === 'film' && proposal.scenePatch) {
+          const sp = proposal.scenePatch;
+          const validVace =
+            sp.vaceStrength === 0.62 ||
+            sp.vaceStrength === 0.72 ||
+            sp.vaceStrength === 0.82
+              ? sp.vaceStrength
+              : undefined;
+          next = updateFilmSceneBlock(next, sp.beatNumber, {
+            ...(sp.title ? { title: sp.title } : {}),
+            ...(sp.shotScale ? { shotScale: sp.shotScale } : {}),
+            ...(sp.cameraMove ? { cameraMove: sp.cameraMove } : {}),
+            ...(validVace ? { vaceStrength: validVace } : {}),
+            ...(sp.directorPrompt ? { directorPrompt: sp.directorPrompt } : {}),
+          });
+          roomDirty = true;
+        }
+
+        if (proposal.memoryToSave) {
+          const autoNote: PermanentStudioNote = {
+            id: `mem_apply_${Date.now()}`,
+            targetScope: scope,
+            kind: proposal.memoryToSave.kind,
+            title: proposal.memoryToSave.title,
+            text: proposal.memoryToSave.text,
+            pinned: true,
+            createdAt: 'Applied Proposal',
+          };
+          next = {
+            ...next,
+            permanentNotes: [autoNote, ...next.permanentNotes],
+          };
+          void saveAgentMemoryToSqlite({
+            id: autoNote.id,
+            targetScope: scope,
+            kind: autoNote.kind,
+            role: 'jarvis',
+            title: autoNote.title,
+            text: autoNote.text,
+            stageContext: proposal.stageCtx,
+            pinned: true,
+          }).then(applySqliteStatus);
+        }
+
+        if (scope !== 'hub' && proposal.newContinuityEntity) {
+          const ent = proposal.newContinuityEntity;
+          const lockedStyleTitle =
+            next.studios[scope].stylePacks.find(
+              (s) => s.id === next.studios[scope].lockedStyleId
+            )?.title ?? 'Mythic Oil & Chiaroscuro';
+          const imgUrl =
+            proposal.attachmentDataUrl ||
+            STUDIO_VISUAL_ASSETS.starlightClearingHero;
+          const addedSheets: VaultEntitySheet[] = ent.createMultiAngleSuite
+            ? generateMultiAngleVaultSuite(scope, {
+                name: ent.name,
+                kind: ent.kind,
+                description: ent.description,
+                reasonWhy: ent.reasonWhy,
+                imageUrl: imgUrl,
+                lockedStyleTitle,
+              })
+            : [
+                {
+                  id: `vault_ai_${scope}_${Date.now()}`,
+                  studioId: scope,
+                  kind: ent.kind,
+                  name: ent.name,
+                  angleLabel: ent.angleLabel,
+                  description: ent.description,
+                  reasonWhy: ent.reasonWhy,
+                  imageUrl: imgUrl,
+                  pinnedToWorldBible: true,
+                  sourceLabel: 'Jarvis Proposal Applied',
+                },
+              ];
+          const updatedRoom = {
+            ...next.studios[scope],
+            vaultEntities: [...addedSheets, ...next.studios[scope].vaultEntities],
+          };
+          next = {
+            ...next,
+            studios: {
+              ...next.studios,
+              [scope]: updatedRoom,
+            },
+          };
+          addedVaultSheets = addedSheets;
+          roomDirty = true;
+        }
+
+        if (scope !== 'hub' && roomDirty) {
+          const finalRoom = next.studios[scope];
+          void (async () => {
+            const roomStatus = await saveStudioRoomBlueprintToSqlite(finalRoom);
+            if (addedVaultSheets.length > 0) {
+              const entStatus = await saveContinuityEntitiesBatchToSqlite(
+                scope,
+                addedVaultSheets
+              );
+              applySqliteStatus(entStatus);
+            } else {
+              applySqliteStatus(roomStatus);
+            }
+          })();
+        }
+
+        return next;
+      });
+
+      setPendingJarvisProposals((prev) =>
+        prev[msgId]
+          ? { ...prev, [msgId]: { ...prev[msgId], applied: true } }
+          : prev
+      );
+    },
+    [pendingJarvisProposals, applySqliteStatus]
+  );
+
+  const handleDismissJarvisProposal = useCallback((msgId: string) => {
+    setPendingJarvisProposals((prev) => {
+      if (!prev[msgId]) return prev;
+      const next = { ...prev };
+      delete next[msgId];
+      return next;
+    });
+  }, []);
 
   const handleRefreshDriveScan = useCallback(async (tokenOverride?: string | null) => {
     setDriveScanBusy(true);
@@ -3633,10 +3783,13 @@ export default function App() {
                 onPopulateCurrentStep={() =>
                   void handleSendScopedJarvisMessage(
                     activeStudioRoom.studioId,
-                    `Populate Stage ${activeStudioRoom.activeStage} for "${activeStudioRoom.projectTitle}" with tight visual continuity and update our board.`,
+                    `Populate Stage ${activeStudioRoom.activeStage} for "${activeStudioRoom.projectTitle}" with tight visual continuity and propose the exact board update for my review.`,
                     []
                   )
                 }
+                pendingProposals={pendingJarvisProposals}
+                onApplyProposal={handleApplyJarvisProposal}
+                onDismissProposal={handleDismissJarvisProposal}
                 onImportDriveFileToVault={(file) =>
                   setNbState((prev) =>
                     importDriveFileToStudioVault(

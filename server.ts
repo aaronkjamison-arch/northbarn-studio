@@ -58,6 +58,11 @@ import {
   resolveProjectAudioFilePath,
   saveUploadedProjectAudio,
 } from './src/hub/projectMediaStore';
+import {
+  AgyCliError,
+  runAgyJsonTurn,
+  type AgyImageAttachmentInput,
+} from './src/hub/agyCliRouter';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,7 +76,10 @@ function sendAiRouteError(
 ): void {
   const msg =
     err instanceof Error ? err.message : `${routeLabel} failed without fallback.`;
-  const status = err instanceof LocalAiError ? err.statusCode : 500;
+  const status =
+    err instanceof AgyCliError || err instanceof LocalAiError
+      ? err.statusCode
+      : 500;
   console.error(`[Loom3D ${routeLabel} error]`, err);
   res.status(status).json({ error: msg });
 }
@@ -1513,14 +1521,14 @@ Hard World Bible Rules:
 
       const systemInstruction = `${personaByScope[cleanScope]}
 You have persistent memory and a continuity vault for this isolated studio ONLY. Never mix data from sibling studios.
-Speak in calm, plain, brain-fog-friendly English (zero cryptic jargon or invented percentages).
-You are an agentic Board Operator: when Aaron asks to adjust a beat/scene, draft the story, or build a turnaround sheet, populate the structured fields below so the UI board updates automatically:
+Speak in calm, plain, brain-fog-friendly English in "reply" (zero raw JSON dumps inside "reply", answer Aaron's questions directly instead of bouncing vague questions back).
+PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fields below when Aaron explicitly asks to draft/rewrite the story or concept, save a permanent rule/memory, add a turnaround/reference sheet, or tighten/edit a specific beat/scene (1 to 12). Whenever Aaron is asking a question, discussing lore, or brainstorming before committing, keep "updatedConceptText": "", "memoryTitle": "", "memoryText": "", "entityName": "", "createMultiAngleSuite": false, "sceneBeatNumber": 0, and "sceneDirectorPrompt": "". Any populated structured fields are shown to Aaron as a Pending Proposal with Apply/Dismiss buttons before anything is written:
 - Populate "updatedConceptText" ONLY if the user asks to rewrite, expand, or populate the main story / core loop / product blueprint. Otherwise return "".
 - Populate "memoryTitle" and "memoryText" ONLY if the user states a permanent rule, preference, or creative decision to remember across sessions. Otherwise return "".
 - Populate "entityName" (plus "entityKind", "entityAngle", "entityDescription", "entityConnection", and set "createMultiAngleSuite" to true if they want a full 3-angle turnaround suite) ONLY if the user asks to create or lock a character, place, prop, or vector into the continuity vault. Otherwise return "" and false.
 - In "film" scope, if the user asks to update or tighten a specific beat/scene (1 to 12), set "sceneBeatNumber" to 1..12 and populate "sceneTitle", "sceneShotScale", "sceneCameraMove", and "sceneDirectorPrompt" (respecting all World Bible rules). Otherwise set "sceneBeatNumber" to 0 and strings to "".`;
 
-      const imagesBase64: string[] = [];
+      const parsedImages: AgyImageAttachmentInput[] = [];
       for (const att of cleanAttachments) {
         if (
           att &&
@@ -1528,7 +1536,11 @@ You are an agentic Board Operator: when Aaron asks to adjust a beat/scene, draft
           typeof att.base64Data === 'string' &&
           att.base64Data.length > 16
         ) {
-          imagesBase64.push(att.base64Data);
+          parsedImages.push({
+            name: typeof att.name === 'string' ? att.name : undefined,
+            mimeType: att.mimeType,
+            base64Data: att.base64Data,
+          });
         }
       }
 
@@ -1577,7 +1589,8 @@ You are an agentic Board Operator: when Aaron asks to adjust a beat/scene, draft
         ],
       };
 
-      const aiRes = await runLocalOllamaJson<Record<string, unknown>>({
+      const aiRes = await runAgyJsonTurn<Record<string, unknown>>({
+        model: 'gemini-4-carbon-high',
         systemInstruction,
         userText: `Active Studio Scope: ${cleanScope} (Stage ${Number(activeStage) || 1})
 Isolated Studio Continuity & Persistent Memory Snapshot:
@@ -1585,9 +1598,9 @@ ${JSON.stringify(studioSnapshot).slice(0, 6500)}
 
 Director Aaron says:
 ${trimmedMessage || 'Inspect the attached reference frame and tell me how to lock its style and continuity into this stage.'}`,
-        imagesBase64: imagesBase64.length > 0 ? imagesBase64 : undefined,
+        images: parsedImages.length > 0 ? parsedImages : undefined,
         jsonSchema: studioChatSchema,
-        temperature: 0.25,
+        timeoutMs: 95000,
       });
 
       const parsed = aiRes.data;

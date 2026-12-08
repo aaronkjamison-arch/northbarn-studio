@@ -13,6 +13,12 @@ import {
 } from '../../hub/northBarnStudioStore';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
 
+export interface JarvisPendingProposalSummary {
+  msgId: string;
+  summaryLines: string[];
+  applied?: boolean;
+}
+
 export interface JarvisSideSnapDockProps {
   open: boolean;
   floating: boolean;
@@ -34,6 +40,9 @@ export interface JarvisSideSnapDockProps {
   onAutoFinishAllStages: () => void;
   onPlaceReplyInStoryBox?: (text: string) => void;
   onPopulateCurrentStep?: () => void;
+  pendingProposals?: Record<string, JarvisPendingProposalSummary>;
+  onApplyProposal?: (msgId: string) => void;
+  onDismissProposal?: (msgId: string) => void;
   onImportDriveFileToVault: (file: StudioDriveFileItem) => void;
   onTogglePinVaultEntity: (entityId: string) => void;
   onUpdateTeaMix: (patch: Partial<TeaStemMixLevels>) => void;
@@ -44,7 +53,7 @@ export interface JarvisSideSnapDockProps {
 const STUDIO_PERSONA_LABELS = {
   film: {
     name: '4-Agent Film Producer Crew (Jarvis)',
-    badge: 'Showrunner · Board Op · Tea-Ride · Blind Critic',
+    badge: 'Showrunner · Board Op · Tea-Ride · Blind Critic · Carbon',
     quickChips: [
       'Tighten Beat 1 Mirror Pond & Beat 9 White Tree Reunion',
       'Create a 3-angle turnaround suite for Winged Silver Crown',
@@ -101,6 +110,9 @@ export function JarvisSideSnapDock({
   onAutoFinishAllStages,
   onPlaceReplyInStoryBox,
   onPopulateCurrentStep,
+  pendingProposals,
+  onApplyProposal,
+  onDismissProposal,
   onImportDriveFileToVault,
   onTogglePinVaultEntity,
   onUpdateTeaMix,
@@ -470,6 +482,57 @@ export function JarvisSideSnapDock({
                       ))}
                     </div>
                   )}
+                  {msg.role === 'jarvis' &&
+                    pendingProposals?.[msg.id] &&
+                    !pendingProposals[msg.id]?.applied && (
+                      <div
+                        data-testid="jarvis-pending-proposal"
+                        className="mt-2.5 rounded-lg bg-[#09090B] border border-[#F59E0B]/70 p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-[11px] font-extrabold text-[#FEF3C7]">
+                            Pending Board Proposal (Not Saved Yet)
+                          </strong>
+                          <span className="text-[10px] text-[#F59E0B]">
+                            Awaiting Apply
+                          </span>
+                        </div>
+                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#E4E4E7]">
+                          {pendingProposals[msg.id]!.summaryLines.map(
+                            (line, idx) => (
+                              <li key={idx}>{line}</li>
+                            )
+                          )}
+                        </ul>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            data-testid="apply-jarvis-proposal"
+                            onClick={() => onApplyProposal?.(msg.id)}
+                            className="min-h-[30px] px-3 rounded-md bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-[11px] font-extrabold"
+                          >
+                            Apply Proposal
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="dismiss-jarvis-proposal"
+                            onClick={() => onDismissProposal?.(msg.id)}
+                            className="min-h-[30px] px-2.5 rounded-md bg-[#17171F] border border-[#252530] hover:border-[#F87171] text-[11px] font-semibold text-[#A1A1AA] hover:text-[#FEE2E2]"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  {msg.role === 'jarvis' &&
+                    pendingProposals?.[msg.id]?.applied && (
+                      <div
+                        data-testid="jarvis-applied-proposal"
+                        className="mt-2 rounded-md bg-[#0E221B] border border-[#34D399]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[#D1FAE5]"
+                      >
+                        Proposal Applied to Board &amp; SQLite ✓
+                      </div>
+                    )}
                   {msg.role === 'jarvis' && onPlaceReplyInStoryBox && (
                     <div className="mt-2 pt-1.5 border-t border-[#252530]/70 flex items-center justify-between gap-2">
                       <button
