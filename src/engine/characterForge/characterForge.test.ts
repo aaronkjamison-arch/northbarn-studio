@@ -13,6 +13,14 @@ import {
   buildHumanoidClipsWithClothAndHair,
   retargetHumanoidClip,
 } from './humanoidClipsAndGlb';
+import {
+  buildHeroSdfProgram,
+  evaluateHeroSdfRange,
+  evaluateSdfDistanceFromList,
+  evaluateSdfRegionFromList,
+  forgeHighResOrganicCharacterMesh,
+  resolveCharacterSculptParams,
+} from './organicSdfMesher';
 import { DEFAULT_REFERENCE_CAMERAS, type ReferenceImageInput } from './types';
 
 function parseGlbJsonChunk(glbBytes: Uint8Array): Record<string, unknown> {
@@ -521,4 +529,179 @@ test('buildCharacterForgeGlb and headless API fail closed instead of falling bac
       return true;
     }
   );
+});
+
+test('Optimized SDF evaluator matches unpruned evaluateHeroSdfRange within 1e-5 distance and 100% region parity', () => {
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const program = buildHeroSdfProgram(params);
+
+  // Verify precomputed AABBs and invariant buffers are populated and valid
+  assert.equal(program.primitiveAabbs.length, program.primitiveCount * 6);
+  assert.equal(program.primitiveAux.length, program.primitiveCount * 4);
+  assert.equal(program.primitiveInvDistScale.length, program.primitiveCount);
+  for (let i = 0; i < program.primitiveCount; i++) {
+    const ab = i * 6;
+    assert.ok(
+      program.primitiveAabbs[ab]! < program.primitiveAabbs[ab + 3]!,
+      `Primitive ${i} AABB minX must be < maxX`
+    );
+    assert.ok(
+      program.primitiveAabbs[ab + 1]! < program.primitiveAabbs[ab + 4]!,
+      `Primitive ${i} AABB minY must be < maxY`
+    );
+    assert.ok(
+      program.primitiveAabbs[ab + 2]! < program.primitiveAabbs[ab + 5]!,
+      `Primitive ${i} AABB minZ must be < maxZ`
+    );
+    assert.ok(
+      program.primitiveInvDistScale[i]! >= 1,
+      `Primitive ${i} invDistScale must be >= 1`
+    );
+  }
+
+  const bodyIndices = new Uint16Array(program.bodyEndIndex);
+  for (let i = 0; i < program.bodyEndIndex; i++) bodyIndices[i] = i;
+
+  const headCount = program.headEndIndex - program.headStartIndex;
+  const headIndices = new Uint16Array(headCount);
+  for (let i = 0; i < headCount; i++) headIndices[i] = program.headStartIndex + i;
+
+  // Representative surface and near-surface points across torso, waist sash, gown pleats, legs, arms, and articulated fingers
+  const bodySamples: Array<[number, number, number]> = [
+    [0, 1.07, 0.1],
+    [0, 1.24, 0.12],
+    [0.064, 1.225, 0.13],
+    [0, 1.38, 0.08],
+    [0, 0.55, 0.24],
+    [0.18, 0.25, 0.22],
+    [-0.22, 0.06, -0.18],
+    [0.088, 0.04, 0.06],
+    [0.315, 1.175, -0.02],
+    [0.502, 0.956, 0.036],
+    [0.54, 0.89, 0.055],
+    [-0.53, 0.91, 0.02],
+    [0.45, 0.7, 0.35], // far-field exterior point
+  ];
+
+  for (const [px, py, pz] of bodySamples) {
+    const ref = evaluateHeroSdfRange(
+      px,
+      py,
+      pz,
+      program.primitives,
+      0,
+      program.bodyEndIndex
+    );
+    const optDist = evaluateSdfDistanceFromList(
+      px,
+      py,
+      pz,
+      program,
+      bodyIndices,
+      0,
+      bodyIndices.length
+    );
+    const optReg = evaluateSdfRegionFromList(
+      px,
+      py,
+      pz,
+      program,
+      bodyIndices,
+      0,
+      bodyIndices.length
+    );
+    assert.ok(
+      Math.abs(optDist - ref.d) <= 1e-5,
+      `Body point (${px},${py},${pz}): expected |${optDist} - ${ref.d}| <= 1e-5`
+    );
+    assert.equal(
+      optReg,
+      ref.region,
+      `Body point (${px},${py},${pz}): expected region ${ref.region}, got ${optReg}`
+    );
+  }
+
+  // Representative head & facial sculpt points (cranium, nose tip, cheeks, orbital sockets, eyeballs, lips, oral fissure, pointed ears)
+  const headSamples: Array<[number, number, number]> = [
+    [0, 1.625, 0.082],
+    [0, 1.576, 0.106], // nose tip
+    [0.048, 1.578, 0.072], // cheekbone
+    [0.032, 1.606, 0.082], // eyeball / orbital socket
+    [-0.032, 1.606, 0.075], // left eyeball
+    [0, 1.552, 0.095], // upper lip
+    [0, 1.5466, 0.096], // oral parting fissure
+    [0, 1.5405, 0.094], // lower lip
+    [0, 1.508, 0.09], // chin
+    [0.112, 1.632, -0.032], // pointed ear tip
+    [-0.085, 1.594, -0.002], // ear concha hollow
+    [0.12, 1.7, 0.11], // exterior corner
+  ];
+
+  for (const [px, py, pz] of headSamples) {
+    const ref = evaluateHeroSdfRange(
+      px,
+      py,
+      pz,
+      program.primitives,
+      program.headStartIndex,
+      program.headEndIndex
+    );
+    const optDist = evaluateSdfDistanceFromList(
+      px,
+      py,
+      pz,
+      program,
+      headIndices,
+      0,
+      headIndices.length
+    );
+    const optReg = evaluateSdfRegionFromList(
+      px,
+      py,
+      pz,
+      program,
+      headIndices,
+      0,
+      headIndices.length
+    );
+    assert.ok(
+      Math.abs(optDist - ref.d) <= 1e-5,
+      `Head point (${px},${py},${pz}): expected |${optDist} - ${ref.d}| <= 1e-5`
+    );
+    assert.equal(
+      optReg,
+      ref.region,
+      `Head point (${px},${py},${pz}): expected region ${ref.region}, got ${optReg}`
+    );
+  }
+});
+
+test('Hero Character Forge CPU SDF meshing meets <= 5,000 ms runtime budget and quality-floor locks', async () => {
+  const t0 = performance.now();
+  const mesh = await forgeHighResOrganicCharacterMesh({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    preferCpuBackend: true,
+  });
+  const elapsedMs = performance.now() - t0;
+
+  assert.ok(
+    elapsedMs <= 5000,
+    `Expected CPU forgeHighResOrganicCharacterMesh to finish in <= 5000 ms (AABB pruning + brick corner dedup), got ${elapsedMs.toFixed(1)} ms`
+  );
+  assert.ok(
+    mesh.effectiveGridResolution >= 256,
+    `Expected effectiveGridResolution >= 256, got ${mesh.effectiveGridResolution}`
+  );
+  assert.ok(
+    mesh.triangleCount >= 55000 && mesh.triangleCount <= 80000,
+    `Expected triangleCount in [55000, 80000], got ${mesh.triangleCount}`
+  );
+  assert.ok(
+    mesh.quadDominantRatio > 0.5,
+    `Expected quadDominantRatio > 0.5, got ${mesh.quadDominantRatio}`
+  );
+  assert.ok(mesh.facialReliefMetrics.noseTipOverCheekM > 0.012);
+  assert.ok(mesh.facialReliefMetrics.eyeSocketDepthM > 0.004);
+  assert.ok(mesh.facialReliefMetrics.lipCreaseDepthM > 0.0015);
+  assert.ok(mesh.facialReliefMetrics.earHelixProminenceM > 0.01);
 });

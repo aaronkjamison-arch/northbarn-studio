@@ -44,8 +44,28 @@ async function benchHeroCharacterForge(): Promise<BenchmarkResult> {
   });
   const elapsedMs = performance.now() - t0;
 
-  if (!built.report.gltfValidation.valid || built.glbBytes.byteLength === 0) {
-    throw new Error('Hero Character Forge benchmark produced an invalid GLB');
+  const { report, glbBytes } = built;
+
+  if (
+    !report.gltfValidation.valid ||
+    report.gltfValidation.numErrors !== 0 ||
+    glbBytes.byteLength === 0
+  ) {
+    throw new Error(
+      `Hero Character Forge benchmark failed glTF-Validator quality floor: valid=${report.gltfValidation.valid}, numErrors=${report.gltfValidation.numErrors}, byteLength=${glbBytes.byteLength}`
+    );
+  }
+
+  if (report.effectiveGridResolution < 256) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: effectiveGridResolution (${report.effectiveGridResolution}) < 256`
+    );
+  }
+
+  if (report.triangleCount < 55000) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: triangleCount (${report.triangleCount}) < 55000`
+    );
   }
 
   return {
@@ -54,7 +74,7 @@ async function benchHeroCharacterForge(): Promise<BenchmarkResult> {
     measuredMs: elapsedMs,
     targetMs,
     withinTarget: elapsedMs <= targetMs,
-    details: `${built.report.triangleCount.toLocaleString()} tris, ${built.report.boneCount} bones, ${built.report.clipCount} clips, ${(built.glbBytes.byteLength / (1024 * 1024)).toFixed(2)} MB GLB (0 glTF errors)`,
+    details: `${report.triangleCount.toLocaleString()} tris, ${report.effectiveGridResolution}^3 grid, ${report.boneCount} bones, ${report.clipCount} clips, ${(glbBytes.byteLength / (1024 * 1024)).toFixed(2)} MB GLB (0 glTF errors)`,
   };
 }
 

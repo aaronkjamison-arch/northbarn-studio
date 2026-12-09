@@ -80,6 +80,8 @@ export function resolveCharacterSculptParams(
  * [11] extraParam
  */
 const PRIMITIVE_STRIDE = 12;
+const AABB_STRIDE = 6;
+const AUX_STRIDE = 4;
 
 export interface HeroSdfProgram {
   primitives: Float32Array;
@@ -88,6 +90,16 @@ export interface HeroSdfProgram {
   headStartIndex: number;
   headEndIndex: number;
   params: CharacterSculptParams;
+  /** Conservative per-primitive [minX, minY, minZ, maxX, maxY, maxZ] (stride 6). */
+  primitiveAabbs: Float32Array;
+  /** Precomputed invariant terms per primitive (stride 4):
+   *  op 0: [bax, bay, baz, invBaDot]
+   *  op 1/2: [invBx, invBy, invBz, minB]
+   *  op 3: [invSpanY, 0, 0, 0]
+   */
+  primitiveAux: Float32Array;
+  /** Conservative inverse distance scale (>= 1) such that d_prim >= aabbDist / invDistScale outside AABB. */
+  primitiveInvDistScale: Float32Array;
 }
 
 export function buildHeroSdfProgram(
@@ -332,14 +344,90 @@ export function buildHeroSdfProgram(
   }
 
   const headEndIndex = ops.length / PRIMITIVE_STRIDE;
+  const primitives = new Float32Array(ops);
+  const primitiveAabbs = new Float32Array(headEndIndex * AABB_STRIDE);
+  const primitiveAux = new Float32Array(headEndIndex * AUX_STRIDE);
+  const primitiveInvDistScale = new Float32Array(headEndIndex);
+  const aabbPad = 1e-5;
+
+  for (let i = 0; i < headEndIndex; i++) {
+    const base = i * PRIMITIVE_STRIDE;
+    const aabbBase = i * AABB_STRIDE;
+    const auxBase = i * AUX_STRIDE;
+
+    const op = primitives[base]!;
+    const ax = primitives[base + 3]!;
+    const ay = primitives[base + 4]!;
+    const az = primitives[base + 5]!;
+    const bx = primitives[base + 6]!;
+    const by = primitives[base + 7]!;
+    const bz = primitives[base + 8]!;
+    const ra = primitives[base + 9]!;
+    const rb = primitives[base + 10]!;
+    const extra = primitives[base + 11]!;
+
+    if (op === 0) {
+      const bax = bx - ax;
+      const bay = by - ay;
+      const baz = bz - az;
+      const baDot = bax * bax + bay * bay + baz * baz;
+      primitiveAux[auxBase] = bax;
+      primitiveAux[auxBase + 1] = bay;
+      primitiveAux[auxBase + 2] = baz;
+      primitiveAux[auxBase + 3] = baDot > 1e-10 ? 1 / baDot : 0;
+
+      primitiveAabbs[aabbBase] = Math.min(ax - ra, bx - rb) - aabbPad;
+      primitiveAabbs[aabbBase + 1] = Math.min(ay - ra, by - rb) - aabbPad;
+      primitiveAabbs[aabbBase + 2] = Math.min(az - ra, bz - rb) - aabbPad;
+      primitiveAabbs[aabbBase + 3] = Math.max(ax + ra, bx + rb) + aabbPad;
+      primitiveAabbs[aabbBase + 4] = Math.max(ay + ra, by + rb) + aabbPad;
+      primitiveAabbs[aabbBase + 5] = Math.max(az + ra, bz + rb) + aabbPad;
+      primitiveInvDistScale[i] = 1;
+    } else if (op === 1 || op === 2) {
+      const minB = Math.min(bx, by, bz);
+      const maxB = Math.max(bx, by, bz);
+      primitiveAux[auxBase] = 1 / bx;
+      primitiveAux[auxBase + 1] = 1 / by;
+      primitiveAux[auxBase + 2] = 1 / bz;
+      primitiveAux[auxBase + 3] = minB;
+
+      primitiveAabbs[aabbBase] = ax - bx - aabbPad;
+      primitiveAabbs[aabbBase + 1] = ay - by - aabbPad;
+      primitiveAabbs[aabbBase + 2] = az - bz - aabbPad;
+      primitiveAabbs[aabbBase + 3] = ax + bx + aabbPad;
+      primitiveAabbs[aabbBase + 4] = ay + by + aabbPad;
+      primitiveAabbs[aabbBase + 5] = az + bz + aabbPad;
+      primitiveInvDistScale[i] = minB > 1e-8 ? maxB / minB : 1;
+    } else if (op === 3) {
+      const spanY = Math.max(0.05, ay - by);
+      primitiveAux[auxBase] = 1 / spanY;
+      primitiveAux[auxBase + 1] = 0;
+      primitiveAux[auxBase + 2] = 0;
+      primitiveAux[auxBase + 3] = 0;
+
+      const maxRx = Math.max(ra, rb * 0.94) + Math.abs(extra) * 1.5;
+      const maxRz = Math.max(ra * 0.9, rb * 1.12) + Math.abs(extra) * 1.5;
+      primitiveAabbs[aabbBase] = ax - maxRx - aabbPad;
+      primitiveAabbs[aabbBase + 1] = Math.min(ay, by) - aabbPad;
+      primitiveAabbs[aabbBase + 2] = Math.min(az, bz) - maxRz - aabbPad;
+      primitiveAabbs[aabbBase + 3] = ax + maxRx + aabbPad;
+      primitiveAabbs[aabbBase + 4] = Math.max(ay, by) + aabbPad;
+      primitiveAabbs[aabbBase + 5] = Math.max(az, bz) + maxRz + aabbPad;
+      // Conservative lower-bound factor for the radial/vertical pleated gown shell
+      primitiveInvDistScale[i] = 1 / 0.45;
+    }
+  }
 
   return {
-    primitives: new Float32Array(ops),
+    primitives,
     primitiveCount: headEndIndex,
     bodyEndIndex,
     headStartIndex,
     headEndIndex,
     params,
+    primitiveAabbs,
+    primitiveAux,
+    primitiveInvDistScale,
   };
 }
 
@@ -444,6 +532,346 @@ export function evaluateHeroSdfRange(
   }
 
   return { d, region };
+}
+
+/**
+ * Allocation-free scalar SDF distance evaluator over a compact primitive index list.
+ * Uses precomputed per-primitive AABBs (with point-to-AABB lower-bound skipping) and
+ * invariant capsule/ellipsoid terms while matching `evaluateHeroSdfRange` to float precision.
+ */
+export function evaluateSdfDistanceFromList(
+  px: number,
+  py: number,
+  pz: number,
+  program: HeroSdfProgram,
+  primIndices: Uint16Array,
+  listStart: number,
+  listEnd: number
+): number {
+  const prims = program.primitives;
+  const aabbs = program.primitiveAabbs;
+  const aux = program.primitiveAux;
+  const invScales = program.primitiveInvDistScale;
+  let d = 1e6;
+
+  for (let idx = listStart; idx < listEnd; idx++) {
+    const i = primIndices[idx]!;
+    const base = i * PRIMITIVE_STRIDE;
+    const op = prims[base]!;
+    const k = prims[base + 1]!;
+
+    // Point-to-AABB squared distance lower-bound skip (no Math.sqrt needed)
+    if (d < 1e5) {
+      const ab = i * AABB_STRIDE;
+      const dxBox =
+        px < aabbs[ab]!
+          ? aabbs[ab]! - px
+          : px > aabbs[ab + 3]!
+            ? px - aabbs[ab + 3]!
+            : 0;
+      const dyBox =
+        py < aabbs[ab + 1]!
+          ? aabbs[ab + 1]! - py
+          : py > aabbs[ab + 4]!
+            ? py - aabbs[ab + 4]!
+            : 0;
+      const dzBox =
+        pz < aabbs[ab + 2]!
+          ? aabbs[ab + 2]! - pz
+          : pz > aabbs[ab + 5]!
+            ? pz - aabbs[ab + 5]!
+            : 0;
+      const distSq = dxBox * dxBox + dyBox * dyBox + dzBox * dzBox;
+      if (distSq > 0) {
+        const thresh = op === 2 ? -d + k : d + k;
+        if (thresh <= 0) {
+          continue;
+        }
+        const scaled = thresh * invScales[i]!;
+        if (distSq >= scaled * scaled) {
+          continue;
+        }
+      }
+    }
+
+    const ax = prims[base + 3]!;
+    const ay = prims[base + 4]!;
+    const az = prims[base + 5]!;
+    const auxBase = i * AUX_STRIDE;
+
+    if (op === 0) {
+      const pax = px - ax;
+      const pay = py - ay;
+      const paz = pz - az;
+      const bax = aux[auxBase]!;
+      const bay = aux[auxBase + 1]!;
+      const baz = aux[auxBase + 2]!;
+      const invBaDot = aux[auxBase + 3]!;
+      let h = invBaDot > 0 ? (pax * bax + pay * bay + paz * baz) * invBaDot : 0;
+      if (h < 0) h = 0;
+      else if (h > 1) h = 1;
+      const dx = pax - bax * h;
+      const dy = pay - bay * h;
+      const dz = paz - baz * h;
+      const ra = prims[base + 9]!;
+      const rb = prims[base + 10]!;
+      const dc = Math.sqrt(dx * dx + dy * dy + dz * dz) - (ra + (rb - ra) * h);
+      d = d > 1e5 ? dc : smin(d, dc, k);
+    } else if (op === 1) {
+      const invBx = aux[auxBase]!;
+      const invBy = aux[auxBase + 1]!;
+      const invBz = aux[auxBase + 2]!;
+      const minB = aux[auxBase + 3]!;
+      const qx = (px - ax) * invBx;
+      const qy = (py - ay) * invBy;
+      const qz = (pz - az) * invBz;
+      const k0 = Math.sqrt(qx * qx + qy * qy + qz * qz);
+      let de: number;
+      if (k0 < 1e-8) {
+        de = -minB;
+      } else {
+        const ux = qx * invBx;
+        const uy = qy * invBy;
+        const uz = qz * invBz;
+        const k1 = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        de = (k0 * (k0 - 1)) / (k1 > 1e-6 ? k1 : 1e-6);
+      }
+      d = d > 1e5 ? de : smin(d, de, k);
+    } else if (op === 2) {
+      const invBx = aux[auxBase]!;
+      const invBy = aux[auxBase + 1]!;
+      const invBz = aux[auxBase + 2]!;
+      const minB = aux[auxBase + 3]!;
+      const qx = (px - ax) * invBx;
+      const qy = (py - ay) * invBy;
+      const qz = (pz - az) * invBz;
+      const k0 = Math.sqrt(qx * qx + qy * qy + qz * qz);
+      let de: number;
+      if (k0 < 1e-8) {
+        de = -minB;
+      } else {
+        const ux = qx * invBx;
+        const uy = qy * invBy;
+        const uz = qz * invBz;
+        const k1 = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        de = (k0 * (k0 - 1)) / (k1 > 1e-6 ? k1 : 1e-6);
+      }
+      d = smax(d, -de, k);
+    } else if (op === 3) {
+      const by = prims[base + 7]!;
+      const dCap = py - ay > by - py ? py - ay : by - py;
+      if (d < 1e5 && dCap >= d + k) {
+        continue;
+      }
+      const bz = prims[base + 8]!;
+      const ra = prims[base + 9]!;
+      const rb = prims[base + 10]!;
+      const extra = prims[base + 11]!;
+      const invSpanY = aux[auxBase]!;
+      let t = (ay - py) * invSpanY;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const zCenter = az + (bz - az) * (t * t);
+      const lnT = t > 0 ? Math.log(t) : 0;
+      const rx = ra + (rb * 0.94 - ra) * (t > 0 ? Math.exp(0.86 * lnT) : 0);
+      const rz =
+        ra * 0.9 + (rb * 1.12 - ra * 0.9) * (t > 0 ? Math.exp(0.92 * lnT) : 0);
+      const dx = px - ax;
+      const dz = pz - zCenter;
+      const rxSafe = rx > 0.02 ? rx : 0.02;
+      const rzSafe = rz > 0.02 ? rz : 0.02;
+      const nx = dx / rxSafe;
+      const nz = dz / rzSafe;
+      const normRad = Math.sqrt(nx * nx + nz * nz);
+      const avgR = (rx + rz) * 0.5;
+      const baseRadial = (normRad - 1) * avgR;
+      if (d < 1e5 && baseRadial - extra >= d + k) {
+        continue;
+      }
+      const theta = Math.atan2(dx, dz);
+      const pleat =
+        extra *
+        (t > 0 ? Math.exp(0.82 * lnT) : 0) *
+        (0.62 * Math.cos(12 * theta + 0.32 * Math.sin(3 * theta)) +
+          0.38 * Math.abs(Math.sin(6 * theta)) -
+          0.18);
+      let dRadial = baseRadial - pleat;
+      if (dCap > dRadial) dRadial = dCap;
+      d = d > 1e5 ? dRadial : smin(d, dRadial, k);
+    }
+  }
+
+  return d;
+}
+
+/**
+ * Evaluates the winning AnatomicalRegionId at a final projected surface vertex over a
+ * compact primitive index list. Called once per extracted surface vertex.
+ */
+export function evaluateSdfRegionFromList(
+  px: number,
+  py: number,
+  pz: number,
+  program: HeroSdfProgram,
+  primIndices: Uint16Array,
+  listStart: number,
+  listEnd: number
+): AnatomicalRegionId {
+  const prims = program.primitives;
+  const aabbs = program.primitiveAabbs;
+  const aux = program.primitiveAux;
+  const invScales = program.primitiveInvDistScale;
+  let d = 1e6;
+  let region: AnatomicalRegionId = AnatomicalRegion.BodySkin;
+
+  for (let idx = listStart; idx < listEnd; idx++) {
+    const i = primIndices[idx]!;
+    const base = i * PRIMITIVE_STRIDE;
+    const op = prims[base]!;
+    const k = prims[base + 1]!;
+
+    if (d < 1e5) {
+      const ab = i * AABB_STRIDE;
+      const dxBox =
+        px < aabbs[ab]!
+          ? aabbs[ab]! - px
+          : px > aabbs[ab + 3]!
+            ? px - aabbs[ab + 3]!
+            : 0;
+      const dyBox =
+        py < aabbs[ab + 1]!
+          ? aabbs[ab + 1]! - py
+          : py > aabbs[ab + 4]!
+            ? py - aabbs[ab + 4]!
+            : 0;
+      const dzBox =
+        pz < aabbs[ab + 2]!
+          ? aabbs[ab + 2]! - pz
+          : pz > aabbs[ab + 5]!
+            ? pz - aabbs[ab + 5]!
+            : 0;
+      const distSq = dxBox * dxBox + dyBox * dyBox + dzBox * dzBox;
+      if (distSq > 0) {
+        const thresh = op === 2 ? -d + k : d + k;
+        if (thresh <= 0) {
+          continue;
+        }
+        const scaled = thresh * invScales[i]!;
+        if (distSq >= scaled * scaled) {
+          continue;
+        }
+      }
+    }
+
+    const reg = prims[base + 2]! as AnatomicalRegionId;
+    const ax = prims[base + 3]!;
+    const ay = prims[base + 4]!;
+    const az = prims[base + 5]!;
+    const auxBase = i * AUX_STRIDE;
+
+    if (op === 0) {
+      const pax = px - ax;
+      const pay = py - ay;
+      const paz = pz - az;
+      const bax = aux[auxBase]!;
+      const bay = aux[auxBase + 1]!;
+      const baz = aux[auxBase + 2]!;
+      const invBaDot = aux[auxBase + 3]!;
+      let h = invBaDot > 0 ? (pax * bax + pay * bay + paz * baz) * invBaDot : 0;
+      if (h < 0) h = 0;
+      else if (h > 1) h = 1;
+      const dx = pax - bax * h;
+      const dy = pay - bay * h;
+      const dz = paz - baz * h;
+      const ra = prims[base + 9]!;
+      const rb = prims[base + 10]!;
+      const dc = Math.sqrt(dx * dx + dy * dy + dz * dz) - (ra + (rb - ra) * h);
+      if (dc < d + k * 0.35) region = reg;
+      d = d > 1e5 ? dc : smin(d, dc, k);
+    } else if (op === 1) {
+      const invBx = aux[auxBase]!;
+      const invBy = aux[auxBase + 1]!;
+      const invBz = aux[auxBase + 2]!;
+      const minB = aux[auxBase + 3]!;
+      const qx = (px - ax) * invBx;
+      const qy = (py - ay) * invBy;
+      const qz = (pz - az) * invBz;
+      const k0 = Math.sqrt(qx * qx + qy * qy + qz * qz);
+      let de: number;
+      if (k0 < 1e-8) {
+        de = -minB;
+      } else {
+        const ux = qx * invBx;
+        const uy = qy * invBy;
+        const uz = qz * invBz;
+        const k1 = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        de = (k0 * (k0 - 1)) / (k1 > 1e-6 ? k1 : 1e-6);
+      }
+      if (de < d + k * 0.25) region = reg;
+      d = d > 1e5 ? de : smin(d, de, k);
+    } else if (op === 2) {
+      const invBx = aux[auxBase]!;
+      const invBy = aux[auxBase + 1]!;
+      const invBz = aux[auxBase + 2]!;
+      const minB = aux[auxBase + 3]!;
+      const qx = (px - ax) * invBx;
+      const qy = (py - ay) * invBy;
+      const qz = (pz - az) * invBz;
+      const k0 = Math.sqrt(qx * qx + qy * qy + qz * qz);
+      let de: number;
+      if (k0 < 1e-8) {
+        de = -minB;
+      } else {
+        const ux = qx * invBx;
+        const uy = qy * invBy;
+        const uz = qz * invBz;
+        const k1 = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        de = (k0 * (k0 - 1)) / (k1 > 1e-6 ? k1 : 1e-6);
+      }
+      const prev = d;
+      d = smax(d, -de, k);
+      if (reg === AnatomicalRegion.Lips && d > prev + 1e-4) {
+        region = AnatomicalRegion.Lips;
+      }
+    } else if (op === 3) {
+      const by = prims[base + 7]!;
+      const bz = prims[base + 8]!;
+      const ra = prims[base + 9]!;
+      const rb = prims[base + 10]!;
+      const extra = prims[base + 11]!;
+      const invSpanY = aux[auxBase]!;
+      let t = (ay - py) * invSpanY;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const zCenter = az + (bz - az) * (t * t);
+      const rx = ra + (rb * 0.94 - ra) * Math.pow(t, 0.86);
+      const rz = ra * 0.9 + (rb * 1.12 - ra * 0.9) * Math.pow(t, 0.92);
+      const dx = px - ax;
+      const dz = pz - zCenter;
+      const theta = Math.atan2(dx, dz);
+      const pleat =
+        extra *
+        Math.pow(t, 0.82) *
+        (0.62 * Math.cos(12 * theta + 0.32 * Math.sin(3 * theta)) +
+          0.38 * Math.abs(Math.sin(6 * theta)) -
+          0.18);
+      const rxSafe = rx > 0.02 ? rx : 0.02;
+      const rzSafe = rz > 0.02 ? rz : 0.02;
+      const nx = dx / rxSafe;
+      const nz = dz / rzSafe;
+      const normRad = Math.sqrt(nx * nx + nz * nz);
+      const avgR = (rx + rz) * 0.5;
+      let dRadial = (normRad - 1) * avgR - pleat;
+      const dCap = py - ay > by - py ? py - ay : by - py;
+      if (dCap > dRadial) dRadial = dCap;
+      if (dRadial < d + k * 0.35) {
+        region = t > 0.965 ? AnatomicalRegion.GownGoldTrim : reg;
+      }
+      d = d > 1e5 ? dRadial : smin(d, dRadial, k);
+    }
+  }
+
+  return region;
 }
 
 const WGSL_SPARSE_SDF_BRICK_SHADER = /* wgsl */ `
@@ -790,7 +1218,7 @@ const CUBE_EDGES: readonly [number, number][] = [
  * feature-preserving Hermite Dual-Contouring / Surface-Nets mesh.
  */
 async function extractSparseHermiteBrickSurface(options: {
-  prims: Float32Array;
+  program: HeroSdfProgram;
   startOp: number;
   endOp: number;
   boundsMin: [number, number, number];
@@ -799,7 +1227,7 @@ async function extractSparseHermiteBrickSurface(options: {
   preferCpu: boolean;
 }): Promise<SparseExtractedPatch> {
   const {
-    prims,
+    program,
     startOp,
     endOp,
     boundsMin,
@@ -807,6 +1235,9 @@ async function extractSparseHermiteBrickSurface(options: {
     cellSize,
     preferCpu,
   } = options;
+  const prims = program.primitives;
+  const primAabbs = program.primitiveAabbs;
+  const primInvDistScale = program.primitiveInvDistScale;
 
   const pad = cellSize * 3;
   const ox = boundsMin[0] - pad;
@@ -824,26 +1255,86 @@ async function extractSparseHermiteBrickSurface(options: {
   // Coarse narrow-band occupancy pass: each 4x4x4 brick has half-diagonal sqrt(3)*(2*cellSize) = 3.464*cellSize
   const brickHalfWidth = cellSize * 2;
   const cullBand = cellSize * 4.4;
+  const coarseThreshold = cullBand + brickHalfWidth * 0.45;
   const activeBrickCoordsList: number[] = [];
-  const brickLookup = new Int32Array(bricksX * bricksY * bricksZ).fill(-1);
+  const totalBricks = bricksX * bricksY * bricksZ;
+  const brickLookup = new Int32Array(totalBricks).fill(-1);
+
+  // Project each union primitive's inflated AABB onto the coarse brick grid to reject empty bricks in O(1)
+  const coarseCandidate = new Uint8Array(totalBricks);
+  const invCell = 1 / cellSize;
+  const fullRangeCount = endOp - startOp;
+  const fullRangeIndices = new Uint16Array(fullRangeCount);
+  for (let i = 0; i < fullRangeCount; i++) {
+    fullRangeIndices[i] = startOp + i;
+  }
+
+  for (let i = startOp; i < endOp; i++) {
+    const base = i * PRIMITIVE_STRIDE;
+    const op = prims[base]!;
+    if (op === 2) continue; // Subtractions only increase d, never pull empty space inside the narrow band
+    const k = prims[base + 1]!;
+    const margin = (coarseThreshold + k) * primInvDistScale[i]! + 1e-4;
+    const ab = i * AABB_STRIDE;
+
+    const minBx = Math.max(
+      0,
+      Math.floor(((primAabbs[ab]! - margin - ox) * invCell - 2) * 0.25)
+    );
+    const maxBx = Math.min(
+      bricksX - 1,
+      Math.ceil(((primAabbs[ab + 3]! + margin - ox) * invCell - 2) * 0.25)
+    );
+    const minBy = Math.max(
+      0,
+      Math.floor(((primAabbs[ab + 1]! - margin - oy) * invCell - 2) * 0.25)
+    );
+    const maxBy = Math.min(
+      bricksY - 1,
+      Math.ceil(((primAabbs[ab + 4]! + margin - oy) * invCell - 2) * 0.25)
+    );
+    const minBz = Math.max(
+      0,
+      Math.floor(((primAabbs[ab + 2]! - margin - oz) * invCell - 2) * 0.25)
+    );
+    const maxBz = Math.min(
+      bricksZ - 1,
+      Math.ceil(((primAabbs[ab + 5]! + margin - oz) * invCell - 2) * 0.25)
+    );
+
+    for (let bz = minBz; bz <= maxBz; bz++) {
+      const zOff = bz * bricksY;
+      for (let by = minBy; by <= maxBy; by++) {
+        const rowOff = (zOff + by) * bricksX;
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          coarseCandidate[rowOff + bx] = 1;
+        }
+      }
+    }
+  }
 
   for (let bz = 0; bz < bricksZ; bz++) {
     const cz = oz + (bz * 4 + 2) * cellSize;
+    const zOff = bz * bricksY;
     for (let by = 0; by < bricksY; by++) {
       const cy = oy + (by * 4 + 2) * cellSize;
+      const rowOff = (zOff + by) * bricksX;
       for (let bx = 0; bx < bricksX; bx++) {
+        const key = rowOff + bx;
+        if (coarseCandidate[key] === 0) continue;
         const cx = ox + (bx * 4 + 2) * cellSize;
-        const centerEval = evaluateHeroSdfRange(
+        const centerEval = evaluateSdfDistanceFromList(
           cx,
           cy,
           cz,
-          prims,
-          startOp,
-          endOp
-        ).d;
-        if (Math.abs(centerEval) <= cullBand + brickHalfWidth * 0.45) {
+          program,
+          fullRangeIndices,
+          0,
+          fullRangeCount
+        );
+        if (Math.abs(centerEval) <= coarseThreshold) {
           const bId = activeBrickCoordsList.length / 3;
-          brickLookup[bx + bricksX * (by + bricksY * bz)] = bId;
+          brickLookup[key] = bId;
           activeBrickCoordsList.push(bx, by, bz);
         }
       }
@@ -878,6 +1369,63 @@ async function extractSparseHermiteBrickSurface(options: {
 
   const brickCount = activeBrickCoordsList.length / 3;
   const brickCoords = new Uint32Array(activeBrickCoordsList);
+  const eps = cellSize * 0.35;
+
+  // Precompute conservative inflated AABBs for per-brick active primitive list construction
+  const inflatedAabbs = new Float32Array(fullRangeCount * AABB_STRIDE);
+  const brickQueryReach = cellSize * 1.4;
+  for (let p = 0; p < fullRangeCount; p++) {
+    const primIdx = startOp + p;
+    const k = prims[primIdx * PRIMITIVE_STRIDE + 1]!;
+    const margin =
+      (k + eps + cellSize * 2) * primInvDistScale[primIdx]! + brickQueryReach;
+    const ab = primIdx * AABB_STRIDE;
+    const out = p * AABB_STRIDE;
+    inflatedAabbs[out] = primAabbs[ab]! - margin;
+    inflatedAabbs[out + 1] = primAabbs[ab + 1]! - margin;
+    inflatedAabbs[out + 2] = primAabbs[ab + 2]! - margin;
+    inflatedAabbs[out + 3] = primAabbs[ab + 3]! + margin;
+    inflatedAabbs[out + 4] = primAabbs[ab + 4]! + margin;
+    inflatedAabbs[out + 5] = primAabbs[ab + 5]! + margin;
+  }
+
+  // Build compact per-brick active primitive lists in flat typed arrays
+  const brickPrimOffsets = new Int32Array(brickCount + 1);
+  let primListCap = Math.max(1024, brickCount * 10);
+  let brickPrimIndices = new Uint16Array(primListCap);
+  let primListLen = 0;
+  const brickSpan = cellSize * 4;
+
+  for (let b = 0; b < brickCount; b++) {
+    brickPrimOffsets[b] = primListLen;
+    const bMinX = ox + brickCoords[b * 3]! * brickSpan;
+    const bMinY = oy + brickCoords[b * 3 + 1]! * brickSpan;
+    const bMinZ = oz + brickCoords[b * 3 + 2]! * brickSpan;
+    const bMaxX = bMinX + brickSpan;
+    const bMaxY = bMinY + brickSpan;
+    const bMaxZ = bMinZ + brickSpan;
+
+    for (let p = 0; p < fullRangeCount; p++) {
+      const ia = p * AABB_STRIDE;
+      if (
+        bMaxX >= inflatedAabbs[ia]! &&
+        bMinX <= inflatedAabbs[ia + 3]! &&
+        bMaxY >= inflatedAabbs[ia + 1]! &&
+        bMinY <= inflatedAabbs[ia + 4]! &&
+        bMaxZ >= inflatedAabbs[ia + 2]! &&
+        bMinZ <= inflatedAabbs[ia + 5]!
+      ) {
+        if (primListLen >= primListCap) {
+          primListCap *= 2;
+          const grown = new Uint16Array(primListCap);
+          grown.set(brickPrimIndices);
+          brickPrimIndices = grown;
+        }
+        brickPrimIndices[primListLen++] = startOp + p;
+      }
+    }
+  }
+  brickPrimOffsets[brickCount] = primListLen;
 
   let brickValues: Float32Array | null = null;
   let usedWebGpu = false;
@@ -897,21 +1445,114 @@ async function extractSparseHermiteBrickSurface(options: {
     }
   }
 
+  // Track bricks proven to have uniform sign across all 5x5x5 corners (0 = mixed/exact, 1 = all > 0, -1 = all < 0)
+  const brickUniformSign = new Int8Array(brickCount);
+
   if (!brickValues) {
     brickValues = new Float32Array(brickCount * 125);
+    const uniformBand = cellSize * 5.2;
+
     for (let b = 0; b < brickCount; b++) {
-      const bx0 = brickCoords[b * 3]! * 4;
-      const by0 = brickCoords[b * 3 + 1]! * 4;
-      const bz0 = brickCoords[b * 3 + 2]! * 4;
+      const bx = brickCoords[b * 3]!;
+      const by = brickCoords[b * 3 + 1]!;
+      const bz = brickCoords[b * 3 + 2]!;
+      const bx0 = bx * 4;
+      const by0 = by * 4;
+      const bz0 = bz * 4;
       const baseOut = b * 125;
+      const listStart = brickPrimOffsets[b]!;
+      const listEnd = brickPrimOffsets[b + 1]!;
+
+      if (listStart === listEnd) {
+        brickUniformSign[b] = 1;
+        brickValues.fill(1e6, baseOut, baseOut + 125);
+        continue;
+      }
+
+      // Fast-path: if brick center is strictly outside the uniform-sign band, all 125 corners share the same sign
+      const centerD = evaluateSdfDistanceFromList(
+        ox + (bx0 + 2) * cellSize,
+        oy + (by0 + 2) * cellSize,
+        oz + (bz0 + 2) * cellSize,
+        program,
+        brickPrimIndices,
+        listStart,
+        listEnd
+      );
+      if (centerD > uniformBand) {
+        brickUniformSign[b] = 1;
+        brickValues.fill(centerD, baseOut, baseOut + 125);
+        continue;
+      }
+      if (centerD < -uniformBand) {
+        brickUniformSign[b] = -1;
+        brickValues.fill(centerD, baseOut, baseOut + 125);
+        continue;
+      }
+
+      // Look up already-evaluated exact face-adjacent neighbor bricks once per brick for corner deduplication
+      let nXm =
+        bx > 0 ? brickLookup[bx - 1 + bricksX * (by + bricksY * bz)]! : -1;
+      if (nXm >= b || (nXm >= 0 && brickUniformSign[nXm] !== 0)) nXm = -1;
+      let nXp =
+        bx + 1 < bricksX
+          ? brickLookup[bx + 1 + bricksX * (by + bricksY * bz)]!
+          : -1;
+      if (nXp >= b || (nXp >= 0 && brickUniformSign[nXp] !== 0)) nXp = -1;
+      let nYm =
+        by > 0 ? brickLookup[bx + bricksX * (by - 1 + bricksY * bz)]! : -1;
+      if (nYm >= b || (nYm >= 0 && brickUniformSign[nYm] !== 0)) nYm = -1;
+      let nYp =
+        by + 1 < bricksY
+          ? brickLookup[bx + bricksX * (by + 1 + bricksY * bz)]!
+          : -1;
+      if (nYp >= b || (nYp >= 0 && brickUniformSign[nYp] !== 0)) nYp = -1;
+      let nZm =
+        bz > 0 ? brickLookup[bx + bricksX * (by + bricksY * (bz - 1))]! : -1;
+      if (nZm >= b || (nZm >= 0 && brickUniformSign[nZm] !== 0)) nZm = -1;
+      let nZp =
+        bz + 1 < bricksZ
+          ? brickLookup[bx + bricksX * (by + bricksY * (bz + 1))]!
+          : -1;
+      if (nZp >= b || (nZp >= 0 && brickUniformSign[nZp] !== 0)) nZp = -1;
+
       for (let lz = 0; lz < 5; lz++) {
         const pz = oz + (bz0 + lz) * cellSize;
         for (let ly = 0; ly < 5; ly++) {
           const py = oy + (by0 + ly) * cellSize;
+          const rowOut = baseOut + 5 * (ly + 5 * lz);
           for (let lx = 0; lx < 5; lx++) {
-            const px = ox + (bx0 + lx) * cellSize;
-            brickValues[baseOut + lx + 5 * (ly + 5 * lz)] =
-              evaluateHeroSdfRange(px, py, pz, prims, startOp, endOp).d;
+            let cachedVal: number | undefined;
+            if (lx === 0 && nXm >= 0) {
+              cachedVal = brickValues[nXm * 125 + 4 + 5 * (ly + 5 * lz)];
+            } else if (lx === 4 && nXp >= 0) {
+              cachedVal = brickValues[nXp * 125 + 5 * (ly + 5 * lz)];
+            } else if (ly === 0 && nYm >= 0) {
+              cachedVal = brickValues[nYm * 125 + lx + 5 * (4 + 5 * lz)];
+            } else if (ly === 4 && nYp >= 0) {
+              cachedVal = brickValues[nYp * 125 + lx + 25 * lz];
+            } else if (lz === 0 && nZm >= 0) {
+              cachedVal = brickValues[nZm * 125 + lx + 5 * (ly + 20)];
+            } else if (lz === 4 && nZp >= 0) {
+              cachedVal = brickValues[nZp * 125 + lx + 5 * ly];
+            }
+
+            if (cachedVal !== undefined) {
+              brickValues[rowOut + lx] = cachedVal;
+            } else if (lx === 2 && ly === 2 && lz === 2) {
+              brickValues[rowOut + lx] = centerD;
+            } else {
+              const px = ox + (bx0 + lx) * cellSize;
+              brickValues[rowOut + lx] = evaluateSdfDistanceFromList(
+                px,
+                py,
+                pz,
+                program,
+                brickPrimIndices,
+                listStart,
+                listEnd
+              );
+            }
           }
         }
       }
@@ -921,47 +1562,116 @@ async function extractSparseHermiteBrickSurface(options: {
   // Dual vertex map: 64 cells per active brick
   const cellToVert = new Int32Array(brickCount * 64).fill(-1);
   const vertPos: number[] = [];
+  const vertNormals: number[] = [];
   const vertRegions: number[] = [];
   const cornerVals = new Float32Array(8);
-  const eps = cellSize * 0.35;
+  const gradScratch = new Float32Array(3);
+  const tetH = eps * 0.5773502691896257; // eps / sqrt(3) for 2nd-order 4-point tetrahedral gradient
 
-  const sampleGrad = (
+  const sampleGradIntoScratch = (
     x: number,
     y: number,
-    z: number
-  ): [number, number, number] => {
-    const gx =
-      evaluateHeroSdfRange(x + eps, y, z, prims, startOp, endOp).d -
-      evaluateHeroSdfRange(x - eps, y, z, prims, startOp, endOp).d;
-    const gy =
-      evaluateHeroSdfRange(x, y + eps, z, prims, startOp, endOp).d -
-      evaluateHeroSdfRange(x, y - eps, z, prims, startOp, endOp).d;
-    const gz =
-      evaluateHeroSdfRange(x, y, z + eps, prims, startOp, endOp).d -
-      evaluateHeroSdfRange(x, y, z - eps, prims, startOp, endOp).d;
-    const len = Math.hypot(gx, gy, gz);
-    if (len < 1e-8) return [0, 1, 0];
-    return [gx / len, gy / len, gz / len];
+    z: number,
+    listStart: number,
+    listEnd: number
+  ): void => {
+    const d1 = evaluateSdfDistanceFromList(
+      x + tetH,
+      y - tetH,
+      z - tetH,
+      program,
+      brickPrimIndices,
+      listStart,
+      listEnd
+    );
+    const d2 = evaluateSdfDistanceFromList(
+      x - tetH,
+      y - tetH,
+      z + tetH,
+      program,
+      brickPrimIndices,
+      listStart,
+      listEnd
+    );
+    const d3 = evaluateSdfDistanceFromList(
+      x - tetH,
+      y + tetH,
+      z - tetH,
+      program,
+      brickPrimIndices,
+      listStart,
+      listEnd
+    );
+    const d4 = evaluateSdfDistanceFromList(
+      x + tetH,
+      y + tetH,
+      z + tetH,
+      program,
+      brickPrimIndices,
+      listStart,
+      listEnd
+    );
+    const gx = d1 - d2 - d3 + d4;
+    const gy = -d1 - d2 + d3 + d4;
+    const gz = -d1 + d2 - d3 + d4;
+    const len = Math.sqrt(gx * gx + gy * gy + gz * gz);
+    if (len < 1e-8) {
+      gradScratch[0] = 0;
+      gradScratch[1] = 1;
+      gradScratch[2] = 0;
+    } else {
+      const invLen = 1 / len;
+      gradScratch[0] = gx * invLen;
+      gradScratch[1] = gy * invLen;
+      gradScratch[2] = gz * invLen;
+    }
   };
 
   for (let b = 0; b < brickCount; b++) {
+    if (brickUniformSign[b] !== 0) continue;
     const bx0 = brickCoords[b * 3]! * 4;
     const by0 = brickCoords[b * 3 + 1]! * 4;
     const bz0 = brickCoords[b * 3 + 2]! * 4;
     const valBase = b * 125;
+    const listStart = brickPrimOffsets[b]!;
+    const listEnd = brickPrimOffsets[b + 1]!;
 
     for (let cz = 0; cz < 4; cz++) {
+      const z0Off = valBase + 25 * cz;
+      const z1Off = z0Off + 25;
       for (let cy = 0; cy < 4; cy++) {
+        const y0z0 = z0Off + 5 * cy;
+        const y1z0 = y0z0 + 5;
+        const y0z1 = z1Off + 5 * cy;
+        const y1z1 = y0z1 + 5;
         for (let cx = 0; cx < 4; cx++) {
-          let mask = 0;
-          for (let c = 0; c < 8; c++) {
-            const [dx, dy, dz] = CUBE_CORNERS[c]!;
-            const v =
-              brickValues[valBase + (cx + dx) + 5 * (cy + dy + 5 * (cz + dz))]!;
-            cornerVals[c] = v;
-            if (v < 0) mask |= 1 << c;
-          }
+          const v0 = brickValues[y0z0 + cx]!;
+          const v1 = brickValues[y0z0 + cx + 1]!;
+          const v2 = brickValues[y1z0 + cx]!;
+          const v3 = brickValues[y1z0 + cx + 1]!;
+          const v4 = brickValues[y0z1 + cx]!;
+          const v5 = brickValues[y0z1 + cx + 1]!;
+          const v6 = brickValues[y1z1 + cx]!;
+          const v7 = brickValues[y1z1 + cx + 1]!;
+          const mask =
+            (v0 < 0 ? 1 : 0) |
+            (v1 < 0 ? 2 : 0) |
+            (v2 < 0 ? 4 : 0) |
+            (v3 < 0 ? 8 : 0) |
+            (v4 < 0 ? 16 : 0) |
+            (v5 < 0 ? 32 : 0) |
+            (v6 < 0 ? 64 : 0) |
+            (v7 < 0 ? 128 : 0);
           if (mask === 0 || mask === 255) continue;
+
+          cornerVals[0] = v0;
+          cornerVals[1] = v1;
+          cornerVals[2] = v2;
+          cornerVals[3] = v3;
+          cornerVals[4] = v4;
+          cornerVals[5] = v5;
+          cornerVals[6] = v6;
+          cornerVals[7] = v7;
 
           let sx = 0;
           let sy = 0;
@@ -988,26 +1698,36 @@ async function extractSparseHermiteBrickSurface(options: {
 
           // Feature-Preserving Hermite Projection onto exact SDF zero-isosurface
           for (let step = 0; step < 2; step++) {
-            const ev = evaluateHeroSdfRange(px, py, pz, prims, startOp, endOp);
-            const [nx, ny, nz] = sampleGrad(px, py, pz);
-            const delta = clamp(ev.d, -cellSize * 0.48, cellSize * 0.48);
-            px -= nx * delta;
-            py -= ny * delta;
-            pz -= nz * delta;
+            const dist = evaluateSdfDistanceFromList(
+              px,
+              py,
+              pz,
+              program,
+              brickPrimIndices,
+              listStart,
+              listEnd
+            );
+            sampleGradIntoScratch(px, py, pz, listStart, listEnd);
+            const delta = clamp(dist, -cellSize * 0.48, cellSize * 0.48);
+            px -= gradScratch[0]! * delta;
+            py -= gradScratch[1]! * delta;
+            pz -= gradScratch[2]! * delta;
           }
 
-          const finalEval = evaluateHeroSdfRange(
+          const finalRegion = evaluateSdfRegionFromList(
             px,
             py,
             pz,
-            prims,
-            startOp,
-            endOp
+            program,
+            brickPrimIndices,
+            listStart,
+            listEnd
           );
           const vid = vertPos.length / 3;
           cellToVert[b * 64 + cx + 4 * (cy + 4 * cz)] = vid;
           vertPos.push(px, py, pz);
-          vertRegions.push(finalEval.region);
+          vertNormals.push(gradScratch[0]!, gradScratch[1]!, gradScratch[2]!);
+          vertRegions.push(finalRegion);
         }
       }
     }
@@ -1069,6 +1789,7 @@ async function extractSparseHermiteBrickSurface(options: {
   };
 
   for (let b = 0; b < brickCount; b++) {
+    if (brickUniformSign[b] !== 0) continue;
     const bx0 = brickCoords[b * 3]! * 4;
     const by0 = brickCoords[b * 3 + 1]! * 4;
     const bz0 = brickCoords[b * 3 + 2]! * 4;
@@ -1128,18 +1849,7 @@ async function extractSparseHermiteBrickSurface(options: {
   const positions = new Float32Array(vertPos);
   const indices = new Uint32Array(indicesList);
   const vCount = positions.length / 3;
-  const normals = new Float32Array(positions.length);
-
-  for (let i = 0; i < vCount; i++) {
-    const [nx, ny, nz] = sampleGrad(
-      positions[i * 3]!,
-      positions[i * 3 + 1]!,
-      positions[i * 3 + 2]!
-    );
-    normals[i * 3] = nx;
-    normals[i * 3 + 1] = ny;
-    normals[i * 3 + 2] = nz;
-  }
+  const normals = new Float32Array(vertNormals);
 
   // Feature-preserving tangential quad relaxation (slides vertices ONLY along tangent plane so creases stay sharp!)
   if (vCount > 0 && indices.length > 0) {
@@ -1152,17 +1862,21 @@ async function extractSparseHermiteBrickSurface(options: {
         const a = indices[i]!;
         const b = indices[i + 1]!;
         const c = indices[i + 2]!;
-        const edges: [number, number][] = [
-          [a, b],
-          [b, c],
-          [c, a],
-        ];
-        for (const [u, v] of edges) {
-          accum[u * 3] += positions[v * 3]!;
-          accum[u * 3 + 1] += positions[v * 3 + 1]!;
-          accum[u * 3 + 2] += positions[v * 3 + 2]!;
-          deg[u]++;
-        }
+        const a3 = a * 3;
+        const b3 = b * 3;
+        const c3 = c * 3;
+        accum[a3] += positions[b3]!;
+        accum[a3 + 1] += positions[b3 + 1]!;
+        accum[a3 + 2] += positions[b3 + 2]!;
+        deg[a]++;
+        accum[b3] += positions[c3]!;
+        accum[b3 + 1] += positions[c3 + 1]!;
+        accum[b3 + 2] += positions[c3 + 2]!;
+        deg[b]++;
+        accum[c3] += positions[a3]!;
+        accum[c3 + 1] += positions[a3 + 1]!;
+        accum[c3 + 2] += positions[a3 + 2]!;
+        deg[c]++;
       }
       for (let i = 0; i < vCount; i++) {
         if (deg[i] === 0) continue;
@@ -1535,7 +2249,7 @@ function remeshAndDecimateToBudget(
         outIdx?: Uint32Array;
       } => {
         const remap = new Int32Array(vCount);
-        const bucketToNewId = new Map<string, number>();
+        const bucketToNewId = new Map<number, number>();
         const sumX: number[] = [];
         const sumY: number[] = [];
         const sumZ: number[] = [];
@@ -1557,10 +2271,10 @@ function remeshAndDecimateToBudget(
             counts.push(1);
             newRegs.push(r);
           } else {
-            const qx = Math.round(px * invH);
-            const qy = Math.round(py * invH);
-            const qz = Math.round(pz * invH);
-            const key = `${r}:${qx}:${qy}:${qz}`;
+            const qx = Math.round(px * invH) + 1024;
+            const qy = Math.round(py * invH) + 1024;
+            const qz = Math.round(pz * invH) + 1024;
+            const key = ((r * 2048 + qx) * 2048 + qy) * 2048 + qz;
             let nid = bucketToNewId.get(key);
             if (nid === undefined) {
               nid = counts.length;
@@ -1926,7 +2640,7 @@ export async function forgeHighResOrganicCharacterMesh(
 
   const [bodyPatch, headPatch] = await Promise.all([
     extractSparseHermiteBrickSurface({
-      prims: program.primitives,
+      program,
       startOp: 0,
       endOp: program.bodyEndIndex,
       boundsMin: [-0.58 * scale, -0.005 * scale, -0.45 * scale],
@@ -1935,7 +2649,7 @@ export async function forgeHighResOrganicCharacterMesh(
       preferCpu,
     }),
     extractSparseHermiteBrickSurface({
-      prims: program.primitives,
+      program,
       startOp: program.headStartIndex,
       endOp: program.headEndIndex,
       boundsMin: [-0.145 * scale, 1.445 * scale, -0.145 * scale],
