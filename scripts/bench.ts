@@ -62,9 +62,51 @@ async function benchHeroCharacterForge(): Promise<BenchmarkResult> {
     );
   }
 
-  if (report.triangleCount < 55000) {
+  if (report.activeSparseBricks <= 0) {
     throw new Error(
-      `Hero Character Forge benchmark failed quality floor: triangleCount (${report.triangleCount}) < 55000`
+      `Hero Character Forge benchmark failed quality floor: activeSparseBricks (${report.activeSparseBricks}) <= 0`
+    );
+  }
+
+  if (report.triangleCount < 55000 || report.triangleCount > 80000) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: triangleCount (${report.triangleCount}) outside [55000, 80000]`
+    );
+  }
+
+  if (report.boneCount < 50) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: boneCount (${report.boneCount}) < 50`
+    );
+  }
+
+  if (report.clipCount < 5) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: clipCount (${report.clipCount}) < 5`
+    );
+  }
+
+  if (report.textureWidth < 2048 || report.textureHeight < 2048) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: texture dimensions (${report.textureWidth}x${report.textureHeight}) < 2048x2048`
+    );
+  }
+
+  if (report.physicsMetrics.walkGownMaxDisplacementM <= 0.025) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: walkGownMaxDisplacementM (${report.physicsMetrics.walkGownMaxDisplacementM}) <= 0.025`
+    );
+  }
+
+  if (report.physicsMetrics.walkBraidMaxSwingRad <= 0.06) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: walkBraidMaxSwingRad (${report.physicsMetrics.walkBraidMaxSwingRad}) <= 0.06`
+    );
+  }
+
+  if (report.physicsMetrics.bodyCollisionsResolved <= 0) {
+    throw new Error(
+      `Hero Character Forge benchmark failed quality floor: bodyCollisionsResolved (${report.physicsMetrics.bodyCollisionsResolved}) <= 0`
     );
   }
 

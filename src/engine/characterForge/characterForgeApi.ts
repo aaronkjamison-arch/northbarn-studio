@@ -64,6 +64,38 @@ const SUPPORTED_ARCHETYPE_PATTERN =
 const INCOMPATIBLE_ARCHETYPE_PATTERN =
   /\b(mech|mecha|robot|robots|robotic|android|cyborg|automaton|droid|drone|cyberpunk|sci fi|scifi|futuristic|spaceship|starship|starfighter|aircraft|vehicle|car|truck|tank|motorcycle|hovercraft|spacesuit|astronaut|exosuit|exo suit|power armor|space marine|dragon|wyvern|griffin|phoenix|wolf|dog|cat|horse|bear|lion|tiger|shark|eagle|bird|snake|serpent|spider|insect|fish|whale|dino|dinosaur|monster|beast|creature|alien|demon|devil|gargoyle|golem|zombie|skeleton|ghoul|orc|goblin|troll|ogre|dwarf|dwarven|minotaur|centaur|werewolf|hockey|goalie|skater|football|basketball|baseball|soccer|boxer|athlete|soldier|marine|trooper|commando|sniper|pilot|firefighter|police|cop|detective|cowboy|pirate|viking|samurai|ninja|knight|paladin|barbarian|gladiator|blacksmith|lumberjack|fisherman|chef|doctor|surgeon|skateboarder|guitarist|drummer|rockstar|rapper|business|businessman|tuxedo|suit|jeans|hoodie|jacket|sneakers|tactical|helmet|armor|armour|armored|armoured|plate mail|chainmail|shield|rifle|gun|blaster|weapon|beard|bearded|mustache|moustache|building|castle|house|barn|stadium|arena|chair|table|tree)\b/i;
 
+const NUMERIC_SPEC_FIELDS = [
+  'targetTriangles',
+  'effectiveGridResolution',
+  'textureSize',
+] as const;
+
+const NUMERIC_SCULPT_FIELDS = [
+  'heightM',
+  'earPointiness',
+  'eyeDepth',
+  'noseProminence',
+  'lipFullness',
+  'fingerArticulation',
+  'gownLength',
+  'gownFlare',
+  'gownFoldDepth',
+  'braidLengthM',
+  'backHairLengthM',
+] as const;
+
+function assertFiniteNumericField(
+  label: string,
+  fieldName: string,
+  value: unknown
+): void {
+  if (value !== undefined && !Number.isFinite(value)) {
+    throw new Error(
+      `Invalid Character Forge spec ("${label}"): "${fieldName}" must be a finite number (received ${String(value)}).`
+    );
+  }
+}
+
 function normalizeSpecText(text: string): string {
   return text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -129,6 +161,21 @@ export function validateCharacterForgeSpec(
     throw new Error(
       `Unsupported Character Forge spec ("${label}"): character name does not match the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
     );
+  }
+
+  if (inputSpec) {
+    for (const field of NUMERIC_SPEC_FIELDS) {
+      assertFiniteNumericField(label, field, inputSpec[field]);
+    }
+    if (inputSpec.sculpt) {
+      for (const field of NUMERIC_SCULPT_FIELDS) {
+        assertFiniteNumericField(
+          label,
+          `sculpt.${field}`,
+          inputSpec.sculpt[field]
+        );
+      }
+    }
   }
 
   return {

@@ -21,7 +21,16 @@ import {
   forgeHighResOrganicCharacterMesh,
   resolveCharacterSculptParams,
 } from './organicSdfMesher';
-import { DEFAULT_REFERENCE_CAMERAS, type ReferenceImageInput } from './types';
+import {
+  bakeCharacterAlbedo2048,
+  unwrapCharacterMeshUvs,
+} from './referenceTextureBaker';
+import {
+  DEFAULT_ELVEN_SCULPT_PARAMS,
+  DEFAULT_REFERENCE_CAMERAS,
+  type HumanoidClipName,
+  type ReferenceImageInput,
+} from './types';
 
 function parseGlbJsonChunk(glbBytes: Uint8Array): Record<string, unknown> {
   const view = new DataView(
@@ -704,4 +713,222 @@ test('Hero Character Forge CPU SDF meshing meets <= 5,000 ms runtime budget and 
   assert.ok(mesh.facialReliefMetrics.eyeSocketDepthM > 0.004);
   assert.ok(mesh.facialReliefMetrics.lipCreaseDepthM > 0.0015);
   assert.ok(mesh.facialReliefMetrics.earHelixProminenceM > 0.01);
+});
+
+test('validateCharacterForgeSpec rejects NaN, Infinity, and -Infinity on numeric spec and sculpt fields', () => {
+  const nonFiniteValues = [NaN, Infinity, -Infinity];
+  const topLevelNumericFields = [
+    'targetTriangles',
+    'effectiveGridResolution',
+    'textureSize',
+  ] as const;
+
+  for (const field of topLevelNumericFields) {
+    for (const badValue of nonFiniteValues) {
+      assert.throws(
+        () =>
+          validateCharacterForgeSpec({
+            [field]: badValue,
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(
+            err.message.includes(field),
+            `Expected error message to name "${field}", got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected validateCharacterForgeSpec to reject ${field}=${String(badValue)}`
+      );
+    }
+  }
+
+  const numericSculptFields = [
+    'heightM',
+    'earPointiness',
+    'eyeDepth',
+    'noseProminence',
+    'lipFullness',
+    'fingerArticulation',
+    'gownLength',
+    'gownFlare',
+    'gownFoldDepth',
+    'braidLengthM',
+    'backHairLengthM',
+  ] as const;
+
+  for (const field of numericSculptFields) {
+    for (const badValue of nonFiniteValues) {
+      assert.throws(
+        () =>
+          validateCharacterForgeSpec({
+            sculpt: {
+              [field]: badValue,
+            },
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(
+            err.message.includes(field),
+            `Expected error message to name "${field}", got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected validateCharacterForgeSpec to reject sculpt.${field}=${String(badValue)}`
+      );
+    }
+  }
+});
+
+test('resolveCharacterSculptParams guards non-finite and out-of-band numeric sculpt fields', () => {
+  for (const badValue of [NaN, Infinity, -Infinity]) {
+    const resolved = resolveCharacterSculptParams({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      sculpt: {
+        heightM: badValue,
+        earPointiness: badValue,
+        eyeDepth: badValue,
+        noseProminence: badValue,
+        lipFullness: badValue,
+        fingerArticulation: badValue,
+        gownLength: badValue,
+        gownFlare: badValue,
+        gownFoldDepth: badValue,
+        braidLengthM: badValue,
+        backHairLengthM: badValue,
+      },
+    });
+    assert.equal(resolved.heightM, DEFAULT_ELVEN_SCULPT_PARAMS.heightM);
+    assert.equal(
+      resolved.earPointiness,
+      DEFAULT_ELVEN_SCULPT_PARAMS.earPointiness
+    );
+    assert.equal(resolved.eyeDepth, DEFAULT_ELVEN_SCULPT_PARAMS.eyeDepth);
+    assert.equal(
+      resolved.noseProminence,
+      DEFAULT_ELVEN_SCULPT_PARAMS.noseProminence
+    );
+    assert.equal(resolved.lipFullness, DEFAULT_ELVEN_SCULPT_PARAMS.lipFullness);
+    assert.equal(
+      resolved.fingerArticulation,
+      DEFAULT_ELVEN_SCULPT_PARAMS.fingerArticulation
+    );
+    assert.equal(resolved.gownLength, DEFAULT_ELVEN_SCULPT_PARAMS.gownLength);
+    assert.equal(resolved.gownFlare, DEFAULT_ELVEN_SCULPT_PARAMS.gownFlare);
+    assert.equal(
+      resolved.gownFoldDepth,
+      DEFAULT_ELVEN_SCULPT_PARAMS.gownFoldDepth
+    );
+    assert.equal(
+      resolved.braidLengthM,
+      DEFAULT_ELVEN_SCULPT_PARAMS.braidLengthM
+    );
+    assert.equal(
+      resolved.backHairLengthM,
+      DEFAULT_ELVEN_SCULPT_PARAMS.backHairLengthM
+    );
+  }
+});
+
+test('Direct mesher and baker calls preserve quality floors on non-finite and out-of-band inputs with 0 glTF-Validator errors', async () => {
+  // Direct mesher call bypassing validateCharacterForgeSpec with NaN inputs
+  const nanMesh = await forgeHighResOrganicCharacterMesh({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    targetTriangles: NaN,
+    effectiveGridResolution: NaN,
+    preferCpuBackend: true,
+    sculpt: {
+      ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
+      heightM: NaN,
+      gownFoldDepth: Infinity,
+      braidLengthM: -Infinity,
+    },
+  });
+
+  assert.equal(nanMesh.effectiveGridResolution, 264);
+  assert.ok(
+    nanMesh.activeSparseBricks > 0,
+    `Expected activeSparseBricks > 0 on NaN grid fallback, got ${nanMesh.activeSparseBricks}`
+  );
+  assert.ok(
+    nanMesh.triangleCount >= 40000 && nanMesh.triangleCount <= 80000,
+    `Expected triangleCount in [40000, 80000] on NaN fallback, got ${nanMesh.triangleCount}`
+  );
+
+  // Direct baker calls bypassing validateCharacterForgeSpec with non-finite and low textureSize
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const unwrapped = unwrapCharacterMeshUvs(nanMesh, params.heightM);
+
+  for (const badSize of [NaN, Infinity, -Infinity]) {
+    const baked = await bakeCharacterAlbedo2048({
+      mesh: unwrapped,
+      params,
+      textureSize: badSize,
+    });
+    assert.equal(baked.width, 2048);
+    assert.equal(baked.height, 2048);
+    assert.ok(
+      baked.pngBytes.byteLength > 10000,
+      `Expected valid PNG bytes on textureSize=${String(badSize)}, got ${baked.pngBytes.byteLength}`
+    );
+  }
+
+  const clampedSmallBake = await bakeCharacterAlbedo2048({
+    mesh: unwrapped,
+    params,
+    textureSize: 128,
+  });
+  assert.equal(clampedSmallBake.width, 512);
+  assert.equal(clampedSmallBake.height, 512);
+
+  // End-to-end build with finite out-of-band targetTriangles & effectiveGridResolution
+  const clampedBuild = await buildCharacterForgeGlb({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    targetTriangles: 110000,
+    effectiveGridResolution: 64,
+    preferCpuBackend: true,
+  });
+  assert.equal(clampedBuild.report.effectiveGridResolution, 256);
+  assert.ok(clampedBuild.report.activeSparseBricks > 0);
+  assert.ok(
+    clampedBuild.report.triangleCount >= 40000 &&
+      clampedBuild.report.triangleCount <= 80000,
+    `Expected clamped triangleCount in [40000, 80000], got ${clampedBuild.report.triangleCount}`
+  );
+  assert.equal(clampedBuild.report.gltfValidation.numErrors, 0);
+  assert.equal(clampedBuild.report.gltfValidation.valid, true);
+});
+
+test('buildHumanoidClipsWithClothAndHair deduplicates requestedClips and falls back to 6 distinct clips when fewer than 5 unique valid clips are supplied', async () => {
+  const rig = buildHumanoidRigDefinition(1.74);
+
+  const duplicateFallback = await buildHumanoidClipsWithClothAndHair({
+    rig,
+    requestedClips: ['walk', 'walk', 'walk', 'walk', 'walk'],
+    preferCpu: true,
+  });
+  assert.equal(duplicateFallback.length, 6);
+  assert.deepEqual(
+    duplicateFallback.map((c) => c.name),
+    ['idle', 'walk', 'kneel', 'head_turn', 'reach', 'surge']
+  );
+
+  const dedupedFive = await buildHumanoidClipsWithClothAndHair({
+    rig,
+    requestedClips: [
+      'idle',
+      'walk',
+      'kneel',
+      'head_turn',
+      'reach',
+      'walk',
+      'invalid_clip' as unknown as HumanoidClipName,
+    ],
+    preferCpu: true,
+  });
+  assert.equal(dedupedFive.length, 5);
+  assert.deepEqual(
+    dedupedFive.map((c) => c.name),
+    ['idle', 'walk', 'kneel', 'head_turn', 'reach']
+  );
 });
