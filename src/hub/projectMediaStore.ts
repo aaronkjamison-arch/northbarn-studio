@@ -1,4 +1,6 @@
-import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import type { Stats } from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export type StemLaneId = 'drums' | 'bass' | 'melodics' | 'vocals';
@@ -130,13 +132,110 @@ function downsampleEnvelope(values: unknown[], maxLen = 128): number[] {
   return out;
 }
 
-function readStemScoreIfPresent(projectDir: string): StemScoreSummary | null {
-  const scorePath = path.join(projectDir, 'stem-score.json');
-  if (!fs.existsSync(scorePath)) return null;
+function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
+  return typeof err === 'object' && err !== null && 'code' in err;
+}
+
+async function statIfExists(filePath: string): Promise<Stats | null> {
   try {
-    const stat = fs.statSync(scorePath);
+    return await fs.stat(filePath);
+  } catch (err: unknown) {
+    if (
+      isErrnoException(err) &&
+      (err.code === 'ENOENT' || err.code === 'ENOTDIR')
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+const destinationWriteQueues = new Map<string, Promise<void>>();
+
+function normalizeDestinationLockKey(destPath: string): string {
+  const resolved = path.resolve(destPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+async function withDestinationWriteLock<T>(
+  destPath: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const key = normalizeDestinationLockKey(destPath);
+  const previous = destinationWriteQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  destinationWriteQueues.set(key, tail);
+
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (destinationWriteQueues.get(key) === tail) {
+      destinationWriteQueues.delete(key);
+    }
+  }
+}
+
+async function renameWithWindowsRetry(
+  tmpPath: string,
+  destPath: string
+): Promise<void> {
+  const maxAttempts = 6;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await fs.rename(tmpPath, destPath);
+      return;
+    } catch (err: unknown) {
+      const retryableCode =
+        isErrnoException(err) &&
+        (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY');
+      if (!retryableCode || attempt >= maxAttempts) {
+        throw err;
+      }
+      const destStat = await statIfExists(destPath);
+      if (destStat?.isDirectory()) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15 * attempt));
+    }
+  }
+}
+
+async function atomicWriteAndReplaceFile(
+  parentDir: string,
+  targetFileName: string,
+  bytes: Uint8Array
+): Promise<string> {
+  const destPath = assertInsideProjectDir(parentDir, targetFileName);
+  await withDestinationWriteLock(destPath, async () => {
+    const tmpPath = assertInsideProjectDir(
+      parentDir,
+      `${targetFileName}.${Date.now()}.${randomBytes(8).toString('hex')}.tmp`
+    );
+    try {
+      await fs.writeFile(tmpPath, bytes);
+      await renameWithWindowsRetry(tmpPath, destPath);
+    } catch (err) {
+      await fs.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  });
+  return destPath;
+}
+
+async function readStemScoreIfPresent(
+  projectDir: string
+): Promise<StemScoreSummary | null> {
+  const scorePath = path.join(projectDir, 'stem-score.json');
+  try {
+    const stat = await fs.stat(scorePath);
     if (!stat.isFile() || stat.size === 0) return null;
-    const raw = JSON.parse(fs.readFileSync(scorePath, 'utf8')) as Record<
+    const raw = JSON.parse(await fs.readFile(scorePath, 'utf8')) as Record<
       string,
       unknown
     >;
@@ -174,19 +273,18 @@ function readStemScoreIfPresent(projectDir: string): StemScoreSummary | null {
   }
 }
 
-export function resolveProjectAudioFilePath(
+export async function resolveProjectAudioFilePath(
   projectId: string,
   fileName: string,
   mediaRootDir: string
-): { absPath: string; mimeType: string; sizeBytes: number } | null {
+): Promise<{ absPath: string; mimeType: string; sizeBytes: number } | null> {
   const safeProj = assertSafeProjectId(projectId);
   const safeFile = assertSafeAudioFileName(fileName);
   const projectDir = path.join(path.resolve(mediaRootDir), safeProj);
   const absPath = assertInsideProjectDir(projectDir, safeFile);
 
-  if (!fs.existsSync(absPath)) return null;
-  const stat = fs.statSync(absPath);
-  if (!stat.isFile() || stat.size <= 0) return null;
+  const stat = await statIfExists(absPath);
+  if (!stat || !stat.isFile() || stat.size <= 0) return null;
 
   return {
     absPath,
@@ -195,10 +293,10 @@ export function resolveProjectAudioFilePath(
   };
 }
 
-export function inspectProjectAudioManifest(
+export async function inspectProjectAudioManifest(
   projectId: string,
   mediaRootDir: string
-): ProjectAudioManifest {
+): Promise<ProjectAudioManifest> {
   const safeProj = assertSafeProjectId(projectId);
   const projectDir = path.join(path.resolve(mediaRootDir), safeProj);
 
@@ -216,9 +314,8 @@ export function inspectProjectAudioManifest(
     stemScore: null,
   };
 
-  if (!fs.existsSync(projectDir)) return empty;
-  const dirStat = fs.statSync(projectDir);
-  if (!dirStat.isDirectory()) return empty;
+  const dirStat = await statIfExists(projectDir);
+  if (!dirStat || !dirStat.isDirectory()) return empty;
 
   const stems: Record<StemLaneId, { desc: AudioTrackDescriptor; mtimeMs: number } | null> = {
     drums: null,
@@ -228,30 +325,53 @@ export function inspectProjectAudioManifest(
   };
   let masterCandidate: { desc: AudioTrackDescriptor; mtimeMs: number } | null = null;
 
-  const entries = fs.readdirSync(projectDir);
-  for (const entry of entries) {
-    if (entry.endsWith('.tmp')) continue;
-    const ext = path.extname(entry).toLowerCase();
-    if (!SUPPORTED_AUDIO_EXTENSIONS[ext]) continue;
-    if (!/^[a-zA-Z0-9._-]{2,140}$/.test(entry)) continue;
-
-    const absPath = assertInsideProjectDir(projectDir, entry);
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(absPath);
-    } catch {
-      continue;
+  let entries: string[];
+  try {
+    entries = await fs.readdir(projectDir);
+  } catch (err: unknown) {
+    if (
+      isErrnoException(err) &&
+      (err.code === 'ENOENT' || err.code === 'ENOTDIR')
+    ) {
+      return empty;
     }
+    throw err;
+  }
+
+  const candidates = entries.flatMap((entry) => {
+    if (entry.endsWith('.tmp')) return [];
+    const ext = path.extname(entry).toLowerCase();
+    const mimeType = SUPPORTED_AUDIO_EXTENSIONS[ext];
+    if (!mimeType) return [];
+    if (!/^[a-zA-Z0-9._-]{2,140}$/.test(entry)) return [];
+    const absPath = assertInsideProjectDir(projectDir, entry);
+    return [{ entry, ext, mimeType, absPath }];
+  });
+
+  const statResults = await Promise.all(
+    candidates.map(async (candidate) => {
+      try {
+        const stat = await fs.stat(candidate.absPath);
+        return { candidate, stat };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  for (const result of statResults) {
+    if (!result) continue;
+    const { candidate, stat } = result;
     if (!stat.isFile() || stat.size <= 0) continue;
 
     const desc: AudioTrackDescriptor = {
-      fileName: entry,
+      fileName: candidate.entry,
       sizeBytes: stat.size,
-      mimeType: SUPPORTED_AUDIO_EXTENSIONS[ext]!,
-      url: `/api/media/${encodeURIComponent(safeProj)}/file/${encodeURIComponent(entry)}`,
+      mimeType: candidate.mimeType,
+      url: `/api/media/${encodeURIComponent(safeProj)}/file/${encodeURIComponent(candidate.entry)}`,
     };
 
-    const baseLower = path.basename(entry, ext).toLowerCase();
+    const baseLower = path.basename(candidate.entry, candidate.ext).toLowerCase();
     if (
       baseLower === 'drums' ||
       baseLower === 'bass' ||
@@ -288,7 +408,7 @@ export function inspectProjectAudioManifest(
     hasAllFourStems,
     masterTrack,
     stems: resolvedStems,
-    stemScore: hasPlayableAudio ? readStemScoreIfPresent(projectDir) : null,
+    stemScore: hasPlayableAudio ? await readStemScoreIfPresent(projectDir) : null,
   };
 }
 
@@ -357,13 +477,13 @@ export function detectAudioMagicType(
   return null;
 }
 
-export function saveUploadedProjectAudio(params: {
+export async function saveUploadedProjectAudio(params: {
   projectId: string;
   rawFileName: string;
   slot?: string;
   bytes: Uint8Array;
   mediaRootDir: string;
-}): ProjectAudioManifest {
+}): Promise<ProjectAudioManifest> {
   const safeProj = assertSafeProjectId(params.projectId);
   if (!params.bytes || params.bytes.byteLength <= 0) {
     throw new MediaValidationError('Uploaded audio file is empty (0 bytes).', 400);
@@ -422,15 +542,8 @@ export function saveUploadedProjectAudio(params: {
   assertSafeAudioFileName(targetFileName);
 
   const projectDir = path.join(path.resolve(params.mediaRootDir), safeProj);
-  fs.mkdirSync(projectDir, { recursive: true });
-
-  const destPath = assertInsideProjectDir(projectDir, targetFileName);
-  const tmpPath = assertInsideProjectDir(
-    projectDir,
-    `${targetFileName}.${Date.now()}.tmp`
-  );
-  fs.writeFileSync(tmpPath, params.bytes);
-  fs.renameSync(tmpPath, destPath);
+  await fs.mkdir(projectDir, { recursive: true });
+  await atomicWriteAndReplaceFile(projectDir, targetFileName, params.bytes);
 
   return inspectProjectAudioManifest(safeProj, params.mediaRootDir);
 }
@@ -528,12 +641,18 @@ export function assertSafeVaultImageFileName(fileName: unknown): string {
   return fileName;
 }
 
-export function saveUploadedVaultImage(params: {
+export async function saveUploadedVaultImage(params: {
   studioId: unknown;
   bytes: Uint8Array;
   vaultRootDir: string;
   randomHex24: string;
-}): { studioId: VaultStudioId; fileName: string; url: string; mimeType: string; sizeBytes: number } {
+}): Promise<{
+  studioId: VaultStudioId;
+  fileName: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}> {
   const studioId = assertVaultStudioId(params.studioId);
   if (!params.bytes || params.bytes.byteLength <= 0) {
     throw new MediaValidationError('Uploaded image is empty (0 bytes).', 400);
@@ -559,11 +678,8 @@ export function saveUploadedVaultImage(params: {
     `vimg_${params.randomHex24}${detected.ext}`
   );
   const studioDir = path.join(path.resolve(params.vaultRootDir), studioId);
-  fs.mkdirSync(studioDir, { recursive: true });
-  const destPath = assertInsideProjectDir(studioDir, fileName);
-  const tmpPath = assertInsideProjectDir(studioDir, `${fileName}.${Date.now()}.tmp`);
-  fs.writeFileSync(tmpPath, params.bytes);
-  fs.renameSync(tmpPath, destPath);
+  await fs.mkdir(studioDir, { recursive: true });
+  await atomicWriteAndReplaceFile(studioDir, fileName, params.bytes);
 
   return {
     studioId,
@@ -574,18 +690,17 @@ export function saveUploadedVaultImage(params: {
   };
 }
 
-export function resolveVaultImageFilePath(
+export async function resolveVaultImageFilePath(
   studioId: unknown,
   fileName: unknown,
   vaultRootDir: string
-): { absPath: string; mimeType: string; sizeBytes: number } | null {
+): Promise<{ absPath: string; mimeType: string; sizeBytes: number } | null> {
   const safeStudio = assertVaultStudioId(studioId);
   const safeFile = assertSafeVaultImageFileName(fileName);
   const studioDir = path.join(path.resolve(vaultRootDir), safeStudio);
   const absPath = assertInsideProjectDir(studioDir, safeFile);
-  if (!fs.existsSync(absPath)) return null;
-  const stat = fs.statSync(absPath);
-  if (!stat.isFile() || stat.size <= 0) return null;
+  const stat = await statIfExists(absPath);
+  if (!stat || !stat.isFile() || stat.size <= 0) return null;
   const mimeType = VAULT_IMAGE_EXT_TO_MIME[path.extname(safeFile).toLowerCase()];
   if (!mimeType) return null;
   return { absPath, mimeType, sizeBytes: stat.size };
