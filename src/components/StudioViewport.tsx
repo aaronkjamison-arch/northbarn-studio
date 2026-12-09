@@ -253,6 +253,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const [contextLost, setContextLost] = useState(false);
     const [activeBackendState, setActiveBackendState] =
       useState<ActiveRendererBackend>('webgl2');
+    const [webGpuFallbackForced, setWebGpuFallbackForced] =
+      useState<boolean>(false);
     const onBackendStatusRef = useRef(onBackendStatusChange);
     onBackendStatusRef.current = onBackendStatusChange;
     const gpuFlowFieldRef = useRef(gpuFlowField);
@@ -322,6 +324,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       livePhase: number;
     } | null>(null);
 
+    useEffect(() => {
+      setWebGpuFallbackForced(false);
+    }, [rendererBackend]);
+
     // Initialize WebGLRenderer or WebGPURenderer when rendererBackend changes
     useEffect(() => {
       const container = mountRef.current;
@@ -337,6 +343,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       const useWebGpuRequested =
         !isSoftwareGl &&
+        !webGpuFallbackForced &&
         rendererBackend !== 'webgl2' &&
         typeof navigator !== 'undefined' &&
         'gpu' in navigator;
@@ -958,7 +965,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             onBackendStatusRef.current?.({ activeBackend: 'webgpu', probe });
             requestRender();
           } catch {
-            onBackendStatusRef.current?.({ activeBackend: 'webgl2', probe });
+            if (!disposed) {
+              setWebGpuFallbackForced(true);
+            }
           }
         } else {
           onBackendStatusRef.current?.({ activeBackend: 'webgl2', probe });
@@ -997,7 +1006,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         sceneCtxRef.current = null;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rendererBackend]);
+    }, [rendererBackend, webGpuFallbackForced]);
 
     // Update backdrop theme & studio lighting
     useEffect(() => {

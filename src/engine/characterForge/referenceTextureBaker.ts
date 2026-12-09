@@ -335,17 +335,36 @@ export async function decodeReferenceImages(
 
   for (const item of inputs.slice(0, 4)) {
     const resolvedSlot: ReferenceViewSlot = item.slot ?? item.view ?? 'front';
+    const imageLabel = item.name
+      ? `"${item.name}" (slot: ${resolvedSlot})`
+      : `slot "${resolvedSlot}"`;
     const camera = resolveReferenceCamera(resolvedSlot, item.camera);
-    if (
-      item.rgbaPixels &&
-      item.width &&
-      item.height &&
-      item.rgbaPixels.length >= item.width * item.height * 4
-    ) {
+
+    if (item.rgbaPixels !== undefined) {
+      const w = item.width;
+      const h = item.height;
+      if (
+        typeof w !== 'number' ||
+        typeof h !== 'number' ||
+        !Number.isInteger(w) ||
+        !Number.isInteger(h) ||
+        w <= 0 ||
+        h <= 0
+      ) {
+        throw new Error(
+          `Invalid reference image ${imageLabel}: width (${String(w)}) and height (${String(h)}) must be positive integers.`
+        );
+      }
+      const requiredBytes = w * h * 4;
+      if (item.rgbaPixels.length < requiredBytes) {
+        throw new Error(
+          `Invalid reference image ${imageLabel}: rgbaPixels length (${item.rgbaPixels.length}) is smaller than required ${requiredBytes} bytes for ${w}x${h} RGBA.`
+        );
+      }
       out.push({
         slot: resolvedSlot,
-        width: item.width,
-        height: item.height,
+        width: w,
+        height: h,
         rgba:
           item.rgbaPixels instanceof Uint8Array
             ? item.rgbaPixels
@@ -359,55 +378,78 @@ export async function decodeReferenceImages(
       continue;
     }
 
-    if (
-      item.dataUrl &&
-      typeof document !== 'undefined' &&
-      typeof Image !== 'undefined'
-    ) {
+    if (item.dataUrl && item.dataUrl.trim().length > 0) {
+      if (typeof document === 'undefined' || typeof Image === 'undefined') {
+        throw new Error(
+          `Failed to decode reference image ${imageLabel}: browser Image/Canvas APIs are unavailable for dataUrl decoding.`
+        );
+      }
       try {
         const decoded = await new Promise<{
           width: number;
           height: number;
           rgba: Uint8Array;
-        } | null>((resolve) => {
+        }>((resolve, reject) => {
           const img = new Image();
           img.crossOrigin = 'anonymous';
           img.onload = () => {
-            const w = Math.min(2048, Math.max(1, img.naturalWidth || img.width));
-            const h = Math.min(2048, Math.max(1, img.naturalHeight || img.height));
-            const canvas = document.createElement('canvas');
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              resolve(null);
-              return;
+            try {
+              const w = Math.min(2048, Math.max(1, img.naturalWidth || img.width));
+              const h = Math.min(2048, Math.max(1, img.naturalHeight || img.height));
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                reject(
+                  new Error(
+                    `Failed to decode reference image ${imageLabel}: unable to acquire 2D canvas context.`
+                  )
+                );
+                return;
+              }
+              ctx.drawImage(img, 0, 0, w, h);
+              const data = ctx.getImageData(0, 0, w, h).data;
+              resolve({
+                width: w,
+                height: h,
+                rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+              });
+            } catch (err) {
+              reject(err instanceof Error ? err : new Error(String(err)));
             }
-            ctx.drawImage(img, 0, 0, w, h);
-            const data = ctx.getImageData(0, 0, w, h).data;
-            resolve({
-              width: w,
-              height: h,
-              rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
-            });
           };
-          img.onerror = () => resolve(null);
+          img.onerror = () =>
+            reject(
+              new Error(
+                `Failed to decode reference image ${imageLabel}: image failed to load or dataUrl is corrupt.`
+              )
+            );
           img.src = item.dataUrl!;
         });
 
-        if (decoded) {
-          out.push({
-            slot: resolvedSlot,
-            width: decoded.width,
-            height: decoded.height,
-            rgba: decoded.rgba,
-            camera,
-          });
+        out.push({
+          slot: resolvedSlot,
+          width: decoded.width,
+          height: decoded.height,
+          rgba: decoded.rgba,
+          camera,
+        });
+        continue;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        if (reason.includes(imageLabel)) {
+          throw err instanceof Error ? err : new Error(reason);
         }
-      } catch {
-        // Skip corrupt image
+        throw new Error(
+          `Failed to decode reference image ${imageLabel}: ${reason}`
+        );
       }
     }
+
+    throw new Error(
+      `Invalid reference image ${imageLabel}: must provide either valid rgbaPixels with dimensions or a non-empty dataUrl.`
+    );
   }
 
   return out;
