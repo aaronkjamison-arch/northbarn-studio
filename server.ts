@@ -26,6 +26,7 @@ import {
 } from './src/agent/pairRuntime';
 import {
   build48GbComfyWorkflow,
+  compileShotPackTo48GbWorkflows,
   parseComfySystemStats,
   validateCloudGpuEndpoint,
   type CloudPipelineId,
@@ -54,7 +55,10 @@ import {
   type VideoBeatCard,
 } from './src/hub/studioHubPlanner';
 import { evaluateFilmSceneContinuity } from './src/hub/northBarnStudioStore';
-import { validateNorthBarnShotPackV2 } from './src/hub/shotPackGuardrails';
+import {
+  normalizeShotPackToV3,
+  type NorthBarnShotPackV3,
+} from './src/hub/shotPackV3';
 import {
   ContinuityImageRejectedError,
   RoomExtraValidationError,
@@ -898,11 +902,34 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         frameCount = 81,
         slug = 'northbarn_shot',
         frameDataUrl,
+        controlVideoDataUrl,
+        controlVideoFilename,
+        shotPack,
       } = req.body ?? {};
 
+      let canonicalShotPack: NorthBarnShotPackV3 | null = null;
+      if (shotPack !== undefined && shotPack !== null) {
+        const norm = normalizeShotPackToV3(shotPack);
+        if (!norm.valid || !norm.shotPack) {
+          res.status(400).json({
+            error: `Invalid shotPack payload (${norm.sourceSchema}): ${norm.violations
+              .map((v) => `${v.field}: ${v.message}`)
+              .join('; ')}`,
+            violations: norm.violations,
+          });
+          return;
+        }
+        canonicalShotPack = norm.shotPack;
+      }
+
+      const effectivePipelineId =
+        typeof pipelineId === 'string' && pipelineId.trim().length > 0
+          ? pipelineId
+          : canonicalShotPack?.pipelineId;
+
       if (
-        typeof pipelineId !== 'string' ||
-        !VALID_CLOUD_PIPELINES.has(pipelineId as CloudPipelineId)
+        typeof effectivePipelineId !== 'string' ||
+        !VALID_CLOUD_PIPELINES.has(effectivePipelineId as CloudPipelineId)
       ) {
         res.status(400).json({ error: 'Unsupported 48 GB Cloud GPU pipeline.' });
         return;
@@ -911,12 +938,18 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       const target = await resolveSafeCloudGpuOrigin(endpointUrl);
       const origin = target.normalizedOrigin;
       let uploadedImageName = 'loom3d_stage_capture.png';
+      let uploadedControlVideoName: string | undefined;
+
+      const effectiveFrameDataUrl =
+        typeof frameDataUrl === 'string' && frameDataUrl.length > 0
+          ? frameDataUrl
+          : canonicalShotPack?.vace3DAnchors.start_image ?? undefined;
 
       if (
-        typeof frameDataUrl === 'string' &&
-        frameDataUrl.startsWith('data:image/png;base64,')
+        typeof effectiveFrameDataUrl === 'string' &&
+        effectiveFrameDataUrl.startsWith('data:image/png;base64,')
       ) {
-        const b64 = frameDataUrl.slice('data:image/png;base64,'.length);
+        const b64 = effectiveFrameDataUrl.slice('data:image/png;base64,'.length);
         const buf = Buffer.from(b64, 'base64');
         if (buf.byteLength > 6 * 1024 * 1024) {
           res.status(400).json({ error: 'Captured viewport guide exceeds 6 MB limit.' });
@@ -945,15 +978,159 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         }
       }
 
+      const effectiveControlVideoDataUrl =
+        typeof controlVideoDataUrl === 'string' && controlVideoDataUrl.length > 0
+          ? controlVideoDataUrl
+          : canonicalShotPack?.vace3DAnchors.control_video_webm ?? undefined;
+
+      if (typeof effectiveControlVideoDataUrl === 'string') {
+        const videoMatch = effectiveControlVideoDataUrl.match(
+          /^data:(video\/(?:webm|mp4))(?:;[a-zA-Z0-9.=_-]+)*;base64,(.+)$/
+        );
+        if (!videoMatch) {
+          res.status(400).json({
+            error:
+              'controlVideoDataUrl must be a base64-encoded video/webm or video/mp4 data URL.',
+          });
+          return;
+        }
+        const mimeType = videoMatch[1];
+        const ext = mimeType === 'video/mp4' ? 'mp4' : 'webm';
+        const videoBuf = Buffer.from(videoMatch[2], 'base64');
+        if (videoBuf.byteLength === 0 || videoBuf.byteLength > 25 * 1024 * 1024) {
+          res.status(400).json({
+            error: 'Control video must be non-empty and <= 25 MB.',
+          });
+          return;
+        }
+        const rawFilename =
+          (typeof controlVideoFilename === 'string' && controlVideoFilename.trim()) ||
+          canonicalShotPack?.vace3DAnchors.control_video_filename ||
+          `loom3d_control_${Date.now()}.${ext}`;
+        const safeVideoName =
+          rawFilename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) ||
+          `loom3d_control_${Date.now()}.${ext}`;
+        const videoForm = new FormData();
+        videoForm.append(
+          'image',
+          new Blob([videoBuf], { type: mimeType }),
+          safeVideoName
+        );
+        videoForm.append('overwrite', 'true');
+
+        const upVideoRes = await fetchPinnedCloudGpu(target, '/upload/image', {
+          method: 'POST',
+          headers: buildCloudGpuHeaders(origin),
+          body: videoForm,
+          timeoutMs: 25000,
+        });
+        if (!upVideoRes.ok) {
+          res.status(502).json({
+            error: `ComfyUI control video upload returned HTTP ${upVideoRes.status}.`,
+          });
+          return;
+        }
+        const upVideoJson = (await upVideoRes.json()) as { name?: string };
+        uploadedControlVideoName =
+          typeof upVideoJson.name === 'string' &&
+          /^[a-zA-Z0-9._-]{1,140}$/.test(upVideoJson.name)
+            ? upVideoJson.name
+            : safeVideoName;
+      }
+
+      const baseSeed = Math.floor(100000 + Math.random() * 899999);
+
+      if (
+        canonicalShotPack &&
+        (effectivePipelineId === 'wan22_vace_48gb' ||
+          effectivePipelineId === 'wan22_s2v_48gb')
+      ) {
+        const plan = compileShotPackTo48GbWorkflows(
+          {
+            ...canonicalShotPack,
+            pipelineId: effectivePipelineId,
+          },
+          {
+            inputImageName: uploadedImageName,
+            controlVideoName: uploadedControlVideoName,
+            vacePresetId: vacePresetId as VaceMotionPresetId,
+            enableTorchCompile: Boolean(enableTorchCompile),
+            slug: typeof slug === 'string' ? slug : undefined,
+            seed: baseSeed,
+          }
+        );
+
+        const promptIds: string[] = [];
+        let firstQueueNumber = 0;
+
+        for (const seg of plan.segments) {
+          const promptRes = await fetchPinnedCloudGpu(target, '/prompt', {
+            method: 'POST',
+            headers: buildCloudGpuHeaders(origin, {
+              'Content-Type': 'application/json',
+            }),
+            body: JSON.stringify({
+              prompt: seg.workflow.promptGraph,
+              client_id: seg.workflow.clientId,
+            }),
+            timeoutMs: 15000,
+          });
+          if (!promptRes.ok) {
+            const errBody = await promptRes.text().catch(() => '');
+            res.status(502).json({
+              error: `ComfyUI /prompt returned HTTP ${promptRes.status} on segment ${seg.segmentIndex + 1}/${plan.segments.length}${errBody ? `: ${errBody.slice(0, 180)}` : ''}`,
+            });
+            return;
+          }
+          const promptJson = (await promptRes.json()) as {
+            prompt_id?: string;
+            number?: number;
+          };
+          if (!promptJson.prompt_id) {
+            res.status(502).json({
+              error: `ComfyUI did not return a prompt_id for segment ${seg.segmentIndex + 1}.`,
+            });
+            return;
+          }
+          if (promptIds.length === 0) {
+            firstQueueNumber = promptJson.number ?? 0;
+          }
+          promptIds.push(promptJson.prompt_id);
+        }
+
+        res.json({
+          promptId: promptIds[0],
+          promptIds,
+          segmentCount: plan.segments.length,
+          queueNumber: firstQueueNumber,
+          normalizedOrigin: origin,
+          uploadedImageName,
+          ...(uploadedControlVideoName ? { uploadedControlVideoName } : {}),
+          vramProfile: plan.vramProfile,
+          torchCompileApplied: Boolean(enableTorchCompile),
+          schemaVersion: plan.schemaVersion,
+          segments: plan.segments.map((s) => ({
+            segmentIndex: s.segmentIndex,
+            startFrame: s.startFrame,
+            endFrame: s.endFrame,
+            frameCount: s.frameCount,
+            overlapWithPreviousFrames: s.overlapWithPreviousFrames,
+            overlapWithNextFrames: s.overlapWithNextFrames,
+          })),
+        });
+        return;
+      }
+
       const bundle = build48GbComfyWorkflow({
-        pipelineId: pipelineId as CloudPipelineId,
+        pipelineId: effectivePipelineId as CloudPipelineId,
         prompt: typeof prompt === 'string' ? prompt.slice(0, 600) : '',
         vacePresetId: vacePresetId as VaceMotionPresetId,
         enableTorchCompile: Boolean(enableTorchCompile),
         frameCount: Number(frameCount) || 81,
         inputImageName: uploadedImageName,
+        controlVideoName: uploadedControlVideoName,
         slug: typeof slug === 'string' ? slug : 'northbarn_shot',
-        seed: Math.floor(100000 + Math.random() * 899999),
+        seed: baseSeed,
       });
 
       const promptRes = await fetchPinnedCloudGpu(target, '/prompt', {
@@ -988,6 +1165,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         queueNumber: promptJson.number ?? 0,
         normalizedOrigin: origin,
         uploadedImageName,
+        ...(uploadedControlVideoName ? { uploadedControlVideoName } : {}),
         vramProfile: bundle.vramProfile,
         torchCompileApplied: bundle.torchCompileApplied,
       });
@@ -1790,16 +1968,17 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     let apiKey: string | null = null;
     try {
       const { shotPack } = req.body ?? {};
-      const validation = validateNorthBarnShotPackV2(shotPack);
-      if (!validation.valid) {
+      const normalized = normalizeShotPackToV3(shotPack);
+      if (!normalized.valid || !normalized.shotPack) {
         res.status(400).json({
-          error: `Invalid northbarn.shotpack.v2 payload: ${validation.violations
+          error: `Invalid shotPack payload (${normalized.sourceSchema}): ${normalized.violations
             .map((v) => `${v.field}: ${v.message}`)
             .join('; ')}`,
-          violations: validation.violations,
+          violations: normalized.violations,
         });
         return;
       }
+      const canonicalShotPack = normalized.shotPack;
 
       apiKey = readRunpodApiKey();
       let endpointId = process.env.RUNPOD_ENDPOINT_ID?.trim() || '';
@@ -1810,6 +1989,8 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
           configured: false,
           hasApiKey: false,
           mode: 'shotpack_export_ready',
+          schemaVersion: canonicalShotPack.schemaVersion,
+          sourceSchema: normalized.sourceSchema,
           message:
             'RunPod API key is not attached yet — Shot Pack JSON is packaged for 1-click Google Drive / Antigravity worker pickup.',
         });
@@ -1829,6 +2010,8 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
           configured: false,
           hasApiKey: true,
           mode: 'runpod_api_connected_idle',
+          schemaVersion: canonicalShotPack.schemaVersion,
+          sourceSchema: normalized.sourceSchema,
           message:
             'RunPod API key verified ($0/hr idle · 0 active Serverless endpoints). Start a 48 GB ComfyUI GPU Pod in RunPod Console (and open RunPod GPU Bridge) or add RUNPOD_ENDPOINT_ID to dispatch automatically — Shot Pack JSON downloaded.',
         });
@@ -1852,8 +2035,8 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
           },
           body: JSON.stringify({
             input: {
-              pipeline: 'wan_2_2_vace_3d_to_paint',
-              shotPack,
+              pipeline: canonicalShotPack.pipelineId,
+              shotPack: canonicalShotPack,
             },
           }),
         }

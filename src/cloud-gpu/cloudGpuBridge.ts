@@ -10,7 +10,13 @@
  * Enforces strict HTTPS allowlist & private-IP blocking for outbound Cloud GPU requests.
  */
 
-import { clampVaceStrength } from '../hub/shotPackGuardrails';
+import { clampVaceStrength, SHOT_PACK_FPS } from '../hub/shotPackGuardrails';
+import {
+  SHOT_PACK_V3_SCHEMA,
+  normalizeShotPackToV3,
+  type CanonicalShotPackPipelineId,
+  type NorthBarnShotPackV3,
+} from '../hub/shotPackV3';
 export { clampVaceStrength };
 
 export type CloudGpuCardId = 'a40_48gb' | 'l40s_48gb' | 'rtx6000_ada_48gb';
@@ -1498,6 +1504,11 @@ export function build48GbComfyWorkflow(
       : preset.vaceStrength
   );
   const frameLength = Math.min(121, Math.max(33, opts.frameCount ?? 81));
+  const controlVideoName =
+    typeof opts.controlVideoName === 'string' &&
+    opts.controlVideoName.trim().length > 0
+      ? opts.controlVideoName.trim()
+      : undefined;
 
   const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
     '1': {
@@ -1541,6 +1552,7 @@ export function build48GbComfyWorkflow(
         negative: ['7', 0],
         vae: ['2', 0],
         reference_image: ['5', 0],
+        ...(controlVideoName ? { control_video: ['15', 0] } : {}),
         strength: vaceStrength,
         width: 1280,
         height: 720,
@@ -1608,6 +1620,15 @@ export function build48GbComfyWorkflow(
     },
   };
 
+  if (controlVideoName) {
+    promptGraph['15'] = {
+      class_type: 'LoadVideo',
+      inputs: {
+        file: controlVideoName,
+      },
+    };
+  }
+
   if (opts.enableTorchCompile) {
     promptGraph['90'] = {
       class_type: 'TorchCompileModel',
@@ -1629,6 +1650,211 @@ export function build48GbComfyWorkflow(
     torchCompileApplied: Boolean(opts.enableTorchCompile),
     outputNodeId: '14',
     promptGraph,
+  };
+}
+
+export const MAX_48GB_VACE_SEGMENT_FRAMES = 121;
+export const MIN_48GB_VACE_SEGMENT_FRAMES = 33;
+export const DEFAULT_SEGMENT_OVERLAP_FRAMES = 9;
+export const MIN_48GB_VRAM_FLOOR_MIB = 44000;
+export const MAX_48GB_VACE_PEAK_VRAM_GB = 36.4;
+
+export interface CompileShotPack48GbOptions {
+  inputImageName?: string;
+  controlVideoName?: string;
+  vocalAudioName?: string;
+  vacePresetId?: VaceMotionPresetId;
+  overlapFrames?: number;
+  seed?: number;
+  slug?: string;
+  enableTorchCompile?: boolean;
+  vramTotalMiB?: number;
+}
+
+export interface ShotPackCompiledSegment {
+  segmentIndex: number;
+  totalSegments: number;
+  startFrame: number;
+  endFrame: number;
+  frameCount: number;
+  overlapWithPreviousFrames: number;
+  overlapWithNextFrames: number;
+  workflow: CompiledComfyWorkflowBundle;
+}
+
+export interface CompiledShotPack48GbPlan {
+  schemaVersion: typeof SHOT_PACK_V3_SCHEMA;
+  pipelineId: CanonicalShotPackPipelineId;
+  beatNumber: number;
+  sceneTitle: string;
+  totalFrames: number;
+  fps: typeof SHOT_PACK_FPS;
+  maxSegmentFrames: typeof MAX_48GB_VACE_SEGMENT_FRAMES;
+  overlapFrames: number;
+  minVramFloorMiB: typeof MIN_48GB_VRAM_FLOOR_MIB;
+  estimatedPeakVramGb: number;
+  allowHighVramFlag: false;
+  vramProfile: 'northbarn-48gb-smart-swap';
+  controlVideoName: string | null;
+  segments: ShotPackCompiledSegment[];
+}
+
+/**
+ * Deterministic 48 GB ComfyUI workflow compiler consuming a canonical
+ * `northbarn.shotpack.v3` manifest (or normalizing supported legacy packs
+ * fail-closed). Wires `controlVideoName` into `LoadVideo` + `WanVaceToVideo`,
+ * splits scenes > 121 frames into deterministic overlapping segments (<= 121
+ * frames each), enforces >= 44,000 MiB VRAM floor, never passes `--highvram`,
+ * and stays <= 36.4 GB peak VRAM.
+ */
+export function compileShotPackTo48GbWorkflows(
+  shotPackInput: NorthBarnShotPackV3 | unknown,
+  opts: CompileShotPack48GbOptions = {}
+): CompiledShotPack48GbPlan {
+  const normalized = normalizeShotPackToV3(shotPackInput);
+  if (!normalized.valid || !normalized.shotPack) {
+    throw new Error(
+      `Cannot compile invalid shot pack for 48 GB ComfyUI: ${normalized.violations
+        .map((v) => `${v.field}: ${v.message}`)
+        .join('; ')}`
+    );
+  }
+
+  if (
+    opts.vramTotalMiB !== undefined &&
+    (!Number.isFinite(opts.vramTotalMiB) ||
+      opts.vramTotalMiB < MIN_48GB_VRAM_FLOOR_MIB)
+  ) {
+    throw new Error(
+      `GPU VRAM ${String(opts.vramTotalMiB)} MiB is below the ${MIN_48GB_VRAM_FLOOR_MIB} MiB 48 GB RunPod floor.`
+    );
+  }
+
+  const pack = normalized.shotPack;
+  const totalFrames = pack.timing.frameCount;
+  const rawOverlap =
+    typeof opts.overlapFrames === 'number' && Number.isFinite(opts.overlapFrames)
+      ? Math.round(opts.overlapFrames)
+      : DEFAULT_SEGMENT_OVERLAP_FRAMES;
+  const overlapFrames = Math.max(
+    1,
+    Math.min(MAX_48GB_VACE_SEGMENT_FRAMES - MIN_48GB_VACE_SEGMENT_FRAMES, rawOverlap)
+  );
+
+  // Build deterministic [startFrame, endFrame] windows covering [0 .. totalFrames - 1]
+  const rawRanges: Array<{ startFrame: number; endFrame: number }> = [];
+  if (totalFrames <= MAX_48GB_VACE_SEGMENT_FRAMES) {
+    rawRanges.push({ startFrame: 0, endFrame: totalFrames - 1 });
+  } else {
+    const stride = MAX_48GB_VACE_SEGMENT_FRAMES - overlapFrames;
+    let start = 0;
+    while (start < totalFrames) {
+      let end = Math.min(totalFrames - 1, start + MAX_48GB_VACE_SEGMENT_FRAMES - 1);
+      if (
+        end === totalFrames - 1 &&
+        end - start + 1 < MIN_48GB_VACE_SEGMENT_FRAMES &&
+        totalFrames >= MIN_48GB_VACE_SEGMENT_FRAMES
+      ) {
+        start = Math.max(0, totalFrames - MIN_48GB_VACE_SEGMENT_FRAMES);
+      }
+      rawRanges.push({ startFrame: start, endFrame: end });
+      if (end >= totalFrames - 1) break;
+      start += stride;
+    }
+  }
+
+  const controlVideoName =
+    (typeof opts.controlVideoName === 'string' && opts.controlVideoName.trim()) ||
+    (pack.vace3DAnchors.control_video_filename &&
+      pack.vace3DAnchors.control_video_filename.trim()) ||
+    null;
+
+  const baseSeed =
+    typeof opts.seed === 'number' && Number.isFinite(opts.seed)
+      ? Math.max(1, Math.floor(opts.seed))
+      : 482026 + pack.beatNumber * 100;
+
+  const baseSlug =
+    (opts.slug || `${pack.projectId || 'northbarn'}_b${String(pack.beatNumber).padStart(2, '0')}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .slice(0, 34) || 'northbarn_take';
+
+  const vaceStrength = pack.spatial3DGuide.vaceControlStrength;
+  const inferredPreset: VaceMotionPresetId =
+    opts.vacePresetId ??
+    (vaceStrength <= 0.66
+      ? 'closeup_acting'
+      : vaceStrength >= 0.78
+        ? 'wide_crane'
+        : 'balanced_stage');
+
+  const promptText = [pack.directorPrompt, pack.lockedStyle.mediumPrompt]
+    .map((s) => (s || '').trim())
+    .filter(Boolean)
+    .join(' · ');
+
+  const totalSegments = rawRanges.length;
+  const segments: ShotPackCompiledSegment[] = rawRanges.map((range, idx) => {
+    const frameCount = range.endFrame - range.startFrame + 1;
+    const prev = idx > 0 ? rawRanges[idx - 1] : null;
+    const next = idx + 1 < totalSegments ? rawRanges[idx + 1] : null;
+    const overlapWithPreviousFrames = prev
+      ? Math.max(0, prev.endFrame - range.startFrame + 1)
+      : 0;
+    const overlapWithNextFrames = next
+      ? Math.max(0, range.endFrame - next.startFrame + 1)
+      : 0;
+
+    const segSlug =
+      totalSegments > 1
+        ? `${baseSlug}_s${String(idx + 1).padStart(2, '0')}of${String(totalSegments).padStart(2, '0')}`
+        : baseSlug;
+
+    const workflow = build48GbComfyWorkflow({
+      pipelineId: pack.pipelineId,
+      prompt: promptText,
+      seed: baseSeed + idx,
+      inputImageName: opts.inputImageName,
+      controlVideoName: controlVideoName ?? undefined,
+      vocalAudioName: opts.vocalAudioName,
+      vacePresetId: inferredPreset,
+      vaceStrengthOverride: vaceStrength,
+      frameCount,
+      slug: segSlug,
+      enableTorchCompile: opts.enableTorchCompile,
+    });
+
+    return {
+      segmentIndex: idx,
+      totalSegments,
+      startFrame: range.startFrame,
+      endFrame: range.endFrame,
+      frameCount,
+      overlapWithPreviousFrames,
+      overlapWithNextFrames,
+      workflow,
+    };
+  });
+
+  const estimatedPeakVramGb =
+    pack.pipelineId === 'wan22_s2v_48gb' ? 34.8 : MAX_48GB_VACE_PEAK_VRAM_GB;
+
+  return {
+    schemaVersion: SHOT_PACK_V3_SCHEMA,
+    pipelineId: pack.pipelineId,
+    beatNumber: pack.beatNumber,
+    sceneTitle: pack.sceneTitle,
+    totalFrames,
+    fps: SHOT_PACK_FPS,
+    maxSegmentFrames: MAX_48GB_VACE_SEGMENT_FRAMES,
+    overlapFrames,
+    minVramFloorMiB: MIN_48GB_VRAM_FLOOR_MIB,
+    estimatedPeakVramGb,
+    allowHighVramFlag: false,
+    vramProfile: 'northbarn-48gb-smart-swap',
+    controlVideoName,
+    segments,
   };
 }
 

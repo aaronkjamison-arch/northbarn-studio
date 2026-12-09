@@ -81,15 +81,33 @@ test('classifyStudioDriveFile categorizes stems, GLBs, reference sheets, takes, 
   assert.equal(classifyStudioDriveFile('shot03_take2_4k.mp4', 'video/mp4'), 'video_take');
 });
 
-test('buildNorthBarnDriveJobPayload emits nbs.runpod-cloud48.v2 schema with temporalAovFused', () => {
+test('buildNorthBarnDriveJobPayload emits canonical 48GB pipeline IDs and typed northbarn.shotpack.v3 object', () => {
   const plan = createDefaultSisterVideoPlan();
-  const job = buildNorthBarnDriveJobPayload({
+  const s2vJob = buildNorthBarnDriveJobPayload({
     projectId: plan.projectId,
     projectTitle: plan.title,
     beat: plan.beats[1],
   });
-  assert.ok(job.filename.endsWith('.json'));
-  assert.equal(job.payload.schema, 'nbs.runpod-cloud48.v2');
-  assert.equal(job.payload.kind, 'film_ultra96_v2v_s2v');
-  assert.equal(job.payload.temporalAovFused, true);
+  assert.ok(s2vJob.filename.endsWith('.json'));
+  assert.equal(s2vJob.payload.schema, 'nbs.runpod-cloud48.v2');
+  assert.equal(s2vJob.payload.kind, 'wan22_s2v_48gb');
+  assert.equal(s2vJob.payload.temporalAovFused, true);
+  assert.equal(typeof s2vJob.payload.shotPack, 'object');
+  assert.equal(s2vJob.payload.shotPack.schemaVersion, 'northbarn.shotpack.v3');
+  assert.equal(s2vJob.payload.shotPack.pipelineId, 'wan22_s2v_48gb');
+  assert.equal(typeof s2vJob.payload.shotPackManifest, 'object');
+  assert.equal(JSON.stringify(s2vJob.payload).includes('film_ultra96_v2v'), false);
+
+  const vaceJob = buildNorthBarnDriveJobPayload({
+    projectId: plan.projectId,
+    projectTitle: plan.title,
+    beat: {
+      ...plan.beats[0],
+      toolMix: plan.beats[0].toolMix.filter((t) => t !== 'vocal_lipsync_s2v'),
+    },
+  });
+  assert.equal(vaceJob.payload.kind, 'wan22_vace_48gb');
+  assert.equal(vaceJob.payload.shotPack.schemaVersion, 'northbarn.shotpack.v3');
+  assert.equal(vaceJob.payload.shotPack.pipelineId, 'wan22_vace_48gb');
+  assert.equal(JSON.stringify(vaceJob.payload).includes('film_ultra96_v2v'), false);
 });
