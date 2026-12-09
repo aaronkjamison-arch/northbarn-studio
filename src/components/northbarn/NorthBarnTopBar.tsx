@@ -175,7 +175,7 @@ export function NorthBarnTopBar({
           </div>
 
           {/* Right: Subtle Status Triggers & Theme Toggle */}
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
             {onOpenSqliteInspector ? (
               <button
                 type="button"

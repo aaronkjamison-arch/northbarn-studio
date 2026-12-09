@@ -23,6 +23,8 @@ import { handleDialogKeyDown } from '../../hooks/useDialogA11y';
 import { AiXRayDrawer } from '../AiXRayDrawer';
 import { CloudGpuDrawer } from '../CloudGpuDrawer';
 import { AgentManualModal } from '../northbarn/AgentManualModal';
+import { ContinuityVaultInspectorModal } from '../northbarn/ContinuityVaultInspectorModal';
+import { NorthBarnTopBar } from '../northbarn/NorthBarnTopBar';
 import { GameStudioWorkspace } from '../northbarn/GameStudioWorkspace';
 import { AppWebStudioWorkspace } from '../northbarn/AppWebStudioWorkspace';
 import { StudioPageShell } from '../northbarn/StudioPageShell';
@@ -596,6 +598,90 @@ test('Responsive layout primitives and clampFloatPosition prevent overflow and o
   const narrowFar = clampFloatPosition(900, 900, 320, 480, 420);
   assert.ok(narrowFar.x >= 0 && narrowFar.x <= 320, `Expected clamped x, got ${narrowFar.x}`);
   assert.ok(narrowFar.y >= 0 && narrowFar.y <= 480 - 160, `Expected header visible y, got ${narrowFar.y}`);
+});
+
+test('NorthBarnTopBar hub action group and ContinuityVaultInspectorModal header actions allow 320px flex-wrap reflow', () => {
+  const noop = () => {};
+  const hubTopBarHtml = renderToStaticMarkup(
+    React.createElement(NorthBarnTopBar, {
+      activeRoute: 'hub',
+      activeRoom: null,
+      onNavigateRoute: noop,
+      onSelectStage: noop,
+      onApproveCurrentStage: noop,
+      onToggleGuide: noop,
+      snapDockOpen: false,
+      snapDockTab: 'jarvis',
+      onToggleSnapTab: noop,
+      hubJarvisOpen: false,
+      onToggleHubJarvis: noop,
+      onOpenHistoryModal: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      driveConnected: false,
+      onOpenSqliteInspector: noop,
+      onOpenRunpodGpu: noop,
+      onOpenAgentManual: noop,
+      onToggleTheme: noop,
+      onGoogleSignIn: noop,
+    })
+  );
+
+  const hubActionGroupClass = hubTopBarHtml.match(
+    /<div class="([^"]+)">\s*<button[^>]*title="Inspect Built-in Node 22 SQLite/
+  )?.[1];
+  assert.ok(
+    hubActionGroupClass,
+    'NorthBarnTopBar hub mode must render the right-side horizontal action container'
+  );
+  assert.match(hubActionGroupClass, /\bflex-wrap\b/);
+  assert.match(hubActionGroupClass, /\bmin-w-0\b/);
+  assert.match(hubActionGroupClass, /\bmax-w-full\b/);
+  assert.doesNotMatch(
+    hubActionGroupClass,
+    /\bshrink-0\b/,
+    'NorthBarnTopBar hub action group must not set shrink-0 so controls wrap at 320px'
+  );
+
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const sampleEntity = initialState.studios.film.vaultEntities[0];
+  assert.ok(sampleEntity, 'Sample film vault entity must exist in initial state');
+
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(ContinuityVaultInspectorModal, {
+      entity: sampleEntity,
+      onClose: noop,
+      onTogglePin: noop,
+      onOpenInStudio: noop,
+    })
+  );
+
+  const modalHeaderClass = modalHtml.match(/<header class="([^"]+)">/)?.[1];
+  assert.ok(modalHeaderClass, 'ContinuityVaultInspectorModal must render its <header>');
+  assert.match(
+    modalHeaderClass,
+    /\bshrink-0\b/,
+    'ContinuityVaultInspectorModal vertical <header> must keep shrink-0 inside flex-col frame'
+  );
+
+  const modalActionGroupClass = modalHtml.match(
+    /<div class="([^"]+)">\s*<button[^>]*aria-pressed="(?:true|false)"[^>]*>(?:Unlock Sheet|Lock to World Bible)<\/button>/
+  )?.[1];
+  assert.ok(
+    modalActionGroupClass,
+    'ContinuityVaultInspectorModal must render its header horizontal action group'
+  );
+  assert.match(modalActionGroupClass, /\bflex-wrap\b/);
+  assert.match(modalActionGroupClass, /\bmin-w-0\b/);
+  assert.match(modalActionGroupClass, /\bmax-w-full\b/);
+  assert.doesNotMatch(
+    modalActionGroupClass,
+    /\bshrink-0\b/,
+    'ContinuityVaultInspectorModal header action group must not set shrink-0 so controls wrap at 320px'
+  );
+  assert.match(modalHtml, /Open in Music &amp; Video Studio →/);
+  assert.match(modalHtml, />Close<\/button>/);
 });
 
 test('index.html and src/index.css enforce reflow and prefers-reduced-motion rules', () => {
