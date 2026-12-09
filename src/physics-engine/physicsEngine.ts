@@ -221,6 +221,50 @@ function nextSimRand(state: PhysicsSimState): number {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
+interface ArenaSdfScratch {
+  dist: number;
+  nx: number;
+  nz: number;
+}
+
+const sdfScratch: ArenaSdfScratch = { dist: 0, nx: 0, nz: 0 };
+
+function arenaSignedDistanceInto(
+  x: number,
+  z: number,
+  halfL: number,
+  halfW: number,
+  cornerR: number,
+  out: ArenaSdfScratch
+): void {
+  const r = Math.min(cornerR, halfL - 0.5, halfW - 0.5);
+  const bx = halfL - r;
+  const bz = halfW - r;
+  const qx = Math.abs(x) - bx;
+  const qz = Math.abs(z) - bz;
+
+  const sx = x >= 0 ? 1 : -1;
+  const sz = z >= 0 ? 1 : -1;
+
+  if (qx > 0 && qz > 0) {
+    const len = Math.sqrt(qx * qx + qz * qz) || 1e-6;
+    out.dist = len - r;
+    out.nx = (qx / len) * sx;
+    out.nz = (qz / len) * sz;
+    return;
+  }
+
+  if (qx > qz) {
+    out.dist = qx - r;
+    out.nx = sx;
+    out.nz = 0;
+    return;
+  }
+  out.dist = qz - r;
+  out.nx = 0;
+  out.nz = sz;
+}
+
 /**
  * Signed distance to the inner boundary of a rounded rectangle arena centered at (0, 0).
  * Returns negative inside, positive outside, plus outward normal (nx, nz).
@@ -232,36 +276,9 @@ export function arenaSignedDistance(
   halfW: number,
   cornerR: number
 ): { dist: number; nx: number; nz: number } {
-  const r = Math.min(cornerR, halfL - 0.5, halfW - 0.5);
-  const bx = halfL - r;
-  const bz = halfW - r;
-  const qx = Math.abs(x) - bx;
-  const qz = Math.abs(z) - bz;
-
-  const sx = x >= 0 ? 1 : -1;
-  const sz = z >= 0 ? 1 : -1;
-
-  if (qx > 0 && qz > 0) {
-    const len = Math.hypot(qx, qz) || 1e-6;
-    return {
-      dist: len - r,
-      nx: (qx / len) * sx,
-      nz: (qz / len) * sz,
-    };
-  }
-
-  if (qx > qz) {
-    return {
-      dist: qx - r,
-      nx: sx,
-      nz: 0,
-    };
-  }
-  return {
-    dist: qz - r,
-    nx: 0,
-    nz: sz,
-  };
+  const out: ArenaSdfScratch = { dist: 0, nx: 0, nz: 0 };
+  arenaSignedDistanceInto(x, z, halfL, halfW, cornerR, out);
+  return out;
 }
 
 function buildCheckpoints(genome: PhysicsGameGenome): SimCheckpoint[] {
@@ -849,11 +866,28 @@ interface AiControlIntent {
   ram: boolean;
 }
 
-function computeAiIntent(
+const aiIntentScratch: AiControlIntent[] = [];
+
+function ensureAiIntentScratch(count: number): void {
+  while (aiIntentScratch.length < count) {
+    aiIntentScratch.push({
+      moveX: 0,
+      moveZ: 0,
+      sprint: false,
+      fireShot: false,
+      shotPower: 0,
+      ram: false,
+    });
+  }
+}
+
+function computeAiIntentInto(
   state: PhysicsSimState,
   actor: SimActor,
-  dt: number
-): AiControlIntent {
+  dt: number,
+  ballCarrier: SimActor | null,
+  out: AiControlIntent
+): void {
   const { arena, rules } = state.genome;
   const halfL = arena.length * 0.5;
   const attackDir = actor.team === 'home' ? 1 : -1;
@@ -877,8 +911,9 @@ function computeAiIntent(
   if (actor.role === 'keeper') {
     const ball = state.ball;
     const creaseX = ownGoalX + attackDir * 1.45;
+    const ballSpeed = Math.sqrt(ball.vx * ball.vx + ball.vz * ball.vz);
     const predictT = clamp(
-      Math.abs(obsBallX - creaseX) / Math.max(8, Math.hypot(ball.vx, ball.vz)),
+      Math.abs(obsBallX - creaseX) / Math.max(8, ballSpeed),
       0,
       0.5
     );
@@ -890,23 +925,23 @@ function computeAiIntent(
     targetX = creaseX;
     targetZ = clamp(predZ, -maxCreaseZ, maxCreaseZ);
 
-    const distToBall = Math.hypot(ball.x - actor.x, ball.z - actor.z);
-    if (distToBall < 2.2 && ball.carrierId === actor.id) {
+    const bdx = ball.x - actor.x;
+    const bdz = ball.z - actor.z;
+    if (bdx * bdx + bdz * bdz < 4.84 && ball.carrierId === actor.id) {
       // Clear out toward wings
       fireShot = true;
       shotPower = 0.65;
     }
     const dx = targetX - actor.x;
     const dz = targetZ - actor.z;
-    const d = Math.hypot(dx, dz);
-    return {
-      moveX: d > 0.2 ? (dx / d) * clamp(d * 1.4, 0, 1) : 0,
-      moveZ: d > 0.2 ? (dz / d) * clamp(d * 1.4, 0, 1) : 0,
-      sprint: d > 1.8 && skill > 0.6,
-      fireShot,
-      shotPower,
-      ram: false,
-    };
+    const d = Math.sqrt(dx * dx + dz * dz);
+    out.moveX = d > 0.2 ? (dx / d) * clamp(d * 1.4, 0, 1) : 0;
+    out.moveZ = d > 0.2 ? (dz / d) * clamp(d * 1.4, 0, 1) : 0;
+    out.sprint = d > 1.8 && skill > 0.6;
+    out.fireShot = fireShot;
+    out.shotPower = shotPower;
+    out.ram = false;
+    return;
   }
 
   // Policy 2: RACER (checkpoint circuit follower with apex anticipation)
@@ -914,28 +949,29 @@ function computeAiIntent(
     const gate = state.checkpoints[actor.nextGateIdx % state.checkpoints.length];
     const nextGate =
       state.checkpoints[(actor.nextGateIdx + 1) % state.checkpoints.length];
-    const distGate = Math.hypot(gate.x - actor.x, gate.z - actor.z);
+    const gdx = gate.x - actor.x;
+    const gdz = gate.z - actor.z;
+    const distGate = Math.sqrt(gdx * gdx + gdz * gdz);
     const blend = distGate < 6.5 ? 0.35 : 0;
     targetX = gate.x * (1 - blend) + nextGate.x * blend;
     targetZ = gate.z * (1 - blend) + nextGate.z * blend;
     const dx = targetX - actor.x;
     const dz = targetZ - actor.z;
-    const d = Math.hypot(dx, dz) || 1;
-    return {
-      moveX: dx / d,
-      moveZ: dz / d,
-      sprint: distGate > 8 && actor.stamina > 0.35,
-      fireShot: false,
-      shotPower: 0,
-      ram: false,
-    };
+    const d = Math.sqrt(dx * dx + dz * dz) || 1;
+    out.moveX = dx / d;
+    out.moveZ = dz / d;
+    out.sprint = distGate > 8 && actor.stamina > 0.35;
+    out.fireShot = false;
+    out.shotPower = 0;
+    out.ram = false;
+    return;
   }
 
   // Policy 3: KNOCKOUT BRAWLER / ENFORCER (intercepts closest opponent & avoids edge!)
   if (rules.mode === 'knockout') {
-    const distFromCenter = Math.hypot(actor.x, actor.z);
+    const distFromCenterSq = actor.x * actor.x + actor.z * actor.z;
     const safeR = Math.min(arena.length, arena.width) * 0.34;
-    if (distFromCenter > safeR) {
+    if (distFromCenterSq > safeR * safeR) {
       // Recover back toward center of platform!
       targetX = 0;
       targetZ = 0;
@@ -945,11 +981,13 @@ function computeAiIntent(
       let bestScore = Infinity;
       for (const other of state.actors) {
         if (other.team === actor.team || other.fallen) continue;
-        const d = Math.hypot(other.x - actor.x, other.z - actor.z);
+        const odx = other.x - actor.x;
+        const odz = other.z - actor.z;
+        const d = Math.sqrt(odx * odx + odz * odz);
         // Enforcers prioritize opponents already near the rim
         const rimBonus =
           actor.role === 'enforcer'
-            ? -Math.hypot(other.x, other.z) * 0.55
+            ? -Math.sqrt(other.x * other.x + other.z * other.z) * 0.55
             : 0;
         if (d + rimBonus < bestScore) {
           bestScore = d + rimBonus;
@@ -959,17 +997,25 @@ function computeAiIntent(
       if (bestOpp) {
         targetX = bestOpp.x + bestOpp.vx * 0.22;
         targetZ = bestOpp.z + bestOpp.vz * 0.22;
-        const dOpp = Math.hypot(bestOpp.x - actor.x, bestOpp.z - actor.z);
-        sprint = dOpp < 9 && actor.stamina > 0.25;
-        if (dOpp < 4.6 && actor.checkCooldown <= 0 && nextSimRand(state) < aggr * dt * 5) {
+        const odx = bestOpp.x - actor.x;
+        const odz = bestOpp.z - actor.z;
+        const dOppSq = odx * odx + odz * odz;
+        sprint = dOppSq < 81 && actor.stamina > 0.25;
+        if (dOppSq < 21.16 && actor.checkCooldown <= 0 && nextSimRand(state) < aggr * dt * 5) {
           ram = true;
         }
       }
     }
     const dx = targetX - actor.x;
     const dz = targetZ - actor.z;
-    const d = Math.hypot(dx, dz) || 1;
-    return { moveX: dx / d, moveZ: dz / d, sprint, fireShot: false, shotPower: 0, ram };
+    const d = Math.sqrt(dx * dx + dz * dz) || 1;
+    out.moveX = dx / d;
+    out.moveZ = dz / d;
+    out.sprint = sprint;
+    out.fireShot = false;
+    out.shotPower = 0;
+    out.ram = ram;
+    return;
   }
 
   // Policy 4: COLLECT (pursue nearest active energy core; enforcers disrupt rival carrier/seekers)
@@ -978,7 +1024,9 @@ function computeAiIntent(
     let bestD = Infinity;
     for (const c of state.cores) {
       if (!c.active) continue;
-      const d = Math.hypot(c.x - actor.x, c.z - actor.z);
+      const cdx = c.x - actor.x;
+      const cdz = c.z - actor.z;
+      const d = Math.sqrt(cdx * cdx + cdz * cdz);
       if (d < bestD) {
         bestD = d;
         nearestCore = c;
@@ -990,7 +1038,9 @@ function computeAiIntent(
       let rd = Infinity;
       for (const o of state.actors) {
         if (o.team === actor.team || o.fallen) continue;
-        const d = Math.hypot(o.x - actor.x, o.z - actor.z);
+        const odx = o.x - actor.x;
+        const odz = o.z - actor.z;
+        const d = Math.sqrt(odx * odx + odz * odz);
         if (d < rd) {
           rd = d;
           rival = o;
@@ -1008,44 +1058,54 @@ function computeAiIntent(
     }
     const dx = targetX - actor.x;
     const dz = targetZ - actor.z;
-    const d = Math.hypot(dx, dz) || 1;
-    return { moveX: dx / d, moveZ: dz / d, sprint, fireShot: false, shotPower: 0, ram };
+    const d = Math.sqrt(dx * dx + dz * dz) || 1;
+    out.moveX = dx / d;
+    out.moveZ = dz / d;
+    out.sprint = sprint;
+    out.fireShot = false;
+    out.shotPower = 0;
+    out.ram = ram;
+    return;
   }
 
   // GOALS MODE: Distinguish STRIKER (offense / shooting) vs ENFORCER (defensive slot + body-checks)
   const ball = state.ball;
   const hasBall = ball.carrierId === actor.id;
-  const distToBall = Math.hypot(ball.x - actor.x, ball.z - actor.z);
+  const bdx = ball.x - actor.x;
+  const bdz = ball.z - actor.z;
+  const distToBallSq = bdx * bdx + bdz * bdz;
 
   if (hasBall) {
     // Skate toward offensive slot and fire at open corner!
     targetX = enemyGoalX - attackDir * 6.5;
     targetZ = clamp(actor.z * 0.45, -arena.width * 0.22, arena.width * 0.22);
     sprint = true;
-    const distToGoal = Math.hypot(enemyGoalX - actor.x, -actor.z);
-    if (distToGoal < 15.5) {
+    const gdx = enemyGoalX - actor.x;
+    const distToGoalSq = gdx * gdx + actor.z * actor.z;
+    if (distToGoalSq < 240.25) {
       const aimAngle = Math.atan2(
         (Math.sin(state.elapsed * 2.1 + actor.stridePhase) * arena.goalWidth * 0.34) - actor.z,
         enemyGoalX - actor.x
       );
       actor.heading = aimAngle;
-      if (distToGoal < 12.5 || nextSimRand(state) < skill * dt * 2.4) {
+      if (distToGoalSq < 156.25 || nextSimRand(state) < skill * dt * 2.4) {
         fireShot = true;
         shotPower = clamp(0.45 + skill * 0.48, 0.35, 0.96);
       }
     }
   } else if (actor.role === 'enforcer') {
     // Enforcer patrols defensive slot or checks rival puck carrier
-    const carrier = state.actors.find((a) => a.id === ball.carrierId);
-    if (carrier && carrier.team !== actor.team) {
-      targetX = carrier.x + carrier.vx * 0.25;
-      targetZ = carrier.z + carrier.vz * 0.25;
-      const dCar = Math.hypot(carrier.x - actor.x, carrier.z - actor.z);
-      sprint = dCar < 12;
-      if (dCar < 4.2 && actor.checkCooldown <= 0 && nextSimRand(state) < aggr * dt * 4.5) {
+    if (ballCarrier && ballCarrier.team !== actor.team) {
+      targetX = ballCarrier.x + ballCarrier.vx * 0.25;
+      targetZ = ballCarrier.z + ballCarrier.vz * 0.25;
+      const cdx = ballCarrier.x - actor.x;
+      const cdz = ballCarrier.z - actor.z;
+      const dCarSq = cdx * cdx + cdz * cdz;
+      sprint = dCarSq < 144;
+      if (dCarSq < 17.64 && actor.checkCooldown <= 0 && nextSimRand(state) < aggr * dt * 4.5) {
         ram = true;
       }
-    } else if (distToBall < 8.5) {
+    } else if (distToBallSq < 72.25) {
       targetX = ball.x + ball.vx * 0.16;
       targetZ = ball.z + ball.vz * 0.16;
     } else {
@@ -1055,17 +1115,16 @@ function computeAiIntent(
     }
   } else {
     // Striker chases loose ball or flanks open wing when teammate carries
-    const carrier = state.actors.find((a) => a.id === ball.carrierId);
-    if (carrier && carrier.team === actor.team) {
+    if (ballCarrier && ballCarrier.team === actor.team) {
       // Support flank lane for rebound/one-timer
-      targetX = clamp(carrier.x + attackDir * 7, -halfL + 6, halfL - 6);
-      targetZ = carrier.z > 0 ? -arena.width * 0.24 : arena.width * 0.24;
+      targetX = clamp(ballCarrier.x + attackDir * 7, -halfL + 6, halfL - 6);
+      targetZ = ballCarrier.z > 0 ? -arena.width * 0.24 : arena.width * 0.24;
       sprint = false;
     } else {
       targetX = ball.x + ball.vx * 0.18;
       targetZ = ball.z + ball.vz * 0.18;
-      sprint = distToBall > 5.5 && actor.stamina > 0.3;
-      if (distToBall < 1.9 && ball.active && !ball.carrierId && state.genome.ball.magneticCarry < 0.35) {
+      sprint = distToBallSq > 30.25 && actor.stamina > 0.3;
+      if (distToBallSq < 3.61 && ball.active && !ball.carrierId && state.genome.ball.magneticCarry < 0.35) {
         // Vehicular strike toward enemy goal!
         const aimAngle = Math.atan2(-ball.z, enemyGoalX - ball.x);
         if (Math.abs(normalizeAngle(aimAngle - actor.heading)) < 0.9) {
@@ -1078,20 +1137,22 @@ function computeAiIntent(
 
   // Ground-up Fair-Play Enforcer: Anti-Crease-Camping + Anti-Swarm Team Spacing
   if (rules.mode === 'goals' && policy.creaseClearance > 0.5) {
-    const distOwnGoal = Math.hypot(targetX - ownGoalX, targetZ);
-    if (distOwnGoal < policy.creaseClearance) {
+    const ogx = targetX - ownGoalX;
+    if (ogx * ogx + targetZ * targetZ < policy.creaseClearance * policy.creaseClearance) {
       targetX = ownGoalX + attackDir * (policy.creaseClearance + 1.2);
     }
   }
-  if (policy.spacingRadius > 2.0) {
+  if (policy.spacingRadius > 2.0 && !hasBall) {
+    const spacingSq = policy.spacingRadius * policy.spacingRadius;
     for (const mate of state.actors) {
       if (mate.id === actor.id || mate.team !== actor.team || mate.role === 'keeper' || mate.fallen) {
         continue;
       }
       const mdx = actor.x - mate.x;
       const mdz = actor.z - mate.z;
-      const md = Math.hypot(mdx, mdz);
-      if (md > 0.01 && md < policy.spacingRadius && state.ball.carrierId !== actor.id) {
+      const mdSq = mdx * mdx + mdz * mdz;
+      if (mdSq > 1e-4 && mdSq < spacingSq) {
+        const md = Math.sqrt(mdSq);
         const push = (policy.spacingRadius - md) * 0.85;
         targetX += (mdx / md) * push;
         targetZ += (mdz / md) * push;
@@ -1106,15 +1167,19 @@ function computeAiIntent(
 
   const dx = targetX - actor.x;
   const dz = targetZ - actor.z;
-  const d = Math.hypot(dx, dz) || 1;
-  return {
-    moveX: d > 0.3 ? dx / d : 0,
-    moveZ: d > 0.3 ? dz / d : 0,
-    sprint,
-    fireShot,
-    shotPower,
-    ram,
-  };
+  const dSq = dx * dx + dz * dz;
+  if (dSq > 0.09) {
+    const d = Math.sqrt(dSq);
+    out.moveX = dx / d;
+    out.moveZ = dz / d;
+  } else {
+    out.moveX = 0;
+    out.moveZ = 0;
+  }
+  out.sprint = sprint;
+  out.fireShot = fireShot;
+  out.shotPower = shotPower;
+  out.ram = ram;
 }
 
 function stepPropsCollision(
@@ -1132,38 +1197,28 @@ function stepPropsCollision(
     const uz = Math.sin(angle);
     const halfSpan = prop.radius;
     const barThick = 0.48;
+    const maxHeight = prop.height + 0.5;
 
-    const hitBody = (
-      bx: number,
-      by: number,
-      bz: number,
-      rad: number,
-      onHit: (nx: number, nz: number, push: number, tangVx: number, tangVz: number) => void
-    ) => {
-      if (by > prop.height + 0.5) return;
-      const rx = bx - prop.x;
-      const rz = bz - prop.z;
+    for (const actor of state.actors) {
+      if (actor.fallen || actor.y > maxHeight) continue;
+      const rx = actor.x - prop.x;
+      const rz = actor.z - prop.z;
       const proj = clamp(rx * ux + rz * uz, -halfSpan, halfSpan);
       const cx = prop.x + ux * proj;
       const cz = prop.z + uz * proj;
-      const dx = bx - cx;
-      const dz = bz - cz;
-      const dist = Math.hypot(dx, dz);
-      const minDist = rad + barThick;
-      if (dist < minDist) {
+      const dx = actor.x - cx;
+      const dz = actor.z - cz;
+      const minDist = actor.radius + barThick;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
+        const dist = Math.sqrt(distSq);
         const nx = dist > 1e-4 ? dx / dist : -uz;
         const nz = dist > 1e-4 ? dz / dist : ux;
+        const push = minDist - dist;
         // Tangential velocity of spinner at contact point
         const tangSpeed = prop.strength * proj;
-        const tangVx = -uz * tangSpeed;
-        const tangVz = ux * tangSpeed;
-        onHit(nx, nz, minDist - dist, tangVx, tangVz);
-      }
-    };
-
-    for (const actor of state.actors) {
-      if (actor.fallen) continue;
-      hitBody(actor.x, actor.y, actor.z, actor.radius, (nx, nz, push, tvx, tvz) => {
+        const tvx = -uz * tangSpeed;
+        const tvz = ux * tangSpeed;
         actor.x += nx * push;
         actor.z += nz * push;
         actor.vx = tvx * 1.45 + nx * 11.5;
@@ -1173,49 +1228,31 @@ function stepPropsCollision(
         state.trauma = Math.min(1, state.trauma + 0.25);
         addSound(state, 'bumper', 0.8);
         addBurst(state, actor.x, 0.6, actor.z, nx * 4, 2.5, nz * 4, '#f59e0b', 10, 6);
-      });
+      }
     }
     return;
   }
 
   if (prop.kind === 'bumper') {
-    const bounceBody = (
-      x: number,
-      z: number,
-      vx: number,
-      vz: number,
-      rad: number
-    ) => {
-      const dx = x - prop.x;
-      const dz = z - prop.z;
-      const dist = Math.hypot(dx, dz);
-      const minD = rad + prop.radius;
-      if (dist < minD) {
-        const nx = dist > 1e-4 ? dx / dist : 1;
-        const nz = dist > 1e-4 ? dz / dist : 0;
-        const vn = vx * nx + vz * nz;
-        const impulse = Math.max(9.5 * prop.strength, -vn * (1 + prop.strength * 0.75));
-        return {
-          hit: true,
-          x: prop.x + nx * (minD + 0.02),
-          z: prop.z + nz * (minD + 0.02),
-          vx: vx + nx * impulse,
-          vz: vz + nz * impulse,
-          nx,
-          nz,
-        };
-      }
-      return null;
-    };
+    const baseImpulse = 9.5 * prop.strength;
+    const bounceMult = 1 + prop.strength * 0.75;
 
     for (const actor of state.actors) {
       if (actor.fallen) continue;
-      const res = bounceBody(actor.x, actor.z, actor.vx, actor.vz, actor.radius);
-      if (res) {
-        actor.x = res.x;
-        actor.z = res.z;
-        actor.vx = res.vx;
-        actor.vz = res.vz;
+      const dx = actor.x - prop.x;
+      const dz = actor.z - prop.z;
+      const minD = actor.radius + prop.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minD * minD) {
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 1e-4 ? dx / dist : 1;
+        const nz = dist > 1e-4 ? dz / dist : 0;
+        const vn = actor.vx * nx + actor.vz * nz;
+        const impulse = Math.max(baseImpulse, -vn * bounceMult);
+        actor.x = prop.x + nx * (minD + 0.02);
+        actor.z = prop.z + nz * (minD + 0.02);
+        actor.vx += nx * impulse;
+        actor.vz += nz * impulse;
         actor.hitFlash = 0.8;
         addSound(state, 'bumper', 0.7);
         addRing(state, prop.x, 0.15, prop.z, state.genome.arena.accentColor, prop.radius + 2.2);
@@ -1223,12 +1260,20 @@ function stepPropsCollision(
     }
     if (state.ball.active) {
       const b = state.ball;
-      const res = bounceBody(b.x, b.z, b.vx, b.vz, b.radius);
-      if (res) {
-        b.x = res.x;
-        b.z = res.z;
-        b.vx = res.vx;
-        b.vz = res.vz;
+      const dx = b.x - prop.x;
+      const dz = b.z - prop.z;
+      const minD = b.radius + prop.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minD * minD) {
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 1e-4 ? dx / dist : 1;
+        const nz = dist > 1e-4 ? dz / dist : 0;
+        const vn = b.vx * nx + b.vz * nz;
+        const impulse = Math.max(baseImpulse, -vn * bounceMult);
+        b.x = prop.x + nx * (minD + 0.02);
+        b.z = prop.z + nz * (minD + 0.02);
+        b.vx += nx * impulse;
+        b.vz += nz * impulse;
         b.carrierId = null;
         addSound(state, 'bumper', 0.85);
         addRing(state, prop.x, 0.15, prop.z, state.genome.arena.accentColor, prop.radius + 2.5);
@@ -1242,8 +1287,10 @@ function stepPropsCollision(
     const dirZ = Math.sin(prop.angle);
     for (const actor of state.actors) {
       if (actor.fallen || actor.y > 0.6) continue;
-      const d = Math.hypot(actor.x - prop.x, actor.z - prop.z);
-      if (d < prop.radius + actor.radius * 0.5) {
+      const dx = actor.x - prop.x;
+      const dz = actor.z - prop.z;
+      const r = prop.radius + actor.radius * 0.5;
+      if (dx * dx + dz * dz < r * r) {
         actor.vx += dirX * prop.strength * subDt * 6.5;
         actor.vz += dirZ * prop.strength * subDt * 6.5;
         actor.stamina = Math.min(1, actor.stamina + 0.6 * subDt);
@@ -1253,24 +1300,143 @@ function stepPropsCollision(
   }
 
   if (prop.kind === 'ramp') {
+    const propRadSq = prop.radius * prop.radius;
     for (const actor of state.actors) {
-      if (actor.fallen || actor.y > 1.2) continue;
-      const d = Math.hypot(actor.x - prop.x, actor.z - prop.z);
-      const speed = Math.hypot(actor.vx, actor.vz);
-      if (d < prop.radius && speed > 4.5 && actor.vy < 2.0) {
-        actor.vy = Math.max(actor.vy, Math.min(prop.strength, speed * 0.55 + 3.2));
-        addSound(state, 'boost', 0.55);
+      if (actor.fallen || actor.y > 1.2 || actor.vy >= 2.0) continue;
+      const dx = actor.x - prop.x;
+      const dz = actor.z - prop.z;
+      if (dx * dx + dz * dz < propRadSq) {
+        const speedSq = actor.vx * actor.vx + actor.vz * actor.vz;
+        if (speedSq > 20.25) {
+          const speed = Math.sqrt(speedSq);
+          actor.vy = Math.max(actor.vy, Math.min(prop.strength, speed * 0.55 + 3.2));
+          addSound(state, 'boost', 0.55);
+        }
       }
     }
-    if (state.ball.active && state.ball.y < 1.2) {
+    if (state.ball.active && state.ball.y < 1.2 && state.ball.vy < 2) {
       const b = state.ball;
-      const d = Math.hypot(b.x - prop.x, b.z - prop.z);
-      const speed = Math.hypot(b.vx, b.vz);
-      if (d < prop.radius && speed > 4 && b.vy < 2) {
-        b.vy = Math.max(b.vy, Math.min(prop.strength, speed * 0.5 + 3.0));
+      const dx = b.x - prop.x;
+      const dz = b.z - prop.z;
+      if (dx * dx + dz * dz < propRadSq) {
+        const speedSq = b.vx * b.vx + b.vz * b.vz;
+        if (speedSq > 16) {
+          const speed = Math.sqrt(speedSq);
+          b.vy = Math.max(b.vy, Math.min(prop.strength, speed * 0.5 + 3.0));
+        }
       }
     }
   }
+}
+
+function checkGoalSide(
+  state: PhysicsSimState,
+  side: -1 | 1,
+  goalLineX: number,
+  goalHalfW: number
+): boolean {
+  const { arena, rules } = state.genome;
+  const ball = state.ball;
+  const gx = side * goalLineX;
+  const postR = 0.14;
+  const minPostDist = ball.radius + postR;
+  const minPostDistSq = minPostDist * minPostDist;
+
+  // Steel Goalpost Circle Collisions (PING!) without array allocation
+  if (ball.y <= arena.goalHeight + 0.15) {
+    const dx = ball.x - gx;
+    const dxSq = dx * dx;
+    if (dxSq < minPostDistSq) {
+      for (let p = 0; p < 2; p++) {
+        const pz = p === 0 ? -goalHalfW : goalHalfW;
+        const dz = ball.z - pz;
+        const dSq = dxSq + dz * dz;
+        if (dSq < minPostDistSq) {
+          const d = Math.sqrt(dSq);
+          const nx = d > 1e-4 ? dx / d : -side;
+          const nz = d > 1e-4 ? dz / d : 0;
+          ball.x = gx + nx * (minPostDist + 0.02);
+          ball.z = pz + nz * (minPostDist + 0.02);
+          const vn = ball.vx * nx + ball.vz * nz;
+          if (vn < 0) {
+            ball.vx -= 1.88 * vn * nx;
+            ball.vz -= 1.88 * vn * nz;
+            ball.carrierId = null;
+            addSound(state, 'post_ping', 0.95);
+            state.trauma = Math.min(1, state.trauma + 0.3);
+            addBurst(state, gx, Math.max(0.4, ball.y), pz, nx * 4, 3, nz * 4, '#fef08a', 14, 7);
+          }
+        }
+      }
+    }
+  }
+
+  // Crossed Goal Line Inside Cage!
+  const pastLine =
+    side === 1 ? ball.x > gx + ball.radius * 0.45 : ball.x < gx - ball.radius * 0.45;
+  const insideMouth = Math.abs(ball.z) < goalHalfW - ball.radius * 0.25;
+  const underBar = ball.y <= arena.goalHeight;
+  const insideDepth =
+    side === 1
+      ? ball.x < gx + arena.goalDepth + 0.4
+      : ball.x > gx - arena.goalDepth - 0.4;
+
+  if (pastLine && insideMouth && underBar && insideDepth) {
+    const scoringTeam: TeamSide = side === 1 ? 'home' : 'away';
+    if (scoringTeam === 'home') state.stats.homeScore++;
+    else state.stats.awayScore++;
+
+    // Damp puck into back netting
+    ball.vx *= 0.2;
+    ball.vz *= 0.2;
+    ball.carrierId = null;
+
+    const isTeamworkGoal =
+      scoringTeam === 'home' && state.elapsed - state.lastPassTime <= 3.5;
+    if (isTeamworkGoal) {
+      const tier =
+        AGE_COACHING_TIERS[state.ageTierId] ?? AGE_COACHING_TIERS.u11;
+      state.teamworkIQ += Math.round(50 * tier.teamworkGoalMultiplier);
+    }
+
+    state.goalBannerTimer = 2.1;
+    state.goalBannerTeam = scoringTeam;
+    state.goalBannerText =
+      scoringTeam === 'home'
+        ? isTeamworkGoal
+          ? `${state.genome.homeTeam.name} TEAMWORK GOAL!`
+          : `${state.genome.homeTeam.name} GOAL!`
+        : `${state.genome.awayTeam.name} GOAL!`;
+    state.goalLightTimer = 2.6;
+    state.goalLightSide = scoringTeam;
+    state.trauma = Math.min(1, state.trauma + 0.55);
+
+    addSound(state, 'score', 1.0);
+    addBurst(
+      state,
+      gx,
+      0.9,
+      0,
+      -side * 3,
+      4.5,
+      0,
+      scoringTeam === 'home'
+        ? state.genome.homeTeam.accent
+        : state.genome.awayTeam.accent,
+      26,
+      8.5
+    );
+
+    if (
+      rules.scoreTarget > 0 &&
+      (state.stats.homeScore >= rules.scoreTarget ||
+        state.stats.awayScore >= rules.scoreTarget)
+    ) {
+      state.phase = 'gameover';
+    }
+    return true;
+  }
+  return false;
 }
 
 export function stepPhysicsSim(
@@ -1356,9 +1522,50 @@ export function stepPhysicsSim(
   const SUBSTEPS = 4;
   const subDt = scaledDt / SUBSTEPS;
 
+  // Precompute constant per-substep exponential decay factors once per tick
+  const groundFwdDecay = Math.exp(-physics.glideFriction * subDt);
+  const groundLatDecay = Math.exp(-physics.lateralGrip * subDt);
+  const airFwdDecay = Math.exp(-physics.glideFriction * 0.2 * subDt);
+  const airLatDecay = Math.exp(-physics.lateralGrip * 0.1 * subDt);
+  const crateDecay = Math.exp(-physics.glideFriction * 1.4 * subDt);
+  const ballPull = 1 - Math.exp(-22 * subDt);
+  const ballDragFactor = Math.exp(-physics.objectDrag * subDt);
+
+  // Hoist 60Hz AI intent evaluation out of the 4-substep (240Hz) loop into a reusable scratch buffer.
+  // Resolve the ball carrier reference once per tick before evaluating AI intents.
+  const actors = state.actors;
+  const actorCount = actors.length;
+  let ballCarrier: SimActor | null = null;
+  const carrierIdAtTickStart = state.ball.carrierId;
+  if (carrierIdAtTickStart !== null) {
+    for (let i = 0; i < actorCount; i++) {
+      if (actors[i].id === carrierIdAtTickStart) {
+        ballCarrier = actors[i];
+        break;
+      }
+    }
+  }
+
+  ensureAiIntentScratch(actorCount);
+  for (let i = 0; i < actorCount; i++) {
+    const actor = actors[i];
+    const intent = aiIntentScratch[i];
+    if (!actor.fallen && !(actor.isPlayer && !state.aiDemoMode)) {
+      computeAiIntentInto(state, actor, scaledDt, ballCarrier, intent);
+    } else {
+      intent.moveX = 0;
+      intent.moveZ = 0;
+      intent.sprint = false;
+      intent.fireShot = false;
+      intent.shotPower = 0;
+      intent.ram = false;
+    }
+  }
+
   for (let step = 0; step < SUBSTEPS; step++) {
     // 1. Update Actors (anisotropic gliding + lateral edge carving + actions)
-    for (const actor of state.actors) {
+    for (let i = 0; i < actorCount; i++) {
+      const actor = actors[i];
       actor.hitFlash = Math.max(0, actor.hitFlash - subDt * 4.5);
       actor.actionSwing = Math.max(0, actor.actionSwing - subDt * 5.2);
       actor.checkCooldown = Math.max(0, actor.checkCooldown - subDt);
@@ -1441,19 +1648,21 @@ export function stepPhysicsSim(
           }
         }
       } else {
-        const ai = computeAiIntent(state, actor, subDt);
+        const ai = aiIntentScratch[i];
         moveX = ai.moveX;
         moveZ = ai.moveZ;
         sprint = ai.sprint;
-        if (ai.fireShot && state.ball.active) {
-          fireBallShot(state, actor, ai.shotPower);
-        }
-        if (ai.ram) {
-          performRamDash(state, actor);
+        if (step === 0) {
+          if (ai.fireShot && state.ball.active) {
+            fireBallShot(state, actor, ai.shotPower);
+          }
+          if (ai.ram) {
+            performRamDash(state, actor);
+          }
         }
       }
 
-      const inputMag = Math.hypot(moveX, moveZ);
+      const inputMag = Math.sqrt(moveX * moveX + moveZ * moveZ);
       const normX = inputMag > 1e-4 ? moveX / Math.max(1, inputMag) : 0;
       const normZ = inputMag > 1e-4 ? moveZ / Math.max(1, inputMag) : 0;
 
@@ -1494,11 +1703,11 @@ export function stepPhysicsSim(
       // Anisotropic damping: low forward glide friction vs strong lateral edge-carving bite!
       const onGround = actor.y <= 0.08;
       if (onGround) {
-        vFwd *= Math.exp(-physics.glideFriction * subDt);
-        vLat *= Math.exp(-physics.lateralGrip * subDt);
+        vFwd *= groundFwdDecay;
+        vLat *= groundLatDecay;
       } else {
-        vFwd *= Math.exp(-physics.glideFriction * 0.2 * subDt);
-        vLat *= Math.exp(-physics.lateralGrip * 0.1 * subDt);
+        vFwd *= airFwdDecay;
+        vLat *= airLatDecay;
       }
 
       actor.lateralSlip = Math.abs(vLat);
@@ -1507,7 +1716,7 @@ export function stepPhysicsSim(
       // Reconstruct world velocity and clamp max speed
       actor.vx = fwdX * vFwd + rightX * vLat;
       actor.vz = fwdZ * vFwd + rightZ * vLat;
-      const curSpd = Math.hypot(actor.vx, actor.vz);
+      const curSpd = Math.sqrt(actor.vx * actor.vx + actor.vz * actor.vz);
       const capSpeed =
         ac.maxSpeed * sprintMult * (actor.checkCooldown > 0.55 ? 1.35 : 1.0);
       if (curSpd > capSpeed) {
@@ -1546,15 +1755,16 @@ export function stepPhysicsSim(
       }
 
       // Arena perimeter check (enclosed walls vs floating platform falloff!)
-      const sdf = arenaSignedDistance(
+      arenaSignedDistanceInto(
         actor.x,
         actor.z,
         halfL,
         halfW,
-        arena.cornerRadius
+        arena.cornerRadius,
+        sdfScratch
       );
       if (arena.shape === 'floating_platform') {
-        if (sdf.dist <= 0.25) {
+        if (sdfScratch.dist <= 0.25) {
           if (actor.y < 0) {
             actor.y = 0;
             actor.vy = 0;
@@ -1584,14 +1794,14 @@ export function stepPhysicsSim(
           actor.y = 0;
           actor.vy = 0;
         }
-        const pen = sdf.dist + actor.radius;
+        const pen = sdfScratch.dist + actor.radius;
         if (pen > 0) {
-          actor.x -= sdf.nx * pen;
-          actor.z -= sdf.nz * pen;
-          const vn = actor.vx * sdf.nx + actor.vz * sdf.nz;
+          actor.x -= sdfScratch.nx * pen;
+          actor.z -= sdfScratch.nz * pen;
+          const vn = actor.vx * sdfScratch.nx + actor.vz * sdfScratch.nz;
           if (vn > 0) {
-            actor.vx -= (1 + physics.wallRestitution * 0.55) * vn * sdf.nx;
-            actor.vz -= (1 + physics.wallRestitution * 0.55) * vn * sdf.nz;
+            actor.vx -= (1 + physics.wallRestitution * 0.55) * vn * sdfScratch.nx;
+            actor.vz -= (1 + physics.wallRestitution * 0.55) * vn * sdfScratch.nz;
             if (vn > 6) addSound(state, 'wall_thud', clamp(vn / 18, 0.2, 0.8));
           }
         }
@@ -1599,17 +1809,18 @@ export function stepPhysicsSim(
     }
 
     // 2. Actor-to-Actor Rigid Body Momentum Transfer & Body Checks
-    for (let i = 0; i < state.actors.length; i++) {
-      const a = state.actors[i];
+    for (let i = 0; i < actorCount; i++) {
+      const a = actors[i];
       if (a.fallen) continue;
-      for (let j = i + 1; j < state.actors.length; j++) {
-        const b = state.actors[j];
+      for (let j = i + 1; j < actorCount; j++) {
+        const b = actors[j];
         if (b.fallen) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
-        const dist = Math.hypot(dx, dz);
         const minDist = a.radius + b.radius;
-        if (dist < minDist) {
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
           const nx = dist > 1e-4 ? dx / dist : 1;
           const nz = dist > 1e-4 ? dz / dist : 0;
           const overlap = minDist - dist;
@@ -1649,9 +1860,9 @@ export function stepPhysicsSim(
               state.stats.hitsTotal++;
               a.hitFlash = 0.9;
               b.hitFlash = 0.9;
-              const speedA = Math.hypot(a.vx, a.vz);
-              const speedB = Math.hypot(b.vx, b.vz);
-              if (speedA > speedB) {
+              const speedASq = a.vx * a.vx + a.vz * a.vz;
+              const speedBSq = b.vx * b.vx + b.vz * b.vz;
+              if (speedASq > speedBSq) {
                 b.stunTimer = Math.max(b.stunTimer, 0.28);
                 if (state.ball.carrierId === b.id) state.ball.carrierId = null;
               } else {
@@ -1687,17 +1898,19 @@ export function stepPhysicsSim(
 
     // 4. Pushable Physics Crates
     for (const crate of state.crates) {
-      crate.vx *= Math.exp(-physics.glideFriction * 1.4 * subDt);
-      crate.vz *= Math.exp(-physics.glideFriction * 1.4 * subDt);
+      crate.vx *= crateDecay;
+      crate.vz *= crateDecay;
       crate.x += crate.vx * subDt;
       crate.z += crate.vz * subDt;
-      for (const actor of state.actors) {
+      for (let i = 0; i < actorCount; i++) {
+        const actor = actors[i];
         if (actor.fallen) continue;
         const dx = crate.x - actor.x;
         const dz = crate.z - actor.z;
-        const d = Math.hypot(dx, dz);
         const minD = crate.radius + actor.radius;
-        if (d < minD) {
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
           const nx = d > 1e-4 ? dx / d : 1;
           const nz = d > 1e-4 ? dz / d : 0;
           const pen = minD - d;
@@ -1710,17 +1923,17 @@ export function stepPhysicsSim(
         }
       }
       // Keep crates in arena (or let them fall off floating platform & respawn)
-      const cSdf = arenaSignedDistance(crate.x, crate.z, halfL, halfW, arena.cornerRadius);
+      arenaSignedDistanceInto(crate.x, crate.z, halfL, halfW, arena.cornerRadius, sdfScratch);
       if (arena.shape === 'floating_platform') {
-        if (cSdf.dist > 1.5) {
+        if (sdfScratch.dist > 1.5) {
           crate.x = (nextSimRand(state) - 0.5) * 10;
           crate.z = (nextSimRand(state) - 0.5) * 10;
           crate.vx = 0;
           crate.vz = 0;
         }
-      } else if (cSdf.dist + crate.radius > 0) {
-        crate.x -= cSdf.nx * (cSdf.dist + crate.radius);
-        crate.z -= cSdf.nz * (cSdf.dist + crate.radius);
+      } else if (sdfScratch.dist + crate.radius > 0) {
+        crate.x -= sdfScratch.nx * (sdfScratch.dist + crate.radius);
+        crate.z -= sdfScratch.nz * (sdfScratch.dist + crate.radius);
         crate.vx *= -0.5;
         crate.vz *= -0.5;
       }
@@ -1806,18 +2019,24 @@ export function stepPhysicsSim(
     // 7. Dynamic Ball / Puck / Orb Rigid-Body Physics + Goal Posts + Scoring
     if (state.ball.active) {
       const ball = state.ball;
-      const carrier = ball.carrierId
-        ? state.actors.find((a) => a.id === ball.carrierId && !a.fallen && a.stunTimer <= 0)
-        : null;
+      let carrier: SimActor | null = null;
+      if (ball.carrierId !== null) {
+        for (let i = 0; i < actorCount; i++) {
+          const candidate = actors[i];
+          if (candidate.id === ball.carrierId && !candidate.fallen && candidate.stunTimer <= 0) {
+            carrier = candidate;
+            break;
+          }
+        }
+      }
 
       if (carrier && bp.magneticCarry > 0.25) {
         // Stick-blade / nose magnetic dribble
         const stickDist = carrier.radius + ball.radius + 0.36;
         const targetX = carrier.x + Math.cos(carrier.heading) * stickDist;
         const targetZ = carrier.z + Math.sin(carrier.heading) * stickDist;
-        const pull = 1 - Math.exp(-22 * subDt);
-        ball.x += (targetX - ball.x) * pull;
-        ball.z += (targetZ - ball.z) * pull;
+        ball.x += (targetX - ball.x) * ballPull;
+        ball.z += (targetZ - ball.z) * ballPull;
         ball.y = bp.kind === 'puck' ? 0.08 : ball.radius;
         ball.vx = carrier.vx;
         ball.vy = 0;
@@ -1825,10 +2044,13 @@ export function stepPhysicsSim(
         ball.lastTouchTeam = carrier.team;
 
         // Check steal by close opponent
-        for (const opp of state.actors) {
+        for (let i = 0; i < actorCount; i++) {
+          const opp = actors[i];
           if (opp.team === carrier.team || opp.fallen || opp.stunTimer > 0) continue;
-          const dOpp = Math.hypot(opp.x - ball.x, opp.z - ball.z);
-          if (dOpp < opp.radius + ball.radius + 0.28) {
+          const odx = opp.x - ball.x;
+          const odz = opp.z - ball.z;
+          const stealDist = opp.radius + ball.radius + 0.28;
+          if (odx * odx + odz * odz < stealDist * stealDist) {
             ball.carrierId = opp.id;
             ball.lastTouchTeam = opp.team;
             addSound(state, 'shot', 0.35);
@@ -1851,62 +2073,68 @@ export function stepPhysicsSim(
             ball.vy = 0;
           }
           // Surface ice/turf drag
-          const dragFactor = Math.exp(-physics.objectDrag * subDt);
-          ball.vx *= dragFactor;
-          ball.vz *= dragFactor;
+          ball.vx *= ballDragFactor;
+          ball.vz *= ballDragFactor;
         }
 
         // Actor-ball pickup or vehicular strike collision
-        for (const actor of state.actors) {
-          if (actor.fallen || actor.stunTimer > 0) continue;
-          const d = Math.hypot(ball.x - actor.x, ball.z - actor.z);
-          const keeperGlitchReach =
-            actor.role === 'keeper' && actor.team === 'away'
-              ? state.glitchDefenseBoostActive * 1.15
-              : 0;
-          const touchDist =
-            actor.radius +
-            ball.radius +
-            (bp.magneticCarry > 0.3 ? 0.42 : 0.14) +
-            keeperGlitchReach;
-          if (d < touchDist && ball.y < 1.8) {
-            const ballSpd = Math.hypot(ball.vx, ball.vz);
-            if (
-              bp.magneticCarry >= 0.35 &&
-              actor.actionSwing < 0.25 &&
-              (ballSpd < 22 || actor.role === 'keeper')
-            ) {
-              if (actor.role === 'keeper' && ballSpd > 14) {
-                // Goalie pad save rebound!
-                const nx = (ball.x - actor.x) / (d || 1);
-                const nz = (ball.z - actor.z) / (d || 1);
-                ball.vx = nx * Math.max(12, ballSpd * 0.65);
-                ball.vz = nz * Math.max(12, ballSpd * 0.65);
-                ball.vy = Math.max(ball.vy, 2.2);
-                addSound(state, 'wall_thud', 0.8);
-                addRing(state, ball.x, 0.1, ball.z, '#f8fafc', 2.2);
+        if (ball.y < 1.8) {
+          const baseTouchBonus = bp.magneticCarry > 0.3 ? 0.42 : 0.14;
+          for (let i = 0; i < actorCount; i++) {
+            const actor = actors[i];
+            if (actor.fallen || actor.stunTimer > 0) continue;
+            const bdx = ball.x - actor.x;
+            const bdz = ball.z - actor.z;
+            const keeperGlitchReach =
+              actor.role === 'keeper' && actor.team === 'away'
+                ? state.glitchDefenseBoostActive * 1.15
+                : 0;
+            const touchDist =
+              actor.radius +
+              ball.radius +
+              baseTouchBonus +
+              keeperGlitchReach;
+            const dSq = bdx * bdx + bdz * bdz;
+            if (dSq < touchDist * touchDist) {
+              const d = Math.sqrt(dSq);
+              const ballSpd = Math.sqrt(ball.vx * ball.vx + ball.vz * ball.vz);
+              if (
+                bp.magneticCarry >= 0.35 &&
+                actor.actionSwing < 0.25 &&
+                (ballSpd < 22 || actor.role === 'keeper')
+              ) {
+                if (actor.role === 'keeper' && ballSpd > 14) {
+                  // Goalie pad save rebound!
+                  const nx = bdx / (d || 1);
+                  const nz = bdz / (d || 1);
+                  ball.vx = nx * Math.max(12, ballSpd * 0.65);
+                  ball.vz = nz * Math.max(12, ballSpd * 0.65);
+                  ball.vy = Math.max(ball.vy, 2.2);
+                  addSound(state, 'wall_thud', 0.8);
+                  addRing(state, ball.x, 0.1, ball.z, '#f8fafc', 2.2);
+                } else {
+                  ball.carrierId = actor.id;
+                  ball.lastTouchTeam = actor.team;
+                }
+                break;
               } else {
-                ball.carrierId = actor.id;
+                // Pure rigid-body vehicular/ball strike!
+                const nx = d > 1e-4 ? bdx / d : Math.cos(actor.heading);
+                const nz = d > 1e-4 ? bdz / d : Math.sin(actor.heading);
+                const push = touchDist - d + 0.04;
+                ball.x += nx * push;
+                ball.z += nz * push;
+                const actorSpd = Math.sqrt(actor.vx * actor.vx + actor.vz * actor.vz);
+                const strikeSpd = Math.max(actorSpd * 1.48, 10.5);
+                ball.vx = nx * strikeSpd + actor.vx * 0.45;
+                ball.vz = nz * strikeSpd + actor.vz * 0.45;
+                ball.vy = Math.max(ball.vy, strikeSpd * bp.liftFactor * 0.45);
                 ball.lastTouchTeam = actor.team;
+                const kmh = Math.round(Math.sqrt(ball.vx * ball.vx + ball.vz * ball.vz) * 3.6);
+                if (kmh > state.stats.maxSpeedKmh) state.stats.maxSpeedKmh = kmh;
+                addSound(state, 'shot', clamp(strikeSpd / 28, 0.35, 0.95));
+                addBurst(state, ball.x, ball.y, ball.z, nx * 3, 2, nz * 3, arena.accentColor, 8, 5);
               }
-              break;
-            } else {
-              // Pure rigid-body vehicular/ball strike!
-              const nx = d > 1e-4 ? (ball.x - actor.x) / d : Math.cos(actor.heading);
-              const nz = d > 1e-4 ? (ball.z - actor.z) / d : Math.sin(actor.heading);
-              const push = touchDist - d + 0.04;
-              ball.x += nx * push;
-              ball.z += nz * push;
-              const actorSpd = Math.hypot(actor.vx, actor.vz);
-              const strikeSpd = Math.max(actorSpd * 1.48, 10.5);
-              ball.vx = nx * strikeSpd + actor.vx * 0.45;
-              ball.vz = nz * strikeSpd + actor.vz * 0.45;
-              ball.vy = Math.max(ball.vy, strikeSpd * bp.liftFactor * 0.45);
-              ball.lastTouchTeam = actor.team;
-              const kmh = Math.round(Math.hypot(ball.vx, ball.vz) * 3.6);
-              if (kmh > state.stats.maxSpeedKmh) state.stats.maxSpeedKmh = kmh;
-              addSound(state, 'shot', clamp(strikeSpd / 28, 0.35, 0.95));
-              addBurst(state, ball.x, ball.y, ball.z, nx * 3, 2, nz * 3, arena.accentColor, 8, 5);
             }
           }
         }
@@ -1914,117 +2142,25 @@ export function stepPhysicsSim(
 
       // Goal Posts, Back Net & Goal Scoring Detection ('goals' mode)
       if (rules.mode === 'goals' && arena.goalWidth > 0) {
-        const checkGoal = (side: -1 | 1) => {
-          const gx = side * goalLineX;
-          const postZ1 = -goalHalfW;
-          const postZ2 = goalHalfW;
-          const postR = 0.14;
-
-          // Steel Goalpost Circle Collisions (PING!)
-          for (const pz of [postZ1, postZ2]) {
-            const dx = ball.x - gx;
-            const dz = ball.z - pz;
-            const d = Math.hypot(dx, dz);
-            if (d < ball.radius + postR && ball.y <= arena.goalHeight + 0.15) {
-              const nx = d > 1e-4 ? dx / d : -side;
-              const nz = d > 1e-4 ? dz / d : 0;
-              ball.x = gx + nx * (ball.radius + postR + 0.02);
-              ball.z = pz + nz * (ball.radius + postR + 0.02);
-              const vn = ball.vx * nx + ball.vz * nz;
-              if (vn < 0) {
-                ball.vx -= 1.88 * vn * nx;
-                ball.vz -= 1.88 * vn * nz;
-                ball.carrierId = null;
-                addSound(state, 'post_ping', 0.95);
-                state.trauma = Math.min(1, state.trauma + 0.3);
-                addBurst(state, gx, Math.max(0.4, ball.y), pz, nx * 4, 3, nz * 4, '#fef08a', 14, 7);
-              }
-            }
-          }
-
-          // Crossed Goal Line Inside Cage!
-          const pastLine =
-            side === 1 ? ball.x > gx + ball.radius * 0.45 : ball.x < gx - ball.radius * 0.45;
-          const insideMouth = Math.abs(ball.z) < goalHalfW - ball.radius * 0.25;
-          const underBar = ball.y <= arena.goalHeight;
-          const insideDepth =
-            side === 1
-              ? ball.x < gx + arena.goalDepth + 0.4
-              : ball.x > gx - arena.goalDepth - 0.4;
-
-          if (pastLine && insideMouth && underBar && insideDepth) {
-            const scoringTeam: TeamSide = side === 1 ? 'home' : 'away';
-            if (scoringTeam === 'home') state.stats.homeScore++;
-            else state.stats.awayScore++;
-
-            // Damp puck into back netting
-            ball.vx *= 0.2;
-            ball.vz *= 0.2;
-            ball.carrierId = null;
-
-            const isTeamworkGoal =
-              scoringTeam === 'home' && state.elapsed - state.lastPassTime <= 3.5;
-            if (isTeamworkGoal) {
-              const tier =
-                AGE_COACHING_TIERS[state.ageTierId] ?? AGE_COACHING_TIERS.u11;
-              state.teamworkIQ += Math.round(50 * tier.teamworkGoalMultiplier);
-            }
-
-            state.goalBannerTimer = 2.1;
-            state.goalBannerTeam = scoringTeam;
-            state.goalBannerText =
-              scoringTeam === 'home'
-                ? isTeamworkGoal
-                  ? `${state.genome.homeTeam.name} TEAMWORK GOAL!`
-                  : `${state.genome.homeTeam.name} GOAL!`
-                : `${state.genome.awayTeam.name} GOAL!`;
-            state.goalLightTimer = 2.6;
-            state.goalLightSide = scoringTeam;
-            state.trauma = Math.min(1, state.trauma + 0.55);
-
-            addSound(state, 'score', 1.0);
-            addBurst(
-              state,
-              gx,
-              0.9,
-              0,
-              -side * 3,
-              4.5,
-              0,
-              scoringTeam === 'home'
-                ? state.genome.homeTeam.accent
-                : state.genome.awayTeam.accent,
-              26,
-              8.5
-            );
-
-            if (
-              rules.scoreTarget > 0 &&
-              (state.stats.homeScore >= rules.scoreTarget ||
-                state.stats.awayScore >= rules.scoreTarget)
-            ) {
-              state.phase = 'gameover';
-            }
-            return true;
-          }
-          return false;
-        };
-
-        if (checkGoal(1) || checkGoal(-1)) {
+        if (
+          checkGoalSide(state, 1, goalLineX, goalHalfW) ||
+          checkGoalSide(state, -1, goalLineX, goalHalfW)
+        ) {
           return;
         }
       }
 
       // Arena Wall Collision for Ball / Puck
-      const bSdf = arenaSignedDistance(
+      arenaSignedDistanceInto(
         ball.x,
         ball.z,
         halfL,
         halfW,
-        arena.cornerRadius
+        arena.cornerRadius,
+        sdfScratch
       );
       if (arena.shape === 'floating_platform') {
-        if (bSdf.dist > 1.5) {
+        if (sdfScratch.dist > 1.5) {
           ball.x = 0;
           ball.y = 1.2;
           ball.z = 0;
@@ -2032,14 +2168,14 @@ export function stepPhysicsSim(
           ball.vz = 0;
         }
       } else {
-        const pen = bSdf.dist + ball.radius;
+        const pen = sdfScratch.dist + ball.radius;
         if (pen > 0) {
-          ball.x -= bSdf.nx * pen;
-          ball.z -= bSdf.nz * pen;
-          const vn = ball.vx * bSdf.nx + ball.vz * bSdf.nz;
+          ball.x -= sdfScratch.nx * pen;
+          ball.z -= sdfScratch.nz * pen;
+          const vn = ball.vx * sdfScratch.nx + ball.vz * sdfScratch.nz;
           if (vn > 0) {
-            ball.vx -= (1 + physics.wallRestitution) * vn * bSdf.nx;
-            ball.vz -= (1 + physics.wallRestitution) * vn * bSdf.nz;
+            ball.vx -= (1 + physics.wallRestitution) * vn * sdfScratch.nx;
+            ball.vz -= (1 + physics.wallRestitution) * vn * sdfScratch.nz;
             ball.carrierId = null;
             if (vn > 4.5) {
               addSound(state, 'wall_thud', clamp(vn / 22, 0.2, 0.95));
