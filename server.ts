@@ -26,12 +26,16 @@ import {
 } from './src/agent/pairRuntime';
 import {
   build48GbComfyWorkflow,
-  isPrivateOrReservedIp,
   parseComfySystemStats,
   validateCloudGpuEndpoint,
   type CloudPipelineId,
   type VaceMotionPresetId,
 } from './src/cloud-gpu/cloudGpuBridge';
+import {
+  fetchPinnedCloudGpu,
+  resolveSafeCloudGpuOriginWithLookup,
+  type ResolvedCloudGpuTarget,
+} from './src/cloud-gpu/pinnedCloudGpuClient';
 import {
   RUNPOD_NOT_CONFIGURED_REASON,
   buildRunpodStatusReport,
@@ -260,27 +264,14 @@ const VALID_CLOUD_PIPELINES = new Set<CloudPipelineId>([
   'flux_kontext_style_48gb',
 ]);
 
-async function resolveSafeCloudGpuOrigin(rawUrl?: unknown): Promise<string> {
-  const input = typeof rawUrl === 'string' ? rawUrl : '';
-  const check = validateCloudGpuEndpoint(input, getConfiguredComfyUrl());
-  if (!check.ok || !check.normalizedOrigin || !check.hostname) {
-    throw new Error(check.error || 'Invalid Cloud GPU endpoint URL.');
-  }
-
-  if (check.isTrustedLoopbackComfy) {
-    return check.normalizedOrigin;
-  }
-
-  const records = await dns.lookup(check.hostname, { all: true });
-  if (!records.length) {
-    throw new Error(`Could not resolve Cloud GPU host ${check.hostname}.`);
-  }
-  for (const rec of records) {
-    if (isPrivateOrReservedIp(rec.address)) {
-      throw new Error('Resolved Cloud GPU address is in a blocked private or local network.');
-    }
-  }
-  return check.normalizedOrigin;
+async function resolveSafeCloudGpuOrigin(
+  rawUrl?: unknown
+): Promise<ResolvedCloudGpuTarget> {
+  return resolveSafeCloudGpuOriginWithLookup(
+    rawUrl,
+    getConfiguredComfyUrl(),
+    (hostname, options) => dns.lookup(hostname, options)
+  );
 }
 
 function buildCloudGpuHeaders(
@@ -757,21 +748,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
   app.post('/api/cloud-gpu/probe', async (req, res) => {
     try {
-      const origin = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
+      const origin = target.normalizedOrigin;
       const t0 = Date.now();
 
       const [statsRes, queueRes] = await Promise.all([
-        fetch(`${origin}/system_stats`, {
+        fetchPinnedCloudGpu(target, '/system_stats', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }),
-        fetch(`${origin}/queue`, {
+        fetchPinnedCloudGpu(target, '/queue', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }).catch(() => null),
       ]);
 
@@ -800,13 +790,13 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
   app.post('/api/cloud-gpu/free-vram', async (req, res) => {
     try {
-      const origin = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
-      const freeRes = await fetch(`${origin}/free`, {
+      const target = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
+      const origin = target.normalizedOrigin;
+      const freeRes = await fetchPinnedCloudGpu(target, '/free', {
         method: 'POST',
         headers: buildCloudGpuHeaders(origin, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ unload_models: true, free_memory: true }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
 
       if (!freeRes.ok) {
@@ -816,11 +806,10 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const statsRes = await fetch(`${origin}/system_stats`, {
+      const statsRes = await fetchPinnedCloudGpu(target, '/system_stats', {
         method: 'GET',
         headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
       const statsJson = statsRes.ok ? await statsRes.json() : {};
       res.json({
@@ -855,7 +844,8 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const origin = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
       let uploadedImageName = 'loom3d_stage_capture.png';
 
       if (
@@ -873,12 +863,11 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         form.append('image', new Blob([buf], { type: 'image/png' }), safeName);
         form.append('overwrite', 'true');
 
-        const upRes = await fetch(`${origin}/upload/image`, {
+        const upRes = await fetchPinnedCloudGpu(target, '/upload/image', {
           method: 'POST',
           headers: buildCloudGpuHeaders(origin),
           body: form,
-          redirect: 'error',
-          signal: AbortSignal.timeout(15000),
+          timeoutMs: 15000,
         });
         if (!upRes.ok) {
           res.status(502).json({
@@ -903,15 +892,14 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         seed: Math.floor(100000 + Math.random() * 899999),
       });
 
-      const promptRes = await fetch(`${origin}/prompt`, {
+      const promptRes = await fetchPinnedCloudGpu(target, '/prompt', {
         method: 'POST',
         headers: buildCloudGpuHeaders(origin, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           prompt: bundle.promptGraph,
           client_id: bundle.clientId,
         }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(15000),
+        timeoutMs: 15000,
       });
 
       if (!promptRes.ok) {
@@ -954,19 +942,18 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const origin = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
       const [histRes, queueRes] = await Promise.all([
-        fetch(`${origin}/history/${encodeURIComponent(promptId)}`, {
+        fetchPinnedCloudGpu(target, `/history/${encodeURIComponent(promptId)}`, {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }),
-        fetch(`${origin}/queue`, {
+        fetchPinnedCloudGpu(target, '/queue', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }).catch(() => null),
       ]);
 
@@ -1052,18 +1039,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           : '';
       const cleanType = folderType === 'temp' ? 'temp' : 'output';
 
-      const origin = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
       const params = new URLSearchParams({
         filename,
         subfolder: cleanSub,
         type: cleanType,
       });
 
-      const viewRes = await fetch(`${origin}/view?${params.toString()}`, {
+      const MAX_ARTIFACT_BYTES = 120 * 1024 * 1024;
+      const viewRes = await fetchPinnedCloudGpu(target, `/view?${params.toString()}`, {
         method: 'GET',
         headers: buildCloudGpuHeaders(origin),
-        redirect: 'error',
-        signal: AbortSignal.timeout(30000),
+        timeoutMs: 30000,
+        maxResponseBytes: MAX_ARTIFACT_BYTES + 1024 * 1024,
       });
 
       if (!viewRes.ok) {
@@ -1074,7 +1063,6 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       }
 
       const contentLen = Number(viewRes.headers.get('content-length') || '0');
-      const MAX_ARTIFACT_BYTES = 120 * 1024 * 1024;
       if (contentLen > MAX_ARTIFACT_BYTES) {
         res.status(413).json({
           error: 'Output artifact exceeds 120 MB proxy limit.',
