@@ -95,6 +95,7 @@ import {
   type CameraPreset,
   type StudioViewportHandle,
 } from './components/StudioViewport';
+import { getWorkspaceCompilationFlags } from './hub/workspaceCompilationGate';
 import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
 import type { HubSectionTab } from './components/StudioHubWorkspace';
 import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
@@ -504,9 +505,7 @@ export default function App() {
   );
   const [ecsCameraOverride, setEcsCameraOverride] =
     useState<EcsCameraRig | null>(null);
-  const [ecsAudit, setEcsAudit] = useState<EcsPlayabilityAudit | null>(() =>
-    auditEcsWorldPlayability(ECS_GAME_CARTRIDGES[0])
-  );
+  const [ecsAudit, setEcsAudit] = useState<EcsPlayabilityAudit | null>(null);
   const [ecsSynthesizing, setEcsSynthesizing] = useState(false);
   const [ecsSynthError, setEcsSynthError] = useState<string | null>(null);
   const [lastEcsSynthMeta, setLastEcsSynthMeta] = useState<{
@@ -602,43 +601,64 @@ export default function App() {
   const driveAbortRef = useRef(false);
   const latestForkReportRef = useRef<ParallelForkReport | null>(null);
 
+  const { needsAssetCompilation, needsWorldCompilation } =
+    getWorkspaceCompilationFlags({
+      workspace,
+      assetExportOpen,
+      worldExportOpen,
+    });
+
   // Lazy compilation: compile Asset/World only when needed
   const assembly = useMemo(
-    () => compileSemanticGenome(genome, modulators, compilerMode),
-    [genome, modulators, compilerMode]
+    () =>
+      needsAssetCompilation
+        ? compileSemanticGenome(genome, modulators, compilerMode)
+        : null,
+    [needsAssetCompilation, genome, modulators, compilerMode]
   );
 
   const physicsReport = useMemo(
-    () => analyzeGenomePhysics(genome, modulators),
-    [genome, modulators]
+    () =>
+      needsAssetCompilation ? analyzeGenomePhysics(genome, modulators) : null,
+    [needsAssetCompilation, genome, modulators]
   );
 
   const assetTokenEconomy = useMemo(
     () =>
-      computeTokenEconomy(
-        genome,
-        assembly.totalVertices,
-        assembly.totalTriangles
-      ),
-    [genome, assembly.totalVertices, assembly.totalTriangles]
+      assembly
+        ? computeTokenEconomy(
+            genome,
+            assembly.totalVertices,
+            assembly.totalTriangles
+          )
+        : null,
+    [genome, assembly]
   );
 
-  const compiledWorld = useMemo(() => compileWorldScene(world), [world]);
+  const compiledWorld = useMemo(
+    () => (needsWorldCompilation ? compileWorldScene(world) : null),
+    [needsWorldCompilation, world]
+  );
 
   const worldTokenEconomy = useMemo(
-    () => computeWorldTokenEconomy(world, compiledWorld.totalTriangles),
-    [world, compiledWorld.totalTriangles]
+    () =>
+      compiledWorld
+        ? computeWorldTokenEconomy(world, compiledWorld.totalTriangles)
+        : null,
+    [world, compiledWorld]
   );
 
   const liveFilmFrame = useMemo(
     () =>
-      evaluateFilmProjectAtTime(
-        filmProject,
-        filmPlayheadSec,
-        compiledWorld.grid,
-        world
-      ),
-    [filmProject, filmPlayheadSec, compiledWorld.grid, world]
+      compiledWorld
+        ? evaluateFilmProjectAtTime(
+            filmProject,
+            filmPlayheadSec,
+            compiledWorld.grid,
+            world
+          )
+        : null,
+    [filmProject, filmPlayheadSec, compiledWorld, world]
   );
 
   useEffect(() => {
@@ -3767,9 +3787,9 @@ export default function App() {
 
   const activeWireTokens =
     workspace === 'asset'
-      ? assetTokenEconomy.wireTokens
+      ? (assetTokenEconomy?.wireTokens ?? 0)
       : workspace === 'world'
-        ? worldTokenEconomy.wireTokens
+        ? (worldTokenEconomy?.wireTokens ?? 0)
         : engineMode === 'ecs'
           ? ecsTokenEconomy.wireTokens
           : 145;
@@ -3806,7 +3826,7 @@ export default function App() {
       ? `HBHL ${AGE_COACHING_TIERS[ageTierId].label} · ${activeClub.abbr} · Play: ${activePlay.name}`
       : workspace === 'world'
         ? `Cinema: ${activeVenueTitle} · ${activeCastCount} Cast Marks · Beat-FX ${cinemaStage.beatFx.preset} (${cinemaStage.beatFx.bpm} BPM) · Rig ${cinema.rigMode}${latestShotPack ? ' · Shot Pack Verified' : ''}`
-        : `Sculpt: ${sculptActorLabel} · ${assembly.totalTriangles.toLocaleString()} tris`;
+        : `Sculpt: ${sculptActorLabel} · ${(assembly?.totalTriangles ?? 0).toLocaleString()} tris`;
   }, [
     engineMode,
     ecsGenome,
@@ -3823,7 +3843,7 @@ export default function App() {
     cinema.rigMode,
     latestShotPack,
     sculptActorLabel,
-    assembly.totalTriangles,
+    assembly?.totalTriangles,
   ]);
 
   const isDarkSky =
@@ -3880,11 +3900,9 @@ export default function App() {
       return `${label} — studio hero 3D asset, physically based materials, crisp edge bevels, subtle rim lighting`;
     }
     if (workspace === 'world') {
-      if (
-        worldTab === 'director' &&
-        liveFilmFrame.scene.realismOverlayPrompt.trim()
-      ) {
-        return liveFilmFrame.scene.realismOverlayPrompt.trim();
+      const overlayPrompt = liveFilmFrame?.scene.realismOverlayPrompt.trim();
+      if (worldTab === 'director' && overlayPrompt) {
+        return overlayPrompt;
       }
       return `${world.name} — ${world.description}`;
     }
@@ -3894,7 +3912,7 @@ export default function App() {
   }, [
     workspace,
     worldTab,
-    liveFilmFrame.scene.realismOverlayPrompt,
+    liveFilmFrame?.scene.realismOverlayPrompt,
     importedGlb,
     genome.name,
     world.name,
@@ -4928,7 +4946,7 @@ export default function App() {
                 onRequestTimeTravel={handleOpenTimeTravel}
               />
             )
-        ) : workspace === 'asset' ? (
+        ) : workspace === 'asset' && assembly && physicsReport ? (
           <StudioViewport
             ref={assetViewportRef}
             assembly={assembly}
@@ -4952,7 +4970,7 @@ export default function App() {
               setWebGpuReport(probe);
             }}
           />
-        ) : (
+        ) : workspace === 'world' && compiledWorld ? (
           <WorldViewport
             ref={worldViewportRef}
             world={world}
@@ -5004,7 +5022,7 @@ export default function App() {
               }
             }}
           />
-          )}
+          ) : null}
 
           {/* Quiet Unboxed Top-Left Metadata inside the clean 3D working area */}
           {workspace === 'asset' && (
@@ -5026,14 +5044,14 @@ export default function App() {
                     Imported Blender GLB · {importedGlb.triangleCount.toLocaleString()} tris ·{' '}
                     {importedGlb.widthM}×{importedGlb.heightM}×{importedGlb.depthM}m
                   </>
-                ) : (
+                ) : assembly && assetTokenEconomy ? (
                   <>
                     {genome.category} · {assembly.parts.length} parts
                     {carveCount > 0 ? ` · ${carveCount} carve` : ''} ·{' '}
                     {assembly.totalTriangles.toLocaleString()} tris ·{' '}
                     {assetTokenEconomy.wireTokens} wire tokens
                   </>
-                )}
+                ) : null}
               </p>
             </div>
           )}
@@ -5054,7 +5072,7 @@ export default function App() {
                   isDarkSky ? 'text-slate-200' : 'text-slate-700'
                 }`}
               >
-                {worldTab === 'director' ? (
+                {worldTab === 'director' && liveFilmFrame ? (
                   <>
                     Cut {liveFilmFrame.sceneIndex + 1}/{liveFilmFrame.sceneCount} ·{' '}
                     {liveFilmFrame.scene.title} · {liveFilmFrame.focalLengthMm}mm ·{' '}
@@ -5071,13 +5089,13 @@ export default function App() {
                             ?.label ?? 'Beat FX'
                         } @ ${cinemaStage.beatFx.bpm} BPM`}
                   </>
-                ) : (
+                ) : compiledWorld && worldTokenEconomy ? (
                   <>
                     {world.genre} · {activeCastCount} floor-plan marks ·{' '}
                     {compiledWorld.physics.walkablePct}% walkable ·{' '}
                     {worldTokenEconomy.wireTokens} SWG tokens
                   </>
-                )}
+                ) : null}
               </p>
             </div>
           )}
@@ -5222,7 +5240,7 @@ export default function App() {
           onResumeFromFrame={handleResumeFromFrame}
           onAiMutateFromTelemetry={handleAiMutateFromTelemetry}
         />
-      ) : workspace === 'asset' ? (
+      ) : workspace === 'asset' && assembly && physicsReport ? (
         <StudioDock
           activeTab={assetTab}
           onSelectTab={handleSelectAssetTab}
@@ -5284,7 +5302,7 @@ export default function App() {
             handleOpenCharacterForgeForSlot('mark_lead')
           }
         />
-      ) : (
+      ) : workspace === 'world' && compiledWorld && liveFilmFrame ? (
         <WorldDock
           activeTab={worldTab}
           onSelectTab={handleSelectWorldTab}
@@ -5354,7 +5372,7 @@ export default function App() {
           onBakeSceneToRealismOverlay={handleBakeSceneToRealismOverlay}
           onExportDirectedMovie={handleExportDirectedMovie}
         />
-        )}
+        ) : null}
         </div>
 
         {/* Optional Right Docked Drawers (docked outside the 3D working area so nothing overlaps the canvas) */}
@@ -5405,37 +5423,41 @@ export default function App() {
       </div>
 
       {/* Export Dialogs */}
-      <ExportModal
-        open={assetExportOpen}
-        onClose={() => setAssetExportOpen(false)}
-        genome={genome}
-        assembly={assembly}
-        onExportGLB={async (filename) => {
-          await assetViewportRef.current?.exportGLB(filename);
-        }}
-        onExportAnimatedGLB={async (filename) =>
-          assetViewportRef.current?.exportAnimatedGLB(filename)
-        }
-      />
-
-      <WorldExportModal
-        open={worldExportOpen}
-        onClose={() => setWorldExportOpen(false)}
-        world={world}
-        compiled={compiledWorld}
-        latestShotPack={latestShotPack}
-        onCaptureShotPack={handleCaptureWan22ShotPack}
-        onSendShotPackToCloudGpu={(pack) => handleSendShotPackToCloudGpu(pack)}
-        onExportGLB={async (filename) => {
-          await worldViewportRef.current?.exportGLB(filename);
-        }}
-        onRecordVideo={async (options) => {
-          if (!worldViewportRef.current) {
-            throw new Error('Cinema viewport is not ready.');
+      {assetExportOpen && assembly && (
+        <ExportModal
+          open={assetExportOpen}
+          onClose={() => setAssetExportOpen(false)}
+          genome={genome}
+          assembly={assembly}
+          onExportGLB={async (filename) => {
+            await assetViewportRef.current?.exportGLB(filename);
+          }}
+          onExportAnimatedGLB={async (filename) =>
+            assetViewportRef.current?.exportAnimatedGLB(filename)
           }
-          return worldViewportRef.current.recordBlockingVideo(options);
-        }}
-      />
+        />
+      )}
+
+      {worldExportOpen && compiledWorld && (
+        <WorldExportModal
+          open={worldExportOpen}
+          onClose={() => setWorldExportOpen(false)}
+          world={world}
+          compiled={compiledWorld}
+          latestShotPack={latestShotPack}
+          onCaptureShotPack={handleCaptureWan22ShotPack}
+          onSendShotPackToCloudGpu={(pack) => handleSendShotPackToCloudGpu(pack)}
+          onExportGLB={async (filename) => {
+            await worldViewportRef.current?.exportGLB(filename);
+          }}
+          onRecordVideo={async (options) => {
+            if (!worldViewportRef.current) {
+              throw new Error('Cinema viewport is not ready.');
+            }
+            return worldViewportRef.current.recordBlockingVideo(options);
+          }}
+        />
+      )}
 
       <EngineExportModal
         open={engineExportOpen}
