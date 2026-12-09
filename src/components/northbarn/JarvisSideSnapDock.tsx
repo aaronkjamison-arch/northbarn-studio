@@ -456,7 +456,7 @@ export function JarvisSideSnapDock({
                 <Tab
                   key={t.id}
                   value={t.id}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 inline-flex items-center justify-center rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     selected
                       ? 'bg-[var(--color-surface-high)] text-[var(--color-accent-amber-ink)] border border-[var(--color-accent-container)]/70'
                       : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
@@ -474,7 +474,7 @@ export function JarvisSideSnapDock({
               aria-pressed={floating}
               onClick={onToggleFloating}
               title="Undock panel to move freely across your screen"
-              className="h-8 px-2 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {floating ? 'Snap Right' : 'Move'}
             </button>
@@ -482,7 +482,7 @@ export function JarvisSideSnapDock({
               type="button"
               onClick={onClose}
               aria-label="Close Side Snap Dock"
-              className="h-8 px-2 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Close
             </button>
@@ -499,7 +499,7 @@ export function JarvisSideSnapDock({
             <span className="text-[11px] font-medium text-[var(--color-text-muted)]">
               Position ({Math.round(safeFloatPos.x)}, {Math.round(safeFloatPos.y)})
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {(
                 [
                   { dir: 'left', label: 'Left', aria: 'Move floating dock left' },
@@ -513,7 +513,7 @@ export function JarvisSideSnapDock({
                   type="button"
                   aria-label={btn.aria}
                   onClick={() => handleNudgeFloat(btn.dir)}
-                  className="h-7 px-2 rounded-md text-[11px] font-semibold bg-[var(--color-surface-low)] hover:bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border border-[var(--border-hairline)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[var(--color-surface-low)] hover:bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border border-[var(--border-hairline)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {btn.label}
                 </button>

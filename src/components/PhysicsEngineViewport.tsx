@@ -43,6 +43,7 @@ import type { TrainedAiPolicy } from '../physics-engine/aiTrainer';
 import type { PhysicsGameGenome } from '../physics-engine/spgWire';
 import {
   formatShortcutBinding,
+  isEditableTarget,
   isInteractiveControlTarget,
   matchesShortcutKey,
   useKeyboardShortcuts,
@@ -549,23 +550,29 @@ export const PhysicsEngineViewport = forwardRef<
 
   // Unified keyboard & focus-loss hygiene
   useEffect(() => {
-    const isInputFocused = () => {
-      const el = document.activeElement as HTMLElement | null;
-      return (
-        !!el &&
-        (el.tagName === 'INPUT' ||
-          el.tagName === 'TEXTAREA' ||
-          el.tagName === 'SELECT')
-      );
-    };
-
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isInputFocused()) return;
+      if (
+        isEditableTarget(e.target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
       const code = e.code;
 
-      // Never hijack Space/Enter when focus is on an active HUD button or interactive control
+      // Never hijack widget navigation or activation keys when focus is on an interactive control
+      const isWidgetNavOrActivateKey =
+        code === 'Space' ||
+        code === 'Enter' ||
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight' ||
+        code === 'Home' ||
+        code === 'End' ||
+        code === 'PageUp' ||
+        code === 'PageDown';
       if (
-        (code === 'Space' || code === 'Enter') &&
+        isWidgetNavOrActivateKey &&
         (isInteractiveControlTarget(e.target) ||
           isInteractiveControlTarget(document.activeElement))
       ) {
@@ -1767,7 +1774,7 @@ export const PhysicsEngineViewport = forwardRef<
               type="button"
               data-start="true"
               onClick={startMatch}
-              className="px-6 py-2.5 rounded-lg bg-white text-slate-950 font-display text-sm font-bold tracking-wide hover:bg-sky-100 active:scale-[0.98] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100 shadow-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="min-h-[44px] min-w-[44px] px-6 py-2.5 rounded-lg bg-white text-slate-950 font-display text-sm font-bold tracking-wide hover:bg-sky-100 active:scale-[0.98] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100 shadow-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               Start Match
             </button>
@@ -1866,7 +1873,7 @@ export const PhysicsEngineViewport = forwardRef<
               onClick={() => {
                 onRequestTimeTravelRef.current?.();
               }}
-              className="h-9 px-3 rounded-lg bg-[#0d1320]/92 border border-sky-500/60 text-sky-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-lg bg-[#0d1320]/92 border border-sky-500/60 text-sky-200 hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Freeze simulation & scrub Time-Travel (${formatShortcutBinding('t', shortcutMode)})`}
             >
               <span>
@@ -1885,7 +1892,7 @@ export const PhysicsEngineViewport = forwardRef<
                 audioRef.current.setMuted(next);
                 setMuted(next);
               }}
-              className="w-9 h-9 rounded-lg bg-[#0d1320]/90 border border-slate-700 text-slate-100 hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg bg-[#0d1320]/90 border border-slate-700 text-slate-100 hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Mute / Unmute (${formatShortcutBinding('m', shortcutMode)})`}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -1905,7 +1912,7 @@ export const PhysicsEngineViewport = forwardRef<
                 setTimeTravelFrozen(false);
                 syncPhase(phase === 'paused' ? 'playing' : 'paused');
               }}
-              className="w-9 h-9 rounded-lg bg-[#0d1320]/90 border border-slate-700 text-slate-100 hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg bg-[#0d1320]/90 border border-slate-700 text-slate-100 hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Pause (${formatShortcutBinding('p', shortcutMode)})`}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -1919,7 +1926,7 @@ export const PhysicsEngineViewport = forwardRef<
               onClick={() => {
                 restartMatch();
               }}
-              className="w-9 h-9 rounded-lg bg-[#0d1320]/90 border border-slate-700 text-slate-100 hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg bg-[#0d1320]/90 border border-slate-700 text-slate-100 hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Restart (${formatShortcutBinding('r', shortcutMode)})`}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -2000,21 +2007,21 @@ export const PhysicsEngineViewport = forwardRef<
               <button
                 type="button"
                 onClick={() => syncPhase('playing')}
-                className="w-full py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
+                className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
               >
                 Resume Match
               </button>
               <button
                 type="button"
                 onClick={restartMatch}
-                className="w-full py-2.5 rounded-lg bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 cursor-pointer"
+                className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 cursor-pointer"
               >
                 Restart Match
               </button>
               <button
                 type="button"
                 onClick={() => syncPhase('title')}
-                className="w-full py-2.5 rounded-lg border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/80 cursor-pointer"
+                className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/80 cursor-pointer"
               >
                 Return to Arena Preview
               </button>
@@ -2075,14 +2082,14 @@ export const PhysicsEngineViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={restartMatch}
-                className="flex-1 py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
+                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
               >
                 Play Again
               </button>
               <button
                 type="button"
                 onClick={() => syncPhase('title')}
-                className="px-4 py-2.5 rounded-lg border border-slate-700 text-slate-200 text-sm font-medium hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-lg border border-slate-700 text-slate-200 text-sm font-medium hover:bg-slate-800 cursor-pointer"
               >
                 Arena View
               </button>

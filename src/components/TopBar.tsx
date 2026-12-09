@@ -95,6 +95,24 @@ export function TopBar({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const shortcutsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const shortcutRadioRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const shortcutModeOptions: { id: KeyboardShortcutMode; label: string }[] = [
+    { id: 'single-key', label: 'Single Key' },
+    { id: 'alt-shift', label: 'Alt+Shift' },
+    { id: 'off', label: 'Off' },
+  ];
+
+  useEffect(() => {
+    if (!shortcutsOpen) return;
+    const activeIdx = Math.max(
+      0,
+      shortcutModeOptions.findIndex((opt) => opt.id === shortcutMode)
+    );
+    shortcutRadioRefs.current[activeIdx]?.focus();
+    // Focus active radio button once when dialog opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shortcutsOpen]);
 
   useEffect(() => {
     if (!shortcutsOpen) return;
@@ -123,12 +141,6 @@ export function TopBar({
     };
   }, [shortcutsOpen]);
 
-  const shortcutModeOptions: { id: KeyboardShortcutMode; label: string }[] = [
-    { id: 'single-key', label: 'Single Key' },
-    { id: 'alt-shift', label: 'Alt+Shift' },
-    { id: 'off', label: 'Off' },
-  ];
-
   const shortcutBindings: { label: string; key: string }[] = [
     { label: 'Dock', key: 'H' },
     { label: 'AI X-Ray', key: 'I' },
@@ -141,19 +153,26 @@ export function TopBar({
   ];
 
   const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = shortcutModeOptions.findIndex((opt) => opt.id === shortcutMode);
+    const len = shortcutModeOptions.length;
+    const idx = Math.max(
+      0,
+      shortcutModeOptions.findIndex((opt) => opt.id === shortcutMode)
+    );
+    let nextIdx: number | null = null;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next =
-        shortcutModeOptions[(idx + 1) % shortcutModeOptions.length]!.id;
-      setShortcutMode(next);
+      nextIdx = (idx + 1) % len;
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + len) % len;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = len - 1;
+    }
+    if (nextIdx !== null) {
       e.preventDefault();
-      const next =
-        shortcutModeOptions[
-          (idx - 1 + shortcutModeOptions.length) % shortcutModeOptions.length
-        ]!.id;
+      const next = shortcutModeOptions[nextIdx]!.id;
       setShortcutMode(next);
+      shortcutRadioRefs.current[nextIdx]?.focus();
     }
   };
   const workspaceButtons: { id: StudioWorkspace; label: string }[] = [
@@ -214,7 +233,7 @@ export function TopBar({
             type="button"
             onClick={onReturnToStudio}
             title={`Return to ${returnToStudioLabel}`}
-            className="min-h-9 py-1.5 px-2.5 rounded-lg bg-[var(--color-accent-amber-bg)] hover:opacity-90 border border-[var(--color-accent-container)]/70 text-[var(--color-accent-amber-ink)] text-xs font-semibold break-words text-left cursor-pointer transition-opacity"
+            className="min-h-[44px] min-w-[44px] py-1.5 px-3 rounded-lg bg-[var(--color-accent-amber-bg)] hover:opacity-90 border border-[var(--color-accent-container)]/70 text-[var(--color-accent-amber-ink)] text-xs font-semibold break-words text-left cursor-pointer transition-opacity"
           >
             ← {returnToStudioLabel}
           </button>
@@ -240,7 +259,7 @@ export function TopBar({
                 type="button"
                 onClick={() => onSelectWorkspace(ws.id)}
                 aria-pressed={selected}
-                className={`min-h-9 px-2 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer break-words ${
+                className={`min-h-[44px] min-w-[44px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer break-words ${
                   selected
                     ? isDarkTheme
                       ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -265,7 +284,7 @@ export function TopBar({
             type="button"
             onClick={tab.onClick}
             aria-current={tab.active ? 'page' : undefined}
-            className={`relative min-h-9 py-1.5 px-1 text-xs xl:text-[13px] font-medium border-b-2 transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-t-sm ${
+            className={`relative min-h-[44px] min-w-[44px] py-1.5 px-2 text-xs xl:text-[13px] font-medium border-b-2 transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-t-sm ${
               tab.active
                 ? isDarkTheme
                   ? 'text-white border-sky-400'
@@ -291,7 +310,7 @@ export function TopBar({
             aria-controls="shortcuts-popover"
             aria-haspopup="dialog"
             title="Configure keyboard shortcut mode (Single Key, Alt+Shift, or Off)"
-            className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
               shortcutsOpen
                 ? isDarkTheme
                   ? 'bg-sky-400/15 border-sky-400/60 text-sky-200'
@@ -311,7 +330,7 @@ export function TopBar({
               id="shortcuts-popover"
               role="dialog"
               aria-label="Keyboard Shortcuts"
-              className={`absolute left-0 top-11 w-64 rounded-xl border p-3 shadow-2xl z-50 ${
+              className={`absolute left-0 top-12 w-72 rounded-xl border p-3 shadow-2xl z-50 ${
                 isDarkTheme
                   ? 'bg-[#1a1f2b] border-slate-700 text-slate-100'
                   : 'bg-white border-slate-200 text-slate-900'
@@ -322,7 +341,9 @@ export function TopBar({
                 <span
                   className={`text-[10px] font-semibold uppercase tracking-wide ${
                     shortcutMode === 'off'
-                      ? 'text-amber-400'
+                      ? isDarkTheme
+                        ? 'text-amber-400'
+                        : 'text-amber-700'
                       : isDarkTheme
                         ? 'text-sky-300'
                         : 'text-blue-700'
@@ -346,16 +367,20 @@ export function TopBar({
                     : 'bg-slate-100 border-slate-200'
                 }`}
               >
-                {shortcutModeOptions.map((opt) => {
+                {shortcutModeOptions.map((opt, idx) => {
                   const checked = shortcutMode === opt.id;
                   return (
                     <button
                       key={opt.id}
+                      ref={(el) => {
+                        shortcutRadioRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="radio"
                       aria-checked={checked}
+                      tabIndex={checked ? 0 : -1}
                       onClick={() => setShortcutMode(opt.id)}
-                      className={`py-1 px-1.5 rounded text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
+                      className={`min-h-[44px] min-w-[44px] py-1.5 px-2 inline-flex items-center justify-center rounded text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
                         checked
                           ? 'bg-sky-400 text-slate-950 font-semibold'
                           : isDarkTheme
@@ -399,7 +424,7 @@ export function TopBar({
           onClick={onToggleCloudGpu}
           aria-expanded={cloudGpuOpen}
           title={`Toggle 48 GB Cloud GPU & ComfyUI Bridge (${formatShortcutBinding('g', shortcutMode)})`}
-          className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          className={`inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             cloudGpuOpen
               ? isDarkTheme
                 ? 'bg-sky-400/15 border-sky-400/50 text-sky-200'
@@ -418,7 +443,7 @@ export function TopBar({
           onClick={onToggleXRay}
           aria-expanded={xrayOpen}
           title={`Toggle AI X-Ray & Live Pair (${formatShortcutBinding('i', shortcutMode)})`}
-          className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          className={`inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             xrayOpen
               ? isDarkTheme
                 ? 'bg-sky-400/15 border-sky-400/50 text-sky-200'
@@ -444,7 +469,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenExport}
-          className={`min-h-9 px-4 py-1.5 text-xs font-medium rounded-lg transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          className={`min-h-[44px] min-w-[44px] px-4 py-1.5 text-xs font-medium rounded-lg transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             isDarkTheme
               ? 'bg-white text-slate-950 hover:bg-slate-200'
               : 'bg-slate-900 text-white hover:bg-slate-800'

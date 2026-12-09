@@ -99,7 +99,9 @@ export function isInteractiveControlTarget(target: EventTarget | null): boolean 
   if (role && INTERACTIVE_ROLES.has(role)) return true;
   if (
     typeof el.closest === 'function' &&
-    el.closest('button, a[href], summary, [role="button"], [role="toolbar"] button')
+    el.closest(
+      'button, a[href], summary, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="slider"], [role="separator"], [role="spinbutton"], [role="toolbar"] button'
+    )
   ) {
     return true;
   }

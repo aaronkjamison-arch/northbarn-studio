@@ -256,6 +256,10 @@ export function Accessible2DPad({
     }
   };
 
+  const handleLostPointerCapture = () => {
+    draggingRef.current = false;
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const result = resolveAccessible2DPadKey(e.key, e.shiftKey, {
       value,
@@ -288,12 +292,12 @@ export function Accessible2DPad({
   };
 
   const stepBtnClass = isDark
-    ? 'px-1.5 py-0.5 rounded bg-[#14171d] hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono text-[11px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400'
-    : 'px-1.5 py-0.5 rounded bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-mono text-[11px] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600';
+    ? 'min-w-[44px] min-h-[44px] px-2.5 inline-flex items-center justify-center rounded bg-[#14171d] hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400'
+    : 'min-w-[44px] min-h-[44px] px-2.5 inline-flex items-center justify-center rounded bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-mono text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600';
 
   const inputClass = isDark
-    ? 'w-16 px-1 py-0.5 rounded bg-[#0c0e11] border border-slate-700 text-slate-100 font-mono text-[11px] tabular-nums text-center focus-visible:outline-2 focus-visible:outline-sky-400'
-    : 'w-16 px-1 py-0.5 rounded bg-white border border-slate-300 text-slate-900 font-mono text-[11px] tabular-nums text-center focus-visible:outline-2 focus-visible:outline-blue-600';
+    ? 'w-20 min-h-[44px] px-2 rounded bg-[#0c0e11] border border-slate-700 text-slate-100 font-mono text-xs tabular-nums text-center focus-visible:outline-2 focus-visible:outline-sky-400'
+    : 'w-20 min-h-[44px] px-2 rounded bg-white border border-slate-300 text-slate-900 font-mono text-xs tabular-nums text-center focus-visible:outline-2 focus-visible:outline-blue-600';
 
   return (
     <div role="group" aria-label={groupLabel} className="flex flex-col gap-1.5">
@@ -311,6 +315,8 @@ export function Accessible2DPad({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handleLostPointerCapture}
         onKeyDown={handleKeyDown}
         className={`${padClassName} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400`}
         data-testid={padTestId}
@@ -332,7 +338,7 @@ export function Accessible2DPad({
               aria-label={preset.ariaLabel ?? `Snap to ${preset.label}`}
               aria-pressed={Boolean(preset.active)}
               onClick={() => onChange([preset.coords[0], preset.coords[1]])}
-              className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
+              className={`min-h-[44px] min-w-[44px] px-3 py-1.5 inline-flex items-center justify-center rounded text-[11px] font-medium border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
                 preset.active
                   ? isDark
                     ? 'bg-sky-400/20 border-sky-400/70 text-sky-200 font-semibold'
@@ -360,7 +366,7 @@ export function Accessible2DPad({
             aria-expanded={coordsExpanded}
             aria-controls={coordsPanelId}
             onClick={() => setCoordsExpanded((prev) => !prev)}
-            className={`inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer rounded px-1 py-0.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1 min-h-[44px] min-w-[44px] text-[11px] font-medium cursor-pointer rounded px-2.5 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
               isDark
                 ? 'text-slate-300 hover:text-white'
                 : 'text-slate-700 hover:text-slate-950'
@@ -480,7 +486,7 @@ export function Accessible2DPad({
               <button
                 type="button"
                 onClick={() => onCommit(value)}
-                className="px-2 py-0.5 rounded bg-[#F59E0B] hover:opacity-90 text-[#09090B] text-[11px] font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+                className="min-h-[44px] min-w-[44px] px-3.5 py-1.5 inline-flex items-center justify-center rounded bg-[#F59E0B] hover:opacity-90 text-[#09090B] text-[11px] font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
               >
                 {commitLabel}
               </button>

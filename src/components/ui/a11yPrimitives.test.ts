@@ -632,7 +632,15 @@ test('Accessible2DPad, LatentManifoldPad, and LatentWorldPad expose valid ARIA s
   assert.match(padHtml, /type="number"/);
   assert.match(padHtml, /aria-label="Decrease X"/);
   assert.match(padHtml, /aria-label="Increase Y"/);
+  assert.match(padHtml, /min-w-\[44px\] min-h-\[44px\]/);
   assert.doesNotMatch(extractSliderInnerHtml(padHtml), /<button\b/i);
+
+  const padSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/a11y/Accessible2DPad.tsx'),
+    'utf8'
+  );
+  assert.match(padSrc, /onPointerCancel=\{handlePointerUp\}/);
+  assert.match(padSrc, /onLostPointerCapture=\{handleLostPointerCapture\}/);
 
   const manifoldHtml = renderToStaticMarkup(
     React.createElement(LatentManifoldPad, {
@@ -730,6 +738,8 @@ test('KeyboardResizableSplitter and nudgeFloatPosition support keyboard/single-p
   assert.match(splitterHtml, /aria-valuemax="560"/);
   assert.match(splitterHtml, /aria-label="Decrease dock width"/);
   assert.match(splitterHtml, /aria-label="Increase dock width"/);
+  assert.match(splitterHtml, /w-11 min-w-\[44px\] min-h-\[44px\]/);
+  assert.doesNotMatch(splitterHtml, /\bw-5 h-5\b/);
 
   const nudgedRight = nudgeFloatPosition({ x: 100, y: 100 }, 'right', 40, 1280, 800, 380);
   assert.deepEqual(nudgedRight, { x: 140, y: 100 });
@@ -780,6 +790,16 @@ test('useKeyboardShortcuts helpers enforce single-key, alt-shift, and off modes 
     } as unknown as EventTarget),
     true
   );
+  assert.equal(
+    isInteractiveControlTarget({
+      tagName: 'SPAN',
+      closest: (sel: string) =>
+        sel.includes('[role="separator"]') && sel.includes('[role="radio"]')
+          ? ({} as Element)
+          : null,
+    } as unknown as EventTarget),
+    true
+  );
 
   const topBarHtml = renderToStaticMarkup(
     React.createElement(TopBar, {
@@ -806,19 +826,72 @@ test('useKeyboardShortcuts helpers enforce single-key, alt-shift, and off modes 
   assert.match(topBarHtml, /aria-controls="shortcuts-popover"/);
   assert.match(topBarHtml, /aria-haspopup="dialog"/);
   assert.match(topBarHtml, /Shortcuts/);
+  assert.match(topBarHtml, /min-h-\[44px\] min-w-\[44px\]/);
+  assert.doesNotMatch(topBarHtml, /\bmin-h-9\b/);
+
+  const topBarSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/TopBar.tsx'),
+    'utf8'
+  );
+  assert.match(
+    topBarSrc,
+    /isDarkTheme\s*\?\s*'text-amber-400'\s*:\s*'text-amber-700'/,
+    'TopBar light theme must use WCAG AA text-amber-700 when shortcuts are Off'
+  );
+  assert.match(
+    topBarSrc,
+    /tabIndex=\{checked \? 0 : -1\}/,
+    'TopBar radiogroup must enforce roving tabIndex'
+  );
+  assert.match(
+    topBarSrc,
+    /shortcutRadioRefs\.current\[nextIdx\]\?\.focus\(\)/,
+    'TopBar radiogroup arrow/Home/End navigation must move DOM focus'
+  );
 });
 
-test('PhysicsEngineViewport and EcsGraphViewport HUD buttons are keyboard reachable without tabIndex=-1 or blur()', () => {
+test('FilmStudioWorkspace Stage 3 Accessible2DPad maps full-frame pointer coordinates and 44px controls', () => {
+  const filmSrc = fs.readFileSync(
+    path.resolve(
+      process.cwd(),
+      'src/components/northbarn/FilmStudioWorkspace.tsx'
+    ),
+    'utf8'
+  );
+  assert.match(
+    filmSrc,
+    /clientToCoords=\{\(rect,\s*clientX,\s*clientY\)\s*=>\s*\[\s*\(clientX\s*-\s*rect\.left\)\s*\/\s*rect\.width,\s*\(clientY\s*-\s*rect\.top\)\s*\/\s*rect\.height,?\s*\]\}/,
+    'Stage 3 Accessible2DPad must map clicks in full-frame [0,1] space before clamping to safe bounds'
+  );
+
+  const jarvisDockSrc = fs.readFileSync(
+    path.resolve(
+      process.cwd(),
+      'src/components/northbarn/JarvisSideSnapDock.tsx'
+    ),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    jarvisDockSrc,
+    /Move floating dock[\s\S]{0,600}\bh-7\b/,
+    'Floating dock nudge buttons must meet >= 44x44px target floor'
+  );
+});
+
+test('PhysicsEngineViewport and EcsGraphViewport HUD buttons are >=44px, keyboard reachable, and guard editable/interactive keys', () => {
   const physicsSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/PhysicsEngineViewport.tsx'),
     'utf8'
   );
   assert.match(physicsSrc, /role="toolbar"/);
+  assert.match(physicsSrc, /isEditableTarget/);
   assert.match(physicsSrc, /isInteractiveControlTarget/);
+  assert.match(physicsSrc, /isWidgetNavOrActivateKey/);
   const physicsToolbar = physicsSrc.slice(physicsSrc.indexOf('role="toolbar"'));
+  assert.match(physicsToolbar.slice(0, 3500), /w-11 h-11 min-w-\[44px\] min-h-\[44px\]/);
   assert.doesNotMatch(
     physicsToolbar.slice(0, 3500),
-    /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)/
+    /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)|\bw-9 h-9\b/
   );
 
   const ecsSrc = fs.readFileSync(
@@ -826,10 +899,13 @@ test('PhysicsEngineViewport and EcsGraphViewport HUD buttons are keyboard reacha
     'utf8'
   );
   assert.match(ecsSrc, /role="toolbar"/);
+  assert.match(ecsSrc, /isEditableTarget/);
   assert.match(ecsSrc, /isInteractiveControlTarget/);
+  assert.match(ecsSrc, /isWidgetNavOrActivateKey/);
   const ecsToolbar = ecsSrc.slice(ecsSrc.indexOf('role="toolbar"'));
+  assert.match(ecsToolbar.slice(0, 3000), /w-11 h-11 min-w-\[44px\] min-h-\[44px\]/);
   assert.doesNotMatch(
     ecsToolbar.slice(0, 3000),
-    /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)/
+    /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)|\bw-9 h-9\b/
   );
 });

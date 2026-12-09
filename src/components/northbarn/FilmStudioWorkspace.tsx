@@ -2905,7 +2905,7 @@ export function FilmStudioWorkspace({
                     Click anywhere on the frame to place focus circles, motion
                     arrows, or continuity notes:
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {(
                       [
                         { id: 'circle', label: 'Circle Focus' },
@@ -2917,7 +2917,7 @@ export function FilmStudioWorkspace({
                         key={t.id}
                         type="button"
                         onClick={() => setDrawTool(t.id)}
-                        className={`h-8 px-2.5 rounded-lg text-xs font-bold border ${
+                        className={`min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg text-xs font-bold border ${
                           drawTool === t.id
                             ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                             : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -2929,7 +2929,7 @@ export function FilmStudioWorkspace({
                     <button
                       type="button"
                       onClick={() => onUpdateRoom({ frameAnnotations: [] })}
-                      className="h-8 px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
+                      className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
                     >
                       Clear
                     </button>
@@ -2951,6 +2951,10 @@ export function FilmStudioWorkspace({
                   commitOnPointerClick
                   xRange={[0.05, 0.92]}
                   yRange={[0.08, 0.9]}
+                  clientToCoords={(rect, clientX, clientY) => [
+                    (clientX - rect.left) / rect.width,
+                    (clientY - rect.top) / rect.height,
+                  ]}
                   xLabel="X"
                   yLabel="Y"
                   step={0.05}
@@ -3003,7 +3007,7 @@ export function FilmStudioWorkspace({
                     onChange={(e) => setDrawNoteText(e.target.value)}
                     placeholder="Type director note, then click anywhere on the frame..."
                     aria-label="Director frame annotation note"
-                    className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                   />
                 )}
               </div>

@@ -29,6 +29,7 @@ import {
 import type { EcsCameraRig, EcsGameGenome } from '../ecs-engine/ecsWire';
 import {
   formatShortcutBinding,
+  isEditableTarget,
   isInteractiveControlTarget,
   matchesShortcutKey,
   useKeyboardShortcuts,
@@ -601,12 +602,27 @@ export const EcsGraphViewport = forwardRef<
 
     // Keyboard & mouse listeners on window/canvas
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-      // Never hijack Space/Enter when focus is on an active HUD button or interactive control
       if (
-        (e.code === 'Space' || e.code === 'Enter') &&
+        isEditableTarget(e.target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
+
+      // Never hijack widget navigation or activation keys when focus is on an interactive control
+      const isWidgetNavOrActivateKey =
+        e.code === 'Space' ||
+        e.code === 'Enter' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Home' ||
+        e.code === 'End' ||
+        e.code === 'PageUp' ||
+        e.code === 'PageDown';
+      if (
+        isWidgetNavOrActivateKey &&
         (isInteractiveControlTarget(e.target) ||
           isInteractiveControlTarget(document.activeElement))
       ) {
@@ -1177,7 +1193,7 @@ export const EcsGraphViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
-                className="px-5 py-2.5 rounded-lg text-sm font-bold text-slate-950 cursor-pointer transition-transform active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100"
+                className="min-h-[44px] min-w-[44px] px-5 py-2.5 rounded-lg text-sm font-bold text-slate-950 cursor-pointer transition-transform active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100"
                 style={{ backgroundColor: genome.world.accentColor }}
               >
                 Start Game
@@ -1336,7 +1352,7 @@ export const EcsGraphViewport = forwardRef<
               onClick={() => {
                 toggleMute();
               }}
-              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Mute / Unmute (${formatShortcutBinding('m', shortcutMode)})`}
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -1356,7 +1372,7 @@ export const EcsGraphViewport = forwardRef<
               onClick={() => {
                 togglePause();
               }}
-              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Pause / Resume (${formatShortcutBinding('p', shortcutMode)})`}
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor" aria-hidden="true">
@@ -1377,7 +1393,7 @@ export const EcsGraphViewport = forwardRef<
               onClick={() => {
                 startOrRestartGame('playing');
               }}
-              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               title={`Restart Run (${formatShortcutBinding('r', shortcutMode)})`}
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -1432,7 +1448,7 @@ export const EcsGraphViewport = forwardRef<
               <button
                 type="button"
                 onClick={togglePause}
-                className="flex-1 py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer"
+                className="flex-1 min-h-[44px] min-w-[44px] py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer"
                 style={{ backgroundColor: genome.world.accentColor }}
               >
                 Resume
@@ -1440,14 +1456,14 @@ export const EcsGraphViewport = forwardRef<
               <button
                 type="button"
                 onClick={() => startOrRestartGame('playing')}
-                className="py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
               >
                 Restart
               </button>
               <button
                 type="button"
                 onClick={() => startOrRestartGame('title')}
-                className="py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
               >
                 Title
               </button>
@@ -1523,7 +1539,7 @@ export const EcsGraphViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
-                className="flex-1 py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer"
+                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer"
                 style={{ backgroundColor: genome.world.accentColor }}
               >
                 {hud.endSummary.outcome === 'victory'
@@ -1533,7 +1549,7 @@ export const EcsGraphViewport = forwardRef<
               <button
                 type="button"
                 onClick={() => startOrRestartGame('title')}
-                className="py-2.5 px-4 rounded-lg bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
               >
                 Title Screen
               </button>
