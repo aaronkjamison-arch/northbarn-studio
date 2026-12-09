@@ -4132,9 +4132,7 @@ export default function App() {
           onExportSnapshot={handleExportSqliteSnapshot}
           walLog={sqliteWalLog}
           verifiedProofCount={
-            nbState.studios.film.highestApprovedStage +
-            nbState.studios.game.highestApprovedStage +
-            nbState.studios.app.highestApprovedStage
+            nbState.osProofStages.filter((s) => s.status === 'verified').length
           }
         />
       </ResponsiveAppShell>
