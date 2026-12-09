@@ -13,6 +13,12 @@ import {
   recommendWan22VaceStrength,
   RUSKIN_MAX_LUMINANCE,
 } from './cinemaStageStudio';
+import * as THREE from 'three';
+import {
+  buildBeatFxRig3D,
+  createFusedDepthNormalAovMaterial,
+  updateBeatFxRigFrame,
+} from './beatFx3D';
 import { WORLD_ARCHETYPES } from './worldArchetypes';
 import { compileWorldScene } from './terrainSolver';
 import { evaluateCinemaShot } from './cinemaRig';
@@ -154,3 +160,87 @@ test('buildWan22ShotPackManifest bundles per-actor GLB slots + continuous Depth+
   assert.equal(parsed.castFloorPlanMarks[0].hasDedicatedGlbSlot, true);
   assert.equal(parsed.castFloorPlanMarks[1].hasDedicatedGlbSlot, true);
 });
+
+test('WebGPU beatFx3D & AOV materials emit NodeMaterials (never ShaderMaterial) while preserving WebGL2 fallback', () => {
+  const world = WORLD_ARCHETYPES[0];
+  const compiled = compileWorldScene(world);
+
+  const webgpuAov = createFusedDepthNormalAovMaterial(0.4, 28, 'webgpu');
+  assert.equal(
+    webgpuAov instanceof THREE.ShaderMaterial,
+    false,
+    'WebGPU AOV override material must not be a GLSL ShaderMaterial'
+  );
+  assert.equal(
+    Boolean((webgpuAov as THREE.Material & { isNodeMaterial?: boolean }).isNodeMaterial),
+    true,
+    'WebGPU AOV override material must be a Three.js NodeMaterial'
+  );
+  webgpuAov.dispose();
+
+  const webglAov = createFusedDepthNormalAovMaterial(0.4, 28, 'webgl2');
+  assert.equal(
+    webglAov instanceof THREE.ShaderMaterial,
+    true,
+    'WebGL2 fallback AOV material remains ShaderMaterial'
+  );
+  webglAov.dispose();
+
+  const presets = [
+    'rain_streaks',
+    'starlight_motes',
+    'aurora_ribbons',
+    'reflection_ripple',
+    'beat_bloom',
+  ] as const;
+
+  for (const preset of presets) {
+    const stage = {
+      ...DEFAULT_CINEMA_STAGE_CONFIG,
+      beatFx: {
+        preset,
+        bpm: 128,
+        intensity: 0.92,
+        accentHex: '#f59e0b',
+      },
+    };
+    const rig = buildBeatFxRig3D(stage, compiled.grid, world.terrain.waterLevel, 'webgpu');
+    assert.ok(rig.uniformMaterials.length >= 1, `${preset} creates at least one material`);
+    assert.ok(
+      rig.uniformBindings && rig.uniformBindings.length === rig.uniformMaterials.length,
+      `${preset} exposes uniform bindings for zero-alloc updates`
+    );
+
+    for (const mat of rig.uniformMaterials) {
+      assert.equal(
+        mat instanceof THREE.ShaderMaterial,
+        false,
+        `WebGPU Beat-FX preset ${preset} must not instantiate ShaderMaterial`
+      );
+      assert.equal(
+        Boolean((mat as THREE.Material & { isNodeMaterial?: boolean }).isNodeMaterial),
+        true,
+        `WebGPU Beat-FX preset ${preset} must instantiate a NodeMaterial`
+      );
+    }
+
+    updateBeatFxRigFrame(rig, stage.beatFx, 2.5);
+    for (const binding of rig.uniformBindings!) {
+      assert.equal(binding.uTime.value, 2.5);
+      assert.ok(binding.uLum.value > 0 && binding.uLum.value <= RUSKIN_MAX_LUMINANCE);
+    }
+  }
+
+  // Verify WebGL2 fallback still returns ShaderMaterial
+  const webglRig = buildBeatFxRig3D(
+    {
+      ...DEFAULT_CINEMA_STAGE_CONFIG,
+      beatFx: { preset: 'starlight_motes', bpm: 120, intensity: 0.7, accentHex: '#38bdf8' },
+    },
+    compiled.grid,
+    world.terrain.waterLevel,
+    'webgl2'
+  );
+  assert.equal(webglRig.uniformMaterials[0] instanceof THREE.ShaderMaterial, true);
+});
+

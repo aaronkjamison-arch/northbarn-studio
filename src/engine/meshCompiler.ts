@@ -126,18 +126,40 @@ function applyHelicalField(p: Vec3, helicalTwist: number): Vec3 {
   return rotateY(p, angle);
 }
 
+const RADIAL_TRIG_CACHE = new Map<number, { cos: Float64Array; sin: Float64Array }>();
+
+function getRadialTrig(radialSegs: number): { cos: Float64Array; sin: Float64Array } {
+  let entry = RADIAL_TRIG_CACHE.get(radialSegs);
+  if (!entry) {
+    const cols = radialSegs + 1;
+    const cos = new Float64Array(cols);
+    const sin = new Float64Array(cols);
+    const step = (Math.PI * 2) / radialSegs;
+    for (let j = 0; j <= radialSegs; j++) {
+      const theta = j * step;
+      cos[j] = Math.cos(theta);
+      sin[j] = Math.sin(theta);
+    }
+    entry = { cos, sin };
+    RADIAL_TRIG_CACHE.set(radialSegs, entry);
+  }
+  return entry;
+}
+
 /**
  * Evaluates a 2D cross-section contour (x, y) at angle theta in [0, 2*PI).
  */
-function sampleCrossSection(
+function sampleCrossSectionXY(
   profile: CrossSectionType,
   theta: number,
-  aspect: number,
+  c: number,
+  s: number,
+  sqrtAspect: number,
+  invSqrtAspect: number,
   sharpness: number,
-  organicHardness: number
-): [number, number] {
-  const c = Math.cos(theta);
-  const s = Math.sin(theta);
+  organicHardness: number,
+  out: Float64Array
+): void {
   const effSharp = clamp(sharpness + organicHardness * 0.45, 0, 1);
 
   let px = c;
@@ -160,8 +182,7 @@ function sampleCrossSection(
       break;
     }
     case 'hex': {
-      const k = 6;
-      const sector = (Math.PI * 2) / k;
+      const sector = (Math.PI * 2) / 6;
       const local = (((theta % sector) + sector) % sector) - sector * 0.5;
       const rHex = Math.cos(sector * 0.5) / Math.max(0.2, Math.cos(local));
       const r = lerp(1.0, rHex, 0.45 + effSharp * 0.55);
@@ -197,8 +218,8 @@ function sampleCrossSection(
     py = lerp(py, s, soft);
   }
 
-  const clampedAspect = clamp(aspect, 0.3, 3.2);
-  return [px * Math.sqrt(clampedAspect), py / Math.sqrt(clampedAspect)];
+  out[0] = px * sqrtAspect;
+  out[1] = py * invSqrtAspect;
 }
 
 function catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: number): Vec3 {
@@ -254,11 +275,15 @@ function computeSmoothNormals(
   }
 
   for (let i = 0; i < normals.length; i += 3) {
-    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]);
+    const nx = normals[i];
+    const ny = normals[i + 1];
+    const nz = normals[i + 2];
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
     if (l > 1e-8) {
-      normals[i] /= l;
-      normals[i + 1] /= l;
-      normals[i + 2] /= l;
+      const invL = 1 / l;
+      normals[i] = nx * invL;
+      normals[i + 1] = ny * invL;
+      normals[i + 2] = nz * invL;
     } else {
       normals[i] = 0;
       normals[i + 1] = 1;
@@ -535,46 +560,93 @@ function compileLoftPart(
   const vertCount = ringCount * cols + 2;
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
+  const { cos: cosTable, sin: sinTable } = getRadialTrig(radialSegs);
+  const invRadialSegs = 1 / radialSegs;
+  const thetaStep = Math.PI * 2 * invRadialSegs;
+  const csOut = new Float64Array(2);
+  const ringCx = new Float64Array(cols);
+  const ringCy = new Float64Array(cols);
+  let prevProfile: CrossSectionType | null = null;
+  let prevSharpness = NaN;
+  let prevAspect = NaN;
 
   for (let r = 0; r < ringCount; r++) {
     const ring = rings[r];
     const s = ring.sample;
     const rad = s.radius * ring.radiusScale;
     const harmonicAmp = modulators.harmonicAmp * 0.22 * ring.radiusScale;
+    const hasHarmonic = harmonicAmp > 0.001;
+    const rc0 = ring.center[0];
+    const rc1 = ring.center[1];
+    const rc2 = ring.center[2];
+    const rr0 = ring.right[0];
+    const rr1 = ring.right[1];
+    const rr2 = ring.right[2];
+    const ru0 = ring.up[0];
+    const ru1 = ring.up[1];
+    const ru2 = ring.up[2];
+    const rowBase = r * cols;
 
-    for (let j = 0; j <= radialSegs; j++) {
-      const vFrac = j / radialSegs;
-      const theta = vFrac * Math.PI * 2;
-      const [cx, cy] = sampleCrossSection(
-        s.profile,
-        theta,
-        s.aspect,
-        s.sharpness,
-        modulators.organicHardness
-      );
-      const eigen =
-        harmonicAmp > 0.001
-          ? 1 +
+    if (
+      s.profile !== prevProfile ||
+      s.sharpness !== prevSharpness ||
+      s.aspect !== prevAspect
+    ) {
+      prevProfile = s.profile;
+      prevSharpness = s.sharpness;
+      prevAspect = s.aspect;
+      const clampedAspect = clamp(s.aspect, 0.3, 3.2);
+      const sqrtAspect = Math.sqrt(clampedAspect);
+      const invSqrtAspect = 1 / sqrtAspect;
+      for (let j = 0; j <= radialSegs; j++) {
+        sampleCrossSectionXY(
+          s.profile,
+          j * thetaStep,
+          cosTable[j],
+          sinTable[j],
+          sqrtAspect,
+          invSqrtAspect,
+          s.sharpness,
+          modulators.organicHardness,
+          csOut
+        );
+        ringCx[j] = csOut[0];
+        ringCy[j] = csOut[1];
+      }
+    }
+
+    if (hasHarmonic) {
+      const sinSu8 = Math.sin(s.u * Math.PI * 8) * 0.6;
+      const su6 = s.u * Math.PI * 6;
+      for (let j = 0; j <= radialSegs; j++) {
+        const theta = j * thetaStep;
+        const cx = ringCx[j];
+        const cy = ringCy[j];
+        const scale =
+          rad *
+          (1 +
             harmonicAmp *
-              (Math.sin(s.u * Math.PI * 8) * Math.cos(theta * 3) * 0.6 +
-                Math.cos(theta * 5 - s.u * Math.PI * 6) * 0.4)
-          : 1;
-      const x =
-        ring.center[0] +
-        (ring.right[0] * cx + ring.up[0] * cy) * rad * eigen;
-      const y =
-        ring.center[1] +
-        (ring.right[1] * cx + ring.up[1] * cy) * rad * eigen;
-      const z =
-        ring.center[2] +
-        (ring.right[2] * cx + ring.up[2] * cy) * rad * eigen;
-
-      const vi = r * cols + j;
-      positions[vi * 3] = x;
-      positions[vi * 3 + 1] = y;
-      positions[vi * 3 + 2] = z;
-      uvs[vi * 2] = s.u;
-      uvs[vi * 2 + 1] = vFrac;
+              (sinSu8 * Math.cos(theta * 3) + Math.cos(theta * 5 - su6) * 0.4));
+        const vi = rowBase + j;
+        const vi3 = vi * 3;
+        positions[vi3] = rc0 + (rr0 * cx + ru0 * cy) * scale;
+        positions[vi3 + 1] = rc1 + (rr1 * cx + ru1 * cy) * scale;
+        positions[vi3 + 2] = rc2 + (rr2 * cx + ru2 * cy) * scale;
+        uvs[vi * 2] = s.u;
+        uvs[vi * 2 + 1] = j * invRadialSegs;
+      }
+    } else {
+      for (let j = 0; j <= radialSegs; j++) {
+        const cx = ringCx[j];
+        const cy = ringCy[j];
+        const vi = rowBase + j;
+        const vi3 = vi * 3;
+        positions[vi3] = rc0 + (rr0 * cx + ru0 * cy) * rad;
+        positions[vi3 + 1] = rc1 + (rr1 * cx + ru1 * cy) * rad;
+        positions[vi3 + 2] = rc2 + (rr2 * cx + ru2 * cy) * rad;
+        uvs[vi * 2] = s.u;
+        uvs[vi * 2 + 1] = j * invRadialSegs;
+      }
     }
   }
 
@@ -596,53 +668,108 @@ function compileLoftPart(
   uvs[endPoleIdx * 2 + 1] = 0.5;
 
   // Apply exact bilateral X-reflection, asymmetry tension, radial fold & helical torsion
-  for (let i = 0; i < vertCount; i++) {
-    let x = positions[i * 3] * mirrorSign;
-    let y = positions[i * 3 + 1];
-    let z = positions[i * 3 + 2];
-    if (modulators.symmetryBreak > 0.001) {
-      const wave = Math.sin(y * 2.4 + z * 1.3) * modulators.symmetryBreak * 0.11;
-      x += wave;
-      if (mirrorSign < 0) {
-        y += wave * 0.3;
-        z -= wave * 0.35;
+  const hasSymBreak = modulators.symmetryBreak > 0.001;
+  const hasRadialRot = Math.abs(radialAngle) >= 1e-7;
+  const cosRad = hasRadialRot ? Math.cos(radialAngle) : 1;
+  const sinRad = hasRadialRot ? Math.sin(radialAngle) : 0;
+  const hasHelical = Math.abs(modulators.helicalTwist) >= 1e-4;
+  if (mirrorSign < 0 || hasSymBreak || hasRadialRot || hasHelical) {
+    for (let i = 0; i < vertCount; i++) {
+      const i3 = i * 3;
+      let x = positions[i3] * mirrorSign;
+      let y = positions[i3 + 1];
+      let z = positions[i3 + 2];
+      if (hasSymBreak) {
+        const wave = Math.sin(y * 2.4 + z * 1.3) * modulators.symmetryBreak * 0.11;
+        x += wave;
+        if (mirrorSign < 0) {
+          y += wave * 0.3;
+          z -= wave * 0.35;
+        }
+      }
+      if (hasRadialRot) {
+        const rx = x * cosRad + z * sinRad;
+        const rz = -x * sinRad + z * cosRad;
+        x = rx;
+        z = rz;
+      }
+      if (hasHelical) {
+        const angle = (y - 0.5) * modulators.helicalTwist * 0.72;
+        const ch = Math.cos(angle);
+        const sh = Math.sin(angle);
+        const hx = x * ch + z * sh;
+        const hz = -x * sh + z * ch;
+        x = hx;
+        z = hz;
+      }
+      positions[i3] = x;
+      positions[i3 + 1] = y;
+      positions[i3 + 2] = z;
+    }
+  }
+
+  const totalIndices = ((ringCount - 1) * radialSegs * 2 + radialSegs * 2) * 3;
+  const indices = new Uint32Array(totalIndices);
+  let idxPtr = 0;
+
+  if (mirrorSign < 0) {
+    for (let r = 0; r < ringCount - 1; r++) {
+      const rowA = r * cols;
+      const rowB = (r + 1) * cols;
+      for (let j = 0; j < radialSegs; j++) {
+        const a = rowA + j;
+        const b = rowB + j;
+        const c = rowB + j + 1;
+        const d = rowA + j + 1;
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = c;
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = c;
+        indices[idxPtr++] = d;
       }
     }
-    const warped = applyHelicalField(rotateY([x, y, z], radialAngle), modulators.helicalTwist);
-    positions[i * 3] = warped[0];
-    positions[i * 3 + 1] = warped[1];
-    positions[i * 3 + 2] = warped[2];
-  }
-
-  const idxList: number[] = [];
-  const pushTri = (a: number, b: number, c: number) => {
-    if (mirrorSign < 0) {
-      idxList.push(a, c, b);
-    } else {
-      idxList.push(a, b, c);
-    }
-  };
-
-  for (let r = 0; r < ringCount - 1; r++) {
     for (let j = 0; j < radialSegs; j++) {
-      const a = r * cols + j;
-      const b = (r + 1) * cols + j;
-      const c = (r + 1) * cols + (j + 1);
-      const d = r * cols + (j + 1);
-      pushTri(a, c, b);
-      pushTri(a, d, c);
+      indices[idxPtr++] = startPoleIdx;
+      indices[idxPtr++] = j + 1;
+      indices[idxPtr++] = j;
+    }
+    const lastRingOffset = (ringCount - 1) * cols;
+    for (let j = 0; j < radialSegs; j++) {
+      indices[idxPtr++] = endPoleIdx;
+      indices[idxPtr++] = lastRingOffset + j;
+      indices[idxPtr++] = lastRingOffset + j + 1;
+    }
+  } else {
+    for (let r = 0; r < ringCount - 1; r++) {
+      const rowA = r * cols;
+      const rowB = (r + 1) * cols;
+      for (let j = 0; j < radialSegs; j++) {
+        const a = rowA + j;
+        const b = rowB + j;
+        const c = rowB + j + 1;
+        const d = rowA + j + 1;
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = c;
+        indices[idxPtr++] = b;
+        indices[idxPtr++] = a;
+        indices[idxPtr++] = d;
+        indices[idxPtr++] = c;
+      }
+    }
+    for (let j = 0; j < radialSegs; j++) {
+      indices[idxPtr++] = startPoleIdx;
+      indices[idxPtr++] = j;
+      indices[idxPtr++] = j + 1;
+    }
+    const lastRingOffset = (ringCount - 1) * cols;
+    for (let j = 0; j < radialSegs; j++) {
+      indices[idxPtr++] = endPoleIdx;
+      indices[idxPtr++] = lastRingOffset + j + 1;
+      indices[idxPtr++] = lastRingOffset + j;
     }
   }
 
-  for (let j = 0; j < radialSegs; j++) {
-    pushTri(startPoleIdx, j, j + 1);
-  }
-  const lastRingOffset = (ringCount - 1) * cols;
-  for (let j = 0; j < radialSegs; j++) {
-    pushTri(endPoleIdx, lastRingOffset + j + 1, lastRingOffset + j);
-  }
-
-  const indices = new Uint32Array(idxList);
   const normals = computeSmoothNormals(positions, indices);
   return { positions, normals, uvs, indices };
 }
@@ -694,25 +821,430 @@ function aabbIntersects(
   );
 }
 
-function sdTaperedCapsule(
-  px: number,
-  py: number,
-  pz: number,
-  cap: SdfCapsule
-): number {
-  const pax = px - cap.ax;
-  const pay = py - cap.ay;
-  const paz = pz - cap.az;
+const CUBE_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 0, 0],
+  [1, 0, 0],
+  [0, 1, 0],
+  [1, 1, 0],
+  [0, 0, 1],
+  [1, 0, 1],
+  [0, 1, 1],
+  [1, 1, 1],
+];
+
+const CUBE_EDGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 1], [2, 3], [4, 5], [6, 7],
+  [0, 2], [1, 3], [4, 6], [5, 7],
+  [0, 4], [1, 5], [2, 6], [3, 7],
+];
+
+const SURFACE_NETS_BLOCK_SIZE = 4;
+const MAX_SAFE_LIPSCHITZ = 8.0;
+
+interface PreparedSdfCapsule {
+  ax: number;
+  ay: number;
+  az: number;
+  bax: number;
+  bay: number;
+  baz: number;
+  baDot: number;
+  invBaDot: number;
+  ra: number;
+  dr: number;
+  sqrtAspect: number;
+  invSqrtAspect: number;
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+  lipschitz: number;
+  degenerate: boolean;
+}
+
+interface PreparedCutterSet {
+  capsules: PreparedSdfCapsule[];
+  blendK: number;
+  filletK: number;
+  blendPad: number;
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+  maxSqrtAspect: number;
+  maxInvSqrtAspect: number;
+  maxLipschitz: number;
+  hasDegenerate: boolean;
+}
+
+function prepareSdfCapsule(cap: SdfCapsule): PreparedSdfCapsule {
   const bax = cap.bx - cap.ax;
   const bay = cap.by - cap.ay;
   const baz = cap.bz - cap.az;
   const baDot = bax * bax + bay * bay + baz * baz;
-  const h = baDot > 1e-8 ? clamp((pax * bax + pay * bay + paz * baz) / baDot, 0, 1) : 0;
-  const dx = (pax - bax * h) / Math.sqrt(cap.aspect);
-  const dy = (pay - bay * h) * Math.sqrt(cap.aspect);
-  const dz = paz - baz * h;
-  const r = cap.ra + (cap.rb - cap.ra) * h;
-  return Math.hypot(dx, dy, dz) - r;
+  const degenerate = baDot <= 1e-8;
+  const invBaDot = degenerate ? 0 : 1 / baDot;
+  const sqrtAspect = Math.sqrt(cap.aspect);
+  const invSqrtAspect = 1 / sqrtAspect;
+  const dr = cap.rb - cap.ra;
+  const maxRadius = Math.max(cap.ra, cap.rb);
+  const segMinX = Math.min(cap.ax, cap.bx);
+  const segMaxX = Math.max(cap.ax, cap.bx);
+  const segMinY = Math.min(cap.ay, cap.by);
+  const segMaxY = Math.max(cap.ay, cap.by);
+  const segMinZ = Math.min(cap.az, cap.bz);
+  const segMaxZ = Math.max(cap.az, cap.bz);
+  const maxScale = Math.max(sqrtAspect, invSqrtAspect, 1);
+  const lipschitz = degenerate
+    ? Infinity
+    : maxScale + Math.abs(dr) / Math.sqrt(baDot);
+
+  return {
+    ax: cap.ax,
+    ay: cap.ay,
+    az: cap.az,
+    bax,
+    bay,
+    baz,
+    baDot,
+    invBaDot,
+    ra: cap.ra,
+    dr,
+    sqrtAspect,
+    invSqrtAspect,
+    minX: segMinX - maxRadius * sqrtAspect,
+    maxX: segMaxX + maxRadius * sqrtAspect,
+    minY: segMinY - maxRadius * invSqrtAspect,
+    maxY: segMaxY + maxRadius * invSqrtAspect,
+    minZ: segMinZ - maxRadius,
+    maxZ: segMaxZ + maxRadius,
+    lipschitz,
+    degenerate,
+  };
+}
+
+function prepareCutterSet(cutter: CutterCapsuleSet): PreparedCutterSet {
+  const capsules: PreparedSdfCapsule[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  let maxSqrtAspect = 1;
+  let maxInvSqrtAspect = 1;
+  let maxLipschitz = 0;
+  let hasDegenerate = false;
+
+  for (let i = 0; i < cutter.capsules.length; i++) {
+    const p = prepareSdfCapsule(cutter.capsules[i]);
+    capsules.push(p);
+    if (p.minX < minX) minX = p.minX;
+    if (p.minY < minY) minY = p.minY;
+    if (p.minZ < minZ) minZ = p.minZ;
+    if (p.maxX > maxX) maxX = p.maxX;
+    if (p.maxY > maxY) maxY = p.maxY;
+    if (p.maxZ > maxZ) maxZ = p.maxZ;
+    if (p.sqrtAspect > maxSqrtAspect) maxSqrtAspect = p.sqrtAspect;
+    if (p.invSqrtAspect > maxInvSqrtAspect) maxInvSqrtAspect = p.invSqrtAspect;
+    if (p.lipschitz > maxLipschitz) maxLipschitz = p.lipschitz;
+    if (p.degenerate) hasDegenerate = true;
+  }
+
+  const blendK = cutter.blendK;
+  const filletK = clamp(blendK * 0.55, 0.015, 0.08);
+  const blendPad = Math.max(0, capsules.length - 1) * 0.25 * Math.max(0, blendK);
+
+  return {
+    capsules,
+    blendK,
+    filletK,
+    blendPad,
+    minX,
+    minY,
+    minZ,
+    maxX,
+    maxY,
+    maxZ,
+    maxSqrtAspect,
+    maxInvSqrtAspect,
+    maxLipschitz,
+    hasDegenerate,
+  };
+}
+
+function sdTaperedCapsule(
+  px: number,
+  py: number,
+  pz: number,
+  cap: PreparedSdfCapsule
+): number {
+  const pax = px - cap.ax;
+  const pay = py - cap.ay;
+  const paz = pz - cap.az;
+  let h = 0;
+  if (cap.invBaDot > 0) {
+    h = (pax * cap.bax + pay * cap.bay + paz * cap.baz) * cap.invBaDot;
+    if (h < 0) h = 0;
+    else if (h > 1) h = 1;
+  }
+  const dx = (pax - cap.bax * h) * cap.invSqrtAspect;
+  const dy = (pay - cap.bay * h) * cap.sqrtAspect;
+  const dz = paz - cap.baz * h;
+  const r = cap.ra + cap.dr * h;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz) - r;
+}
+
+function evaluatePreparedSdf(
+  x: number,
+  y: number,
+  z: number,
+  capsules: PreparedSdfCapsule[],
+  effK: number,
+  hasEigen: boolean,
+  eigenAmp: number,
+  preparedCutters: PreparedCutterSet[]
+): number {
+  let d = 1e6;
+  const capCount = capsules.length;
+  if (capCount > 0) {
+    d = sdTaperedCapsule(x, y, z, capsules[0]);
+    for (let i = 1; i < capCount; i++) {
+      const cap = capsules[i];
+      const threshold = d + effK;
+      const margin = threshold > 0 ? threshold : 0;
+      if (
+        x < cap.minX - margin * cap.sqrtAspect ||
+        x > cap.maxX + margin * cap.sqrtAspect ||
+        y < cap.minY - margin * cap.invSqrtAspect ||
+        y > cap.maxY + margin * cap.invSqrtAspect ||
+        z < cap.minZ - margin ||
+        z > cap.maxZ + margin
+      ) {
+        continue;
+      }
+      const dc = sdTaperedCapsule(x, y, z, cap);
+      d = smin(d, dc, effK);
+    }
+  }
+  if (!hasEigen && preparedCutters.length === 0) {
+    return d;
+  }
+  if (hasEigen) {
+    d +=
+      eigenAmp *
+      (Math.sin(x * 14) * Math.cos(y * 14) + Math.sin(z * 14) * Math.cos(x * 10)) *
+      0.55;
+  }
+  for (let c = 0; c < preparedCutters.length; c++) {
+    const cutter = preparedCutters[c];
+    const cutThreshold = -d + cutter.filletK + cutter.blendPad;
+    const cutMargin = cutThreshold > 0 ? cutThreshold : 0;
+    if (
+      x < cutter.minX - cutMargin * cutter.maxSqrtAspect ||
+      x > cutter.maxX + cutMargin * cutter.maxSqrtAspect ||
+      y < cutter.minY - cutMargin * cutter.maxInvSqrtAspect ||
+      y > cutter.maxY + cutMargin * cutter.maxInvSqrtAspect ||
+      z < cutter.minZ - cutMargin ||
+      z > cutter.maxZ + cutMargin
+    ) {
+      continue;
+    }
+    const cCaps = cutter.capsules;
+    let dCut = sdTaperedCapsule(x, y, z, cCaps[0]);
+    for (let j = 1; j < cCaps.length; j++) {
+      const cap = cCaps[j];
+      const capThreshold = dCut + cutter.blendK;
+      const capMargin = capThreshold > 0 ? capThreshold : 0;
+      if (
+        x < cap.minX - capMargin * cap.sqrtAspect ||
+        x > cap.maxX + capMargin * cap.sqrtAspect ||
+        y < cap.minY - capMargin * cap.invSqrtAspect ||
+        y > cap.maxY + capMargin * cap.invSqrtAspect ||
+        z < cap.minZ - capMargin ||
+        z > cap.maxZ + capMargin
+      ) {
+        continue;
+      }
+      const dc = sdTaperedCapsule(x, y, z, cap);
+      dCut = smin(dCut, dc, cutter.blendK);
+    }
+    d = smax(d, -dCut, cutter.filletK);
+  }
+  return d;
+}
+
+let snScratchCap = 0;
+let snField = new Float32Array(0);
+let snCellVert = new Int32Array(0);
+let snCellStamp = new Uint32Array(0);
+let snEvalStamp = new Uint32Array(0);
+let snCurrentStamp = 0;
+const snCornerVals = new Float32Array(8);
+
+function ensureSurfaceNetsScratch(size: number): number {
+  if (size > snScratchCap) {
+    snScratchCap = size;
+    snField = new Float32Array(size);
+    snCellVert = new Int32Array(size);
+    snCellStamp = new Uint32Array(size);
+    snEvalStamp = new Uint32Array(size);
+    snCurrentStamp = 1;
+    return 1;
+  }
+  snCurrentStamp = (snCurrentStamp + 1) >>> 0;
+  if (snCurrentStamp === 0) {
+    snCellStamp.fill(0);
+    snEvalStamp.fill(0);
+    snCurrentStamp = 1;
+  }
+  return snCurrentStamp;
+}
+
+function taubinSmoothStep(
+  positions: Float32Array,
+  indices: Uint32Array,
+  vCount: number,
+  accum: Float32Array,
+  deg: Uint32Array,
+  factor: number
+): void {
+  accum.fill(0);
+  deg.fill(0);
+  const idxLen = indices.length;
+  for (let i = 0; i < idxLen; i += 3) {
+    const a = indices[i];
+    const b = indices[i + 1];
+    const c = indices[i + 2];
+    const a3 = a * 3;
+    const b3 = b * 3;
+    const c3 = c * 3;
+    const ax = positions[a3];
+    const ay = positions[a3 + 1];
+    const az = positions[a3 + 2];
+    const bx = positions[b3];
+    const by = positions[b3 + 1];
+    const bz = positions[b3 + 2];
+    const cx = positions[c3];
+    const cy = positions[c3 + 1];
+    const cz = positions[c3 + 2];
+
+    accum[a3] += bx + cx;
+    accum[a3 + 1] += by + cy;
+    accum[a3 + 2] += bz + cz;
+    deg[a] += 2;
+
+    accum[b3] += ax + cx;
+    accum[b3 + 1] += ay + cy;
+    accum[b3 + 2] += az + cz;
+    deg[b] += 2;
+
+    accum[c3] += ax + bx;
+    accum[c3 + 1] += ay + by;
+    accum[c3 + 2] += az + bz;
+    deg[c] += 2;
+  }
+  for (let i = 0; i < vCount; i++) {
+    const d = deg[i];
+    if (d === 0) continue;
+    const inv = 1 / d;
+    const i3 = i * 3;
+    positions[i3] += (accum[i3] * inv - positions[i3]) * factor;
+    positions[i3 + 1] += (accum[i3 + 1] * inv - positions[i3 + 1]) * factor;
+    positions[i3 + 2] += (accum[i3 + 2] * inv - positions[i3 + 2]) * factor;
+  }
+}
+
+function placeSurfaceNetsCellVertex(
+  ix: number,
+  iy: number,
+  iz: number,
+  nx: number,
+  strideZ: number,
+  minX: number,
+  minY: number,
+  minZ: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  field: Float32Array,
+  cellVert: Int32Array,
+  cellStamp: Uint32Array,
+  stamp: number,
+  vertPos: number[],
+  activeCells: number[]
+): void {
+  const baseIdx = ix + nx * iy + strideZ * iz;
+  const v0 = field[baseIdx];
+  const v1 = field[baseIdx + 1];
+  const v2 = field[baseIdx + nx];
+  const v3 = field[baseIdx + nx + 1];
+  const v4 = field[baseIdx + strideZ];
+  const v5 = field[baseIdx + strideZ + 1];
+  const v6 = field[baseIdx + strideZ + nx];
+  const v7 = field[baseIdx + strideZ + nx + 1];
+
+  const mask =
+    (v0 < 0 ? 1 : 0) |
+    (v1 < 0 ? 2 : 0) |
+    (v2 < 0 ? 4 : 0) |
+    (v3 < 0 ? 8 : 0) |
+    (v4 < 0 ? 16 : 0) |
+    (v5 < 0 ? 32 : 0) |
+    (v6 < 0 ? 64 : 0) |
+    (v7 < 0 ? 128 : 0);
+  if (mask === 0 || mask === 255) return;
+
+  snCornerVals[0] = v0;
+  snCornerVals[1] = v1;
+  snCornerVals[2] = v2;
+  snCornerVals[3] = v3;
+  snCornerVals[4] = v4;
+  snCornerVals[5] = v5;
+  snCornerVals[6] = v6;
+  snCornerVals[7] = v7;
+
+  let sumX = 0;
+  let sumY = 0;
+  let sumZ = 0;
+  let hits = 0;
+
+  for (let e = 0; e < 12; e++) {
+    const edge = CUBE_EDGES[e];
+    const c0 = edge[0];
+    const c1 = edge[1];
+    const ev0 = snCornerVals[c0];
+    const ev1 = snCornerVals[c1];
+    if ((ev0 < 0) === (ev1 < 0)) continue;
+    let t = ev0 / (ev0 - ev1);
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const p0 = CUBE_CORNERS[c0];
+    const p1 = CUBE_CORNERS[c1];
+    sumX += p0[0] + (p1[0] - p0[0]) * t;
+    sumY += p0[1] + (p1[1] - p0[1]) * t;
+    sumZ += p0[2] + (p1[2] - p0[2]) * t;
+    hits++;
+  }
+
+  if (hits > 0) {
+    const vid = vertPos.length / 3;
+    cellVert[baseIdx] = vid;
+    cellStamp[baseIdx] = stamp;
+    const invHits = 1 / hits;
+    vertPos.push(
+      minX + (ix + sumX * invHits) * dx,
+      minY + (iy + sumY * invHits) * dy,
+      minZ + (iz + sumZ * invHits) * dz
+    );
+    if (ix >= 1 && iy >= 1 && iz >= 1) {
+      activeCells.push(baseIdx);
+    }
+  }
 }
 
 /**
@@ -730,7 +1262,7 @@ export function compileSurfaceNetsPart(
   activeCutters: CutterCapsuleSet[] = [],
   maxGridAxis = Math.max(64, Math.min(264, Math.ceil(resolution * 1.65)))
 ): { positions: Float32Array; normals: Float32Array; uvs: Float32Array; indices: Uint32Array } {
-  const capsules: SdfCapsule[] = [];
+  const capsules: PreparedSdfCapsule[] = [];
   const xformed = nodes.map((n, idx) => {
     const symWave =
       modulators.symmetryBreak > 0.001
@@ -757,12 +1289,14 @@ export function compileSurfaceNetsPart(
   let maxX = -Infinity;
   let maxY = -Infinity;
   let maxZ = -Infinity;
+  let maxCapsuleLipschitz = 0;
+  let hasDegenerateCapsule = false;
 
   for (const [ia, ib] of edges) {
     const a = xformed[ia];
     const b = xformed[ib];
     if (!a || !b) continue;
-    const cap: SdfCapsule = {
+    const prepared = prepareSdfCapsule({
       ax: a.x,
       ay: a.y,
       az: a.z,
@@ -772,8 +1306,14 @@ export function compileSurfaceNetsPart(
       ra: a.r,
       rb: b.r,
       aspect: (a.aspect + b.aspect) * 0.5,
-    };
-    capsules.push(cap);
+    });
+    capsules.push(prepared);
+    if (prepared.lipschitz > maxCapsuleLipschitz) {
+      maxCapsuleLipschitz = prepared.lipschitz;
+    }
+    if (prepared.degenerate) {
+      hasDegenerateCapsule = true;
+    }
     const padA = a.r * Math.max(1.2, Math.sqrt(a.aspect)) + blendK * 1.3;
     const padB = b.r * Math.max(1.2, Math.sqrt(b.aspect)) + blendK * 1.3;
     minX = Math.min(minX, a.x - padA, b.x - padB);
@@ -784,34 +1324,30 @@ export function compileSurfaceNetsPart(
     maxZ = Math.max(maxZ, a.z + padA, b.z + padB);
   }
 
+  const preparedCutters: PreparedCutterSet[] = [];
+  for (let c = 0; c < activeCutters.length; c++) {
+    const pc = prepareCutterSet(activeCutters[c]);
+    if (pc.capsules.length === 0) continue;
+    preparedCutters.push(pc);
+    if (pc.maxLipschitz > maxCapsuleLipschitz) {
+      maxCapsuleLipschitz = pc.maxLipschitz;
+    }
+    if (pc.hasDegenerate) {
+      hasDegenerateCapsule = true;
+    }
+  }
+
   const effK = clamp(blendK * (1 - modulators.organicHardness * 0.55), 0.02, 0.42);
   const eigenAmp = modulators.harmonicAmp * 0.045;
-
-  const evalSdf = (x: number, y: number, z: number): number => {
-    let d = 1e6;
-    for (let i = 0; i < capsules.length; i++) {
-      const dc = sdTaperedCapsule(x, y, z, capsules[i]);
-      d = i === 0 ? dc : smin(d, dc, effK);
-    }
-    if (eigenAmp > 0.0005) {
-      d +=
-        eigenAmp *
-        (Math.sin(x * 14) * Math.cos(y * 14) + Math.sin(z * 14) * Math.cos(x * 10)) *
-        0.55;
-    }
-    // Apply smooth CSG boolean subtraction for any intersecting negative carve volumes
-    for (let c = 0; c < activeCutters.length; c++) {
-      const cutter = activeCutters[c];
-      let dCut = 1e6;
-      for (let j = 0; j < cutter.capsules.length; j++) {
-        const dc = sdTaperedCapsule(x, y, z, cutter.capsules[j]);
-        dCut = j === 0 ? dc : smin(dCut, dc, cutter.blendK);
-      }
-      const filletK = clamp(cutter.blendK * 0.55, 0.015, 0.08);
-      d = smax(d, -dCut, filletK);
-    }
-    return d;
-  };
+  const hasEigen = eigenAmp > 0.0005;
+  // ||grad(sin(14x)cos(14y) + sin(14z)cos(10x))||_2 <= sqrt(24^2 + 14^2 + 14^2) < 31.12
+  const eigenLipschitz = hasEigen ? eigenAmp * 0.55 * 31.12 : 0;
+  const totalLipschitz = (maxCapsuleLipschitz + eigenLipschitz) * 1.02 + 1e-4;
+  const useBlockCulling =
+    capsules.length > 0 &&
+    !hasDegenerateCapsule &&
+    Number.isFinite(totalLipschitz) &&
+    totalLipschitz <= MAX_SAFE_LIPSCHITZ;
 
   const sx = Math.max(0.1, maxX - minX);
   const sy = Math.max(0.1, maxY - minY);
@@ -835,78 +1371,183 @@ export function compileSurfaceNetsPart(
   const dy = (maxY - minY) / (ny - 1);
   const dz = (maxZ - minZ) / (nz - 1);
 
-  const gridIdx = (ix: number, iy: number, iz: number) => ix + nx * (iy + ny * iz);
-  const field = new Float32Array(nx * ny * nz);
+  const strideZ = nx * ny;
+  const totalGrid = strideZ * nz;
+  const stamp = ensureSurfaceNetsScratch(totalGrid);
+  const field = snField;
+  const cellVert = snCellVert;
+  const cellStamp = snCellStamp;
+  const evalStamp = snEvalStamp;
+  const vertPos: number[] = [];
+  const activeCells: number[] = [];
 
-  for (let iz = 0; iz < nz; iz++) {
-    const z = minZ + iz * dz;
-    for (let iy = 0; iy < ny; iy++) {
-      const y = minY + iy * dy;
-      for (let ix = 0; ix < nx; ix++) {
-        const x = minX + ix * dx;
-        field[gridIdx(ix, iy, iz)] = evalSdf(x, y, z);
+  const xs = new Float32Array(nx);
+  for (let ix = 0; ix < nx; ix++) xs[ix] = minX + ix * dx;
+  const ys = new Float32Array(ny);
+  for (let iy = 0; iy < ny; iy++) ys[iy] = minY + iy * dy;
+  const zs = new Float32Array(nz);
+  for (let iz = 0; iz < nz; iz++) zs[iz] = minZ + iz * dz;
+
+  if (useBlockCulling) {
+    const maxCellX = nx - 1;
+    const maxCellY = ny - 1;
+    const maxCellZ = nz - 1;
+
+    for (let bz = 0; bz < maxCellZ; bz += SURFACE_NETS_BLOCK_SIZE) {
+      const bzEnd = Math.min(bz + SURFACE_NETS_BLOCK_SIZE, maxCellZ);
+      const cz = (zs[bz] + zs[bzEnd]) * 0.5;
+      const halfZ = (zs[bzEnd] - zs[bz]) * 0.5;
+      for (let by = 0; by < maxCellY; by += SURFACE_NETS_BLOCK_SIZE) {
+        const byEnd = Math.min(by + SURFACE_NETS_BLOCK_SIZE, maxCellY);
+        const cy = (ys[by] + ys[byEnd]) * 0.5;
+        const halfY = (ys[byEnd] - ys[by]) * 0.5;
+        for (let bx = 0; bx < maxCellX; bx += SURFACE_NETS_BLOCK_SIZE) {
+          const bxEnd = Math.min(bx + SURFACE_NETS_BLOCK_SIZE, maxCellX);
+          const cx = (xs[bx] + xs[bxEnd]) * 0.5;
+          const halfX = (xs[bxEnd] - xs[bx]) * 0.5;
+          const blockHalfDiag = Math.sqrt(
+            halfX * halfX + halfY * halfY + halfZ * halfZ
+          );
+          const centerVal = evaluatePreparedSdf(
+            cx,
+            cy,
+            cz,
+            capsules,
+            effK,
+            hasEigen,
+            eigenAmp,
+            preparedCutters
+          );
+          if (Math.abs(centerVal) > totalLipschitz * blockHalfDiag) {
+            continue;
+          }
+
+          for (let sbz = bz; sbz < bzEnd; sbz += 2) {
+            const sbzEnd = sbz + 2 < bzEnd ? sbz + 2 : bzEnd;
+            const scz = (zs[sbz] + zs[sbzEnd]) * 0.5;
+            const shz = (zs[sbzEnd] - zs[sbz]) * 0.5;
+            for (let sby = by; sby < byEnd; sby += 2) {
+              const sbyEnd = sby + 2 < byEnd ? sby + 2 : byEnd;
+              const scy = (ys[sby] + ys[sbyEnd]) * 0.5;
+              const shy = (ys[sbyEnd] - ys[sby]) * 0.5;
+              for (let sbx = bx; sbx < bxEnd; sbx += 2) {
+                const sbxEnd = sbx + 2 < bxEnd ? sbx + 2 : bxEnd;
+                const scx = (xs[sbx] + xs[sbxEnd]) * 0.5;
+                const shx = (xs[sbxEnd] - xs[sbx]) * 0.5;
+                const subHalfDiag = Math.sqrt(shx * shx + shy * shy + shz * shz);
+                const subCenterVal = evaluatePreparedSdf(
+                  scx,
+                  scy,
+                  scz,
+                  capsules,
+                  effK,
+                  hasEigen,
+                  eigenAmp,
+                  preparedCutters
+                );
+                if (Math.abs(subCenterVal) > totalLipschitz * subHalfDiag) {
+                  continue;
+                }
+
+                for (let iz = sbz; iz <= sbzEnd; iz++) {
+                  const z = zs[iz];
+                  const zOff = strideZ * iz;
+                  for (let iy = sby; iy <= sbyEnd; iy++) {
+                    const y = ys[iy];
+                    const yzOff = zOff + nx * iy;
+                    for (let ix = sbx; ix <= sbxEnd; ix++) {
+                      const idx = yzOff + ix;
+                      if (evalStamp[idx] !== stamp) {
+                        field[idx] = evaluatePreparedSdf(
+                          xs[ix],
+                          y,
+                          z,
+                          capsules,
+                          effK,
+                          hasEigen,
+                          eigenAmp,
+                          preparedCutters
+                        );
+                        evalStamp[idx] = stamp;
+                      }
+                    }
+                  }
+                }
+
+                for (let iz = sbz; iz < sbzEnd; iz++) {
+                  for (let iy = sby; iy < sbyEnd; iy++) {
+                    for (let ix = sbx; ix < sbxEnd; ix++) {
+                      placeSurfaceNetsCellVertex(
+                        ix,
+                        iy,
+                        iz,
+                        nx,
+                        strideZ,
+                        minX,
+                        minY,
+                        minZ,
+                        dx,
+                        dy,
+                        dz,
+                        field,
+                        cellVert,
+                        cellStamp,
+                        stamp,
+                        vertPos,
+                        activeCells
+                      );
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
-  }
-
-  const cellVert = new Int32Array(nx * ny * nz).fill(-1);
-  const vertPos: number[] = [];
-
-  const CUBE_CORNERS: [number, number, number][] = [
-    [0, 0, 0],
-    [1, 0, 0],
-    [0, 1, 0],
-    [1, 1, 0],
-    [0, 0, 1],
-    [1, 0, 1],
-    [0, 1, 1],
-    [1, 1, 1],
-  ];
-  const CUBE_EDGES: [number, number][] = [
-    [0, 1], [2, 3], [4, 5], [6, 7],
-    [0, 2], [1, 3], [4, 6], [5, 7],
-    [0, 4], [1, 5], [2, 6], [3, 7],
-  ];
-
-  const cornerVals = new Float32Array(8);
-  for (let iz = 0; iz < nz - 1; iz++) {
-    for (let iy = 0; iy < ny - 1; iy++) {
-      for (let ix = 0; ix < nx - 1; ix++) {
-        let mask = 0;
-        for (let c = 0; c < 8; c++) {
-          const [ox, oy, oz] = CUBE_CORNERS[c];
-          const val = field[gridIdx(ix + ox, iy + oy, iz + oz)];
-          cornerVals[c] = val;
-          if (val < 0) mask |= 1 << c;
+  } else {
+    for (let iz = 0; iz < nz; iz++) {
+      const z = zs[iz];
+      const zOff = strideZ * iz;
+      for (let iy = 0; iy < ny; iy++) {
+        const y = ys[iy];
+        const yzOff = zOff + nx * iy;
+        for (let ix = 0; ix < nx; ix++) {
+          field[yzOff + ix] = evaluatePreparedSdf(
+            xs[ix],
+            y,
+            z,
+            capsules,
+            effK,
+            hasEigen,
+            eigenAmp,
+            preparedCutters
+          );
         }
-        if (mask === 0 || mask === 255) continue;
+      }
+    }
 
-        let sumX = 0;
-        let sumY = 0;
-        let sumZ = 0;
-        let hits = 0;
-
-        for (let e = 0; e < 12; e++) {
-          const [c0, c1] = CUBE_EDGES[e];
-          const v0 = cornerVals[c0];
-          const v1 = cornerVals[c1];
-          if ((v0 < 0) === (v1 < 0)) continue;
-          const t = clamp(v0 / (v0 - v1), 0, 1);
-          const p0 = CUBE_CORNERS[c0];
-          const p1 = CUBE_CORNERS[c1];
-          sumX += p0[0] + (p1[0] - p0[0]) * t;
-          sumY += p0[1] + (p1[1] - p0[1]) * t;
-          sumZ += p0[2] + (p1[2] - p0[2]) * t;
-          hits++;
-        }
-
-        if (hits > 0) {
-          const vid = vertPos.length / 3;
-          cellVert[gridIdx(ix, iy, iz)] = vid;
-          vertPos.push(
-            minX + (ix + sumX / hits) * dx,
-            minY + (iy + sumY / hits) * dy,
-            minZ + (iz + sumZ / hits) * dz
+    for (let iz = 0; iz < nz - 1; iz++) {
+      for (let iy = 0; iy < ny - 1; iy++) {
+        for (let ix = 0; ix < nx - 1; ix++) {
+          placeSurfaceNetsCellVertex(
+            ix,
+            iy,
+            iz,
+            nx,
+            strideZ,
+            minX,
+            minY,
+            minZ,
+            dx,
+            dy,
+            dz,
+            field,
+            cellVert,
+            cellStamp,
+            stamp,
+            vertPos,
+            activeCells
           );
         }
       }
@@ -914,54 +1555,65 @@ export function compileSurfaceNetsPart(
   }
 
   const indicesList: number[] = [];
-  const pushQuad = (a: number, b: number, c: number, d: number, flip: boolean) => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return;
-    if (flip) {
-      indicesList.push(a, c, b, a, d, c);
-    } else {
-      indicesList.push(a, b, c, a, c, d);
-    }
-  };
+  for (let i = 0; i < activeCells.length; i++) {
+    const idx = activeCells[i];
+    const v0Neg = field[idx] < 0;
+    const cv = cellVert[idx];
 
-  for (let iz = 1; iz < nz - 1; iz++) {
-    for (let iy = 1; iy < ny - 1; iy++) {
-      for (let ix = 1; ix < nx - 1; ix++) {
-        const v0 = field[gridIdx(ix, iy, iz)];
-        if (ix < nx - 1) {
-          const v1 = field[gridIdx(ix + 1, iy, iz)];
-          if ((v0 < 0) !== (v1 < 0)) {
-            pushQuad(
-              cellVert[gridIdx(ix, iy - 1, iz - 1)],
-              cellVert[gridIdx(ix, iy, iz - 1)],
-              cellVert[gridIdx(ix, iy, iz)],
-              cellVert[gridIdx(ix, iy - 1, iz)],
-              v0 < 0
-            );
-          }
+    if (v0Neg !== field[idx + 1] < 0) {
+      const i0 = idx - nx - strideZ;
+      const i1 = idx - strideZ;
+      const i3 = idx - nx;
+      if (
+        cellStamp[i0] === stamp &&
+        cellStamp[i1] === stamp &&
+        cellStamp[i3] === stamp
+      ) {
+        const a = cellVert[i0];
+        const b = cellVert[i1];
+        const d = cellVert[i3];
+        if (v0Neg) {
+          indicesList.push(a, cv, b, a, d, cv);
+        } else {
+          indicesList.push(a, b, cv, a, cv, d);
         }
-        if (iy < ny - 1) {
-          const v1 = field[gridIdx(ix, iy + 1, iz)];
-          if ((v0 < 0) !== (v1 < 0)) {
-            pushQuad(
-              cellVert[gridIdx(ix - 1, iy, iz - 1)],
-              cellVert[gridIdx(ix - 1, iy, iz)],
-              cellVert[gridIdx(ix, iy, iz)],
-              cellVert[gridIdx(ix, iy, iz - 1)],
-              v0 < 0
-            );
-          }
+      }
+    }
+    if (v0Neg !== field[idx + nx] < 0) {
+      const i0 = idx - 1 - strideZ;
+      const i1 = idx - 1;
+      const i3 = idx - strideZ;
+      if (
+        cellStamp[i0] === stamp &&
+        cellStamp[i1] === stamp &&
+        cellStamp[i3] === stamp
+      ) {
+        const a = cellVert[i0];
+        const b = cellVert[i1];
+        const d = cellVert[i3];
+        if (v0Neg) {
+          indicesList.push(a, cv, b, a, d, cv);
+        } else {
+          indicesList.push(a, b, cv, a, cv, d);
         }
-        if (iz < nz - 1) {
-          const v1 = field[gridIdx(ix, iy, iz + 1)];
-          if ((v0 < 0) !== (v1 < 0)) {
-            pushQuad(
-              cellVert[gridIdx(ix - 1, iy - 1, iz)],
-              cellVert[gridIdx(ix, iy - 1, iz)],
-              cellVert[gridIdx(ix, iy, iz)],
-              cellVert[gridIdx(ix - 1, iy, iz)],
-              v0 < 0
-            );
-          }
+      }
+    }
+    if (v0Neg !== field[idx + strideZ] < 0) {
+      const i0 = idx - 1 - nx;
+      const i1 = idx - nx;
+      const i3 = idx - 1;
+      if (
+        cellStamp[i0] === stamp &&
+        cellStamp[i1] === stamp &&
+        cellStamp[i3] === stamp
+      ) {
+        const a = cellVert[i0];
+        const b = cellVert[i1];
+        const d = cellVert[i3];
+        if (v0Neg) {
+          indicesList.push(a, cv, b, a, d, cv);
+        } else {
+          indicesList.push(a, b, cv, a, cv, d);
         }
       }
     }
@@ -974,62 +1626,42 @@ export function compileSurfaceNetsPart(
   if (vCount > 0 && indices.length > 0) {
     const accum = new Float32Array(positions.length);
     const deg = new Uint32Array(vCount);
-
-    const smoothStep = (factor: number) => {
-      accum.fill(0);
-      deg.fill(0);
-      for (let i = 0; i < indices.length; i += 3) {
-        const a = indices[i];
-        const b = indices[i + 1];
-        const c = indices[i + 2];
-        const pairs: [number, number][] = [[a, b], [b, c], [c, a]];
-        for (const [u, v] of pairs) {
-          accum[u * 3] += positions[v * 3];
-          accum[u * 3 + 1] += positions[v * 3 + 1];
-          accum[u * 3 + 2] += positions[v * 3 + 2];
-          deg[u]++;
-          accum[v * 3] += positions[u * 3];
-          accum[v * 3 + 1] += positions[u * 3 + 1];
-          accum[v * 3 + 2] += positions[u * 3 + 2];
-          deg[v]++;
-        }
-      }
-      for (let i = 0; i < vCount; i++) {
-        if (deg[i] === 0) continue;
-        const inv = 1 / deg[i];
-        positions[i * 3] += (accum[i * 3] * inv - positions[i * 3]) * factor;
-        positions[i * 3 + 1] += (accum[i * 3 + 1] * inv - positions[i * 3 + 1]) * factor;
-        positions[i * 3 + 2] += (accum[i * 3 + 2] * inv - positions[i * 3 + 2]) * factor;
-      }
-    };
-
-    smoothStep(0.45);
-    smoothStep(-0.42);
-    smoothStep(0.32);
+    taubinSmoothStep(positions, indices, vCount, accum, deg, 0.45);
+    taubinSmoothStep(positions, indices, vCount, accum, deg, -0.42);
+    taubinSmoothStep(positions, indices, vCount, accum, deg, 0.32);
   }
 
   const eps = Math.min(dx, dy, dz) * 0.45;
   const normals = new Float32Array(positions.length);
   const uvs = new Float32Array(vCount * 2);
+  const invSpanX = 1 / Math.max(0.01, maxX - minX);
+  const invSpanY = 1 / Math.max(0.01, maxY - minY);
+  // 4-point tetrahedral central difference (2nd-order accurate, 33% fewer SDF evals than 6-point)
   for (let i = 0; i < vCount; i++) {
-    const x = positions[i * 3];
-    const y = positions[i * 3 + 1];
-    const z = positions[i * 3 + 2];
-    const gx = evalSdf(x + eps, y, z) - evalSdf(x - eps, y, z);
-    const gy = evalSdf(x, y + eps, z) - evalSdf(x, y - eps, z);
-    const gz = evalSdf(x, y, z + eps) - evalSdf(x, y, z - eps);
-    const l = Math.hypot(gx, gy, gz);
+    const i3 = i * 3;
+    const x = positions[i3];
+    const y = positions[i3 + 1];
+    const z = positions[i3 + 2];
+    const f0 = evaluatePreparedSdf(x + eps, y - eps, z - eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
+    const f1 = evaluatePreparedSdf(x - eps, y - eps, z + eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
+    const f2 = evaluatePreparedSdf(x - eps, y + eps, z - eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
+    const f3 = evaluatePreparedSdf(x + eps, y + eps, z + eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
+    const gx = f0 - f1 - f2 + f3;
+    const gy = -f0 - f1 + f2 + f3;
+    const gz = -f0 + f1 - f2 + f3;
+    const l = Math.sqrt(gx * gx + gy * gy + gz * gz);
     if (l > 1e-7) {
-      normals[i * 3] = gx / l;
-      normals[i * 3 + 1] = gy / l;
-      normals[i * 3 + 2] = gz / l;
+      const invL = 1 / l;
+      normals[i3] = gx * invL;
+      normals[i3 + 1] = gy * invL;
+      normals[i3 + 2] = gz * invL;
     } else {
-      normals[i * 3] = 0;
-      normals[i * 3 + 1] = 1;
-      normals[i * 3 + 2] = 0;
+      normals[i3] = 0;
+      normals[i3 + 1] = 1;
+      normals[i3 + 2] = 0;
     }
-    uvs[i * 2] = (x - minX) / Math.max(0.01, maxX - minX);
-    uvs[i * 2 + 1] = (y - minY) / Math.max(0.01, maxY - minY);
+    uvs[i * 2] = (x - minX) * invSpanX;
+    uvs[i * 2 + 1] = (y - minY) * invSpanY;
   }
 
   for (let i = 0; i < indices.length; i += 3) {
@@ -1055,6 +1687,39 @@ export function compileSurfaceNetsPart(
     }
   }
 
+  return { positions, normals, uvs, indices };
+}
+
+function mirrorLoftMeshX(mesh: {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  indices: Uint32Array;
+}): {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  indices: Uint32Array;
+} {
+  const posLen = mesh.positions.length;
+  const positions = new Float32Array(posLen);
+  const normals = new Float32Array(posLen);
+  for (let i = 0; i < posLen; i += 3) {
+    positions[i] = -mesh.positions[i];
+    positions[i + 1] = mesh.positions[i + 1];
+    positions[i + 2] = mesh.positions[i + 2];
+    normals[i] = -mesh.normals[i];
+    normals[i + 1] = mesh.normals[i + 1];
+    normals[i + 2] = mesh.normals[i + 2];
+  }
+  const uvs = new Float32Array(mesh.uvs);
+  const idxLen = mesh.indices.length;
+  const indices = new Uint32Array(idxLen);
+  for (let i = 0; i < idxLen; i += 3) {
+    indices[i] = mesh.indices[i];
+    indices[i + 1] = mesh.indices[i + 2];
+    indices[i + 2] = mesh.indices[i + 1];
+  }
   return { positions, normals, uvs, indices };
 }
 
@@ -1226,8 +1891,18 @@ export function compileSemanticGenome(
     const mirrorSigns: (1 | -1)[] =
       copies > 1 ? [1] : part.mirrorX ? [1, -1] : [1];
 
+    const canMirrorLoftDirectly =
+      modulators.symmetryBreak <= 0.001 &&
+      Math.abs(modulators.helicalTwist) < 1e-4;
+
     for (let cIdx = 0; cIdx < copies; cIdx++) {
       const radialAngle = copies > 1 ? (cIdx / copies) * Math.PI * 2 : 0;
+      let rightLoftMesh: {
+        positions: Float32Array;
+        normals: Float32Array;
+        uvs: Float32Array;
+        indices: Uint32Array;
+      } | null = null;
 
       for (const sign of mirrorSigns) {
         const isMirrored = sign < 0 || cIdx > 0;
@@ -1265,18 +1940,34 @@ export function compileSemanticGenome(
         const sdfRes =
           activeCutters.length > 0 ? 28 : compilerMode === 'sdf_smooth' ? 26 : 22;
 
-        const meshData = useSdf
-          ? compileSurfaceNetsPart(
-              part.nodes,
-              edges,
-              part.blendSmoothness,
-              modulators,
-              sign,
-              radialAngle,
-              sdfRes,
-              activeCutters
-            )
-          : compileLoftPart(part.nodes, modulators, sign, radialAngle);
+        let meshData: {
+          positions: Float32Array;
+          normals: Float32Array;
+          uvs: Float32Array;
+          indices: Uint32Array;
+        };
+        if (useSdf) {
+          meshData = compileSurfaceNetsPart(
+            part.nodes,
+            edges,
+            part.blendSmoothness,
+            modulators,
+            sign,
+            radialAngle,
+            sdfRes,
+            activeCutters
+          );
+        } else if (
+          sign < 0 &&
+          rightLoftMesh !== null &&
+          canMirrorLoftDirectly &&
+          Math.abs(radialAngle) < 1e-7
+        ) {
+          meshData = mirrorLoftMeshX(rightLoftMesh);
+        } else {
+          meshData = compileLoftPart(part.nodes, modulators, sign, radialAngle);
+          if (sign > 0) rightLoftMesh = meshData;
+        }
 
         const finalMesh =
           meshData.indices.length > 0
