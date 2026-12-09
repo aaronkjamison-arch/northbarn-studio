@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Download, Film, X } from 'lucide-react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { CompiledAssembly } from '../engine/meshCompiler';
 import type { SemanticGenome } from '../engine/semanticGenome';
 import {
@@ -31,6 +32,9 @@ export function ExportModal({
 }: ExportModalProps) {
   const [busyFormat, setBusyFormat] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ open, onClose, containerRef: dialogRef });
 
   if (!open) return null;
 
@@ -132,6 +136,8 @@ export function ExportModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/45 p-4"
       role="dialog"
       aria-modal="true"

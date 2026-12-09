@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import {
   Activity,
   AlertCircle,
@@ -76,6 +77,9 @@ export function AiXRayDrawer({
   const [tab, setTab] = useState<XRayTab>('pair');
   const [promptInput, setPromptInput] = useState('');
   const [expandedSpanId, setExpandedSpanId] = useState<string | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+
+  useDialogA11y({ open: open && !docked, onClose, containerRef: drawerRef });
 
   if (!open) return null;
 
@@ -120,7 +124,11 @@ export function AiXRayDrawer({
 
   return (
     <aside
-      aria-label="AI X-Ray and Live Pair Drawer"
+      ref={drawerRef}
+      tabIndex={docked ? undefined : -1}
+      role={docked ? undefined : 'dialog'}
+      aria-modal={docked ? undefined : 'true'}
+      aria-labelledby="ai-xray-drawer-title"
       className={
         docked
           ? `h-full w-full md:w-[376px] xl:w-[392px] shrink-0 border-t md:border-t-0 md:border-l flex flex-col overflow-hidden ${panelBg}`
@@ -144,7 +152,10 @@ export function AiXRayDrawer({
             }`}
           />
           <div className="min-w-0">
-            <h2 className="text-xs font-semibold tracking-tight truncate">
+            <h2
+              id="ai-xray-drawer-title"
+              className="text-xs font-semibold tracking-tight truncate"
+            >
               AI X-Ray · Live Pair &amp; Task Guard
             </h2>
             <p className={`text-[11px] font-mono-tabular truncate ${mutedText}`}>
@@ -270,10 +281,10 @@ export function AiXRayDrawer({
                       ? 'e.g. Stage Recording Loft, 60fps rain & Shot Pack...'
                       : 'Reconnect Live Pair to drive studio tools...'
                   }
-                  className={`flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border outline-none transition-colors ${
+                  className={`flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border transition-colors ${
                     isDarkTheme
-                      ? 'bg-[#141924] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
-                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900'
+                      ? 'bg-[#141924] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                   } disabled:opacity-50`}
                 />
                 {driving ? (

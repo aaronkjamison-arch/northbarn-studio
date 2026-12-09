@@ -1565,6 +1565,8 @@ export function UnifiedHubLanding({
             <div className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
               <canvas
                 ref={magicCanvasRef}
+                role="img"
+                aria-label={`${activeSandboxTrick.title} live stage magic animation`}
                 width={640}
                 height={280}
                 data-testid="stage-magic-live-canvas"

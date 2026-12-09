@@ -176,7 +176,7 @@ export function LatentManifoldPad({
                 onChange([arch.latentCoords[0], arch.latentCoords[1]]);
               }}
               style={{ left: `${ax}%`, top: `${ay}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 group flex flex-col items-center focus-visible:outline-none cursor-pointer"
+              className="absolute -translate-x-1/2 -translate-y-1/2 group flex flex-col items-center rounded-full focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-2 cursor-pointer"
               aria-label={`Snap latent space to ${arch.name}`}
             >
               {labelAbove && (

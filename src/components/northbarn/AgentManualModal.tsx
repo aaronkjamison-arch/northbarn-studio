@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
   AGENT_PLAYBOOKS,
   AGENT_ROLE_PROFILES,
@@ -31,6 +32,9 @@ export function AgentManualModal({
   const [refCategory, setRefCategory] = useState<ReferenceCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ open, onClose, containerRef: dialogRef });
 
   const activeRole = useMemo(
     () =>
@@ -87,16 +91,21 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="NorthBarn Studio AI Agent Field Manual"
+      aria-labelledby="agent-manual-modal-title"
       className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 md:p-6 overflow-y-auto"
     >
       <div className="w-full max-w-6xl max-h-[92vh] flex flex-col rounded-xl bg-[#0D0D12] border border-[#252530] text-[#F4F4F5] overflow-hidden shadow-2xl">
         {/* Top Modal Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 bg-[#111116] border-b border-[#252530] shrink-0">
           <div className="space-y-0.5">
-            <h2 className="text-base font-bold text-[#F4F4F5]">
+            <h2
+              id="agent-manual-modal-title"
+              className="text-base font-bold text-[#F4F4F5]"
+            >
               NorthBarn Studio — Extensive AI Agent How-To Guide (AGENTS.md)
             </h2>
             <p className="text-xs text-[#A1A1AA] tabular-nums">

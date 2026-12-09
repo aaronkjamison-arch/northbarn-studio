@@ -315,6 +315,11 @@ export function FilmDirectorPanel({
               })
             }
             aria-pressed={project.vocalGuideAudio}
+            aria-label={
+              project.vocalGuideAudio
+                ? 'Mute synthesized vocal formant and beat audio guide'
+                : 'Enable synthesized vocal formant and beat audio guide'
+            }
             title="Toggle synthesized vocal formant & beat audio guide"
             className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
               project.vocalGuideAudio

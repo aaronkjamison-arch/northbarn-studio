@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, ImagePlus, Play, Sparkles, Trash2, X } from 'lucide-react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import {
   buildAutoStyleSwitchWorkflow,
   type ZeroApiStyleEngineId,
@@ -172,6 +173,9 @@ export function CharacterForgeModal({
     useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ open, onClose, containerRef: dialogRef });
 
   useEffect(() => {
     setTargetMarkId(defaultTargetMarkId);
@@ -448,9 +452,11 @@ export function CharacterForgeModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="Organic Hero Character Forge"
+      aria-labelledby="character-forge-modal-title"
       data-testid="character-forge-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto"
     >
@@ -458,7 +464,10 @@ export function CharacterForgeModal({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-800 bg-[#141822]">
           <div>
-            <h2 className="font-display text-base font-bold text-slate-100">
+            <h2
+              id="character-forge-modal-title"
+              className="font-display text-base font-bold text-slate-100"
+            >
               Organic Hero Character Forge — 264³ SDF · 79-Bone Rig · PBD Cloth &amp; Hair
             </h2>
             <p
