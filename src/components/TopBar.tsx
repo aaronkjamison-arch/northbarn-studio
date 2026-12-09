@@ -1,4 +1,5 @@
 import { Cloud } from 'lucide-react';
+import { ResponsiveTopBar } from './a11y/ResponsiveLayout';
 import type { EngineDockTab } from './EngineDock';
 import type { WorldDockTab } from './WorldTopBar';
 
@@ -127,33 +128,33 @@ export function TopBar({
         : 'Export Game';
 
   return (
-    <header
-      className={`relative z-20 w-full shrink-0 flex items-center justify-between gap-2.5 px-3 h-14 border-b transition-colors ${
+    <ResponsiveTopBar
+      className={`relative z-20 px-3 gap-x-2.5 gap-y-2 border-b transition-colors ${
         isDarkTheme
           ? 'bg-[#0B0E14] border-slate-800 text-slate-100'
           : 'bg-white border-slate-200/90 text-slate-900'
       }`}
     >
       {/* Zone 1: Return Action + Brand Wordmark + Unified Suite Switcher (Sculpt | Cinema | Game Engine) */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
         {onReturnToStudio && returnToStudioLabel && (
           <button
             type="button"
             onClick={onReturnToStudio}
             title={`Return to ${returnToStudioLabel}`}
-            className="h-8 px-2.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/70 text-[#FEF3C7] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="min-h-9 py-1.5 px-2.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/70 text-[#FEF3C7] text-xs font-semibold break-words text-left cursor-pointer transition-colors"
           >
             ← {returnToStudioLabel}
           </button>
         )}
-        <span className="font-display text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
+        <span className="font-display text-lg font-bold tracking-tight">
           Loom3D
         </span>
 
         <div
           role="group"
           aria-label="Studio workspace mode"
-          className={`flex items-center p-0.5 rounded-lg border shrink-0 ${
+          className={`flex flex-wrap items-center gap-0.5 p-0.5 rounded-lg border max-w-full ${
             isDarkTheme
               ? 'bg-[#151a26] border-slate-700/80'
               : 'bg-slate-100 border-slate-200/90'
@@ -167,7 +168,7 @@ export function TopBar({
                 type="button"
                 onClick={() => onSelectWorkspace(ws.id)}
                 aria-pressed={selected}
-                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-9 px-2 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer break-words ${
                   selected
                     ? isDarkTheme
                       ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -184,45 +185,37 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Zone 2: Clean Single-Line Navigation Links for Active Workspace */}
-      <nav aria-label="Workspace sections" className="hidden xl:flex items-center gap-2.5 overflow-x-auto min-w-0">
+      {/* Zone 2: Clean Wrapped Navigation Links for Active Workspace */}
+      <nav aria-label="Workspace sections" className="hidden xl:flex flex-wrap items-center gap-2.5 min-w-0">
         {activeNavList.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={tab.onClick}
             aria-current={tab.active ? 'page' : undefined}
-            className={`relative py-1 text-xs xl:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm ${
+            className={`relative min-h-9 py-1.5 px-1 text-xs xl:text-[13px] font-medium border-b-2 transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-t-sm ${
               tab.active
                 ? isDarkTheme
-                  ? 'text-white'
-                  : 'text-slate-950'
+                  ? 'text-white border-sky-400'
+                  : 'text-slate-950 border-slate-900'
                 : isDarkTheme
-                  ? 'text-text-muted hover:text-slate-100'
-                  : 'text-text-muted hover:text-slate-900'
+                  ? 'text-text-muted border-transparent hover:text-slate-100'
+                  : 'text-text-muted border-transparent hover:text-slate-900'
             }`}
           >
             {tab.label}
-            {tab.active && (
-              <span
-                aria-hidden="true"
-                className={`absolute left-0 right-0 -bottom-[17px] h-0.5 ${
-                  isDarkTheme ? 'bg-sky-400' : 'bg-slate-900'
-                }`}
-              />
-            )}
           </button>
         ))}
       </nav>
 
       {/* Zone 3: 48 GB Cloud GPU Bridge + AI X-Ray + Primary Export Action */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
         <button
           type="button"
           onClick={onToggleCloudGpu}
           aria-expanded={cloudGpuOpen}
           title="Toggle 48 GB Cloud GPU & ComfyUI Bridge (G)"
-          className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             cloudGpuOpen
               ? isDarkTheme
                 ? 'bg-sky-400/15 border-sky-400/50 text-sky-200'
@@ -232,7 +225,7 @@ export function TopBar({
                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
           }`}
         >
-          <Cloud className="w-3.5 h-3.5" />
+          <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           48 GB GPU
         </button>
 
@@ -241,7 +234,7 @@ export function TopBar({
           onClick={onToggleXRay}
           aria-expanded={xrayOpen}
           title="Toggle AI X-Ray & Live Pair (I)"
-          className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             xrayOpen
               ? isDarkTheme
                 ? 'bg-sky-400/15 border-sky-400/50 text-sky-200'
@@ -253,9 +246,9 @@ export function TopBar({
         >
           <span
             aria-hidden="true"
-            className={`w-2 h-2 rounded-full ${
+            className={`w-2 h-2 rounded-full shrink-0 ${
               xrayDriving
-                ? 'bg-sky-400 animate-pulse'
+                ? 'bg-sky-400 animate-pulse motion-reduce:animate-none'
                 : xrayPaired
                   ? 'bg-emerald-400'
                   : 'bg-slate-400'
@@ -267,7 +260,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenExport}
-          className={`px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          className={`min-h-9 px-4 py-1.5 text-xs font-medium rounded-lg transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             isDarkTheme
               ? 'bg-white text-slate-950 hover:bg-slate-200'
               : 'bg-slate-900 text-white hover:bg-slate-800'
@@ -276,6 +269,6 @@ export function TopBar({
           {exportLabel}
         </button>
       </div>
-    </header>
+    </ResponsiveTopBar>
   );
 }

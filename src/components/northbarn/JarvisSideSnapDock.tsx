@@ -12,6 +12,7 @@ import {
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
+import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import {
   VAULT_SAVE_ERROR_EVENT,
@@ -94,6 +95,31 @@ const SIX_RIG_VIEWS = [
   '3/4 Hero',
   'Close-Up',
 ] as const;
+
+/**
+ * Clamps floating dock coordinates so `x` and `y` never become negative or push
+ * the drag header off-screen on narrow (320px) or short (200% zoom) viewports.
+ */
+export function clampFloatPosition(
+  x: number,
+  y: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  panelWidth: number
+): { x: number; y: number } {
+  const safeVw = Math.max(0, viewportWidth);
+  const safeVh = Math.max(0, viewportHeight);
+  const marginX = safeVw >= 32 ? 8 : 0;
+  const marginY = safeVh >= 32 ? 8 : 0;
+  const effectiveWidth = Math.min(panelWidth, Math.max(0, safeVw - marginX * 2));
+  const maxX = Math.max(marginX, safeVw - effectiveWidth - marginX);
+  const minVisibleHeaderHeight = Math.min(160, Math.max(48, safeVh - marginY * 2));
+  const maxY = Math.max(marginY, safeVh - minVisibleHeaderHeight);
+  return {
+    x: Math.max(marginX, Math.min(maxX, x)),
+    y: Math.max(marginY, Math.min(maxY, y)),
+  };
+}
 
 export function JarvisSideSnapDock({
   open,
@@ -309,13 +335,25 @@ export function JarvisSideSnapDock({
   const handleStartFloatDrag = (e: React.MouseEvent) => {
     if (!floating) return;
     e.preventDefault();
-    const startX = e.clientX - floatPos.x;
-    const startY = e.clientY - floatPos.y;
+    const clampedCurrent = clampFloatPosition(
+      floatPos.x,
+      floatPos.y,
+      window.innerWidth,
+      window.innerHeight,
+      widthPx
+    );
+    const startX = e.clientX - clampedCurrent.x;
+    const startY = e.clientY - clampedCurrent.y;
     const onMove = (mv: MouseEvent) => {
-      setFloatPos({
-        x: Math.max(16, Math.min(window.innerWidth - 360, mv.clientX - startX)),
-        y: Math.max(60, Math.min(window.innerHeight - 240, mv.clientY - startY)),
-      });
+      setFloatPos(
+        clampFloatPosition(
+          mv.clientX - startX,
+          mv.clientY - startY,
+          window.innerWidth,
+          window.innerHeight,
+          widthPx
+        )
+      );
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -326,6 +364,16 @@ export function JarvisSideSnapDock({
   };
 
   const encodedQuery = encodeURIComponent(researchQuery.trim() || 'cinema lighting');
+  const safeFloatPos =
+    typeof window !== 'undefined'
+      ? clampFloatPosition(
+          floatPos.x,
+          floatPos.y,
+          window.innerWidth,
+          window.innerHeight,
+          widthPx
+        )
+      : { x: Math.max(8, floatPos.x), y: Math.max(8, floatPos.y) };
 
   return (
     <>
@@ -336,28 +384,31 @@ export function JarvisSideSnapDock({
           aria-label="Resize Jarvis Side Snap Dock"
           tabIndex={0}
           onMouseDown={handleStartResize}
-          className="w-1.5 shrink-0 cursor-col-resize bg-[#09090B] hover:bg-[#38BDF8]/50 transition-colors self-stretch"
+          className="hidden md:block w-1.5 shrink-0 cursor-col-resize bg-[#09090B] hover:bg-[#38BDF8]/50 transition-colors self-stretch"
         />
       )}
 
-      <aside
+      <ViewportOverlayFrame
+        as="aside"
         id="reference-panel"
         aria-label={`${persona.name} and Studio Side Snap Dock`}
         style={
           floating
             ? {
                 position: 'fixed',
-                left: `${floatPos.x}px`,
-                top: `${floatPos.y}px`,
-                width: `${widthPx}px`,
+                left: `${safeFloatPos.x}px`,
+                top: `${safeFloatPos.y}px`,
+                width: `min(${widthPx}px, calc(100vw - 1rem))`,
                 zIndex: 50,
               }
-            : { width: `${widthPx}px` }
+            : ({
+                '--dock-width': `${widthPx}px`,
+              } as React.CSSProperties)
         }
-        className={`shrink-0 bg-[#111116] border-[#252530] flex flex-col ${
+        className={`shrink-0 bg-[#111116] border-[#252530] ${
           floating
-            ? 'h-[calc(100vh-96px)] rounded-xl border shadow-2xl'
-            : 'h-[calc(100vh-56px)] border-l sticky top-[56px]'
+            ? 'h-[min(640px,calc(100vh-2rem))] h-[min(640px,calc(100dvh-2rem))] rounded-xl border shadow-2xl'
+            : 'w-full md:w-[min(var(--dock-width),100vw)] border-t md:border-t-0 md:border-l md:h-[calc(100vh-56px)] md:h-[calc(100dvh-56px)] md:max-h-none md:sticky md:top-0'
         }`}
       >
         {/* Snap Dock Header Tabs */}
@@ -367,13 +418,13 @@ export function JarvisSideSnapDock({
         >
         <div
           onMouseDown={handleStartFloatDrag}
-          className={`px-3 py-2 border-b border-[#252530] flex items-center justify-between gap-2 ${
+          className={`px-3 py-2 border-b border-[#252530] flex flex-wrap items-center justify-between gap-2 ${
             floating ? 'cursor-move bg-[#17171F] rounded-t-xl' : ''
           }`}
         >
           <TabList
             aria-label="Side Snap Dock Tabs"
-            className="flex items-center gap-1"
+            className="flex flex-wrap items-center gap-1"
           >
             {(
               [
@@ -1211,7 +1262,7 @@ export function JarvisSideSnapDock({
             </div>
         </TabPanel>
         </Tabs>
-      </aside>
+      </ViewportOverlayFrame>
 
       {zoomContactSheet && (
         <div

@@ -214,8 +214,9 @@ export function StudioHubWorkspace({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 bg-[#141924] text-xs font-medium text-slate-100 hover:bg-[#1b2231] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <RefreshCw
+                    aria-hidden="true"
                     className={`w-3.5 h-3.5 text-sky-400 ${
-                      driveScanBusy ? 'animate-spin' : ''
+                      driveScanBusy ? 'animate-spin motion-reduce:animate-none' : ''
                     }`}
                   />
                   <span>
@@ -398,7 +399,10 @@ export function StudioHubWorkspace({
                     ))}
                     {jarvisBusy && (
                       <div className="p-3 rounded-lg border border-slate-800 bg-[#0B0E14] text-xs text-sky-300 flex items-center gap-2">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <Loader2
+                          aria-hidden="true"
+                          className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none shrink-0"
+                        />
                         <span>
                           Jarvis is updating Story Thoughts, Continuity Locks &amp; Beat Cards...
                         </span>
@@ -779,8 +783,9 @@ export function StudioHubWorkspace({
                         className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300 cursor-pointer"
                       >
                         <RefreshCw
+                          aria-hidden="true"
                           className={`w-3 h-3 ${
-                            driveScanBusy ? 'animate-spin' : ''
+                            driveScanBusy ? 'animate-spin motion-reduce:animate-none' : ''
                           }`}
                         />
                         <span>Scan</span>
@@ -911,7 +916,10 @@ export function StudioHubWorkspace({
 
                     {driveScanBusy ? (
                       <div className="py-10 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                        <Loader2
+                          aria-hidden="true"
+                          className="w-4 h-4 animate-spin motion-reduce:animate-none text-sky-400"
+                        />
                         <span>Scanning Google Drive...</span>
                       </div>
                     ) : displayedDriveFiles.length === 0 ? (
@@ -1126,7 +1134,10 @@ export function StudioHubWorkspace({
               >
                 {driveSaveBusy ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none"
+                    />
                     <span>Saving to Drive...</span>
                   </>
                 ) : (

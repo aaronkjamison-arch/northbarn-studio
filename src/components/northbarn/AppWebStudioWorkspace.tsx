@@ -12,6 +12,7 @@ import {
   type VaultSaveErrorDetail,
 } from '../../hub/studioSqlitePersistence';
 import { VaultImage } from './VaultImage';
+import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
 
 export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
@@ -518,9 +519,12 @@ export function AppWebStudioWorkspace({
   };
 
   return (
-    <div
-      id="studio-main"
-      className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5] px-4 py-4 space-y-4"
+    <StudioPageShell
+      studioName="App & Web Studio"
+      projectTitle={room.projectTitle}
+      activeStage={room.activeStage}
+      totalStages={7}
+      stageTitle={stageDef.fullTitle}
     >
       {room.guideVisible && (
         <section
@@ -1570,6 +1574,6 @@ export function AppWebStudioWorkspace({
           </div>
         </details>
       )}
-    </div>
+    </StudioPageShell>
   );
 }

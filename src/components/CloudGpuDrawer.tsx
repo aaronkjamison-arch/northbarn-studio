@@ -1124,7 +1124,8 @@ export function CloudGpuDrawer({
                   }`}
                 >
                   <RefreshCw
-                    className={`w-3 h-3 ${loadingPods ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                    className={`w-3 h-3 ${loadingPods ? 'animate-spin motion-reduce:animate-none' : ''}`}
                   />
                   {hasRunpodApiKey ? 'Refresh Pods' : 'Check Account'}
                 </button>
@@ -1289,7 +1290,10 @@ export function CloudGpuDrawer({
               >
                 {probing ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none"
+                    />
                     Probing /system_stats...
                   </>
                 ) : (
@@ -1525,7 +1529,10 @@ export function CloudGpuDrawer({
           >
             {submitting ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none"
+                />
                 Uploading 3D Guide &amp; Queuing...
               </>
             ) : (
