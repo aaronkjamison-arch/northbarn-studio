@@ -430,6 +430,36 @@ test('migrated drawers, modals, and studios emit connected Tabs, ToggleButton, a
     'Each tabpanel aria-labelledby must match its corresponding active tab id'
   );
 
+  // DESIGN.md + WCAG 2.2 AA Stage 7 tablist checks: >=44x44px hit targets, theme-specific focus-visible rings, >=3:1 active indicator, 320px reflow
+  assert.match(
+    appStage7Html,
+    /aria-label="Desktop Dark Preview Navigation"[^>]*class="[^"]*flex-wrap/,
+    'Desktop Stage 7 TabList must wrap cleanly on 320px viewports'
+  );
+  const allStage7Tabs = [...appStage7Html.matchAll(/<button[^>]*role="tab"[^>]*>/g)].map(
+    (m) => m[0]
+  );
+  assert.equal(allStage7Tabs.length, 6);
+  for (const [idx, tabTag] of allStage7Tabs.entries()) {
+    assert.match(tabTag, /min-h-\[44px\]/, `Stage 7 tab #${idx + 1} must meet 44px min-height`);
+    assert.match(tabTag, /min-w-\[44px\]/, `Stage 7 tab #${idx + 1} must meet 44px min-width`);
+    assert.doesNotMatch(
+      tabTag,
+      /\btruncate\b/,
+      `Stage 7 tab #${idx + 1} must not clip labels via truncate at 320px`
+    );
+  }
+  assert.match(
+    allStage7Tabs[0],
+    /border-\[#38BDF8\].*focus-visible:outline-\[#F59E0B\]|focus-visible:outline-\[#F59E0B\].*border-\[#38BDF8\]/,
+    'Desktop Dark active tab must expose >=3:1 sky border indicator and #F59E0B focus-visible ring'
+  );
+  assert.match(
+    allStage7Tabs[3],
+    /focus-visible:outline-\[#111827\]/,
+    'Mobile Sunlight tabs must use high-contrast dark #111827 focus-visible ring on #F4F5F7'
+  );
+
   // Static guardrail: all 9 migrated tablist files use shared Tabs primitives
   const migratedTablistFiles = [
     'src/components/northbarn/AppWebStudioWorkspace.tsx',

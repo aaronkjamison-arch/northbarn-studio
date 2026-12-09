@@ -1237,18 +1237,18 @@ export function AppWebStudioWorkspace({
                 Live interactive verification: Desktop 16:9 Obsidian Dark (`#0B0E14`) side-by-side with Mobile 9:16 Sunlight Paper (`#F4F5F7`).
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleDownloadBundle}
-                className="min-h-[40px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Export Dual-Theme HTML + SVG Bundle
               </button>
               <button
                 type="button"
                 onClick={onApproveCurrentStage}
-                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Sign Off App Build ✓
               </button>
@@ -1265,7 +1265,7 @@ export function AppWebStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setPreviewCtaFeedback(null)}
-                className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Clear
               </button>
@@ -1292,16 +1292,16 @@ export function AppWebStudioWorkspace({
                   </div>
                   <TabList
                     aria-label="Desktop Dark Preview Navigation"
-                    className="flex items-center gap-1"
+                    className="flex flex-wrap items-center gap-1.5"
                   >
                     {CONNECTED_APP_SCREENS.map((m) => (
                       <Tab
                         key={m.id}
                         value={m.id}
-                        className={`px-2.5 py-1 rounded text-xs font-semibold ${
+                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                           previewActiveMenu === m.id
-                            ? 'bg-[#1E2636] text-[#F4F5F7]'
-                            : 'text-[#9CA3AF]'
+                            ? 'bg-[#1E2636] text-[#F4F5F7] border-[#38BDF8]'
+                            : 'bg-[#0B0E14] text-[#9CA3AF] border-[#64748B] hover:text-[#F4F5F7]'
                         }`}
                       >
                         {m.menuLabel}
@@ -1338,12 +1338,12 @@ export function AppWebStudioWorkspace({
                           )
                         )
                       }
-                      className="w-full text-left p-2.5 rounded-lg bg-[#141923] border border-[#252530] hover:border-[#38BDF8]/60 text-xs text-[#F4F5F7] flex items-center justify-between"
+                      className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-[#141923] border border-[#64748B] hover:border-[#38BDF8] text-xs text-[#F4F5F7] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                     >
                       <span className={t.done ? 'line-through text-[#9CA3AF]' : ''}>
                         {t.title}
                       </span>
-                      <span className="text-[11px] text-[#34D399]">
+                      <span className="text-[11px] text-[#34D399] shrink-0">
                         {t.done ? 'Synced ✓' : 'Queued'}
                       </span>
                     </ToggleButton>
@@ -1411,7 +1411,7 @@ export function AppWebStudioWorkspace({
                   data-testid="stage7-desktop-cta"
                   onClick={() => handlePreviewCtaClick('desktop_dark')}
                   style={{ backgroundColor: safeAccentHex }}
-                  className="min-h-[40px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold"
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {room.appPrimaryCta}
                 </button>
@@ -1442,16 +1442,16 @@ export function AppWebStudioWorkspace({
 
                 <TabList
                   aria-label="Mobile Sunlight Preview Navigation"
-                  className="grid grid-cols-3 gap-1"
+                  className="grid grid-cols-3 gap-1.5"
                 >
                   {CONNECTED_APP_SCREENS.map((m) => (
                     <Tab
                       key={m.id}
                       value={m.id}
-                      className={`px-1.5 py-1 rounded text-[10px] font-bold truncate ${
+                      className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-1.5 py-1.5 rounded-lg text-[10px] font-bold leading-tight text-center border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
                         previewActiveMenu === m.id
-                          ? 'bg-[#111827] text-[#F4F5F7]'
-                          : 'bg-white text-[#374151] border border-[#D1D5DB]'
+                          ? 'bg-[#111827] text-[#F4F5F7] border-[#111827]'
+                          : 'bg-white text-[#374151] border-[#64748B] hover:bg-[#F9FAFB]'
                       }`}
                     >
                       {m.menuLabel}
@@ -1475,7 +1475,7 @@ export function AppWebStudioWorkspace({
                           )
                         )
                       }
-                      className="w-full text-left p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] flex items-center justify-between"
+                      className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-white border border-[#64748B] text-xs text-[#111827] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
                     >
                       <span
                         className={`truncate pr-2 ${
@@ -1542,7 +1542,7 @@ export function AppWebStudioWorkspace({
                   data-testid="stage7-mobile-cta"
                   onClick={() => handlePreviewCtaClick('mobile_sunlight')}
                   style={{ backgroundColor: safeAccentHex }}
-                  className="w-full min-h-[42px] rounded-xl text-[#09090B] text-xs font-extrabold"
+                  className="w-full min-h-[44px] min-w-[44px] px-4 rounded-xl border border-[#111827]/40 text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
                 >
                   {room.appPrimaryCta}
                 </button>
