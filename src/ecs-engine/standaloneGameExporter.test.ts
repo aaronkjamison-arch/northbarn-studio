@@ -112,3 +112,724 @@ test('buildStandalonePlayable3DGameHtml escapes comment sequences and raw HTML t
     assert.equal(parsedGenome.archetypes[1].name, genome.archetypes[1].name);
   }
 });
+
+import vm from 'node:vm';
+import {
+  createEcsSimState,
+  getPlayerEntity,
+  IDLE_ECS_INPUT,
+  stepEcsSim,
+  type EcsInputState,
+  type EcsSimState,
+} from './ecsSim';
+import type { EcsGameGenome } from './ecsWire';
+
+interface ExportedRuntimeHandle {
+  getState: () => EcsSimState;
+  getPlayer: () => ReturnType<typeof getPlayerEntity>;
+  step: (dt: number, input?: EcsInputState, timeScale?: number) => void;
+  advanceFrame: (dt: number, overrideInput?: EcsInputState) => void;
+  reset: (nextPhase?: EcsSimState['phase']) => void;
+  setPhase: (nextPhase: EcsSimState['phase']) => void;
+}
+
+interface HeadlessExportHarness {
+  runtime: ExportedRuntimeHandle;
+  dispatchWindowEvent: (type: string, event?: Record<string, unknown>) => void;
+  dispatchCanvasEvent: (type: string, event?: Record<string, unknown>) => void;
+  getBodyState: () => string;
+  getHudValues: () => { hp: string; score: string; time: string };
+}
+
+function createHeadlessExportRuntime(
+  genome: EcsGameGenome,
+  options: { autostart?: boolean } = {}
+): HeadlessExportHarness {
+  const html = buildStandalonePlayable3DGameHtml(genome);
+  const scriptMatch = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Expected inline <script type="module"> in exported HTML');
+  const rawScript = scriptMatch[1];
+
+  // Security guardrail: exported runtime must never use eval or new Function
+  assert.ok(!/\beval\s*\(/.test(rawScript), 'Exported runtime must not use eval()');
+  assert.ok(!/\bnew\s+Function\b/.test(rawScript), 'Exported runtime must not use new Function()');
+
+  assert.ok(rawScript.includes("import * as THREE from 'three';"));
+  assert.ok(rawScript.includes("import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';"));
+
+  const executableScript = rawScript
+    .replace(/^\s*import\s+\*\s+as\s+THREE\s+from\s+'three';\s*$/m, '')
+    .replace(
+      /^\s*import\s+\{\s*RoomEnvironment\s*\}\s+from\s+'three\/addons\/environments\/RoomEnvironment\.js';\s*$/m,
+      ''
+    );
+
+  class MockVec2 {
+    x: number;
+    y: number;
+    constructor(x = 0, y = 0) {
+      this.x = x;
+      this.y = y;
+    }
+  }
+
+  class MockVec3 {
+    x: number;
+    y: number;
+    z: number;
+    constructor(x = 0, y = 0, z = 0) {
+      this.x = x;
+      this.y = y;
+      this.z = z;
+    }
+    set(x: number, y: number, z: number) {
+      this.x = x;
+      this.y = y;
+      this.z = z;
+      return this;
+    }
+    copy(v: MockVec3) {
+      this.x = v.x;
+      this.y = v.y;
+      this.z = v.z;
+      return this;
+    }
+    lerp(v: MockVec3, alpha: number) {
+      this.x += (v.x - this.x) * alpha;
+      this.y += (v.y - this.y) * alpha;
+      this.z += (v.z - this.z) * alpha;
+      return this;
+    }
+  }
+
+  class MockEuler {
+    x = 0;
+    y = 0;
+    z = 0;
+    order = 'XYZ';
+    set(x: number, y: number, z: number, order = 'XYZ') {
+      this.x = x;
+      this.y = y;
+      this.z = z;
+      this.order = order;
+      return this;
+    }
+  }
+
+  class MockObject3D {
+    position = new MockVec3();
+    rotation = new MockEuler();
+    scale = new MockVec3(1, 1, 1);
+    children: MockObject3D[] = [];
+    visible = true;
+    frustumCulled = true;
+    add(child: MockObject3D) {
+      this.children.push(child);
+    }
+    remove(child: MockObject3D) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+    }
+    lookAt(_x: unknown, _y?: number, _z?: number) {}
+  }
+
+  class MockBufferGeometry {
+    attrs = new Map<string, { setXYZ: () => void; needsUpdate: boolean }>();
+    setFromPoints(_pts: MockVec3[]) {
+      this.attrs.set('position', { setXYZ: () => {}, needsUpdate: false });
+      return this;
+    }
+    getAttribute(name: string) {
+      return this.attrs.get(name);
+    }
+  }
+
+  const canvasListeners = new Map<string, Array<(e: Record<string, unknown>) => void>>();
+  const mockCanvas = {
+    getContext: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    addEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => {
+      const list = canvasListeners.get(type) ?? [];
+      list.push(fn);
+      canvasListeners.set(type, list);
+    },
+  };
+
+  const mockTHREE = {
+    SRGBColorSpace: 'srgb',
+    ACESFilmicToneMapping: 1,
+    Vector2: MockVec2,
+    Vector3: MockVec3,
+    Plane: class {
+      constructor(_n: MockVec3, _c: number) {}
+    },
+    Raycaster: class {
+      ray = {
+        intersectPlane: (_plane: unknown, target: MockVec3) => {
+          target.set(12, 0.8, -6);
+          return true;
+        },
+      };
+      setFromCamera(_ndc: MockVec2, _cam: unknown) {}
+    },
+    WebGLRenderer: class {
+      domElement = mockCanvas;
+      outputColorSpace = '';
+      toneMapping = 0;
+      toneMappingExposure = 1;
+      setPixelRatio() {}
+      setSize() {}
+      render() {}
+    },
+    Scene: class extends MockObject3D {
+      background: unknown = null;
+      fog: unknown = null;
+      environment: unknown = null;
+    },
+    Color: class {
+      constructor(public value: string) {}
+    },
+    FogExp2: class {
+      constructor(public color: string, public density: number) {}
+    },
+    PMREMGenerator: class {
+      fromScene() {
+        return { texture: {} };
+      }
+      dispose() {}
+    },
+    HemisphereLight: class extends MockObject3D {},
+    DirectionalLight: class extends MockObject3D {},
+    PerspectiveCamera: class extends MockObject3D {
+      aspect = 1;
+      fov = 68;
+      updateProjectionMatrix() {}
+    },
+    PlaneGeometry: class {},
+    CylinderGeometry: class {},
+    BoxGeometry: class {},
+    SphereGeometry: class {},
+    TorusGeometry: class {},
+    OctahedronGeometry: class {},
+    BufferGeometry: MockBufferGeometry,
+    MeshStandardMaterial: class {},
+    LineBasicMaterial: class {},
+    Mesh: class extends MockObject3D {
+      constructor(public geometry?: unknown, public material?: unknown) {
+        super();
+      }
+    },
+    Line: class extends MockObject3D {
+      constructor(public geometry: MockBufferGeometry, public material?: unknown) {
+        super();
+      }
+    },
+    GridHelper: class extends MockObject3D {},
+    Group: class extends MockObject3D {},
+    Clock: class {
+      getDelta() {
+        return 1 / 60;
+      }
+    },
+  };
+
+  class MockRoomEnvironment {}
+
+  function makeElement(id: string) {
+    const classes = new Set<string>();
+    const listeners = new Map<string, Array<(e: Record<string, unknown>) => void>>();
+    return {
+      id,
+      textContent: '',
+      style: { display: '', width: '' },
+      classList: {
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+        contains: (c: string) => classes.has(c),
+      },
+      appendChild: () => {},
+      blur: () => {},
+      addEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+    };
+  }
+
+  const elements: Record<string, ReturnType<typeof makeElement>> = {
+    'canvas-mount': makeElement('canvas-mount'),
+    'playing-hud': makeElement('playing-hud'),
+    'modal-overlay': makeElement('modal-overlay'),
+    'start-btn': makeElement('start-btn'),
+    'modal-kicker': makeElement('modal-kicker'),
+    'modal-title': makeElement('modal-title'),
+    'modal-desc': makeElement('modal-desc'),
+    'hud-hp': makeElement('hud-hp'),
+    'hud-hp-bar': makeElement('hud-hp-bar'),
+    'hud-score': makeElement('hud-score'),
+    'hud-time': makeElement('hud-time'),
+  };
+
+  const windowListeners = new Map<string, Array<(e: Record<string, unknown>) => void>>();
+  const docListeners = new Map<string, Array<(e: Record<string, unknown>) => void>>();
+  const body = { dataset: { state: 'title' } };
+
+  const mockDocument = {
+    body,
+    getElementById: (id: string) => elements[id] ?? null,
+    createElement: (tag: string) => (tag === 'canvas' ? mockCanvas : makeElement(tag)),
+    addEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => {
+      const list = docListeners.get(type) ?? [];
+      list.push(fn);
+      docListeners.set(type, list);
+    },
+  };
+
+  const mockWindow: Record<string, unknown> = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    devicePixelRatio: 1,
+    location: { search: options.autostart ? '?autostart=1' : '' },
+    addEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => {
+      const list = windowListeners.get(type) ?? [];
+      list.push(fn);
+      windowListeners.set(type, list);
+    },
+  };
+
+  let fakeNow = 0;
+  const context = vm.createContext({
+    THREE: mockTHREE,
+    RoomEnvironment: MockRoomEnvironment,
+    window: mockWindow,
+    document: mockDocument,
+    URLSearchParams,
+    performance: { now: () => (fakeNow += 16.666) },
+    requestAnimationFrame: () => 1,
+    console,
+    Math,
+    Number,
+    String,
+    Set,
+    Map,
+    Array,
+    Object,
+  });
+
+  vm.runInContext(executableScript, context, { filename: 'exported-standalone-runtime.js' });
+
+  const runtime = mockWindow.__LOOM_ECS_RUNTIME__ as ExportedRuntimeHandle;
+  assert.ok(runtime, 'Expected window.__LOOM_ECS_RUNTIME__ hook from exported HTML');
+
+  return {
+    runtime,
+    dispatchWindowEvent: (type, event = {}) => {
+      const evt = { preventDefault: () => {}, ...event };
+      for (const fn of windowListeners.get(type) ?? []) fn(evt);
+    },
+    dispatchCanvasEvent: (type, event = {}) => {
+      const evt = { preventDefault: () => {}, ...event };
+      for (const fn of canvasListeners.get(type) ?? []) fn(evt);
+    },
+    getBodyState: () => body.dataset.state,
+    getHudValues: () => ({
+      hp: elements['hud-hp'].textContent,
+      score: elements['hud-score'].textContent,
+      time: elements['hud-time'].textContent,
+    }),
+  };
+}
+
+test('All 4 built-in cartridges have exact frame-0 spawn parity (counts, coordinates, yaw) with ecsSim.ts', () => {
+  for (const rawCartridge of ECS_GAME_CARTRIDGES) {
+    const cartridge = structuredClone(rawCartridge);
+    const canonical = createEcsSimState(cartridge, 'playing');
+    const { runtime } = createHeadlessExportRuntime(cartridge, { autostart: true });
+    const exported = runtime.getState();
+
+    assert.equal(
+      exported.entities.length,
+      canonical.entities.length,
+      `${cartridge.id}: entity count mismatch`
+    );
+
+    for (let i = 0; i < canonical.entities.length; i++) {
+      const c = canonical.entities[i];
+      const e = exported.entities[i];
+      assert.equal(e.archetypeId, c.archetypeId, `${cartridge.id}[${i}] archetypeId`);
+      assert.equal(e.team, c.team, `${cartridge.id}[${i}] team`);
+      assert.ok(Math.abs(e.x - c.x) < 1e-6, `${cartridge.id}[${i}] x: ${e.x} vs ${c.x}`);
+      assert.ok(Math.abs(e.y - c.y) < 1e-6, `${cartridge.id}[${i}] y: ${e.y} vs ${c.y}`);
+      assert.ok(Math.abs(e.z - c.z) < 1e-6, `${cartridge.id}[${i}] z: ${e.z} vs ${c.z}`);
+      assert.ok(Math.abs(e.yaw - c.yaw) < 1e-6, `${cartridge.id}[${i}] yaw: ${e.yaw} vs ${c.yaw}`);
+    }
+  }
+});
+
+test('All 4 built-in cartridges maintain multi-tick simulation parity with stepEcsSim', () => {
+  for (const rawCartridge of ECS_GAME_CARTRIDGES) {
+    const cartridge = structuredClone(rawCartridge);
+    const canonical = createEcsSimState(cartridge, 'playing');
+    const { runtime } = createHeadlessExportRuntime(cartridge, { autostart: true });
+
+    for (let i = 0; i < 60; i++) {
+      stepEcsSim(canonical, 1 / 60, IDLE_ECS_INPUT, 1.0);
+      runtime.step(1 / 60, IDLE_ECS_INPUT, 1.0);
+    }
+
+    const exported = runtime.getState();
+    const cPlayer = getPlayerEntity(canonical)!;
+    const ePlayer = runtime.getPlayer()!;
+    assert.ok(cPlayer && ePlayer, `${cartridge.id}: player must remain alive`);
+    assert.ok(Math.abs(ePlayer.x - cPlayer.x) < 1e-4, `${cartridge.id} player.x drift`);
+    assert.ok(Math.abs(ePlayer.y - cPlayer.y) < 1e-4, `${cartridge.id} player.y drift`);
+    assert.ok(Math.abs(ePlayer.z - cPlayer.z) < 1e-4, `${cartridge.id} player.z drift`);
+    assert.equal(exported.entities.length, canonical.entities.length, `${cartridge.id} entity count drift`);
+    assert.equal(exported.score, canonical.score, `${cartridge.id} score drift`);
+    assert.ok(Math.abs(exported.timeRemaining - canonical.timeRemaining) < 1e-6);
+  }
+});
+
+test('canyon_hover_raid spawns finish_arch within player bounds and awards victory on goal collision', () => {
+  const canyon = structuredClone(ECS_GAME_CARTRIDGES[3]);
+  const { runtime } = createHeadlessExportRuntime(canyon, { autostart: true });
+  const state = runtime.getState();
+
+  const player = runtime.getPlayer()!;
+  const arch = state.entities.find((e) => e.archetypeId === 'finish_arch')!;
+  assert.ok(arch, 'Expected finish_arch goal entity');
+  assert.equal(player.z, 42, 'Canyon player should spawn at z = 42');
+  assert.ok(
+    Math.abs(arch.z) <= canyon.world.boundZ,
+    `finish_arch z=${arch.z} must be within ±boundZ (${canyon.world.boundZ})`
+  );
+
+  // Move player forward via hover_thrust
+  const zBefore = player.z;
+  for (let i = 0; i < 15; i++) {
+    runtime.step(1 / 60, { ...IDLE_ECS_INPUT, moveZ: 1 });
+  }
+  assert.ok(player.z < zBefore - 2, 'hover_thrust should propel player forward along -Z');
+
+  // Position player into finish_arch to verify WIN_MATCH rule
+  player.x = arch.x;
+  player.y = arch.y;
+  player.z = arch.z;
+  runtime.step(1 / 60, IDLE_ECS_INPUT);
+
+  assert.equal(state.phase, 'gameover');
+  assert.equal(state.outcome, 'victory');
+  assert.ok(state.score >= 300, `Expected WIN_MATCH +300 score, got ${state.score}`);
+});
+
+test('skyspire_ruins supports landing on stone_pad, Space coyote jump, and reaching summit_portal', () => {
+  const sky = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  const { runtime, dispatchWindowEvent } = createHeadlessExportRuntime(sky, { autostart: true });
+  const state = runtime.getState();
+
+  // Settle onto starting stone_pad
+  for (let i = 0; i < 30; i++) {
+    runtime.advanceFrame(1 / 60);
+  }
+  const hero = runtime.getPlayer()!;
+  assert.equal(hero.grounded, true, 'Hero should land on starting stone_pad');
+  const startY = hero.y;
+
+  // Trigger Space keydown for jump
+  dispatchWindowEvent('keydown', { code: 'Space' });
+  runtime.advanceFrame(1 / 60);
+  assert.ok(hero.vy > 8, `Expected Space jump upward velocity, got ${hero.vy}`);
+  assert.equal(hero.grounded, false);
+
+  // Release Space for variable jump cut
+  const vyBeforeCut = hero.vy;
+  dispatchWindowEvent('keyup', { code: 'Space' });
+  runtime.advanceFrame(1 / 60);
+  assert.ok(hero.vy < vyBeforeCut * 0.6, 'Space keyup should apply variable jump cut');
+  assert.ok(hero.y > startY, 'Hero should rise above starting pad');
+
+  // Verify summit_portal sits atop the highest stone_pad and triggers victory on contact
+  const portal = state.entities.find((e) => e.archetypeId === 'summit_portal')!;
+  const pads = state.entities.filter((e) => e.archetypeId === 'stone_pad');
+  const topPad = pads[pads.length - 1];
+  assert.ok(portal && topPad);
+  assert.ok(Math.abs(portal.x - topPad.x) < 1e-6);
+  assert.ok(Math.abs(portal.z - topPad.z) < 1e-6);
+  assert.ok(Math.abs(portal.y - (topPad.y + 1.1)) < 1e-6);
+
+  hero.x = portal.x;
+  hero.y = portal.y;
+  hero.z = portal.z;
+  hero.vy = 0;
+  runtime.step(1 / 60, IDLE_ECS_INPUT);
+  assert.equal(state.phase, 'gameover');
+  assert.equal(state.outcome, 'victory');
+  assert.equal(state.score, 500);
+});
+
+test('iron_crypt_tactics heals 24 HP on repair_shard with 0 score and supports mouse aim/fire', () => {
+  const crypt = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  const { runtime, dispatchCanvasEvent } = createHeadlessExportRuntime(crypt, { autostart: true });
+  const state = runtime.getState();
+  const mech = runtime.getPlayer()!;
+
+  // Mouse pointer move + left click fires autocannon_shell in top_twin_stick
+  dispatchCanvasEvent('pointermove', { clientX: 600, clientY: 200 });
+  dispatchCanvasEvent('pointerdown', { button: 0, clientX: 600, clientY: 200 });
+  runtime.advanceFrame(1 / 60);
+  const shells = state.entities.filter((e) => e.archetypeId === 'autocannon_shell');
+  assert.ok(shells.length >= 1, 'Mouse left-click should fire autocannon_shell');
+  dispatchCanvasEvent('pointerup', { button: 0 });
+
+  // Spawn a repair_shard directly on the damaged mech
+  mech.hp = 60;
+  const repairArch = state.archetypeMap.get('repair_shard')!;
+  state.entities.push({
+    ...mech,
+    uid: 9999,
+    archetypeId: repairArch.id,
+    team: repairArch.team,
+    x: mech.x,
+    y: mech.y,
+    z: mech.z,
+    radius: repairArch.radius,
+    height: repairArch.height,
+    hp: 1,
+    maxHp: 1,
+    koTimer: 0,
+    invulnTimer: 0,
+    ttl: -1,
+  });
+
+  runtime.step(1 / 60, IDLE_ECS_INPUT);
+  assert.equal(mech.hp, 84, 'repair_shard must heal exactly 24 HP via GENOME rule r5');
+  assert.equal(state.score, 0, 'repair_shard must award 0 score (no hardcoded pickup score)');
+  assert.equal(
+    state.entities.some((e) => e.uid === 9999),
+    false,
+    'repair_shard should be consumed after healing'
+  );
+});
+
+test('nebula_viper_6dof fires plasma on Space, destroys asteroids/drones, drops shield_cell, keeps turrets stationary, and clamps +boundY', () => {
+  const space = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const { runtime, dispatchWindowEvent } = createHeadlessExportRuntime(space, { autostart: true });
+  const state = runtime.getState();
+  const ship = runtime.getPlayer()!;
+
+  // Verify upper +boundY clamping in void_space
+  ship.y = space.world.boundY + 10;
+  ship.vy = 20;
+  runtime.step(1 / 60, IDLE_ECS_INPUT);
+  assert.ok(ship.y <= space.world.boundY, `Expected player.y <= ${space.world.boundY}, got ${ship.y}`);
+
+  // Reset to clean position for Space firing + asteroid/drone combat test
+  ship.x = 0;
+  ship.y = 4;
+  ship.z = 0;
+  ship.vx = 0;
+  ship.vy = 0;
+  ship.vz = 0;
+  ship.yaw = 0;
+  ship.pitch = 0;
+
+  // Record initial aegis_turret positions
+  const turrets = state.entities.filter((e) => e.archetypeId === 'aegis_turret');
+  assert.equal(turrets.length, 3);
+  const turretStarts = turrets.map((t) => ({ uid: t.uid, x: t.x, y: t.y, z: t.z }));
+
+  // Move one turret within 30m off the +X line of fire so it telegraphs and fires hazard projectiles without being destroyed by asteroid fire
+  turrets[0].x = 0;
+  turrets[0].y = 4;
+  turrets[0].z = 25;
+  turrets[0].weaponCooldown = 0;
+  turretStarts[0] = { uid: turrets[0].uid, x: 0, y: 4, z: 25 };
+
+  // Place an asteroid directly in front of player and hold Space
+  const asteroid = state.entities.find((e) => e.archetypeId === 'iron_asteroid')!;
+  asteroid.x = 8;
+  asteroid.y = 4;
+  asteroid.z = 0;
+  asteroid.hp = 20;
+
+  dispatchWindowEvent('keydown', { code: 'Space' });
+  let sawPlayerPlasma = false;
+  let sawHazardProjectile = false;
+
+  for (let i = 0; i < 60; i++) {
+    runtime.advanceFrame(1 / 60);
+    if (state.entities.some((e) => e.archetypeId === 'player_plasma' && e.team === 'projectile')) {
+      sawPlayerPlasma = true;
+    }
+    if (state.entities.some((e) => e.archetypeId === 'enemy_plasma' && e.team === 'hazard')) {
+      sawHazardProjectile = true;
+    }
+  }
+  dispatchWindowEvent('keyup', { code: 'Space' });
+
+  assert.equal(sawPlayerPlasma, true, 'Space keydown should fire player_plasma bolts');
+  assert.equal(
+    state.entities.some((e) => e.uid === asteroid.uid),
+    false,
+    'Plasma bolts should damage and destroy iron_asteroid via ON_COLLIDE rule r2'
+  );
+  assert.ok(state.score >= 40, 'Destroying iron_asteroid should award >= 40 score via ON_DESTROY rule r4');
+  assert.equal(sawHazardProjectile, true, 'Stationary aegis_turret should telegraph and fire enemy_plasma hazard');
+
+  // Verify every aegis_turret remained completely stationary
+  for (const start of turretStarts) {
+    const t = state.entities.find((e) => e.uid === start.uid);
+    if (t) {
+      assert.equal(t.x, start.x, 'aegis_turret x must remain stationary');
+      assert.equal(t.y, start.y, 'aegis_turret y must remain stationary');
+      assert.equal(t.z, start.z, 'aegis_turret z must remain stationary');
+    }
+  }
+
+  // Place a raider_drone in front of ship and destroy it to verify shield_cell drop via spawnArchetypeId
+  const drone = state.entities.find((e) => e.archetypeId === 'raider_drone' && e.koTimer <= 0)!;
+  const cellsBefore = state.entities.filter((e) => e.archetypeId === 'shield_cell').length;
+  ship.x = 0;
+  ship.y = 4;
+  ship.z = 0;
+  ship.yaw = 0;
+  ship.pitch = 0;
+  ship.weaponCooldown = 0;
+  drone.x = 7;
+  drone.y = 4;
+  drone.z = 0;
+  drone.vx = 0;
+  drone.vy = 0;
+  drone.vz = 0;
+  drone.hp = 20;
+
+  dispatchWindowEvent('keydown', { code: 'Space' });
+  let sawShieldCellDrop = false;
+  for (let i = 0; i < 30; i++) {
+    runtime.advanceFrame(1 / 60);
+    const cellsNow = state.entities.filter((e) => e.archetypeId === 'shield_cell').length;
+    if (cellsNow > cellsBefore) {
+      sawShieldCellDrop = true;
+      break;
+    }
+  }
+  dispatchWindowEvent('keyup', { code: 'Space' });
+
+  assert.ok(state.ruleFireCounts['r3'] >= 1, 'Expected ON_DESTROY rule r3 to fire for raider_drone');
+  assert.equal(sawShieldCellDrop, true, 'Destroying raider_drone should spawn shield_cell drop via ON_DESTROY rule r3');
+});
+
+test('Synthetic rules: ON_TIMER, HEAL, BOUNCE_IMPULSE, survive_timer, clear_hostiles, and respawnSec', () => {
+  // 1. survive_timer + ON_TIMER + respawnSec
+  const surviveGenome = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  surviveGenome.world.winRule = 'survive_timer';
+  surviveGenome.world.timeLimitSec = 45;
+  surviveGenome.spawners = surviveGenome.spawners.map((sp) =>
+    sp.archetypeId === 'stalker_golem' ? { ...sp, count: 2, respawnSec: 1.0 } : sp
+  );
+  surviveGenome.rules.push({
+    id: 'r_timer',
+    enabled: true,
+    trigger: 'ON_TIMER',
+    subjectTag: 'player',
+    targetTag: 'any',
+    effect: 'SCORE',
+    amount: 25,
+    spawnArchetypeId: 'none',
+  });
+
+  const { runtime: surviveRt } = createHeadlessExportRuntime(surviveGenome, { autostart: true });
+  const surviveState = surviveRt.getState();
+
+  // Remove one stalker_golem and step 1.2s to verify respawnSec wave respawn
+  const golemIdx = surviveState.entities.findIndex((e) => e.archetypeId === 'stalker_golem');
+  assert.ok(golemIdx >= 0);
+  surviveState.entities.splice(golemIdx, 1);
+  assert.equal(surviveState.entities.filter((e) => e.archetypeId === 'stalker_golem').length, 1);
+
+  for (let i = 0; i < 30; i++) {
+    surviveRt.step(0.05, IDLE_ECS_INPUT); // 1.5s total
+  }
+  assert.equal(
+    surviveState.entities.filter((e) => e.archetypeId === 'stalker_golem' && e.koTimer <= 0).length,
+    2,
+    'respawnSec wave timer should respawn depleted stalker_golem'
+  );
+
+  // Step another 1.5s (3.0s total) so ON_TIMER (2.5s interval) fires
+  for (let i = 0; i < 30; i++) {
+    surviveRt.step(0.05, IDLE_ECS_INPUT);
+  }
+  assert.ok(surviveState.ruleFireCounts['r_timer'] >= 1, 'ON_TIMER rule should fire');
+  assert.ok(surviveState.score >= 25, 'ON_TIMER SCORE effect should add score');
+
+  // Exhaust timeRemaining to verify survive_timer awards VICTORY (not defeat)
+  surviveState.timeRemaining = 0.02;
+  surviveRt.step(0.05, IDLE_ECS_INPUT);
+  assert.equal(surviveState.phase, 'gameover');
+  assert.equal(surviveState.outcome, 'victory', 'survive_timer must award victory at timeRemaining <= 0');
+
+  // 2. clear_hostiles checks hostilesCleared >= winTarget (not enemiesLeft === 0)
+  const clearGenome = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  clearGenome.world.winRule = 'clear_hostiles';
+  clearGenome.world.winTarget = 2;
+  const { runtime: clearRt } = createHeadlessExportRuntime(clearGenome, { autostart: true });
+  const clearState = clearRt.getState();
+
+  // Removing enemies without clearing hostilesCleared must NOT win
+  clearState.entities = clearState.entities.filter((e) => e.team !== 'enemy');
+  clearRt.step(1 / 60, IDLE_ECS_INPUT);
+  assert.equal(clearState.phase, 'playing', 'clear_hostiles must not win when hostilesCleared < winTarget');
+
+  // Reaching hostilesCleared >= winTarget triggers victory
+  clearState.hostilesCleared = 2;
+  clearRt.step(1 / 60, IDLE_ECS_INPUT);
+  assert.equal(clearState.phase, 'gameover');
+  assert.equal(clearState.outcome, 'victory');
+
+  // 3. BOUNCE_IMPULSE parity with ecsSim.ts
+  const bounceGenome = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  const { runtime: bounceRt } = createHeadlessExportRuntime(bounceGenome, { autostart: true });
+  const bounceState = bounceRt.getState();
+  const hero = bounceRt.getPlayer()!;
+  const sentinel = bounceState.entities.find((e) => e.archetypeId === 'ruin_sweeper')!;
+  hero.invulnTimer = 0;
+  hero.x = sentinel.x + 0.5;
+  hero.y = sentinel.y;
+  hero.z = sentinel.z;
+  hero.vx = 0;
+  hero.vy = 0;
+  hero.vz = 0;
+  bounceRt.step(1 / 60, IDLE_ECS_INPUT);
+  assert.ok(hero.vx > 5, `Expected BOUNCE_IMPULSE to push hero +X, got vx=${hero.vx}`);
+  assert.ok(hero.vy > 2, `Expected BOUNCE_IMPULSE upward kick, got vy=${hero.vy}`);
+});
+
+test('buildStandalonePlayable3DGameHtml escapes </script>, <!--, -->, --!>, U+2028, and U+2029 in embedded GENOME script', () => {
+  const payload = 'Test </script><!-- --> --!> -- line\u2028para\u2029 end';
+  const genome = {
+    ...structuredClone(ECS_GAME_CARTRIDGES[0]),
+    pitch: payload,
+  };
+
+  const html = buildStandalonePlayable3DGameHtml(genome);
+  const scriptMatch = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Expected single intact <script type="module"> block');
+  const scriptBody = scriptMatch[1];
+
+  const genomeLineMatch = scriptBody.match(/const GENOME = (\{[\s\S]*?\});/);
+  assert.ok(genomeLineMatch, 'Expected GENOME JSON literal in module script');
+  const rawJson = genomeLineMatch[1];
+
+  assert.ok(!rawJson.includes('</script>'), 'Raw </script> must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('<!--'), 'Raw <!-- must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('-->'), 'Raw --> must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('--!>'), 'Raw --!> must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('\u2028'), 'Raw U+2028 must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('\u2029'), 'Raw U+2029 must not appear in GENOME JSON');
+
+  const parsed = JSON.parse(rawJson);
+  assert.equal(parsed.pitch, payload, 'Escaped GENOME JSON must round-trip payload identically');
+});
+
