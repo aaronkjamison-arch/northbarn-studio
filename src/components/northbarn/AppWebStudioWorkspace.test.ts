@@ -20,6 +20,7 @@ import {
   computeWcagContrastRatio,
   DEFAULT_APP_ACCENT_HEX,
   escapeHtmlSvg,
+  getRequiredContrastFailures,
   getWcagGradeTextColorClass,
   rasterizeSvgDataUrlToPng,
   sanitizeAccentHex,
@@ -556,4 +557,235 @@ test('Game Stage 6 anti-cheat banner honestly reflects unaudited, PASS, and FLAG
   assert.ok(stage6Markup.includes('data-anticheat-status="unaudited"'));
   assert.ok(stage6Markup.includes('Fair-Play Anti-Cheat not audited yet'));
   assert.ok(!stage6Markup.includes('Fair-Play Anti-Cheat passing'));
+});
+
+test('Initial studio seeds set appOfflineReady false across all studios and remove propAmberLantern from App Studio', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+
+  assert.equal(initialState.studios.film.appOfflineReady, false);
+  assert.equal(initialState.studios.game.appOfflineReady, false);
+  assert.equal(initialState.studios.app.appOfflineReady, false);
+
+  const crest = initialState.studios.app.vaultEntities.find(
+    (e) => e.id === 'vault_nb_crest'
+  );
+  assert.ok(crest, 'expected default vault_nb_crest entry in App Studio vault');
+  assert.equal(crest.imageUrl, '', 'vault_nb_crest should have empty imageUrl for honest VaultImage placeholder');
+
+  const dualPack = initialState.studios.app.stylePacks.find(
+    (s) => s.id === 'app_dual_obsidian_sunlight'
+  );
+  assert.ok(dualPack, 'expected default app_dual_obsidian_sunlight style pack');
+  assert.equal(dualPack.previewUrl, '', 'app_dual_obsidian_sunlight must not reuse Film Studio propAmberLantern');
+
+  const serializedApp = JSON.stringify(initialState.studios.app);
+  assert.ok(
+    !serializedApp.includes('prop_amber_lantern'),
+    'initial studios.app must contain zero prop_amber_lantern references'
+  );
+});
+
+test('Stage 6 and Stage 7 display honest session-only labels without false offline or sync claims when appOfflineReady is false', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  const stage6Markup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 6, appOfflineReady: false },
+      ...baseHandlers,
+    })
+  );
+
+  const offlineCardMatch = stage6Markup.match(
+    /<div[^>]*data-testid="stage6-offline-status"[^>]*>[\s\S]*?<\/div>/
+  );
+  assert.ok(offlineCardMatch, 'expected Stage 6 offline status card');
+  assert.ok(stage6Markup.includes('Session Only · Not Offline Verified'));
+  assert.ok(stage6Markup.includes('Manual Keyboard Check Required'));
+  assert.ok(!stage6Markup.includes('Synced · Verified'));
+  assert.ok(
+    !offlineCardMatch[0].includes('color-status-ok-bg'),
+    'Stage 6 offline card must not use green verified styling when appOfflineReady is false'
+  );
+  assert.ok(
+    offlineCardMatch[0].includes('color-accent-amber-bg'),
+    'Stage 6 offline card should use amber caution styling when appOfflineReady is false'
+  );
+
+  const stage7Markup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 7, appOfflineReady: false },
+      ...baseHandlers,
+    })
+  );
+
+  assert.ok(stage7Markup.includes('Checked (Local)'));
+  assert.ok(stage7Markup.includes('Open (Session)'));
+  assert.ok(stage7Markup.includes('Session Only · No SW'));
+  assert.ok(!stage7Markup.includes('Synced ✓'));
+  assert.ok(!stage7Markup.includes('Records Synced'));
+  assert.ok(!stage7Markup.includes('>Offline Ready<'));
+});
+
+test('Stage 7 disables Sign Off App Build and renders plain-English remediation alert on required WCAG AA contrast failure, and enables when passing', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  // Passing curated accent (#F59E0B) -> zero required failures, enabled sign-off
+  const passingAudit = computeAppThemeContrastAudit('#F59E0B');
+  assert.equal(getRequiredContrastFailures(passingAudit).length, 0);
+
+  const passingMarkup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 7, appAccentHex: '#F59E0B' },
+      ...baseHandlers,
+    })
+  );
+  const passingSignoffBtn = passingMarkup.match(
+    /<button[^>]*data-testid="stage7-signoff-button"[^>]*>[\s\S]*?<\/button>/
+  );
+  assert.ok(passingSignoffBtn, 'expected Stage 7 sign-off button for passing accent');
+  assert.ok(
+    !passingSignoffBtn[0].includes('disabled=""'),
+    'Stage 7 sign-off button must be enabled when all required WCAG AA checks pass'
+  );
+  assert.ok(passingSignoffBtn[0].includes('Sign Off App Build ✓'));
+  assert.ok(!passingMarkup.includes('data-testid="stage7-contrast-remediation-alert"'));
+
+  // Failing accent (#1E1B4B) -> disabled sign-off + remediation alert with ratios and Stage 1 jump button
+  const failingAudit = computeAppThemeContrastAudit('#1E1B4B');
+  const failures = getRequiredContrastFailures(failingAudit);
+  assert.ok(failures.length >= 2, 'expected CTA and Accent-on-Dark failures for #1E1B4B');
+
+  const failingMarkup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 7, appAccentHex: '#1E1B4B' },
+      ...baseHandlers,
+    })
+  );
+  const failingSignoffBtn = failingMarkup.match(
+    /<button[^>]*data-testid="stage7-signoff-button"[^>]*>[\s\S]*?<\/button>/
+  );
+  assert.ok(failingSignoffBtn, 'expected Stage 7 sign-off button for failing accent');
+  assert.ok(
+    failingSignoffBtn[0].includes('disabled=""'),
+    'Stage 7 sign-off button must be disabled when required WCAG AA checks fail'
+  );
+  assert.ok(failingMarkup.includes('data-testid="stage7-contrast-remediation-alert"'));
+  assert.ok(failingMarkup.includes('role="alert"'));
+  assert.ok(
+    failingMarkup.includes(`${failingAudit.accentCtaButton.ratio.toFixed(2)}:1`),
+    'remediation alert must list failing CTA contrast ratio'
+  );
+  assert.ok(
+    failingMarkup.includes(`${failingAudit.accentOnDark.ratio.toFixed(2)}:1`),
+    'remediation alert must list failing Accent-on-Dark contrast ratio'
+  );
+  assert.ok(failingMarkup.includes('data-testid="stage7-fix-accent-stage1-button"'));
+  assert.ok(failingMarkup.includes('Fix Accent in Stage 1'));
+});
+
+test('Stage 2 renders honest No image yet placeholder plus accessible >=44px Pin/Pinned and Remove vault controls wired in App.tsx', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const vaultEntities = [
+    ...initialState.studios.app.vaultEntities,
+    {
+      id: 'vault_app_unpinned',
+      studioId: 'app' as const,
+      kind: 'prop' as const,
+      name: 'Secondary Layout Spec',
+      angleLabel: 'UI Reference',
+      description: 'Unpinned reference card',
+      reasonWhy: 'Verify Pin button state',
+      imageUrl: '',
+      pinnedToWorldBible: false,
+      sourceLabel: 'App Vault',
+    },
+  ];
+
+  const stage2Markup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: {
+        ...initialState.studios.app,
+        activeStage: 2,
+        vaultEntities,
+      },
+      onUpdateRoom: () => {},
+      onSelectDirectorMode: () => {},
+      onOpenSnapTab: () => {},
+      onAskJarvisQuickPrompt: () => {},
+      onAutoFinishAllStages: () => {},
+      onApproveCurrentStage: () => {},
+      onBounceBackStage: () => {},
+      onAddVaultEntity: () => {},
+      onTogglePinVaultEntity: () => {},
+      onRemoveVaultEntity: () => {},
+    })
+  );
+
+  // Honest VaultImage empty state for vault_nb_crest
+  assert.ok(stage2Markup.includes('data-vault-image-state="empty"'));
+  assert.ok(stage2Markup.includes('No image yet'));
+
+  // Pinned card controls
+  const pinnedBtn = stage2Markup.match(
+    /<button[^>]*data-testid="app-vault-pin-vault_nb_crest"[^>]*>[\s\S]*?<\/button>/
+  );
+  assert.ok(pinnedBtn, 'expected Pin toggle button on vault_nb_crest');
+  assert.ok(pinnedBtn[0].includes('aria-pressed="true"'));
+  assert.ok(pinnedBtn[0].includes('aria-label="Unpin Port Clock &amp; North Barn Layered SVG Kit"'));
+  assert.ok(pinnedBtn[0].includes('min-h-[44px] min-w-[44px]'));
+  assert.ok(pinnedBtn[0].includes('focus-visible:outline-2'));
+  assert.ok(pinnedBtn[0].includes('>Pinned<'));
+
+  // Unpinned card controls
+  const unpinnedBtn = stage2Markup.match(
+    /<button[^>]*data-testid="app-vault-pin-vault_app_unpinned"[^>]*>[\s\S]*?<\/button>/
+  );
+  assert.ok(unpinnedBtn, 'expected Pin toggle button on unpinned card');
+  assert.ok(unpinnedBtn[0].includes('aria-pressed="false"'));
+  assert.ok(unpinnedBtn[0].includes('aria-label="Pin Secondary Layout Spec"'));
+  assert.ok(unpinnedBtn[0].includes('>Pin<'));
+
+  // Remove button
+  const removeBtn = stage2Markup.match(
+    /<button[^>]*data-testid="app-vault-remove-vault_nb_crest"[^>]*>[\s\S]*?<\/button>/
+  );
+  assert.ok(removeBtn, 'expected Remove button on vault_nb_crest');
+  assert.ok(removeBtn[0].includes('aria-label="Remove Port Clock &amp; North Barn Layered SVG Kit"'));
+  assert.ok(removeBtn[0].includes('min-h-[44px] min-w-[44px]'));
+  assert.ok(removeBtn[0].includes('focus-visible:outline-2'));
+  assert.ok(removeBtn[0].includes('>Remove<'));
+
+  // Verify App.tsx wires App Studio vault handlers to SQLite-backed callbacks
+  const appTsxSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    appTsxSource.includes("handleRemoveStudioVaultEntity('app', id)"),
+    'src/App.tsx must wire onRemoveVaultEntity to handleRemoveStudioVaultEntity(\'app\', id)'
+  );
+  assert.ok(
+    appTsxSource.includes("handleTogglePinVaultEntity('app', id)"),
+    'src/App.tsx must wire onTogglePinVaultEntity to handleTogglePinVaultEntity(\'app\', id)'
+  );
 });

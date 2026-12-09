@@ -131,6 +131,46 @@ export function computeAppThemeContrastAudit(
   };
 }
 
+export interface RequiredContrastFailure {
+  id: 'obsidian-text' | 'sunlight-text' | 'accent-cta' | 'accent-dark';
+  label: string;
+  check: WcagContrastCheck;
+}
+
+/**
+ * Returns every required WCAG AA (>= 4.5:1) contrast check that currently fails
+ * for the active Dual-Theme contract. `accentOnLight` is audited in Stage 6 as
+ * advisory because Sunlight Paper buttons pair `accentHex` fills with `#09090B`
+ * dark ink (`accentCtaButton`) rather than placing raw accent text on `#F4F5F7`.
+ */
+export function getRequiredContrastFailures(
+  audit: AppThemeContrastAudit
+): RequiredContrastFailure[] {
+  const requiredChecks: RequiredContrastFailure[] = [
+    {
+      id: 'obsidian-text',
+      label: 'Obsidian Dark Text (#F4F5F7 on #0B0E14)',
+      check: audit.obsidianDarkText,
+    },
+    {
+      id: 'sunlight-text',
+      label: 'Sunlight Paper Text (#111827 on #F4F5F7)',
+      check: audit.sunlightPaperText,
+    },
+    {
+      id: 'accent-cta',
+      label: `CTA Button Ink (#09090B on ${audit.accentHex})`,
+      check: audit.accentCtaButton,
+    },
+    {
+      id: 'accent-dark',
+      label: `Accent on Obsidian Dark (${audit.accentHex} on #0B0E14)`,
+      check: audit.accentOnDark,
+    },
+  ];
+  return requiredChecks.filter((entry) => !entry.check.passesAa);
+}
+
 export function buildAppBrandSvgMarkup(options: {
   appAccentHex?: string | null;
   appSvgBadgeText?: string | null;
@@ -314,6 +354,8 @@ export interface AppWebStudioWorkspaceProps {
   onApproveCurrentStage: () => void;
   onBounceBackStage: (targetStage: number, revisionNote: string) => void;
   onAddVaultEntity: (entity: Omit<VaultEntitySheet, 'id' | 'studioId'>) => void;
+  onRemoveVaultEntity?: (entityId: string) => void;
+  onTogglePinVaultEntity?: (entityId: string) => void;
   onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
 }
 
@@ -348,6 +390,8 @@ export function AppWebStudioWorkspace({
   onApproveCurrentStage,
   onBounceBackStage,
   onAddVaultEntity,
+  onRemoveVaultEntity,
+  onTogglePinVaultEntity,
   onInspectVaultEntity,
 }: AppWebStudioWorkspaceProps) {
   const [svgShape, setSvgShape] = useState<SvgBadgeShape>('hex');
@@ -437,6 +481,12 @@ export function AppWebStudioWorkspace({
     [safeAccentHex]
   );
 
+  const requiredContrastFailures = useMemo(
+    () => getRequiredContrastFailures(contrastAudit),
+    [contrastAudit]
+  );
+  const hasRequiredContrastFailure = requiredContrastFailures.length > 0;
+
   const completedTasksCount = useMemo(
     () => prototypeTasks.filter((t) => t.done).length,
     [prototypeTasks]
@@ -459,7 +509,7 @@ export function AppWebStudioWorkspace({
         surface,
         menuLabel: activePreviewScreen.menuLabel,
         count: nextCount,
-        message: `Triggered "${room.appPrimaryCta}" on ${surfaceLabel} (${activePreviewScreen.menuLabel} tab · ${completedTasksCount}/${prototypeTasks.length} tasks synced · interaction #${nextCount}).`,
+        message: `Triggered "${room.appPrimaryCta}" on ${surfaceLabel} (${activePreviewScreen.menuLabel} tab · ${completedTasksCount}/${prototypeTasks.length} ${room.appOfflineReady ? 'offline tasks ready' : 'tasks checked (local)'} · interaction #${nextCount}).`,
       };
     });
   };
@@ -864,7 +914,8 @@ export function AppWebStudioWorkspace({
               {room.vaultEntities.map((ent) => (
                 <div
                   key={ent.id}
-                  className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3 flex items-center justify-between gap-3"
+                  data-testid={`app-vault-card-${ent.id}`}
+                  className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="h-14 w-14 rounded-lg overflow-hidden border border-[var(--border-hairline)] shrink-0">
@@ -882,15 +933,48 @@ export function AppWebStudioWorkspace({
                       </p>
                     </div>
                   </div>
-                  {onInspectVaultEntity && (
-                    <button
-                      type="button"
-                      onClick={() => onInspectVaultEntity(ent)}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
-                    >
-                      Inspect
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onInspectVaultEntity && (
+                      <button
+                        type="button"
+                        aria-label={`Inspect ${ent.name}`}
+                        onClick={() => onInspectVaultEntity(ent)}
+                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      >
+                        Inspect
+                      </button>
+                    )}
+                    {onTogglePinVaultEntity && (
+                      <ToggleButton
+                        pressed={ent.pinnedToWorldBible}
+                        data-testid={`app-vault-pin-${ent.id}`}
+                        aria-label={
+                          ent.pinnedToWorldBible
+                            ? `Unpin ${ent.name}`
+                            : `Pin ${ent.name}`
+                        }
+                        onClick={() => onTogglePinVaultEntity(ent.id)}
+                        className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                          ent.pinnedToWorldBible
+                            ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                            : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[#F59E0B] text-[var(--color-ink-primary)]'
+                        }`}
+                      >
+                        {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
+                      </ToggleButton>
+                    )}
+                    {onRemoveVaultEntity && (
+                      <button
+                        type="button"
+                        data-testid={`app-vault-remove-${ent.id}`}
+                        aria-label={`Remove ${ent.name}`}
+                        onClick={() => onRemoveVaultEntity(ent.id)}
+                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-ink-primary)] hover:text-[var(--color-status-danger-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -1209,13 +1293,26 @@ export function AppWebStudioWorkspace({
                 </div>
               );
             })}
-            <div className="rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/50 p-3 text-[var(--color-status-ok-ink)] tabular-nums">
+            <div
+              data-testid="stage6-offline-status"
+              data-offline-ready={room.appOfflineReady ? 'true' : 'false'}
+              className={`rounded-lg border p-3 tabular-nums ${
+                room.appOfflineReady
+                  ? 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
+                  : 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/60 text-[var(--color-accent-amber-ink)]'
+              }`}
+            >
               <div className="text-[11px] opacity-90">
-                Offline Queue &amp; Keyboard Focus Rings
+                Offline Storage &amp; Keyboard Focus Audit
               </div>
               <strong className="block text-sm mt-1">
-                {completedTasksCount}/{prototypeTasks.length} Synced · Verified ✓
+                {room.appOfflineReady
+                  ? `${completedTasksCount}/${prototypeTasks.length} Offline Ready`
+                  : 'Session Only · Not Offline Verified'}
               </strong>
+              <span className="block text-[11px] mt-1 opacity-90">
+                {completedTasksCount}/{prototypeTasks.length} Local Session Tasks · Manual Keyboard Check Required
+              </span>
             </div>
           </div>
         </section>
@@ -1247,13 +1344,56 @@ export function AppWebStudioWorkspace({
               </button>
               <button
                 type="button"
-                onClick={onApproveCurrentStage}
-                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                data-testid="stage7-signoff-button"
+                disabled={hasRequiredContrastFailure}
+                aria-describedby={
+                  hasRequiredContrastFailure
+                    ? 'stage7-contrast-remediation-alert'
+                    : undefined
+                }
+                onClick={() => {
+                  if (hasRequiredContrastFailure) return;
+                  onApproveCurrentStage();
+                }}
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] disabled:bg-[var(--color-surface-high)] disabled:text-[var(--color-text-muted)] disabled:border disabled:border-[var(--border-hairline)] disabled:cursor-not-allowed text-xs font-extrabold transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
-                Sign Off App Build ✓
+                {hasRequiredContrastFailure
+                  ? 'Sign Off App Build (Contrast Failed)'
+                  : 'Sign Off App Build ✓'}
               </button>
             </div>
           </div>
+
+          {hasRequiredContrastFailure && (
+            <div
+              id="stage7-contrast-remediation-alert"
+              role="alert"
+              data-testid="stage7-contrast-remediation-alert"
+              className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-3 text-xs text-[var(--color-status-danger-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="space-y-1">
+                <strong className="block font-bold">
+                  WCAG AA Contrast Gate Blocked — Sign-off disabled until required checks reach &ge; 4.5:1:
+                </strong>
+                <ul className="list-disc pl-4 space-y-0.5 tabular-nums">
+                  {requiredContrastFailures.map((failure) => (
+                    <li key={failure.id}>
+                      {failure.label}:{' '}
+                      <strong>{failure.check.ratio.toFixed(2)}:1</strong> (requires &ge; 4.5:1)
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                data-testid="stage7-fix-accent-stage1-button"
+                onClick={() => onUpdateRoom({ activeStage: 1 })}
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold shrink-0 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              >
+                Fix Accent in Stage 1
+              </button>
+            </div>
+          )}
 
           {previewCtaFeedback && (
             <div
@@ -1343,8 +1483,22 @@ export function AppWebStudioWorkspace({
                       <span className={t.done ? 'line-through text-[#9CA3AF]' : ''}>
                         {t.title}
                       </span>
-                      <span className="text-[11px] text-[#34D399] shrink-0">
-                        {t.done ? 'Synced ✓' : 'Queued'}
+                      <span
+                        className={`text-[11px] shrink-0 px-2 py-0.5 rounded-full border ${
+                          room.appOfflineReady
+                            ? 'text-[#34D399] border-[#10B981]/50 bg-[#064E3B]/30'
+                            : t.done
+                              ? 'text-[#E5E7EB] border-[#64748B]/70 bg-[#1E2636]'
+                              : 'text-[#9CA3AF] border-[#64748B]/50 bg-[#0B0E14]'
+                        }`}
+                      >
+                        {room.appOfflineReady
+                          ? t.done
+                            ? 'Offline Saved'
+                            : 'Queued'
+                          : t.done
+                            ? 'Checked (Local)'
+                            : 'Open (Session)'}
                       </span>
                     </ToggleButton>
                   ))}
@@ -1398,10 +1552,20 @@ export function AppWebStudioWorkspace({
                   </div>
                   <div className="p-3 rounded-lg bg-[#141923] border border-[#252530] space-y-1">
                     <span className="text-[11px] text-[#9CA3AF]">
-                      Offline Field Queue Status
+                      {room.appOfflineReady
+                        ? 'Offline Field Queue Status'
+                        : 'Local Session Queue Status'}
                     </span>
-                    <strong className="block text-[#34D399] tabular-nums">
-                      {completedTasksCount}/{prototypeTasks.length} Records Synced
+                    <strong
+                      className={`block tabular-nums ${
+                        room.appOfflineReady
+                          ? 'text-[#34D399]'
+                          : 'text-[#FBBF24]'
+                      }`}
+                    >
+                      {room.appOfflineReady
+                        ? `${completedTasksCount}/${prototypeTasks.length} Offline Ready`
+                        : `${completedTasksCount}/${prototypeTasks.length} Checked (Session Only · No SW)`}
                     </strong>
                   </div>
                 </TabPanel>
@@ -1435,8 +1599,17 @@ export function AppWebStudioWorkspace({
                       9:16 Sunlight (#F4F5F7)
                     </strong>
                   </div>
-                  <span className="text-[10px] font-bold text-[#047857]">
-                    Offline Ready
+                  <span
+                    data-testid="stage7-mobile-offline-badge"
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      room.appOfflineReady
+                        ? 'bg-[#D1FAE5] border-[#059669]/40 text-[#065F46]'
+                        : 'bg-[#FEF3C7] border-[#D97706]/50 text-[#78350F]'
+                    }`}
+                  >
+                    {room.appOfflineReady
+                      ? 'Offline Ready'
+                      : 'Session Only · No SW'}
                   </span>
                 </div>
 
@@ -1484,8 +1657,20 @@ export function AppWebStudioWorkspace({
                       >
                         {t.title}
                       </span>
-                      <span className="text-[10px] font-bold text-[#047857] shrink-0">
-                        {t.done ? 'Done' : 'Open'}
+                      <span
+                        className={`text-[10px] font-bold shrink-0 px-2 py-0.5 rounded-full ${
+                          room.appOfflineReady
+                            ? 'text-[#047857] bg-[#D1FAE5]'
+                            : 'text-[#374151] bg-[#E5E7EB]'
+                        }`}
+                      >
+                        {room.appOfflineReady
+                          ? t.done
+                            ? 'Saved'
+                            : 'Open'
+                          : t.done
+                            ? 'Local'
+                            : 'Open'}
                       </span>
                     </ToggleButton>
                   ))}
@@ -1530,9 +1715,10 @@ export function AppWebStudioWorkspace({
                     </strong>
                   </div>
                   <div>
-                    Offline Sync:{' '}
+                    {room.appOfflineReady ? 'Offline Storage:' : 'Session Tasks:'}{' '}
                     <strong>
-                      {completedTasksCount}/{prototypeTasks.length} Done
+                      {completedTasksCount}/{prototypeTasks.length}{' '}
+                      {room.appOfflineReady ? 'Saved' : 'Local (No SW)'}
                     </strong>
                   </div>
                 </TabPanel>

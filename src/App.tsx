@@ -4664,6 +4664,12 @@ export default function App() {
                 onAddVaultEntity={(ent) =>
                   handleAddStudioVaultEntity('app', ent)
                 }
+                onRemoveVaultEntity={(id) =>
+                  handleRemoveStudioVaultEntity('app', id)
+                }
+                onTogglePinVaultEntity={(id) =>
+                  handleTogglePinVaultEntity('app', id)
+                }
                 onInspectVaultEntity={(entity) =>
                   setInspectedVaultEntityKey({
                     studioId: entity.studioId,

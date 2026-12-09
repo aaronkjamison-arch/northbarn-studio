@@ -2832,7 +2832,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
       description:
         'Crisp layered SVG brand emblems & Ship-vs-Port dual-clock dial tested on #0B0E14 Dark and #F4F5F7 Sunlight.',
       reasonWhy: 'Maintains >= 7.4:1 contrast ratio across both export themes.',
-      imageUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+      imageUrl: '',
       pinnedToWorldBible: true,
       sourceLabel: 'Vector Vault',
     },
@@ -3084,7 +3084,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         appPrimaryCta: '',
         appAccentHex: '#F59E0B',
         appSvgBadgeText: '',
-        appOfflineReady: true,
+        appOfflineReady: false,
       },
       game: {
         studioId: 'game',
@@ -3173,7 +3173,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         appPrimaryCta: '',
         appAccentHex: '#38BDF8',
         appSvgBadgeText: '',
-        appOfflineReady: true,
+        appOfflineReady: false,
       },
       app: {
         studioId: 'app',
@@ -3192,7 +3192,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
             title: 'Obsidian Dark + Sunlight Paper',
             subtitle: '#0B0E14 Dark · #F4F5F7 Sunlight · WCAG AAA 14.2:1',
             mediumPrompt: 'Precision dual-theme product design system.',
-            previewUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+            previewUrl: '',
           },
         ],
         vaultEntities: appVault,
@@ -3257,7 +3257,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
           appPreset.appPrimaryCta ?? 'Lock Ship Time & Start Offline Buffer',
         appAccentHex: appPreset.appAccentHex ?? '#F59E0B',
         appSvgBadgeText: appPreset.appSvgBadgeText ?? 'PORT COMPANION',
-        appOfflineReady: true,
+        appOfflineReady: false,
       },
     },
   };
