@@ -39,6 +39,7 @@ import type { SemanticGenome } from '../../engine/semanticGenome';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
 import {
   buildAutoStyleSwitchWorkflow,
+  parseRunpodDispatchResponse,
   type ZeroApiStyleEngineId,
 } from '../../cloud-gpu/cloudGpuBridge';
 import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
@@ -260,6 +261,7 @@ export function FilmStudioWorkspace({
   const [runpodReason, setRunpodReason] = useState<string>('');
   const [runpodRunningPods, setRunpodRunningPods] = useState(0);
   const [stage5Notice, setStage5Notice] = useState<string | null>(null);
+  const [stage5NoticeIsError, setStage5NoticeIsError] = useState(false);
 
   // Custom Art Style form + Zero-API ComfyUI Automatic Style Switch (Stage 1 Step 3)
   const [customStyleName, setCustomStyleName] = useState('');
@@ -822,34 +824,36 @@ export function FilmStudioWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ shotPack }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        dispatched?: boolean;
-        jobId?: string;
-        message?: string;
-        error?: string;
-      };
+      const data = await res.json().catch(() => null);
 
       downloadJsonFile(fileName, shotPack);
 
-      if (data.dispatched && data.jobId) {
+      const parsed = parseRunpodDispatchResponse(res.ok, res.status, data);
+      if (parsed.outcome === 'queued') {
+        setStage5NoticeIsError(false);
         onUpdateFilmScene(scene.beatNumber, {
           criticStatus: 'queued_runpod',
-          runpodJobId: data.jobId,
+          runpodJobId: parsed.jobId,
         });
-        return `Beat ${scene.beatNumber} dispatched to RunPod Serverless (Job ${data.jobId}) + Shot Pack JSON downloaded.`;
+        return `Beat ${scene.beatNumber} dispatched to RunPod Serverless (Job ${parsed.jobId}) + Shot Pack JSON downloaded.`;
       }
 
-      onUpdateFilmScene(scene.beatNumber, {
-        criticStatus: 'queued_runpod',
-        runpodJobId: 'ShotPack v2 Ready',
-      });
+      if (parsed.outcome === 'error') {
+        setStage5NoticeIsError(true);
+        return `RunPod dispatch failed: ${parsed.error} Local Shot Pack ${fileName} was downloaded as backup.`;
+      }
+
+      setStage5NoticeIsError(false);
       return (
-        data.message ||
-        `Exported ${fileName} (northbarn.shotpack.v2) ready for RunPod Serverless or Antigravity.`
+        parsed.message ||
+        `Exported ${fileName} locally (northbarn.shotpack.v2) — not queued on RunPod Serverless.`
       );
-    } catch {
+    } catch (err) {
       downloadJsonFile(fileName, shotPack);
-      return `Exported ${fileName} locally for Antigravity / RunPod pickup.`;
+      setStage5NoticeIsError(true);
+      const errMsg =
+        err instanceof Error && err.message ? err.message : 'network error';
+      return `RunPod dispatch error (${errMsg}) — exported ${fileName} locally as backup.`;
     }
   };
 
@@ -3164,14 +3168,23 @@ export function FilmStudioWorkspace({
               )}
           </div>
 
-          {stage5Notice && (
-            <div
-              role="status"
-              className="rounded-lg bg-[#17171F] border border-[#38BDF8]/50 px-3.5 py-2 text-xs text-[#E0F2FE]"
-            >
-              {stage5Notice}
-            </div>
-          )}
+          <StatusRegion
+            variant={stage5NoticeIsError ? 'alert' : 'status'}
+            className={!stage5Notice ? '!m-0' : undefined}
+          >
+            {stage5Notice && (
+              <div
+                data-testid="stage5-dispatch-notice"
+                className={`rounded-lg border px-3.5 py-2.5 text-xs leading-snug ${
+                  stage5NoticeIsError
+                    ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
+                    : 'bg-[#17171F] border-[#38BDF8]/50 text-[#E0F2FE]'
+                }`}
+              >
+                {stage5Notice}
+              </div>
+            )}
+          </StatusRegion>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {room.filmScenes.map((sc) => (
@@ -3235,7 +3248,7 @@ export function FilmStudioWorkspace({
                         );
                         setStage5Notice(msg);
                       }}
-                      className="min-h-[36px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                     >
                       {runpodConfigured
                         ? 'Dispatch RunPod →'
