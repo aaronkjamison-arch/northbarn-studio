@@ -425,6 +425,13 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
   const dbPath = path.join(tmpDir, 'hub.db');
   const emptyDotenvPath = path.join(tmpDir, '.env.empty');
   fs.writeFileSync(emptyDotenvPath, '', 'utf8');
+  const fixtureDistDir = path.join(tmpDir, 'dist');
+  fs.mkdirSync(fixtureDistDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(fixtureDistDir, 'index.html'),
+    '<!doctype html><html><body>NorthBarn Test Dist</body></html>',
+    'utf8'
+  );
 
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -450,6 +457,7 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
       HOST: '127.0.0.1',
       PORT: String(port),
       NORTHBARN_DB_PATH: dbPath,
+      NORTHBARN_DIST_DIR: fixtureDistDir,
       DOTENV_CONFIG_PATH: emptyDotenvPath,
     },
     shell: false,

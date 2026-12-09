@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {buildViteFsDenyList} from './src/hub/viteSecurityGuard';
 
 export default defineConfig(() => {
   return {
@@ -39,6 +40,10 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      fs: {
+        strict: true,
+        deny: buildViteFsDenyList(path.resolve(__dirname)),
+      },
     },
   };
 });
