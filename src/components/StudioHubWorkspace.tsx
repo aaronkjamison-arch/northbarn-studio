@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { getIndoorRoomPreset } from '../world/cinemaStageStudio';
+import { ModalDialog } from './ui/ModalDialog';
 import type { DriveWorkspaceScanResult } from '../hub/googleDriveAuth';
 import {
   NORTH_BARN_HUB_STUDIOS,
@@ -1072,14 +1073,16 @@ export function StudioHubWorkspace({
       </div>
 
       {/* MANDATORY EXPLICIT USER CONFIRMATION MODAL FOR GOOGLE DRIVE MUTATIONS */}
-      {pendingDriveSave && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-drive-save-title"
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111621] p-5 shadow-2xl space-y-4">
+      <ModalDialog
+        open={Boolean(pendingDriveSave)}
+        onClose={onCancelSaveBeatToDrive}
+        canClose={!driveSaveBusy}
+        ariaLabelledBy="confirm-drive-save-title"
+        backdropClassName="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+        panelClassName="w-full max-w-md rounded-xl border border-slate-700 bg-[#111621] p-5 shadow-2xl space-y-4"
+      >
+        {pendingDriveSave && (
+          <>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3
@@ -1095,9 +1098,10 @@ export function StudioHubWorkspace({
               </div>
               <button
                 type="button"
+                disabled={driveSaveBusy}
                 onClick={onCancelSaveBeatToDrive}
                 aria-label="Cancel saving to Google Drive"
-                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1122,7 +1126,7 @@ export function StudioHubWorkspace({
                 type="button"
                 disabled={driveSaveBusy}
                 onClick={onCancelSaveBeatToDrive}
-                className="px-3.5 py-2 rounded-lg border border-slate-700 bg-[#0B0E14] text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-lg border border-slate-700 bg-[#0B0E14] text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1130,7 +1134,7 @@ export function StudioHubWorkspace({
                 type="button"
                 disabled={driveSaveBusy}
                 onClick={onConfirmSaveBeatToDrive}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-400 text-slate-950 text-xs font-semibold hover:bg-sky-300 transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-4 py-2 rounded-lg bg-sky-400 text-slate-950 text-xs font-semibold hover:bg-sky-300 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
               >
                 {driveSaveBusy ? (
                   <>
@@ -1148,9 +1152,9 @@ export function StudioHubWorkspace({
                 )}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
     </div>
   );
 }

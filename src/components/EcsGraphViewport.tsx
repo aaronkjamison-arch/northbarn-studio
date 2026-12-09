@@ -27,6 +27,7 @@ import {
   type EcsSimState,
 } from '../ecs-engine/ecsSim';
 import type { EcsCameraRig, EcsGameGenome } from '../ecs-engine/ecsWire';
+import { ModalDialog } from './ui/ModalDialog';
 import {
   formatShortcutBinding,
   isEditableTarget,
@@ -602,6 +603,7 @@ export const EcsGraphViewport = forwardRef<
 
     // Keyboard & mouse listeners on window/canvas
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (
         isEditableTarget(e.target) ||
         isEditableTarget(document.activeElement)
@@ -1408,83 +1410,81 @@ export const EcsGraphViewport = forwardRef<
       {/* =================================================================== */}
       {/* SINGLE FOCUSED PAUSE MODAL CARD                                     */}
       {/* =================================================================== */}
-      {hud.phase === 'paused' && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Game Paused"
-            className="w-full max-w-sm rounded-xl bg-[#0e1526] border border-slate-700 p-6 text-slate-100 shadow-2xl"
-          >
-            <h2 className="font-display text-xl font-bold text-white">
-              Simulation Paused
-            </h2>
-            <p className="mt-1 text-xs text-slate-400">
-              {genome.name} · {genome.genre}
-            </p>
+      <ModalDialog
+        open={hud.phase === 'paused'}
+        onClose={togglePause}
+        ariaLabel="Game Paused"
+        backdropClassName="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 p-4"
+        panelClassName="w-full max-w-sm rounded-xl bg-[#0e1526] border border-slate-700 p-6 text-slate-100 shadow-2xl"
+      >
+        <h2 className="font-display text-xl font-bold text-white">
+          Simulation Paused
+        </h2>
+        <p className="mt-1 text-xs text-slate-400">
+          {genome.name} · {genome.genre}
+        </p>
 
-            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg bg-slate-900/90 p-2.5">
-                <div className="text-[10px] uppercase text-slate-400">Score</div>
-                <div className="font-mono-tabular text-base font-bold text-white">
-                  {hud.score}
-                </div>
-              </div>
-              <div className="rounded-lg bg-slate-900/90 p-2.5">
-                <div className="text-[10px] uppercase text-slate-400">Cleared</div>
-                <div className="font-mono-tabular text-base font-bold text-white">
-                  {hud.hostilesCleared}
-                </div>
-              </div>
-              <div className="rounded-lg bg-slate-900/90 p-2.5">
-                <div className="text-[10px] uppercase text-slate-400">Rules Fired</div>
-                <div className="font-mono-tabular text-base font-bold text-sky-300">
-                  {hud.totalRuleFires}
-                </div>
-              </div>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-lg bg-slate-900/90 p-2.5">
+            <div className="text-[10px] uppercase text-slate-400">Score</div>
+            <div className="font-mono-tabular text-base font-bold text-white">
+              {hud.score}
             </div>
-
-            <div className="mt-5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={togglePause}
-                className="flex-1 min-h-[44px] min-w-[44px] py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer"
-                style={{ backgroundColor: genome.world.accentColor }}
-              >
-                Resume
-              </button>
-              <button
-                type="button"
-                onClick={() => startOrRestartGame('playing')}
-                className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
-              >
-                Restart
-              </button>
-              <button
-                type="button"
-                onClick={() => startOrRestartGame('title')}
-                className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
-              >
-                Title
-              </button>
+          </div>
+          <div className="rounded-lg bg-slate-900/90 p-2.5">
+            <div className="text-[10px] uppercase text-slate-400">Cleared</div>
+            <div className="font-mono-tabular text-base font-bold text-white">
+              {hud.hostilesCleared}
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-900/90 p-2.5">
+            <div className="text-[10px] uppercase text-slate-400">Rules Fired</div>
+            <div className="font-mono-tabular text-base font-bold text-sky-300">
+              {hud.totalRuleFires}
             </div>
           </div>
         </div>
-      )}
+
+        <div className="mt-5 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={togglePause}
+            className="flex-1 min-h-[44px] min-w-[44px] py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            style={{ backgroundColor: genome.world.accentColor }}
+          >
+            Resume
+          </button>
+          <button
+            type="button"
+            onClick={() => startOrRestartGame('playing')}
+            className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+          >
+            Restart
+          </button>
+          <button
+            type="button"
+            onClick={() => startOrRestartGame('title')}
+            className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+          >
+            Title
+          </button>
+        </div>
+      </ModalDialog>
 
       {/* =================================================================== */}
       {/* SINGLE FOCUSED VICTORY / GAME OVER MODAL CARD                       */}
       {/* =================================================================== */}
-      {hud.phase === 'gameover' && hud.endSummary && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/70 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={
-              hud.endSummary.outcome === 'victory' ? 'Victory' : 'Game Over'
-            }
-            className="w-full max-w-md rounded-xl bg-[#0e1526] border border-slate-700 p-6 text-slate-100 shadow-2xl"
-          >
+      <ModalDialog
+        open={Boolean(hud.phase === 'gameover' && hud.endSummary)}
+        onClose={() => startOrRestartGame('title')}
+        ariaLabel={
+          hud.endSummary?.outcome === 'victory' ? 'Victory' : 'Game Over'
+        }
+        backdropClassName="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/70 p-4"
+        panelClassName="w-full max-w-md rounded-xl bg-[#0e1526] border border-slate-700 p-6 text-slate-100 shadow-2xl"
+      >
+        {hud.endSummary && (
+          <>
             <div
               className="text-xs font-semibold uppercase tracking-wider"
               style={{
@@ -1539,7 +1539,7 @@ export const EcsGraphViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
-                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer"
+                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                 style={{ backgroundColor: genome.world.accentColor }}
               >
                 {hud.endSummary.outcome === 'victory'
@@ -1549,14 +1549,14 @@ export const EcsGraphViewport = forwardRef<
               <button
                 type="button"
                 onClick={() => startOrRestartGame('title')}
-                className="min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
                 Title Screen
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
     </div>
   );
 });

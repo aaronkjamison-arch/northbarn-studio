@@ -14,6 +14,12 @@ import {
 } from './Tabs';
 import { ToggleButton } from './ToggleButton';
 import { StatusRegion } from './StatusRegion';
+import {
+  ModalDialog,
+  shouldDismissModalOnBackdropClick,
+  type ModalDialogProps,
+} from './ModalDialog';
+import { handleDialogKeyDown } from '../../hooks/useDialogA11y';
 import { AiXRayDrawer } from '../AiXRayDrawer';
 import { CloudGpuDrawer } from '../CloudGpuDrawer';
 import { AgentManualModal } from '../northbarn/AgentManualModal';
@@ -908,4 +914,149 @@ test('PhysicsEngineViewport and EcsGraphViewport HUD buttons are >=44px, keyboar
     ecsToolbar.slice(0, 3000),
     /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)|\bw-9 h-9\b/
   );
+});
+
+test('ModalDialog enforces accessible name, dialog semantics, fixed/absolute overlays, and canClose gating', () => {
+  // Compile-time accessible name union contract check (never executed)
+  const _assertTypeContract = () => {
+    // @ts-expect-error ModalDialog requires either ariaLabelledBy or ariaLabel
+    const missingName: ModalDialogProps = {
+      open: true,
+      onClose: () => {},
+      children: null,
+    };
+    // @ts-expect-error ModalDialog forbids passing both ariaLabelledBy and ariaLabel
+    const bothNames: ModalDialogProps = {
+      open: true,
+      onClose: () => {},
+      ariaLabelledBy: 'title-id',
+      ariaLabel: 'Title',
+      children: null,
+    };
+    return [missingName, bothNames];
+  };
+  assert.equal(typeof _assertTypeContract, 'function');
+
+  // Closed modal renders nothing
+  const closedHtml = renderToStaticMarkup(
+    React.createElement(
+      ModalDialog,
+      {
+        open: false,
+        onClose: () => {},
+        ariaLabel: 'Hidden Dialog',
+      },
+      React.createElement('p', null, 'Hidden')
+    )
+  );
+  assert.equal(closedHtml, '');
+
+  // Open modal with ariaLabelledBy and fixed backdrop
+  const labelledByHtml = renderToStaticMarkup(
+    React.createElement(
+      ModalDialog,
+      {
+        open: true,
+        onClose: () => {},
+        ariaLabelledBy: 'sample-dialog-title',
+        backdropClassName: 'fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4',
+        panelClassName: 'max-w-lg w-full rounded-2xl p-6',
+      },
+      React.createElement('h2', { id: 'sample-dialog-title' }, 'Sample Title')
+    )
+  );
+  assert.match(labelledByHtml, /class="fixed inset-0 z-50 bg-black\/80/);
+  const labelledByDialogTag = labelledByHtml.match(/<div\b[^>]*role="dialog"[^>]*>/)?.[0] ?? '';
+  assert.match(labelledByDialogTag, /\brole="dialog"/);
+  assert.match(labelledByDialogTag, /\baria-modal="true"/);
+  assert.match(labelledByDialogTag, /\baria-labelledby="sample-dialog-title"/);
+  assert.doesNotMatch(labelledByDialogTag, /\baria-label=/);
+  assert.match(labelledByDialogTag, /\btabindex="-1"/i);
+  assert.match(labelledByDialogTag, /max-w-lg w-full rounded-2xl p-6/);
+
+  // Open modal with ariaLabel and absolute viewport-scoped backdrop
+  const labelledHtml = renderToStaticMarkup(
+    React.createElement(
+      ModalDialog,
+      {
+        open: true,
+        onClose: () => {},
+        ariaLabel: 'Game Paused',
+        backdropClassName: 'absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 p-4',
+        panelClassName: 'w-full max-w-sm rounded-xl p-6',
+      },
+      React.createElement('button', { type: 'button' }, 'Resume')
+    )
+  );
+  assert.match(labelledHtml, /class="absolute inset-0 z-20 flex items-center justify-center/);
+  const labelledDialogTag = labelledHtml.match(/<div\b[^>]*role="dialog"[^>]*>/)?.[0] ?? '';
+  assert.match(labelledDialogTag, /\brole="dialog"/);
+  assert.match(labelledDialogTag, /\baria-modal="true"/);
+  assert.match(labelledDialogTag, /\baria-label="Game Paused"/);
+  assert.doesNotMatch(labelledDialogTag, /\baria-labelledby=/);
+  assert.match(labelledDialogTag, /\btabindex="-1"/i);
+
+  // Backdrop click gating respects canClose, ignores clicks inside panel, and blocks drag-out releases
+  const backdropNode = { id: 'backdrop' };
+  const panelNode = { id: 'panel' };
+  assert.equal(shouldDismissModalOnBackdropClick(true, backdropNode, backdropNode), true);
+  assert.equal(shouldDismissModalOnBackdropClick(false, backdropNode, backdropNode), false);
+  assert.equal(shouldDismissModalOnBackdropClick(true, panelNode, backdropNode), false);
+  assert.equal(shouldDismissModalOnBackdropClick(true, backdropNode, backdropNode, false), false);
+  assert.equal(shouldDismissModalOnBackdropClick(true, backdropNode, backdropNode, true), true);
+
+  const modalDialogSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ui/ModalDialog.tsx'),
+    'utf8'
+  );
+  assert.match(
+    modalDialogSrc,
+    /pointerDownOnBackdropRef/,
+    'ModalDialog.tsx must track pointerDownOnBackdropRef to guard against drag-out accidental dismissal'
+  );
+  assert.match(modalDialogSrc, /onPointerDown=/);
+  assert.match(modalDialogSrc, /onMouseDown=/);
+
+  // Escape dismissal respects canClose via useDialogA11y's handleDialogKeyDown
+  let closedCount = 0;
+  const fakeContainer = {
+    focus() {},
+    contains() {
+      return true;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  assert.equal(
+    handleDialogKeyDown(
+      { key: 'Escape', preventDefault() {}, stopPropagation() {} },
+      {
+        container: fakeContainer,
+        activeElement: fakeContainer,
+        canClose: false,
+        onClose: () => {
+          closedCount += 1;
+        },
+      }
+    ),
+    false
+  );
+  assert.equal(closedCount, 0);
+
+  assert.equal(
+    handleDialogKeyDown(
+      { key: 'Escape', preventDefault() {}, stopPropagation() {} },
+      {
+        container: fakeContainer,
+        activeElement: fakeContainer,
+        canClose: true,
+        onClose: () => {
+          closedCount += 1;
+        },
+      }
+    ),
+    true
+  );
+  assert.equal(closedCount, 1);
 });

@@ -15,6 +15,7 @@ import { VaultImage } from './VaultImage';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { KeyboardResizableSplitter } from '../a11y/KeyboardResizableSplitter';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
+import { ModalDialog } from '../ui/ModalDialog';
 import {
   VAULT_SAVE_ERROR_EVENT,
   type VaultSaveErrorDetail,
@@ -219,6 +220,7 @@ export function JarvisSideSnapDock({
   useEffect(() => {
     if (!jarvisBusy) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onStopJarvis();
@@ -1330,14 +1332,15 @@ export function JarvisSideSnapDock({
         </Tabs>
       </ViewportOverlayFrame>
 
-      {zoomContactSheet && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="contact-sheet-zoom-title"
-          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
-        >
-          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-5 space-y-3 text-[var(--color-ink-primary)]">
+      <ModalDialog
+        open={Boolean(zoomContactSheet)}
+        onClose={() => setZoomContactSheet(null)}
+        ariaLabelledBy="contact-sheet-zoom-title"
+        backdropClassName="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+        panelClassName="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-5 space-y-3 text-[var(--color-ink-primary)]"
+      >
+        {zoomContactSheet && (
+          <>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2
@@ -1353,7 +1356,7 @@ export function JarvisSideSnapDock({
               <button
                 type="button"
                 onClick={() => setZoomContactSheet(null)}
-                className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
+                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Close
               </button>
@@ -1377,9 +1380,9 @@ export function JarvisSideSnapDock({
                 </li>
               ))}
             </ul>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
     </>
   );
 }

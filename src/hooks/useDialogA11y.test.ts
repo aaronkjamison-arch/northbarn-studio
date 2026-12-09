@@ -422,3 +422,114 @@ test('interactive controls have no bare outline-none, file inputs and canvases a
     'FilmDirectorPanel audio toggle button must have an accessible aria-label'
   );
 });
+
+test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/*.tsx uses ModalDialog or full useDialogA11y contract', () => {
+  const rootFiles = [
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    ...walkTsxFiles(path.resolve(process.cwd(), 'src/components')),
+  ];
+
+  const dialogOpeningTagRe =
+    /<[A-Za-z][A-Za-z0-9.]*\b[^>]*\brole=(?:"dialog"|'dialog'|\{\s*['"]dialog['"]\s*\})[^>]*>/gs;
+
+  for (const file of rootFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    const dialogTags = [...source.matchAll(dialogOpeningTagRe)].map(
+      (match) => match[0]
+    );
+    if (dialogTags.length === 0) continue;
+
+    if (rel === 'src/components/ui/ModalDialog.tsx') {
+      assert.equal(
+        dialogTags.length,
+        1,
+        `${rel} must render exactly one role="dialog" container`
+      );
+      const modalTag = dialogTags[0];
+      assert.match(modalTag, /\baria-modal="true"/, `${rel} dialog tag must set aria-modal="true"`);
+      assert.match(modalTag, /\btabIndex=\{-1\}/, `${rel} dialog tag must set tabIndex={-1}`);
+      assert.match(modalTag, /\baria-labelledby=/, `${rel} dialog tag must forward aria-labelledby`);
+      assert.match(modalTag, /\baria-label=/, `${rel} dialog tag must forward aria-label`);
+      assert.match(source, /useDialogA11y\(/, `${rel} must wire useDialogA11y`);
+      continue;
+    }
+
+    // TopBar.tsx renders one documented non-modal popover (#shortcuts-popover) without aria-modal
+    if (rel === 'src/components/TopBar.tsx') {
+      assert.equal(
+        dialogTags.length,
+        1,
+        `${rel} must not add unmanaged modal role="dialog" elements beyond #shortcuts-popover`
+      );
+      assert.match(
+        dialogTags[0],
+        /\bid="shortcuts-popover"\s+role="dialog"\s+aria-label="Keyboard Shortcuts"/
+      );
+      assert.doesNotMatch(dialogTags[0], /\baria-modal="true"/);
+      assert.match(source, /e\.key === 'Escape'/);
+      assert.match(source, /shortcutsTriggerRef\.current\?\.focus\(\)/);
+      continue;
+    }
+
+    assert.match(
+      source,
+      /useDialogA11y\(/,
+      `${rel} renders role="dialog" without <ModalDialog> or useDialogA11y(`
+    );
+
+    for (const [idx, tag] of dialogTags.entries()) {
+      const compactTag = tag.replace(/\s+/g, ' ');
+      assert.match(
+        tag,
+        /\baria-modal="true"/,
+        `${rel} dialog tag #${idx + 1} missing aria-modal="true": ${compactTag}`
+      );
+      assert.match(
+        tag,
+        /\btabIndex=\{-1\}/,
+        `${rel} dialog tag #${idx + 1} missing tabIndex={-1}: ${compactTag}`
+      );
+      assert.match(
+        tag,
+        /\baria-label(?:ledby)?=/,
+        `${rel} dialog tag #${idx + 1} missing aria-labelledby or aria-label: ${compactTag}`
+      );
+    }
+  }
+
+  const migratedFiles = [
+    'src/App.tsx',
+    'src/components/StudioHubWorkspace.tsx',
+    'src/components/EcsGraphViewport.tsx',
+    'src/components/PhysicsEngineViewport.tsx',
+    'src/components/northbarn/UnifiedHubLanding.tsx',
+    'src/components/northbarn/FilmStudioWorkspace.tsx',
+    'src/components/northbarn/JarvisSideSnapDock.tsx',
+  ];
+
+  for (const rel of migratedFiles) {
+    const source = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.match(source, /<ModalDialog\b/, `${rel} must use shared <ModalDialog>`);
+    assert.doesNotMatch(
+      source,
+      /\brole=(?:"dialog"|'dialog'|\{\s*['"]dialog['"]\s*\})/,
+      `${rel} must not keep raw role="dialog" elements`
+    );
+  }
+
+  const escapeGuardedFiles = [
+    'src/components/northbarn/JarvisSideSnapDock.tsx',
+    'src/components/EcsGraphViewport.tsx',
+    'src/components/PhysicsEngineViewport.tsx',
+  ];
+
+  for (const rel of escapeGuardedFiles) {
+    const source = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.match(
+      source,
+      /if\s*\(\s*e\.defaultPrevented\s*\)\s*return;/,
+      `${rel} must guard window keydown listener with if (e.defaultPrevented) return;`
+    );
+  }
+});
