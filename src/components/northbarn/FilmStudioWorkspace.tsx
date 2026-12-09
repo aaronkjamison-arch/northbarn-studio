@@ -3614,7 +3614,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setSampleModalStyle(null)}
-                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)]"
+                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Close Sample
               </button>
@@ -3635,7 +3635,7 @@ export function FilmStudioWorkspace({
                   onUpdateRoom({ lockedStyleId: sampleModalStyle.id });
                   setSampleModalStyle(null);
                 }}
-                className="min-h-[44px] min-w-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 ✓ Lock This Art Style Pack
               </button>
@@ -3662,7 +3662,7 @@ export function FilmStudioWorkspace({
           <button
             type="button"
             onClick={() => setPopOutReaderOpen(false)}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             Close Reader
           </button>
@@ -3674,7 +3674,7 @@ export function FilmStudioWorkspace({
             onUpdateRoom({ storyOrConceptText: e.target.value })
           }
           aria-label="Full story and visual continuity script"
-          className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed"
+          className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
         />
         <div className="space-y-2">
           <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">

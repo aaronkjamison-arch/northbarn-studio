@@ -1891,7 +1891,7 @@ export function UnifiedHubLanding({
               />
             </div>
 
-            <p className="text-xs text-[var(--color-status-healthy)] bg-[var(--color-surface-lowest)] border border-[var(--color-status-emerald)]/40 rounded-xl p-3.5">
+            <p className="text-xs text-[var(--color-status-ok-ink)] bg-[var(--color-surface-lowest)] border border-[var(--color-status-emerald)]/40 rounded-xl p-3.5">
               {clearCupReveal
                 ? `Clear-Cup Mechanism: ${activeSandboxTrick.clearCupMechanism}`
                 : `Audience Effect: ${activeSandboxTrick.magicianSummary}`}
@@ -1929,7 +1929,7 @@ export function UnifiedHubLanding({
                   max={100}
                   value={illusionIntensity}
                   onChange={(e) => setIllusionIntensity(Number(e.target.value))}
-                  className="accent-[#F59E0B]"
+                  className="studio-slider min-h-[44px] min-w-[44px] px-1 accent-[#F59E0B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 />
                 <span className="font-mono text-[var(--color-accent-primary)] tabular-nums">
                   {illusionIntensity}%

@@ -4727,7 +4727,7 @@ export default function App() {
                 </strong>
                 :
               </p>
-              <ul className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3.5 text-xs font-mono text-[var(--color-status-healthy)] space-y-1">
+              <ul className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3.5 text-xs font-mono text-[var(--color-status-ok-ink)] space-y-1">
                 {pendingDriveSave.filesToCreate.map((f) => (
                   <li key={f}>{f}</li>
                 ))}

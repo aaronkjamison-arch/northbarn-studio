@@ -2008,21 +2008,21 @@ export const PhysicsEngineViewport = forwardRef<
           <button
             type="button"
             onClick={() => syncPhase('playing')}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Resume Match
           </button>
           <button
             type="button"
             onClick={restartMatch}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 cursor-pointer"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Restart Match
           </button>
           <button
             type="button"
             onClick={() => syncPhase('title')}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/80 cursor-pointer"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/80 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Return to Arena Preview
           </button>
@@ -2082,14 +2082,14 @@ export const PhysicsEngineViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={restartMatch}
-                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
+                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
                 Play Again
               </button>
               <button
                 type="button"
                 onClick={() => syncPhase('title')}
-                className="min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-lg border border-slate-700 text-slate-200 text-sm font-medium hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-lg border border-slate-700 text-slate-200 text-sm font-medium hover:bg-slate-800 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
                 Arena View
               </button>

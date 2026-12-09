@@ -996,12 +996,26 @@ test('ModalDialog enforces accessible name, dialog semantics, fixed/absolute ove
   assert.doesNotMatch(labelledDialogTag, /\baria-labelledby=/);
   assert.match(labelledDialogTag, /\btabindex="-1"/i);
 
-  // Backdrop click gating respects canClose and ignores clicks inside panel
+  // Backdrop click gating respects canClose, ignores clicks inside panel, and blocks drag-out releases
   const backdropNode = { id: 'backdrop' };
   const panelNode = { id: 'panel' };
   assert.equal(shouldDismissModalOnBackdropClick(true, backdropNode, backdropNode), true);
   assert.equal(shouldDismissModalOnBackdropClick(false, backdropNode, backdropNode), false);
   assert.equal(shouldDismissModalOnBackdropClick(true, panelNode, backdropNode), false);
+  assert.equal(shouldDismissModalOnBackdropClick(true, backdropNode, backdropNode, false), false);
+  assert.equal(shouldDismissModalOnBackdropClick(true, backdropNode, backdropNode, true), true);
+
+  const modalDialogSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ui/ModalDialog.tsx'),
+    'utf8'
+  );
+  assert.match(
+    modalDialogSrc,
+    /pointerDownOnBackdropRef/,
+    'ModalDialog.tsx must track pointerDownOnBackdropRef to guard against drag-out accidental dismissal'
+  );
+  assert.match(modalDialogSrc, /onPointerDown=/);
+  assert.match(modalDialogSrc, /onMouseDown=/);
 
   // Escape dismissal respects canClose via useDialogA11y's handleDialogKeyDown
   let closedCount = 0;

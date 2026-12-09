@@ -20,9 +20,10 @@ const DEFAULT_BACKDROP_CLASS_NAME =
 export function shouldDismissModalOnBackdropClick(
   canClose: boolean,
   target: unknown,
-  currentTarget: unknown
+  currentTarget: unknown,
+  pointerStartedOnBackdrop = true
 ): boolean {
-  return canClose && target === currentTarget;
+  return canClose && pointerStartedOnBackdrop && target === currentTarget;
 }
 
 /**
@@ -42,6 +43,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownOnBackdropRef = useRef(false);
 
   useDialogA11y({
     open,
@@ -57,12 +59,21 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   return (
     <div
       className={backdropClassName}
+      onPointerDown={(event) => {
+        pointerDownOnBackdropRef.current = event.target === event.currentTarget;
+      }}
+      onMouseDown={(event) => {
+        pointerDownOnBackdropRef.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
+        const pointerStartedOnBackdrop = pointerDownOnBackdropRef.current;
+        pointerDownOnBackdropRef.current = false;
         if (
           shouldDismissModalOnBackdropClick(
             canClose,
             event.target,
-            event.currentTarget
+            event.currentTarget,
+            pointerStartedOnBackdrop
           )
         ) {
           onClose();

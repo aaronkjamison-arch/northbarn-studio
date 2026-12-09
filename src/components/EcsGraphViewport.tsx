@@ -1449,7 +1449,7 @@ export const EcsGraphViewport = forwardRef<
           <button
             type="button"
             onClick={togglePause}
-            className="flex-1 min-h-[44px] min-w-[44px] py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer"
+            className="flex-1 min-h-[44px] min-w-[44px] py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
             style={{ backgroundColor: genome.world.accentColor }}
           >
             Resume
@@ -1457,14 +1457,14 @@ export const EcsGraphViewport = forwardRef<
           <button
             type="button"
             onClick={() => startOrRestartGame('playing')}
-            className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Restart
           </button>
           <button
             type="button"
             onClick={() => startOrRestartGame('title')}
-            className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] py-2 px-3.5 rounded-lg bg-slate-800 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Title
           </button>
@@ -1539,7 +1539,7 @@ export const EcsGraphViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
-                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer"
+                className="flex-1 min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                 style={{ backgroundColor: genome.world.accentColor }}
               >
                 {hud.endSummary.outcome === 'victory'
@@ -1549,7 +1549,7 @@ export const EcsGraphViewport = forwardRef<
               <button
                 type="button"
                 onClick={() => startOrRestartGame('title')}
-                className="min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
                 Title Screen
               </button>

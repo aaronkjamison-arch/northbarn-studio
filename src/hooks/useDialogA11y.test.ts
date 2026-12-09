@@ -429,30 +429,44 @@ test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/
     ...walkTsxFiles(path.resolve(process.cwd(), 'src/components')),
   ];
 
+  const dialogOpeningTagRe =
+    /<[A-Za-z][A-Za-z0-9.]*\b[^>]*\brole=(?:"dialog"|'dialog'|\{\s*['"]dialog['"]\s*\})[^>]*>/gs;
+
   for (const file of rootFiles) {
     const source = fs.readFileSync(file, 'utf8');
     const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
-    const matches = [...source.matchAll(/role="dialog"/g)];
-    if (matches.length === 0) continue;
+    const dialogTags = [...source.matchAll(dialogOpeningTagRe)].map(
+      (match) => match[0]
+    );
+    if (dialogTags.length === 0) continue;
 
     if (rel === 'src/components/ui/ModalDialog.tsx') {
+      assert.equal(
+        dialogTags.length,
+        1,
+        `${rel} must render exactly one role="dialog" container`
+      );
+      const modalTag = dialogTags[0];
+      assert.match(modalTag, /\baria-modal="true"/, `${rel} dialog tag must set aria-modal="true"`);
+      assert.match(modalTag, /\btabIndex=\{-1\}/, `${rel} dialog tag must set tabIndex={-1}`);
+      assert.match(modalTag, /\baria-labelledby=/, `${rel} dialog tag must forward aria-labelledby`);
+      assert.match(modalTag, /\baria-label=/, `${rel} dialog tag must forward aria-label`);
       assert.match(source, /useDialogA11y\(/, `${rel} must wire useDialogA11y`);
-      assert.match(source, /aria-modal="true"/, `${rel} must set aria-modal="true"`);
-      assert.match(source, /tabIndex=\{-1\}/, `${rel} must set tabIndex={-1}`);
-      assert.match(source, /aria-labelledby=/, `${rel} must forward aria-labelledby`);
-      assert.match(source, /aria-label=/, `${rel} must forward aria-label`);
       continue;
     }
 
     // TopBar.tsx renders one documented non-modal popover (#shortcuts-popover) without aria-modal
     if (rel === 'src/components/TopBar.tsx') {
       assert.equal(
-        matches.length,
+        dialogTags.length,
         1,
         `${rel} must not add unmanaged modal role="dialog" elements beyond #shortcuts-popover`
       );
-      assert.match(source, /id="shortcuts-popover"\s+role="dialog"\s+aria-label="Keyboard Shortcuts"/);
-      assert.doesNotMatch(source, /aria-modal="true"/);
+      assert.match(
+        dialogTags[0],
+        /\bid="shortcuts-popover"\s+role="dialog"\s+aria-label="Keyboard Shortcuts"/
+      );
+      assert.doesNotMatch(dialogTags[0], /\baria-modal="true"/);
       assert.match(source, /e\.key === 'Escape'/);
       assert.match(source, /shortcutsTriggerRef\.current\?\.focus\(\)/);
       continue;
@@ -463,21 +477,25 @@ test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/
       /useDialogA11y\(/,
       `${rel} renders role="dialog" without <ModalDialog> or useDialogA11y(`
     );
-    assert.match(
-      source,
-      /aria-modal="true"/,
-      `${rel} renders role="dialog" without aria-modal="true"`
-    );
-    assert.match(
-      source,
-      /tabIndex=\{-1\}/,
-      `${rel} renders role="dialog" without tabIndex={-1}`
-    );
-    assert.match(
-      source,
-      /aria-label(?:ledby)?=/,
-      `${rel} renders role="dialog" without aria-labelledby or aria-label`
-    );
+
+    for (const [idx, tag] of dialogTags.entries()) {
+      const compactTag = tag.replace(/\s+/g, ' ');
+      assert.match(
+        tag,
+        /\baria-modal="true"/,
+        `${rel} dialog tag #${idx + 1} missing aria-modal="true": ${compactTag}`
+      );
+      assert.match(
+        tag,
+        /\btabIndex=\{-1\}/,
+        `${rel} dialog tag #${idx + 1} missing tabIndex={-1}: ${compactTag}`
+      );
+      assert.match(
+        tag,
+        /\baria-label(?:ledby)?=/,
+        `${rel} dialog tag #${idx + 1} missing aria-labelledby or aria-label: ${compactTag}`
+      );
+    }
   }
 
   const migratedFiles = [
@@ -495,7 +513,7 @@ test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/
     assert.match(source, /<ModalDialog\b/, `${rel} must use shared <ModalDialog>`);
     assert.doesNotMatch(
       source,
-      /role="dialog"/,
+      /\brole=(?:"dialog"|'dialog'|\{\s*['"]dialog['"]\s*\})/,
       `${rel} must not keep raw role="dialog" elements`
     );
   }
