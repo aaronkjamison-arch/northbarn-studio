@@ -9,6 +9,103 @@ import {
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
 
+export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
+const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export type SvgBadgeShape = 'hex' | 'shield' | 'circle';
+
+export function escapeHtmlSvg(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function sanitizeAccentHex(
+  value: string | null | undefined,
+  fallback: string = DEFAULT_APP_ACCENT_HEX
+): string {
+  const safeFallback = STRICT_HEX_COLOR_RE.test(fallback)
+    ? fallback
+    : DEFAULT_APP_ACCENT_HEX;
+  if (typeof value !== 'string') {
+    return safeFallback;
+  }
+  return STRICT_HEX_COLOR_RE.test(value) ? value : safeFallback;
+}
+
+export function buildAppBrandSvgMarkup(options: {
+  appAccentHex?: string | null;
+  appSvgBadgeText?: string | null;
+  svgShape: SvgBadgeShape;
+}): string {
+  const accent = sanitizeAccentHex(options.appAccentHex);
+  const badge = escapeHtmlSvg((options.appSvgBadgeText || 'NORTH BARN').slice(0, 22));
+  const outerPath =
+    options.svgShape === 'hex'
+      ? '<polygon points="60,8 106,34 106,86 60,112 14,86 14,34" fill="#0B0E14" stroke="' +
+        accent +
+        '" stroke-width="4"/>'
+      : options.svgShape === 'shield'
+        ? '<path d="M60 10 L104 28 V62 C104 88 84 106 60 114 C36 106 16 88 16 62 V28 Z" fill="#0B0E14" stroke="' +
+          accent +
+          '" stroke-width="4"/>'
+        : '<circle cx="60" cy="60" r="48" fill="#0B0E14" stroke="' +
+          accent +
+          '" stroke-width="4"/>';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">${outerPath}<path d="M36 74 L60 34 L84 74 Z" fill="none" stroke="${accent}" stroke-width="3.5"/><circle cx="60" cy="62" r="7" fill="${accent}"/><text x="60" y="96" text-anchor="middle" fill="#F4F4F5" font-family="sans-serif" font-size="8" font-weight="700">${badge}</text></svg>`;
+}
+
+export function buildDualThemeBundleHtml(options: {
+  projectTitle: string;
+  appAccentHex?: string | null;
+  appHeadline: string;
+  storyOrConceptText: string;
+  appPrimaryCta: string;
+  appSvgBadgeText?: string | null;
+  svgShape: SvgBadgeShape;
+}): string {
+  const safeAccent = sanitizeAccentHex(options.appAccentHex);
+  const svgMarkup = buildAppBrandSvgMarkup({
+    appAccentHex: safeAccent,
+    appSvgBadgeText: options.appSvgBadgeText,
+    svgShape: options.svgShape,
+  });
+  const safeTitle = escapeHtmlSvg(options.projectTitle);
+  const safeHeadline = escapeHtmlSvg(options.appHeadline);
+  const safeConcept = escapeHtmlSvg(options.storyOrConceptText);
+  const safeCta = escapeHtmlSvg(options.appPrimaryCta);
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${safeTitle}</title>
+<style>
+  :root { --bg: #0B0E14; --surface: #141923; --ink: #F4F5F7; --muted: #9CA3AF; --accent: ${safeAccent}; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #F4F5F7; --surface: #FFFFFF; --ink: #111827; --muted: #4B5563; }
+  }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 2rem; }
+  .card { max-width: 680px; margin: 0 auto; background: var(--surface); border-radius: 16px; padding: 2rem; border: 1px solid rgba(128,128,128,0.22); }
+  .cta { background: var(--accent); color: #09090B; border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 700; cursor: pointer; }
+</style>
+</head>
+<body>
+  <main class="card">
+    ${svgMarkup}
+    <h1>${safeHeadline}</h1>
+    <p>${safeConcept}</p>
+    <button class="cta">${safeCta}</button>
+  </main>
+</body>
+</html>`;
+}
+
 export interface AppWebStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
   onUpdateRoom: (patch: Partial<IsolatedStudioRoomState>) => void;
@@ -53,7 +150,7 @@ export function AppWebStudioWorkspace({
   onBounceBackStage,
   onAddVaultEntity,
 }: AppWebStudioWorkspaceProps) {
-  const [svgShape, setSvgShape] = useState<'hex' | 'shield' | 'circle'>('hex');
+  const [svgShape, setSvgShape] = useState<SvgBadgeShape>('hex');
   const [uiStateMode, setUiStateMode] = useState<
     'populated' | 'empty' | 'loading' | 'error'
   >('populated');
@@ -74,24 +171,20 @@ export function AppWebStudioWorkspace({
     STUDIO_STAGE_DEFINITIONS.app.find((s) => s.stage === room.activeStage) ??
     STUDIO_STAGE_DEFINITIONS.app[0];
 
-  const generatedSvgMarkup = useMemo(() => {
-    const accent = room.appAccentHex || '#F59E0B';
-    const badge = (room.appSvgBadgeText || 'NORTH BARN').slice(0, 22);
-    const outerPath =
-      svgShape === 'hex'
-        ? '<polygon points="60,8 106,34 106,86 60,112 14,86 14,34" fill="#0B0E14" stroke="' +
-          accent +
-          '" stroke-width="4"/>'
-        : svgShape === 'shield'
-          ? '<path d="M60 10 L104 28 V62 C104 88 84 106 60 114 C36 106 16 88 16 62 V28 Z" fill="#0B0E14" stroke="' +
-            accent +
-            '" stroke-width="4"/>'
-          : '<circle cx="60" cy="60" r="48" fill="#0B0E14" stroke="' +
-            accent +
-            '" stroke-width="4"/>';
+  const safeAccentHex = useMemo(
+    () => sanitizeAccentHex(room.appAccentHex),
+    [room.appAccentHex]
+  );
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">${outerPath}<path d="M36 74 L60 34 L84 74 Z" fill="none" stroke="${accent}" stroke-width="3.5"/><circle cx="60" cy="62" r="7" fill="${accent}"/><text x="60" y="96" text-anchor="middle" fill="#F4F4F5" font-family="sans-serif" font-size="8" font-weight="700">${badge}</text></svg>`;
-  }, [room.appAccentHex, room.appSvgBadgeText, svgShape]);
+  const generatedSvgMarkup = useMemo(
+    () =>
+      buildAppBrandSvgMarkup({
+        appAccentHex: safeAccentHex,
+        appSvgBadgeText: room.appSvgBadgeText,
+        svgShape,
+      }),
+    [safeAccentHex, room.appSvgBadgeText, svgShape]
+  );
 
   const svgDataUrl = useMemo(
     () =>
@@ -100,31 +193,15 @@ export function AppWebStudioWorkspace({
   );
 
   const handleDownloadBundle = () => {
-    const htmlSpec = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${room.projectTitle}</title>
-<style>
-  :root { --bg: #0B0E14; --surface: #141923; --ink: #F4F5F7; --muted: #9CA3AF; --accent: ${room.appAccentHex}; }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #F4F5F7; --surface: #FFFFFF; --ink: #111827; --muted: #4B5563; }
-  }
-  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 2rem; }
-  .card { max-width: 680px; margin: 0 auto; background: var(--surface); border-radius: 16px; padding: 2rem; border: 1px solid rgba(128,128,128,0.22); }
-  .cta { background: var(--accent); color: #09090B; border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 700; cursor: pointer; }
-</style>
-</head>
-<body>
-  <main class="card">
-    ${generatedSvgMarkup}
-    <h1>${room.appHeadline}</h1>
-    <p>${room.storyOrConceptText}</p>
-    <button class="cta">${room.appPrimaryCta}</button>
-  </main>
-</body>
-</html>`;
+    const htmlSpec = buildDualThemeBundleHtml({
+      projectTitle: room.projectTitle,
+      appAccentHex: safeAccentHex,
+      appHeadline: room.appHeadline,
+      storyOrConceptText: room.storyOrConceptText,
+      appPrimaryCta: room.appPrimaryCta,
+      appSvgBadgeText: room.appSvgBadgeText,
+      svgShape,
+    });
     const blob = new Blob([htmlSpec], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -242,9 +319,11 @@ export function AppWebStudioWorkspace({
                 </label>
                 <select
                   id="app-accent-select"
-                  value={room.appAccentHex}
+                  value={safeAccentHex}
                   onChange={(e) =>
-                    onUpdateRoom({ appAccentHex: e.target.value })
+                    onUpdateRoom({
+                      appAccentHex: sanitizeAccentHex(e.target.value),
+                    })
                   }
                   className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
                 >
@@ -313,7 +392,7 @@ export function AppWebStudioWorkspace({
                   {room.storyOrConceptText}
                 </p>
                 <span
-                  style={{ backgroundColor: room.appAccentHex }}
+                  style={{ backgroundColor: safeAccentHex }}
                   className="inline-block px-3 py-1.5 rounded-lg text-[#09090B] text-xs font-bold"
                 >
                   {room.appPrimaryCta}
@@ -331,7 +410,7 @@ export function AppWebStudioWorkspace({
                   {room.storyOrConceptText}
                 </p>
                 <span
-                  style={{ backgroundColor: room.appAccentHex }}
+                  style={{ backgroundColor: safeAccentHex }}
                   className="inline-block px-3 py-1.5 rounded-lg text-[#09090B] text-xs font-bold"
                 >
                   {room.appPrimaryCta}
@@ -729,7 +808,7 @@ export function AppWebStudioWorkspace({
 
               <button
                 type="button"
-                style={{ backgroundColor: room.appAccentHex }}
+                style={{ backgroundColor: safeAccentHex }}
                 className="min-h-[40px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold"
               >
                 {room.appPrimaryCta}
@@ -774,7 +853,7 @@ export function AppWebStudioWorkspace({
 
               <button
                 type="button"
-                style={{ backgroundColor: room.appAccentHex }}
+                style={{ backgroundColor: safeAccentHex }}
                 className="w-full min-h-[42px] rounded-xl text-[#09090B] text-xs font-extrabold"
               >
                 {room.appPrimaryCta}
