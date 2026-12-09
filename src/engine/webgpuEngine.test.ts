@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildVertexCsrAdjacency,
+  buildWebGpuFallbackProbeReport,
+  formatWebGpuInitFallbackReason,
   probeWebGpuHardware,
   runCpuTaubinRelax,
   runWgslTaubinMeshRelax,
+  type WebGpuProbeReport,
 } from './webgpuEngine';
 import { SEED_ARCHETYPES } from './archetypes';
 import { compileSemanticGenome } from './meshCompiler';
@@ -71,4 +77,62 @@ test('probeWebGpuHardware returns safe WebGL2 recommendation in headless/Node en
   const report = await probeWebGpuHardware(true);
   assert.equal(report.recommendedBackend, 'webgl2');
   assert.equal(typeof report.adapterLabel, 'string');
+});
+
+test('buildWebGpuFallbackProbeReport downgrades recommendedBackend to webgl2 and surfaces init failure reason', () => {
+  const hwProbe: WebGpuProbeReport = {
+    supported: true,
+    hardwareAccelerated: true,
+    adapterLabel: 'Hardware WebGPU Adapter',
+    maxBufferMiB: 512,
+    maxStorageMiB: 256,
+    maxWorkgroupSize: 256,
+    features: ['shader-f16'],
+    recommendedBackend: 'webgpu',
+    requiredLimits: {},
+  };
+
+  const reason = formatWebGpuInitFallbackReason(new Error('requestDevice failed'));
+  assert.equal(reason, 'requestDevice failed');
+  assert.equal(
+    formatWebGpuInitFallbackReason(null),
+    'WebGPURenderer.init() failed'
+  );
+
+  const fallbackReport = buildWebGpuFallbackProbeReport(hwProbe, reason);
+  assert.equal(fallbackReport.recommendedBackend, 'webgl2');
+  assert.equal(fallbackReport.fallbackReason, 'requestDevice failed');
+  assert.equal(
+    fallbackReport.adapterLabel,
+    'Hardware WebGPU Adapter (WebGL2 fallback: requestDevice failed)'
+  );
+  // Idempotent if applied twice
+  const second = buildWebGpuFallbackProbeReport(fallbackReport, reason);
+  assert.equal(second.adapterLabel, fallbackReport.adapterLabel);
+});
+
+test('StudioViewport re-populates scene groups on WebGPU fallback and guards async WebGPURenderer disposal', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const viewportSrc = fs.readFileSync(
+    path.join(__dirname, '../components/StudioViewport.tsx'),
+    'utf8'
+  );
+
+  // Backdrop, assembly/skeleton/cutter, and physics overlay effects must all depend on webGpuFallbackForced
+  const fallbackDepMatches =
+    viewportSrc.match(/webGpuFallbackForced\s*,?\s*\]\s*\)/g) ?? [];
+  assert.ok(
+    fallbackDepMatches.length >= 4,
+    `Expected renderer init + 3 scene sync effects to depend on webGpuFallbackForced, found ${fallbackDepMatches.length}`
+  );
+
+  // Guard async WebGPURenderer.dispose() Promise rejection on failed init teardown
+  assert.match(
+    viewportSrc,
+    /Promise\.resolve\(renderer\.dispose\(\)\)\.catch\(/
+  );
+
+  // Dispose scene groups and live gridHelper on renderer teardown
+  assert.match(viewportSrc, /disposeModelGroupChildren\(modelGroup\)/);
+  assert.match(viewportSrc, /disposeOwnedGroupChildren\(physicsGroup\)/);
 });

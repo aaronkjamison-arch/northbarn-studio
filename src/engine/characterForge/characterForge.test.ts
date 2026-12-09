@@ -23,6 +23,7 @@ import {
 } from './organicSdfMesher';
 import {
   bakeCharacterAlbedo2048,
+  decodeReferenceImages,
   unwrapCharacterMeshUvs,
 } from './referenceTextureBaker';
 import {
@@ -178,6 +179,11 @@ test('Elven Queen hero build exports 40k-80k tris, >=50 bones, >=5 clips, sculpt
   );
 
   // 6. Silk gown cloth dynamics & twin front braid secondary swing during walk clip
+  assert.equal(
+    report.clothBackend,
+    'cpu-pbd',
+    `Expected truthful clothBackend === 'cpu-pbd', got ${report.clothBackend}`
+  );
   assert.ok(
     report.physicsMetrics.walkGownMaxDisplacementM > 0.025,
     `Expected PBD silk gown motion > 25mm during walk, got ${report.physicsMetrics.walkGownMaxDisplacementM.toFixed(4)}m`
@@ -356,24 +362,16 @@ test('Multi-view reference projection (1-4 views with camera alignment), clip re
 });
 
 test('validateCharacterForgeSpec accepts valid matching specs and preserves overrides', () => {
-  const defaultSpec = validateCharacterForgeSpec();
-  assert.equal(defaultSpec.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
-  assert.equal(defaultSpec.prompt, ELVEN_QUEEN_SAMPLE_SPEC.prompt);
-
-  const emptyObjSpec = validateCharacterForgeSpec({});
-  assert.equal(emptyObjSpec.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
-  assert.equal(emptyObjSpec.prompt, ELVEN_QUEEN_SAMPLE_SPEC.prompt);
-
   const sampleSpec = validateCharacterForgeSpec(ELVEN_QUEEN_SAMPLE_SPEC);
   assert.equal(sampleSpec.id, ELVEN_QUEEN_SAMPLE_SPEC.id);
   assert.equal(sampleSpec.targetTriangles, 60000);
 
   const namedElvenSpec = validateCharacterForgeSpec({
-    name: 'Projected Elven Ranger',
+    name: 'Projected Elven Sovereign',
     targetTriangles: 44000,
     sculpt: { gownSilkHex: '#195443' },
   });
-  assert.equal(namedElvenSpec.name, 'Projected Elven Ranger');
+  assert.equal(namedElvenSpec.name, 'Projected Elven Sovereign');
   assert.equal(namedElvenSpec.targetTriangles, 44000);
   assert.equal(namedElvenSpec.sculpt?.gownSilkHex, '#195443');
 
@@ -390,11 +388,6 @@ test('validateCharacterForgeSpec accepts valid matching specs and preserves over
   });
   assert.equal(crimsonPromptOnly.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
   assert.match(crimsonPromptOnly.prompt, /crimson dress/i);
-
-  const goldenShieldmaidenSpec = validateCharacterForgeSpec({
-    name: 'Golden Shieldmaiden',
-  });
-  assert.equal(goldenShieldmaidenSpec.name, 'Golden Shieldmaiden');
 });
 
 test('validateCharacterForgeSpec fails closed on non-matching prompts/specs with imported and TRELLIS.2 .glb guidance', () => {
@@ -504,6 +497,44 @@ test('validateCharacterForgeSpec fails closed on non-matching prompts/specs with
       prompt: '   ',
     },
     'explicitly blank prompt'
+  );
+  assertRejectsWithGuidance(undefined, 'omitted spec');
+  assertRejectsWithGuidance({}, 'empty object spec');
+  assertRejectsWithGuidance(
+    { name: '   ', prompt: '   ' },
+    'whitespace-only name and prompt'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Forest Ranger' },
+    'non-elven ranger keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Arcane Mage' },
+    'non-elven mage keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Elder Wizard' },
+    'non-elven wizard keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Twilight Mystic' },
+    'non-elven mystic keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Grove Druid' },
+    'non-elven druid keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Field Healer' },
+    'non-elven healer keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Valkyrie Captain' },
+    'non-elven valkyrie keyword'
+  );
+  assertRejectsWithGuidance(
+    { name: 'Golden Shieldmaiden' },
+    'non-elven shieldmaiden keyword'
   );
 });
 
@@ -931,4 +962,272 @@ test('buildHumanoidClipsWithClothAndHair deduplicates requestedClips and falls b
     dedupedFive.map((c) => c.name),
     ['idle', 'walk', 'kneel', 'head_turn', 'reach']
   );
+});
+
+test('cloth PBD simulation truthfully reports clothBackend === cpu-pbd even when navigator.gpu is mocked', async () => {
+  const originalNavigatorDesc = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'navigator'
+  );
+  const mockGpu = {
+    async requestAdapter() {
+      return {
+        isFallbackAdapter: false,
+        info: { isFallbackAdapter: false, description: 'Mock Hardware GPU' },
+        async requestDevice() {
+          return {
+            destroy() {},
+            createShaderModule() {
+              return {};
+            },
+            createComputePipeline() {
+              return {};
+            },
+          };
+        },
+      };
+    },
+  };
+
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: { ...(globalThis.navigator ?? {}), gpu: mockGpu },
+  });
+
+  try {
+    const rig = buildHumanoidRigDefinition(1.74);
+    const clips = await buildHumanoidClipsWithClothAndHair({
+      rig,
+      requestedClips: ['idle', 'walk', 'kneel', 'head_turn', 'reach'],
+      preferCpu: false,
+    });
+    assert.ok(clips.length >= 5);
+    for (const clip of clips) {
+      assert.equal(
+        clip.clothBackend,
+        'cpu-pbd',
+        `Expected clip "${clip.name}" to report clothBackend === 'cpu-pbd'`
+      );
+    }
+  } finally {
+    if (originalNavigatorDesc) {
+      Object.defineProperty(globalThis, 'navigator', originalNavigatorDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  }
+});
+
+test('decodeReferenceImages fails closed on malformed rgbaPixels and corrupt dataUrl images', async () => {
+  // 1. Malformed rgbaPixels dimensions
+  await assert.rejects(
+    () =>
+      decodeReferenceImages([
+        {
+          slot: 'front',
+          name: 'bad-dims.png',
+          rgbaPixels: new Uint8Array(16),
+          width: 0,
+          height: 2,
+        },
+      ]),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /bad-dims\.png/);
+      assert.match(err.message, /front/);
+      return true;
+    }
+  );
+
+  // 2. Truncated rgbaPixels buffer
+  await assert.rejects(
+    () =>
+      decodeReferenceImages([
+        {
+          slot: 'side',
+          name: 'short-buf.png',
+          rgbaPixels: new Uint8Array(12),
+          width: 2,
+          height: 2,
+        },
+      ]),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /short-buf\.png/);
+      assert.match(err.message, /side/);
+      assert.match(err.message, /16/);
+      return true;
+    }
+  );
+
+  // 3. Missing both rgbaPixels and dataUrl
+  await assert.rejects(
+    () =>
+      decodeReferenceImages([
+        {
+          slot: 'back',
+          name: 'empty-ref.png',
+        },
+      ]),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /empty-ref\.png/);
+      assert.match(err.message, /back/);
+      return true;
+    }
+  );
+
+  // 4. Browser Image / Canvas decode failure paths (img.onerror, missing 2D context, drawImage throw)
+  const originalDocumentDesc = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'document'
+  );
+  const originalImageDesc = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'Image'
+  );
+
+  try {
+    // 4a. img.onerror
+    class ErrorImage {
+      crossOrigin = '';
+      naturalWidth = 0;
+      naturalHeight = 0;
+      width = 0;
+      height = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    Object.defineProperty(globalThis, 'Image', {
+      configurable: true,
+      writable: true,
+      value: ErrorImage,
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: {
+        createElement() {
+          return {
+            width: 0,
+            height: 0,
+            getContext() {
+              return null;
+            },
+          };
+        },
+      },
+    });
+
+    await assert.rejects(
+      () =>
+        decodeReferenceImages([
+          {
+            slot: 'three_quarter',
+            name: 'corrupt.png',
+            dataUrl: 'data:image/png;base64,NOT_VALID_PNG',
+          },
+        ]),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /corrupt\.png/);
+        assert.match(err.message, /three_quarter/);
+        return true;
+      }
+    );
+
+    // 4b. Missing 2D canvas context
+    class LoadImage {
+      crossOrigin = '';
+      naturalWidth = 4;
+      naturalHeight = 4;
+      width = 4;
+      height = 4;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    Object.defineProperty(globalThis, 'Image', {
+      configurable: true,
+      writable: true,
+      value: LoadImage,
+    });
+
+    await assert.rejects(
+      () =>
+        decodeReferenceImages([
+          {
+            slot: 'front',
+            name: 'no-ctx.png',
+            dataUrl: 'data:image/png;base64,AAAA',
+          },
+        ]),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /no-ctx\.png/);
+        assert.match(err.message, /front/);
+        assert.match(err.message, /2D canvas context/i);
+        return true;
+      }
+    );
+
+    // 4c. drawImage throws during decode
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: {
+        createElement() {
+          return {
+            width: 0,
+            height: 0,
+            getContext() {
+              return {
+                drawImage() {
+                  throw new Error('tainted canvas draw error');
+                },
+                getImageData() {
+                  return { data: new Uint8ClampedArray(64) };
+                },
+              };
+            },
+          };
+        },
+      },
+    });
+
+    await assert.rejects(
+      () =>
+        decodeReferenceImages([
+          {
+            slot: 'back',
+            name: 'tainted.png',
+            dataUrl: 'data:image/png;base64,AAAA',
+          },
+        ]),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /tainted\.png/);
+        assert.match(err.message, /back/);
+        assert.match(err.message, /tainted canvas draw error/);
+        return true;
+      }
+    );
+  } finally {
+    if (originalDocumentDesc) {
+      Object.defineProperty(globalThis, 'document', originalDocumentDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).document;
+    }
+    if (originalImageDesc) {
+      Object.defineProperty(globalThis, 'Image', originalImageDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).Image;
+    }
+  }
 });

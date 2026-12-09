@@ -778,93 +778,8 @@ export function evaluateForwardKinematics(
 }
 
 // ============================================================================
-// WEBGPU / CPU POSITION-BASED DYNAMICS (PBD) CLOTH & PENDULUM BRAID SOLVER
+// CPU POSITION-BASED DYNAMICS (PBD) CLOTH & PENDULUM BRAID SOLVER
 // ============================================================================
-const WGSL_PBD_INTEGRATE_SHADER = /* wgsl */ `
-struct SimParams {
-  count : u32,
-  dt : f32,
-  damping : f32,
-  gravity : f32,
-};
-@group(0) @binding(0) var<uniform> sim : SimParams;
-@group(0) @binding(1) var<storage, read_write> pos : array<f32>;
-@group(0) @binding(2) var<storage, read_write> prevPos : array<f32>;
-@group(0) @binding(3) var<storage, read> invMass : array<f32>;
-
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
-  let i = gid.x;
-  if (i >= sim.count) { return; }
-  let w = invMass[i];
-  if (w <= 0.0) { return; }
-  let base = i * 3u;
-  let px = pos[base];
-  let py = pos[base + 1u];
-  let pz = pos[base + 2u];
-  let vx = (px - prevPos[base]) * sim.damping;
-  let vy = (py - prevPos[base + 1u]) * sim.damping;
-  let vz = (pz - prevPos[base + 2u]) * sim.damping;
-  prevPos[base] = px;
-  prevPos[base + 1u] = py;
-  prevPos[base + 2u] = pz;
-  pos[base] = px + vx;
-  pos[base + 1u] = max(0.012, py + vy + sim.gravity * sim.dt * sim.dt);
-  pos[base + 2u] = pz + vz;
-}
-`;
-
-let cachedWebGpuPbdSupported: boolean | null = null;
-
-async function probeWebGpuPbdCompute(preferCpu: boolean): Promise<boolean> {
-  if (preferCpu) return false;
-  if (cachedWebGpuPbdSupported !== null) return cachedWebGpuPbdSupported;
-  if (typeof navigator === 'undefined') {
-    cachedWebGpuPbdSupported = false;
-    return false;
-  }
-  const nav = navigator as unknown as {
-    gpu?: {
-      requestAdapter(): Promise<{
-        isFallbackAdapter?: boolean;
-        info?: { isFallbackAdapter?: boolean; description?: string };
-        requestDevice(): Promise<{
-          destroy(): void;
-          createShaderModule(d: { code: string }): unknown;
-          createComputePipeline(d: unknown): unknown;
-        }>;
-      } | null>;
-    };
-  };
-  if (!nav.gpu?.requestAdapter) {
-    cachedWebGpuPbdSupported = false;
-    return false;
-  }
-  try {
-    const adapter = await nav.gpu.requestAdapter();
-    if (
-      !adapter ||
-      adapter.isFallbackAdapter ||
-      adapter.info?.isFallbackAdapter ||
-      /SwiftShader|llvmpipe|Software/i.test(adapter.info?.description ?? '')
-    ) {
-      cachedWebGpuPbdSupported = false;
-      return false;
-    }
-    const dev = await adapter.requestDevice();
-    const mod = dev.createShaderModule({ code: WGSL_PBD_INTEGRATE_SHADER });
-    dev.createComputePipeline({
-      layout: 'auto',
-      compute: { module: mod, entryPoint: 'main' },
-    });
-    dev.destroy();
-    cachedWebGpuPbdSupported = true;
-    return true;
-  } catch {
-    cachedWebGpuPbdSupported = false;
-    return false;
-  }
-}
 
 function collidePointWithCapsule(
   p: Vec3,
@@ -933,7 +848,6 @@ export async function simulateClothAndHairForClip(options: {
 }): Promise<ClothAndHairBakedTracks> {
   const { rig, times, poseAtTime } = options;
   const s = rig.heightScale;
-  const usedWebGpu = await probeWebGpuPbdCompute(Boolean(options.preferCpu));
 
   // -------------------------------------------------------------------------
   // 1. PBD Cloth Grid: 12 radial columns x 4 vertical rings (waist -> hem)
@@ -1357,7 +1271,7 @@ export async function simulateClothAndHairForClip(options: {
   }
 
   return {
-    clothBackend: usedWebGpu ? 'webgpu-pbd' : 'cpu-pbd',
+    clothBackend: 'cpu-pbd',
     bakedBoneRotations,
     maxGownDisplacementM: Number(maxGownDisplacementM.toFixed(4)),
     maxBraidSwingRad: Number(maxBraidSwingRad.toFixed(4)),

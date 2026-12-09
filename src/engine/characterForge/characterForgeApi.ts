@@ -59,7 +59,7 @@ const UNSUPPORTED_SPEC_GUIDANCE =
   'For other characters, creatures, props, or silhouettes, import an external .glb asset or generate one with TRELLIS.2 (.glb).';
 
 const SUPPORTED_ARCHETYPE_PATTERN =
-  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|starlight|queen|princess|empress|monarch|sovereign|duchess|lady|maiden|shieldmaiden|noblewoman|sorceress|enchantress|priestess|oracle|valkyrie|ranger|mage|wizard|mystic|druid|healer|gown|dress|robe|robes|silk|circlet|tiara|braid|braids|pointed ears)\b/i;
+  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|starlight|queen|princess|empress|monarch|sovereign|duchess|lady|maiden|noblewoman|sorceress|enchantress|priestess|oracle|gown|dress|robe|robes|silk|circlet|tiara|braid|braids|pointed ears)\b/i;
 
 const INCOMPATIBLE_ARCHETYPE_PATTERN =
   /\b(mech|mecha|robot|robots|robotic|android|cyborg|automaton|droid|drone|cyberpunk|sci fi|scifi|futuristic|spaceship|starship|starfighter|aircraft|vehicle|car|truck|tank|motorcycle|hovercraft|spacesuit|astronaut|exosuit|exo suit|power armor|space marine|dragon|wyvern|griffin|phoenix|wolf|dog|cat|horse|bear|lion|tiger|shark|eagle|bird|snake|serpent|spider|insect|fish|whale|dino|dinosaur|monster|beast|creature|alien|demon|devil|gargoyle|golem|zombie|skeleton|ghoul|orc|goblin|troll|ogre|dwarf|dwarven|minotaur|centaur|werewolf|hockey|goalie|skater|football|basketball|baseball|soccer|boxer|athlete|soldier|marine|trooper|commando|sniper|pilot|firefighter|police|cop|detective|cowboy|pirate|viking|samurai|ninja|knight|paladin|barbarian|gladiator|blacksmith|lumberjack|fisherman|chef|doctor|surgeon|skateboarder|guitarist|drummer|rockstar|rapper|business|businessman|tuxedo|suit|jeans|hoodie|jacket|sneakers|tactical|helmet|armor|armour|armored|armoured|plate mail|chainmail|shield|rifle|gun|blaster|weapon|beard|bearded|mustache|moustache|building|castle|house|barn|stadium|arena|chair|table|tree)\b/i;
@@ -109,14 +109,19 @@ function normalizeSpecText(text: string): string {
 export function validateCharacterForgeSpec(
   inputSpec?: Partial<CharacterForgeSpec>
 ): CharacterForgeSpec {
+  if (inputSpec === undefined) {
+    throw new Error(
+      `Unsupported Character Forge spec ("(missing spec)"): a spec is required; pass ELVEN_QUEEN_SAMPLE_SPEC explicitly for the sample character. ${UNSUPPORTED_SPEC_GUIDANCE}`
+    );
+  }
+
   const hasExplicitPrompt =
-    inputSpec !== undefined &&
     Object.prototype.hasOwnProperty.call(inputSpec, 'prompt') &&
     inputSpec.prompt !== undefined;
 
-  const rawId = inputSpec?.id?.trim() ?? '';
-  const rawName = inputSpec?.name?.trim() ?? '';
-  const rawPrompt = inputSpec?.prompt?.trim() ?? '';
+  const rawId = inputSpec.id?.trim() ?? '';
+  const rawName = inputSpec.name?.trim() ?? '';
+  const rawPrompt = inputSpec.prompt?.trim() ?? '';
 
   const normalizedId = normalizeSpecText(rawId);
   const normalizedName = normalizeSpecText(rawName);
@@ -140,6 +145,25 @@ export function validateCharacterForgeSpec(
     }
   }
 
+  for (const field of NUMERIC_SPEC_FIELDS) {
+    assertFiniteNumericField(label, field, inputSpec[field]);
+  }
+  if (inputSpec.sculpt) {
+    for (const field of NUMERIC_SCULPT_FIELDS) {
+      assertFiniteNumericField(
+        label,
+        `sculpt.${field}`,
+        inputSpec.sculpt[field]
+      );
+    }
+  }
+
+  if (rawName.length === 0 && rawPrompt.length === 0) {
+    throw new Error(
+      `Unsupported Character Forge spec ("${label}"): name or prompt is required; pass ELVEN_QUEEN_SAMPLE_SPEC explicitly for the sample character. ${UNSUPPORTED_SPEC_GUIDANCE}`
+    );
+  }
+
   const defaultNameLower = ELVEN_QUEEN_SAMPLE_SPEC.name.toLowerCase();
   const defaultPromptLower = ELVEN_QUEEN_SAMPLE_SPEC.prompt.toLowerCase();
   const hasCustomName =
@@ -161,21 +185,6 @@ export function validateCharacterForgeSpec(
     throw new Error(
       `Unsupported Character Forge spec ("${label}"): character name does not match the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
     );
-  }
-
-  if (inputSpec) {
-    for (const field of NUMERIC_SPEC_FIELDS) {
-      assertFiniteNumericField(label, field, inputSpec[field]);
-    }
-    if (inputSpec.sculpt) {
-      for (const field of NUMERIC_SCULPT_FIELDS) {
-        assertFiniteNumericField(
-          label,
-          `sculpt.${field}`,
-          inputSpec.sculpt[field]
-        );
-      }
-    }
   }
 
   return {
