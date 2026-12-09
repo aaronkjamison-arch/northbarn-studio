@@ -180,11 +180,11 @@ export function SqliteSyncInspectorDrawer({
           {sqliteSaveError && (
             <StatusRegion
               variant="alert"
-              className="rounded-xl bg-[var(--color-surface-lowest)] border border-red-400/50 p-4 space-y-2.5"
+              className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-status-danger)] p-4 space-y-2.5"
             >
               <div className="flex items-start gap-2.5">
                 <AlertTriangle
-                  className="w-4 h-4 text-red-400 shrink-0 mt-0.5"
+                  className="w-4 h-4 text-[var(--color-status-danger)] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <div className="space-y-1 min-w-0">
@@ -420,7 +420,7 @@ export function SqliteSyncInspectorDrawer({
                     <p
                       className={
                         entry.status === 'error'
-                          ? 'text-red-400 leading-relaxed'
+                          ? 'text-[var(--color-status-danger)] leading-relaxed'
                           : entry.status === 'warn'
                             ? 'text-[var(--color-accent-primary)] leading-relaxed'
                             : 'text-[var(--color-ink-soft)] leading-relaxed'

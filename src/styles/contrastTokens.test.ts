@@ -5,6 +5,7 @@ import test from 'node:test';
 
 const INDEX_CSS_PATH = path.resolve(process.cwd(), 'src/index.css');
 const APP_TSX_PATH = path.resolve(process.cwd(), 'src/App.tsx');
+const NORTHBARN_COMPONENTS_DIR = path.resolve(process.cwd(), 'src', 'components', 'northbarn');
 
 const REQUIRED_TOKENS = [
   '--color-text-muted',
@@ -29,6 +30,7 @@ const OBSIDIAN_SURFACE_TOKENS = [
   '--color-accent-amber-ink',
   '--color-accent-sky',
   '--color-accent-sky-ink',
+  '--color-accent-sky-on-fill',
   '--color-status-healthy',
   '--color-status-ok-ink',
   '--color-status-danger',
@@ -88,13 +90,62 @@ function extractBlockTokens(css: string, blockHeaderPattern: RegExp): Record<str
   return tokens;
 }
 
+/**
+ * Extract CSS custom property rgba(...) values from a selector block in src/index.css.
+ */
+function extractBlockRgbaTokens(
+  css: string,
+  blockHeaderPattern: RegExp
+): Record<string, [number, number, number, number]> {
+  const match = css.match(blockHeaderPattern);
+  assert.ok(match && match[1], `Could not find CSS block matching ${blockHeaderPattern}`);
+  const body = match[1];
+  const tokens: Record<string, [number, number, number, number]> = {};
+  const propRe =
+    /(--color-[a-z0-9-]+)\s*:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9]*\.?[0-9]+)\s*\)\s*;/g;
+  let propMatch: RegExpExecArray | null;
+  while ((propMatch = propRe.exec(body)) !== null) {
+    tokens[propMatch[1]] = [
+      Number(propMatch[2]),
+      Number(propMatch[3]),
+      Number(propMatch[4]),
+      Number(propMatch[5]),
+    ];
+  }
+  return tokens;
+}
+
+/**
+ * Alpha-composite an sRGB rgba(...) color over an opaque 6-digit hex background.
+ */
+function compositeRgbaOverHex(
+  rgba: [number, number, number, number],
+  bgHex: string
+): string {
+  const [fgR, fgG, fgB, alpha] = rgba;
+  const [bgR, bgG, bgB] = parseHexColor(bgHex).map((channel) => channel * 255);
+  const blend = (fg: number, bg: number): string =>
+    Math.round(fg * alpha + bg * (1 - alpha))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${blend(fgR, bgR)}${blend(fgG, bgG)}${blend(fgB, bgB)}`.toUpperCase();
+}
+
 const cssContent = fs.readFileSync(INDEX_CSS_PATH, 'utf8');
 const themeTokens = extractBlockTokens(cssContent, /@theme\s*\{([\s\S]*?)\}/);
 const darkTokens = extractBlockTokens(
   cssContent,
   /:root\s*,\s*\[data-theme=['"]dark['"]\]\s*\{([\s\S]*?)\}/
 );
+const darkRgbaTokens = extractBlockRgbaTokens(
+  cssContent,
+  /:root\s*,\s*\[data-theme=['"]dark['"]\]\s*\{([\s\S]*?)\}/
+);
 const lightTokens = extractBlockTokens(
+  cssContent,
+  /\[data-theme=['"]light['"]\]\s*\{([\s\S]*?)\}/
+);
+const lightRgbaTokens = extractBlockRgbaTokens(
   cssContent,
   /\[data-theme=['"]light['"]\]\s*\{([\s\S]*?)\}/
 );
@@ -214,7 +265,17 @@ test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', ()
 });
 
 test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
-  const lightSurfaces = ['#FFFFFF', '#F4F5F7', '#F8FAFC', '#F1F5F9'] as const;
+  const lightSurfaces = [
+    lightTokens['--color-surface-low'],
+    lightTokens['--color-surface-canvas'],
+    lightTokens['--color-surface-container'],
+    lightTokens['--color-surface-high'],
+    lightTokens['--color-surface-highest'],
+    lightTokens['--color-surface-lowest'],
+  ] as const;
+
+  assert.equal(lightTokens['--color-surface-lowest'], '#E5E7EB');
+  assert.equal(lightTokens['--color-surface-highest'], '#E2E8F0');
 
   const textTokens: SemanticTokenName[] = [
     '--color-text-muted',
@@ -254,6 +315,7 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
       '--color-accent-sky-ink',
       '--color-status-healthy',
       '--color-status-ok-ink',
+      '--color-status-danger',
       '--color-status-danger-ink',
     ] as const) {
       const fg = lightTokens[token];
@@ -263,6 +325,62 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
         `Sunlight Paper light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 4.5:1`
       );
     }
+  }
+});
+
+test('paired sky fill and alpha-composited danger button tokens meet WCAG 2.2 AA in both themes', () => {
+  const themes = [
+    { name: 'dark', hex: darkTokens, rgba: darkRgbaTokens },
+    { name: 'light', hex: lightTokens, rgba: lightRgbaTokens },
+  ] as const;
+
+  for (const theme of themes) {
+    const skyRatio = contrastRatio(
+      theme.hex['--color-accent-sky-on-fill'],
+      theme.hex['--color-accent-sky']
+    );
+    assert.ok(
+      skyRatio >= 4.5,
+      `${theme.name} --color-accent-sky-on-fill (${theme.hex['--color-accent-sky-on-fill']}) on --color-accent-sky (${theme.hex['--color-accent-sky']}) has contrast ${skyRatio.toFixed(2)}:1, expected >= 4.5:1`
+    );
+
+    const dangerBgRgba = theme.rgba['--color-status-danger-bg'];
+    assert.ok(dangerBgRgba, `Missing rgba --color-status-danger-bg in ${theme.name} theme`);
+    const compositedDangerBg = compositeRgbaOverHex(
+      dangerBgRgba,
+      theme.hex['--color-surface-low']
+    );
+    const dangerInkRatio = contrastRatio(
+      theme.hex['--color-status-danger-ink'],
+      compositedDangerBg
+    );
+    assert.ok(
+      dangerInkRatio >= 4.5,
+      `${theme.name} --color-status-danger-ink (${theme.hex['--color-status-danger-ink']}) on composited --color-status-danger-bg (${compositedDangerBg} over ${theme.hex['--color-surface-low']}) has contrast ${dangerInkRatio.toFixed(2)}:1, expected >= 4.5:1`
+    );
+  }
+});
+
+test('theme-switching northbarn components avoid hardcoded text-red-400 and sky+white utility pairings', () => {
+  const componentFiles = fs
+    .readdirSync(NORTHBARN_COMPONENTS_DIR)
+    .filter((file) => file.endsWith('.tsx'))
+    .sort();
+  assert.ok(componentFiles.length > 0, 'Expected .tsx files in src/components/northbarn');
+
+  for (const file of componentFiles) {
+    const fullPath = path.join(NORTHBARN_COMPONENTS_DIR, file);
+    const source = fs.readFileSync(fullPath, 'utf8');
+    assert.doesNotMatch(
+      source,
+      /\btext-red-400\b/,
+      `${file} must use semantic --color-status-danger tokens instead of hardcoded text-red-400`
+    );
+    assert.doesNotMatch(
+      source,
+      /bg-\[var\(--color-accent-sky\)\]\s+text-white\b|\btext-white\s+bg-\[var\(--color-accent-sky\)\]/,
+      `${file} must use text-[var(--color-accent-sky-on-fill)] instead of text-white on --color-accent-sky`
+    );
   }
 });
 

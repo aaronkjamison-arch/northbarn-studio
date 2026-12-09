@@ -9,6 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   ContinuityImageRejectedError,
+  DomainValidationError,
   MAX_ROOM_EXTRA_BYTES,
   NorthBarnSqliteHubStore,
   RUNPOD_DEFAULT_DB_PATH,
@@ -1054,6 +1055,89 @@ test('getStatus counts remain accurate across writes, upserts, deletes, and roll
       entities: 2,
       memories: 1,
       total: 5,
+    });
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('SQLite upserts throw DomainValidationError and write zero rows on invalid enum values', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-enum-fail-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    // upsertStudioRoom rejects invalid studioId, directorMode, and gameRuleFence
+    assert.throws(
+      () => store.upsertStudioRoom({ studioId: 'hub' }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'studioId'
+    );
+    assert.throws(
+      () => store.upsertStudioRoom({ studioId: 'film', directorMode: 'autopilot' }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'directorMode'
+    );
+    assert.throws(
+      () => store.upsertStudioRoom({ studioId: 'game', gameRuleFence: 'arcade' }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'gameRuleFence'
+    );
+
+    // upsertContinuityEntity rejects invalid studioId and kind
+    assert.throws(
+      () => store.upsertContinuityEntity({ studioId: 'unknown', name: 'Bad Studio' }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'studioId'
+    );
+    assert.throws(
+      () => store.upsertContinuityEntity({ studioId: 'film', kind: 'weapon', name: 'Bad Kind' }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'kind'
+    );
+
+    // upsertAgentMemory rejects invalid targetScope, kind, and role
+    assert.throws(
+      () =>
+        store.upsertAgentMemory({
+          targetScope: 'music_leak',
+          kind: 'rule',
+          role: 'user',
+          title: 'Bad Scope',
+          text: 'Must not coerce to hub',
+        }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'targetScope'
+    );
+    assert.throws(
+      () =>
+        store.upsertAgentMemory({
+          targetScope: 'film',
+          kind: 'system_prompt',
+          role: 'user',
+          title: 'Bad Kind',
+          text: 'Must not coerce to note',
+        }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'kind'
+    );
+    assert.throws(
+      () =>
+        store.upsertAgentMemory({
+          targetScope: 'film',
+          kind: 'note',
+          role: 'assistant',
+          title: 'Bad Role',
+          text: 'Must not coerce to user',
+        }),
+      (err: unknown) => err instanceof DomainValidationError && err.field === 'role'
+    );
+
+    // Zero rows written across all three tables
+    assert.deepEqual(store.getStatus().counts, {
+      rooms: 0,
+      entities: 0,
+      memories: 0,
+      total: 0,
     });
   } finally {
     store.close();

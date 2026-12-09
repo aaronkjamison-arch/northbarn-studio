@@ -24,6 +24,7 @@
   --color-accent-amber-ink: #fef3c7;
   --color-accent-sky: #38bdf8;
   --color-accent-sky-ink: #e0f2fe;
+  --color-accent-sky-on-fill: #0e0e10;
   --color-status-healthy: #4edea3;
   --color-status-emerald: #10b981;
   --color-status-ok-ink: #d1fae5;
@@ -61,6 +62,7 @@
     --color-accent-amber-bg: rgba(245, 158, 11, 0.14);
     --color-accent-sky: #38bdf8;
     --color-accent-sky-ink: #e0f2fe;
+    --color-accent-sky-on-fill: #0e0e10;
     --color-accent-sky-bg: rgba(56, 189, 248, 0.14);
     --color-status-healthy: #4edea3;
     --color-status-emerald: #10b981;
@@ -94,20 +96,21 @@
     /* Light ink & hairline borders */
     --color-ink-primary: #111827;
     --color-ink-soft: #1f2937;
-    --color-accent-primary: #b45309;
+    --color-accent-primary: #92400e;
     --color-accent-container: #f59e0b;
     --color-accent-amber-ink: #78350f;
     --color-accent-amber-bg: rgba(217, 119, 6, 0.12);
     --color-accent-sky: #0369a1;
     --color-accent-sky-ink: #0c4a6e;
+    --color-accent-sky-on-fill: #ffffff;
     --color-accent-sky-bg: rgba(3, 105, 161, 0.1);
-    --color-status-healthy: #047857;
+    --color-status-healthy: #046c4e;
     --color-status-emerald: #059669;
     --color-status-ok-ink: #065f46;
     --color-status-ok-bg: rgba(5, 150, 105, 0.11);
-    --color-status-danger: #dc2626;
+    --color-status-danger: #b91c1c;
     --color-status-danger-ink: #991b1b;
-    --color-status-danger-bg: rgba(220, 38, 38, 0.1);
+    --color-status-danger-bg: rgba(185, 28, 28, 0.1);
     --border-hairline: rgba(15, 23, 42, 0.1);
     --border-hairline-hover: rgba(15, 23, 42, 0.22);
     --border-divider: rgba(15, 23, 42, 0.08);

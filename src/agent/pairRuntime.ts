@@ -3,6 +3,7 @@ import type { AgeCoachingTierId } from '../physics-engine/hbhlData';
 import type { CinemaRigMode } from '../world/worldGenome';
 
 import type { GuardIntervention } from './taskGuard';
+import { DomainValidationError } from '../hub/studioValidators';
 
 export type LiveToolName =
   | 'set_workspace'
@@ -344,8 +345,10 @@ export function formatArgsSummary(args: Record<string, unknown>): string {
 }
 
 /**
- * Safely parses and sanitizes a JSON tool plan returned by Gemini `/api/agent-drive`.
- * Drops unknown tools, clamps step count to 6, and guarantees valid objects.
+ * Parses and sanitizes a JSON tool plan returned by `/api/agent-drive`.
+ * - Throws `DomainValidationError` on malformed JSON, invalid top-level container
+ *   shape, or non-object step `args` instead of silently returning `[]`.
+ * - Drops unknown tools, clamps step count to 6, and guarantees valid objects.
  */
 export function parseAgentToolPlan(raw: unknown): ToolCallStep[] {
   let candidate: unknown = raw;
@@ -354,31 +357,67 @@ export function parseAgentToolPlan(raw: unknown): ToolCallStep[] {
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/i, '')
       .trim();
+    if (!cleaned) {
+      throw new DomainValidationError(
+        'raw',
+        'Agent tool plan is empty; expected a JSON array or {"steps": [...]} object.',
+        { received: raw }
+      );
+    }
     try {
       candidate = JSON.parse(cleaned);
-    } catch {
-      return [];
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : 'JSON syntax error';
+      throw new DomainValidationError(
+        'raw',
+        `Agent tool plan contains malformed JSON: ${detail}`,
+        { received: cleaned }
+      );
     }
   }
 
-  const list = Array.isArray(candidate)
-    ? candidate
-    : candidate &&
-        typeof candidate === 'object' &&
-        Array.isArray((candidate as { steps?: unknown }).steps)
-      ? (candidate as { steps: unknown[] }).steps
-      : [];
+  let list: unknown[];
+  if (Array.isArray(candidate)) {
+    list = candidate;
+  } else if (
+    candidate &&
+    typeof candidate === 'object' &&
+    Array.isArray((candidate as { steps?: unknown }).steps)
+  ) {
+    list = (candidate as { steps: unknown[] }).steps;
+  } else {
+    throw new DomainValidationError(
+      'steps',
+      'Agent tool plan must be a JSON array or an object containing a "steps" array.',
+      { received: candidate }
+    );
+  }
 
   const steps: ToolCallStep[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new DomainValidationError(
+        `steps[${i}]`,
+        `Agent tool plan step #${i + 1} must be a plain JSON object.`,
+        { received: item }
+      );
+    }
     const rec = item as Record<string, unknown>;
     const tool = typeof rec.tool === 'string' ? rec.tool.trim() : '';
     if (!VALID_LIVE_TOOLS.has(tool)) continue;
+    if (
+      rec.args !== undefined &&
+      (rec.args === null || typeof rec.args !== 'object' || Array.isArray(rec.args))
+    ) {
+      throw new DomainValidationError(
+        `steps[${i}].args`,
+        `Step #${i + 1} ("${tool}") has invalid "args" shape: expected a plain JSON object.`,
+        { received: rec.args }
+      );
+    }
     const args =
-      rec.args && typeof rec.args === 'object' && !Array.isArray(rec.args)
-        ? (rec.args as Record<string, unknown>)
-        : {};
+      rec.args !== undefined ? (rec.args as Record<string, unknown>) : {};
     const reason =
       typeof rec.reason === 'string' && rec.reason.trim()
         ? rec.reason.trim().slice(0, 140)

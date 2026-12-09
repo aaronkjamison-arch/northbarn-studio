@@ -1832,7 +1832,7 @@ export function UnifiedHubLanding({
               <button
                 type="button"
                 onClick={onStopHubJarvis}
-                className="min-h-[44px] px-3.5 rounded-xl bg-red-500/15 border border-red-500/40 text-xs font-semibold text-red-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-status-danger-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Stop
               </button>
