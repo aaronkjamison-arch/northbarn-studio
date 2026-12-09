@@ -836,15 +836,47 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const statsRes = await fetchPinnedCloudGpu(target, '/system_stats', {
-        method: 'GET',
-        headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-        timeoutMs: 8000,
-      });
-      const statsJson = statsRes.ok ? await statsRes.json() : {};
+      let telemetry: ReturnType<typeof parseComfySystemStats> | null = null;
+      let warning: string | undefined;
+      try {
+        const statsRes = await fetchPinnedCloudGpu(target, '/system_stats', {
+          method: 'GET',
+          headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
+          timeoutMs: 8000,
+        });
+        if (!statsRes.ok) {
+          warning = `VRAM freed, but ComfyUI /system_stats returned HTTP ${statsRes.status}; telemetry could not be verified.`;
+        } else {
+          let statsJson: unknown = null;
+          try {
+            statsJson = await statsRes.json();
+          } catch {
+            statsJson = null;
+          }
+          if (
+            !statsJson ||
+            typeof statsJson !== 'object' ||
+            Array.isArray(statsJson)
+          ) {
+            warning =
+              'VRAM freed, but ComfyUI /system_stats returned non-JSON telemetry; VRAM could not be verified.';
+          } else {
+            telemetry = parseComfySystemStats(statsJson);
+            if (!telemetry.connected) {
+              warning = telemetry.tierSummary;
+            }
+          }
+        }
+      } catch (statsErr: unknown) {
+        warning = `VRAM freed, but follow-up /system_stats check failed: ${
+          statsErr instanceof Error ? statsErr.message : 'network error'
+        }`;
+      }
+
       res.json({
         ok: true,
-        telemetry: parseComfySystemStats(statsJson),
+        telemetry,
+        ...(warning ? { warning } : {}),
       });
     } catch (err: unknown) {
       const msg =
@@ -1783,13 +1815,9 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
 
       if (!endpointId) {
-        try {
-          const snapshot = await queryRunpodMyselfGraphql(apiKey, 5000);
-          if (snapshot.endpoints.length > 0) {
-            endpointId = snapshot.endpoints[0].id;
-          }
-        } catch {
-          // fall back to idle status below if no serverless endpoint is provisioned
+        const snapshot = await queryRunpodMyselfGraphql(apiKey, 5000);
+        if (snapshot.endpoints.length > 0) {
+          endpointId = snapshot.endpoints[0].id;
         }
       }
 
@@ -1829,13 +1857,19 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         }
       );
 
-      const rpJson = (await rpRes.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
+      let rpJson: Record<string, unknown> | null = null;
+      try {
+        const parsed: unknown = await rpRes.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          rpJson = parsed as Record<string, unknown>;
+        }
+      } catch {
+        rpJson = null;
+      }
+
       if (!rpRes.ok) {
         const rawErr = String(
-          rpJson.error ||
+          rpJson?.error ||
             `RunPod Serverless returned HTTP ${rpRes.status}.`
         );
         res.status(rpRes.status).json({
@@ -1844,12 +1878,26 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         return;
       }
 
+      const jobId = typeof rpJson?.id === 'string' ? rpJson.id.trim() : '';
+      if (!rpJson || !jobId) {
+        res.status(502).json({
+          error: scrubRunpodSecret(
+            'RunPod Serverless /run returned an invalid response without a valid job id.',
+            apiKey
+          ),
+        });
+        return;
+      }
+
       res.json({
         dispatched: true,
         configured: true,
         mode: 'runpod_serverless',
-        jobId: String(rpJson.id || `rp_${Date.now()}`),
-        status: String(rpJson.status || 'IN_QUEUE'),
+        jobId,
+        status:
+          typeof rpJson.status === 'string' && rpJson.status.trim()
+            ? rpJson.status.trim()
+            : 'IN_QUEUE',
       });
     } catch (err: unknown) {
       const rawMsg =

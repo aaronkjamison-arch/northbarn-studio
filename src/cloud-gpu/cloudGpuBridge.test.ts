@@ -15,7 +15,10 @@ import {
   clampVaceStrength,
   estimate48GbJobRun,
   isPrivateOrReservedIp,
+  nextJobPollFailureState,
   parseComfySystemStats,
+  parseRunpodDispatchResponse,
+  parseRunpodPodsResponse,
   validateCloudGpuEndpoint,
 } from './cloudGpuBridge';
 import {
@@ -1641,6 +1644,164 @@ test('build48GbPodBootstrapScript offline PATH-shim verification pins all 4 repo
   } finally {
     fs.rmSync(runDir, { recursive: true, force: true });
   }
+});
+
+test('parseComfySystemStats fails closed with unverified_vram and connected: false when devices are empty or VRAM is 0', () => {
+  const emptyObj = parseComfySystemStats({});
+  assert.equal(emptyObj.connected, false);
+  assert.equal(emptyObj.tierVerdict, 'unverified_vram');
+  assert.equal(emptyObj.vramTotalMiB, 0);
+  assert.match(emptyObj.tierSummary, /Unverified VRAM/i);
+
+  const nullInput = parseComfySystemStats(null);
+  assert.equal(nullInput.connected, false);
+  assert.equal(nullInput.tierVerdict, 'unverified_vram');
+
+  const emptyDevices = parseComfySystemStats({
+    system: { comfyui_version: '0.3.18' },
+    devices: [],
+  });
+  assert.equal(emptyDevices.connected, false);
+  assert.equal(emptyDevices.tierVerdict, 'unverified_vram');
+
+  const zeroVram = parseComfySystemStats({
+    system: { comfyui_version: '0.3.18' },
+    devices: [{ name: 'cuda:0 NVIDIA L40S', vram_total: 0, vram_free: 0 }],
+  });
+  assert.equal(zeroVram.connected, false);
+  assert.equal(zeroVram.tierVerdict, 'unverified_vram');
+
+  const negativeVram = parseComfySystemStats({
+    system: { comfyui_version: '0.3.18' },
+    devices: [{ name: 'cuda:0 NVIDIA L40S', vram_total: -1024, vram_free: 0 }],
+  });
+  assert.equal(negativeVram.connected, false);
+  assert.equal(negativeVram.tierVerdict, 'unverified_vram');
+
+  const valid80Gb = parseComfySystemStats({
+    system: { comfyui_version: '0.3.18' },
+    devices: [
+      {
+        name: 'cuda:0 NVIDIA H100 80GB',
+        vram_total: 80 * 1024 ** 3,
+        vram_free: 76 * 1024 ** 3,
+      },
+    ],
+  });
+  assert.equal(valid80Gb.connected, true);
+  assert.equal(valid80Gb.tierVerdict, 'ultra_80gb_plus');
+});
+
+test('parseRunpodPodsResponse fails closed on non-JSON HTTP 200 and malformed payloads', () => {
+  const htmlHttp200 = parseRunpodPodsResponse(true, 200, null);
+  assert.equal(htmlHttp200.state, 'config_error');
+  assert.deepEqual(htmlHttp200.pods, []);
+  assert.match(htmlHttp200.message ?? '', /invalid RunPod pods response/i);
+
+  const missingPodsArray = parseRunpodPodsResponse(true, 200, {
+    state: 'connected',
+    pods: 'not-an-array',
+  });
+  assert.equal(missingPodsArray.state, 'config_error');
+  assert.deepEqual(missingPodsArray.pods, []);
+
+  const wrongState = parseRunpodPodsResponse(true, 200, {
+    state: 'unreachable',
+    reason: 'RunPod GraphQL timed out',
+    pods: [],
+  });
+  assert.equal(wrongState.state, 'unreachable');
+  assert.equal(wrongState.hasRunpodApiKey, true);
+  assert.match(wrongState.message ?? '', /timed out/i);
+
+  const validConnected = parseRunpodPodsResponse(true, 200, {
+    state: 'connected',
+    clientBalance: 14.5,
+    pods: [],
+  });
+  assert.equal(validConnected.state, 'connected');
+  assert.equal(validConnected.hasRunpodApiKey, true);
+  assert.deepEqual(validConnected.pods, []);
+  assert.match(validConnected.message ?? '', /\$14\.50 credit/);
+});
+
+test('parseRunpodDispatchResponse requires res.ok, dispatched: true, and a real jobId', () => {
+  const http502 = parseRunpodDispatchResponse(false, 502, {
+    error: 'RunPod GraphQL API returned HTTP 401.',
+  });
+  assert.deepEqual(http502, {
+    outcome: 'error',
+    error: 'RunPod GraphQL API returned HTTP 401.',
+  });
+
+  const nonJson502 = parseRunpodDispatchResponse(false, 502, null);
+  assert.equal(nonJson502.outcome, 'error');
+  assert.match(nonJson502.error, /HTTP 502/);
+
+  const missingJobId = parseRunpodDispatchResponse(true, 200, {
+    dispatched: true,
+    jobId: '   ',
+  });
+  assert.equal(missingJobId.outcome, 'error');
+  assert.match(missingJobId.error, /jobId/i);
+
+  const localOnly = parseRunpodDispatchResponse(true, 200, {
+    dispatched: false,
+    mode: 'shotpack_export_ready',
+    message: 'RunPod API key is not attached yet.',
+  });
+  assert.deepEqual(localOnly, {
+    outcome: 'local_only',
+    message: 'RunPod API key is not attached yet.',
+  });
+
+  const validQueued = parseRunpodDispatchResponse(true, 200, {
+    dispatched: true,
+    jobId: 'rp-real-987654',
+  });
+  assert.deepEqual(validQueued, {
+    outcome: 'queued',
+    jobId: 'rp-real-987654',
+  });
+});
+
+test('nextJobPollFailureState pauses polling after 3 consecutive failures with error detail', () => {
+  const f1 = nextJobPollFailureState(0, 'HTTP 502');
+  assert.equal(f1.pollFailureCount, 1);
+  assert.equal(f1.pollPaused, false);
+  assert.equal(f1.error, undefined);
+
+  const f2 = nextJobPollFailureState(f1.pollFailureCount, 'HTTP 502');
+  assert.equal(f2.pollFailureCount, 2);
+  assert.equal(f2.pollPaused, false);
+  assert.equal(f2.error, undefined);
+
+  const f3 = nextJobPollFailureState(f2.pollFailureCount, 'HTTP 502');
+  assert.equal(f3.pollFailureCount, 3);
+  assert.equal(f3.pollPaused, true);
+  assert.match(f3.error ?? '', /3 consecutive failures.*HTTP 502/);
+});
+
+test('POST /api/cloud-gpu/free-vram returns telemetry: null with warning on /system_stats failure and keeps SSRF guards', () => {
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const repoRoot = path.resolve(__dirname, '../..');
+  const serverSource = fs.readFileSync(path.join(repoRoot, 'server.ts'), 'utf8');
+  const routeStart = serverSource.indexOf("app.post('/api/cloud-gpu/free-vram'");
+  assert.ok(routeStart >= 0, 'server.ts must define POST /api/cloud-gpu/free-vram');
+  const routeEnd = serverSource.indexOf("app.post('/api/cloud-gpu/submit'", routeStart);
+  assert.ok(routeEnd > routeStart, 'Could not locate end of POST /api/cloud-gpu/free-vram');
+  const routeBlock = serverSource.slice(routeStart, routeEnd);
+
+  assert.match(routeBlock, /resolveSafeCloudGpuOrigin/);
+  assert.match(routeBlock, /fetchPinnedCloudGpu/);
+  assert.doesNotMatch(
+    routeBlock,
+    /statsRes\.ok\s*\?\s*await\s+statsRes\.json\(\)\s*:\s*\{\}/,
+    'free-vram must never fall back to {} on /system_stats failure'
+  );
+  assert.match(routeBlock, /let\s+telemetry\b[^=]*=\s*null/);
+  assert.match(routeBlock, /warning/);
 });
 
 

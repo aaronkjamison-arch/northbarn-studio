@@ -265,6 +265,44 @@ test('POST /api/runpod/dispatch in server.ts scrubs RunPod API key before loggin
   assert.match(catchBlock, /res\.status\(502\)\.json\(\{\s*error:\s*safeMsg\s*\}\)/);
 });
 
+test('POST /api/runpod/dispatch propagates queryRunpodMyselfGraphql errors and never fabricates rp_ job IDs', () => {
+  const serverSource = fs.readFileSync(path.join(REPO_ROOT, 'server.ts'), 'utf8');
+  const routeStart = serverSource.indexOf("app.post('/api/runpod/dispatch'");
+  assert.ok(routeStart >= 0, 'server.ts must define POST /api/runpod/dispatch');
+  const routeEnd = serverSource.indexOf('// BUILT-IN SQLITE', routeStart);
+  assert.ok(routeEnd > routeStart, 'Could not locate end of POST /api/runpod/dispatch handler');
+  const routeBlock = serverSource.slice(routeStart, routeEnd);
+
+  // queryRunpodMyselfGraphql must not be wrapped in an inner catch block that falls back to idle 200
+  const gqlIdx = routeBlock.indexOf('queryRunpodMyselfGraphql(apiKey');
+  assert.ok(gqlIdx >= 0, 'POST /api/runpod/dispatch must call queryRunpodMyselfGraphql');
+  const idleIdx = routeBlock.indexOf('runpod_api_connected_idle');
+  assert.ok(idleIdx > gqlIdx, 'Expected runpod_api_connected_idle check after GraphQL lookup');
+  const betweenGqlAndIdle = routeBlock.slice(gqlIdx, idleIdx);
+  assert.doesNotMatch(
+    betweenGqlAndIdle,
+    /\bcatch\b/,
+    'queryRunpodMyselfGraphql errors must propagate to outer 502 catch instead of falling back to idle'
+  );
+
+  // /run response must never fabricate rp_${Date.now()} or swallow non-JSON into {}
+  assert.doesNotMatch(
+    routeBlock,
+    /rp_\$\{Date\.now\(\)\}/,
+    'POST /api/runpod/dispatch must never fabricate synthetic rp_ job IDs'
+  );
+  assert.doesNotMatch(
+    routeBlock,
+    /rpRes\.json\(\)\.catch\(\(\)\s*=>\s*\(\{\}\)\)/,
+    'POST /api/runpod/dispatch must not silently turn non-JSON /run responses into {}'
+  );
+  assert.match(
+    routeBlock,
+    /if\s*\(\s*!rpJson\s*\|\|\s*!jobId\s*\)\s*\{\s*res\.status\(502\)\.json\(/,
+    'POST /api/runpod/dispatch must return HTTP 502 when /run omits a valid job id'
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Drive worker heartbeat: no invented GPU name, size, or ready flag
 // ---------------------------------------------------------------------------
