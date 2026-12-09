@@ -1,16 +1,131 @@
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   ContinuityImageRejectedError,
   NorthBarnSqliteHubStore,
   RUNPOD_DEFAULT_DB_PATH,
   resolveNorthBarnDbPath,
   validateContinuityImageUrl,
+  type PersistedStudioId,
+  type SqliteHubSnapshot,
+  type SqliteHubStatus,
 } from './sqliteHubDb';
 import { resolveVaultImageRootDir } from './projectMediaStore';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+function buildIsolatedServerEnv(
+  tmpDir: string,
+  overrides: Record<string, string>
+): NodeJS.ProcessEnv {
+  const emptyDotenvPath = path.join(tmpDir, '.env.empty');
+  fs.writeFileSync(emptyDotenvPath, '', 'utf8');
+
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      key.startsWith('NORTHBARN_') ||
+      key.startsWith('RUNPOD_') ||
+      key.startsWith('CLOUD_GPU_') ||
+      key === 'HOST' ||
+      key === 'K_SERVICE' ||
+      key === 'DOTENV_CONFIG_PATH'
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+
+  return {
+    ...env,
+    DOTENV_CONFIG_PATH: emptyDotenvPath,
+    ...overrides,
+  };
+}
+
+function spawnTsxServer(env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
+  return spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env,
+    shell: false,
+  });
+}
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        server.close(() => reject(new Error('Could not allocate free port')));
+        return;
+      }
+      const { port } = addr;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForServerReady(
+  port: number,
+  child: ChildProcessWithoutNullStreams,
+  getLogs: () => string,
+  timeoutMs = 20000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        `Server exited prematurely (code=${child.exitCode}, signal=${child.signalCode}):\n${getLogs()}`
+      );
+    }
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/hub/sqlite-status`);
+      if (res.ok) return;
+    } catch {
+      // Server still starting
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(
+    `Timed out waiting for server on port ${port}:\n${getLogs()}`
+  );
+}
+
+async function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Process already exited
+      }
+    }, 3000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+}
 
 test('NorthBarnSqliteHubStore initializes WAL mode and 3 STRICT tables', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-test-'));
@@ -226,5 +341,344 @@ test('entity with no image saves "" and a rejected batch saves nothing', () => {
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('server.ts persists film, game, and app rooms, continuity entities, and memories across full stop/restart with strict studio isolation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-server-restart-'));
+  const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+  const resolvedDbPath = path.resolve(dbPath);
+
+  const studios: PersistedStudioId[] = ['film', 'game', 'app'];
+
+  const fixtures = {
+    film: {
+      room: {
+        studioId: 'film' as const,
+        projectTitle: 'Film Restart Persistence Cut',
+        kindTag: '4-Act Mythic Music Film',
+        activeStage: 5,
+        highestApprovedStage: 4,
+        directorMode: 'co_direct' as const,
+        storyOrConceptText: 'Film-only Mirror Pond continuity lock.',
+        lockedStyleId: 'mythic_oil',
+        gameRuleFence: 'standard' as const,
+        appHeadline: '',
+        appPrimaryCta: '',
+        roomExtra: { studioMarker: 'film_only_marker', beatLocked: 8 },
+      },
+      entity: {
+        id: 'ent_film_crown_restart',
+        studioId: 'film' as const,
+        kind: 'prop',
+        name: 'Film Silver Crown',
+        angleLabel: '3/4 Turnaround',
+        description: 'Film-only filigree crown prop.',
+        reasonWhy: 'Locked for Film Act 3.',
+        imageUrl: '/src/assets/images/starlight_crown_bridge_1796693438004.jpg',
+        pinnedToWorldBible: true,
+        sourceLabel: 'Film Vault',
+      },
+      memory: {
+        id: 'mem_film_silent_acting',
+        targetScope: 'film' as const,
+        kind: 'rule' as const,
+        role: 'user' as const,
+        title: 'Film Silent Acting Lock',
+        text: 'Keep allowSinging=0 for film dialogue scenes.',
+        stageContext: 5,
+        pinned: true,
+      },
+    },
+    game: {
+      room: {
+        studioId: 'game' as const,
+        projectTitle: 'Game Restart HBHL Arena',
+        kindTag: '60Hz Physics Hockey Sim',
+        activeStage: 3,
+        highestApprovedStage: 2,
+        directorMode: 'one_shot' as const,
+        storyOrConceptText: 'Game-only HBHL fair-play physics rules.',
+        lockedStyleId: 'arena_broadcast',
+        gameRuleFence: 'hbhl_sim' as const,
+        appHeadline: '',
+        appPrimaryCta: '',
+        roomExtra: { studioMarker: 'game_only_marker', ageTier: 'u14' },
+      },
+      entity: {
+        id: 'ent_game_skater_restart',
+        studioId: 'game' as const,
+        kind: 'character',
+        name: 'Game Center Skater',
+        angleLabel: 'Front Sheet',
+        description: 'Game-only HBHL jersey turnaround.',
+        reasonWhy: 'Locked for Game Stage 3.',
+        imageUrl: '/api/vault/images/game/vimg_0123456789abcdef01234567.png',
+        pinnedToWorldBible: false,
+        sourceLabel: 'Game Vault',
+      },
+      memory: {
+        id: 'mem_game_fair_play',
+        targetScope: 'game' as const,
+        kind: 'rule' as const,
+        role: 'jarvis' as const,
+        title: 'Game Zero Rubber-Banding',
+        text: 'Never artificially boost trailing skater top speed.',
+        stageContext: 3,
+        pinned: true,
+      },
+    },
+    app: {
+      room: {
+        studioId: 'app' as const,
+        projectTitle: 'App Restart Offline Blueprint',
+        kindTag: 'Offline-First Studio Web App',
+        activeStage: 2,
+        highestApprovedStage: 1,
+        directorMode: 'co_direct' as const,
+        storyOrConceptText: 'App-only Obsidian Dark contrast blueprint.',
+        lockedStyleId: 'obsidian_dark',
+        gameRuleFence: 'standard' as const,
+        appHeadline: 'Build Offline-First Studio Tools',
+        appPrimaryCta: 'Launch App Blueprint',
+        roomExtra: { studioMarker: 'app_only_marker', contrastChecked: true },
+      },
+      entity: {
+        id: 'ent_app_shell_restart',
+        studioId: 'app' as const,
+        kind: 'ui_component',
+        name: 'App Command Palette',
+        angleLabel: 'Desktop Sheet',
+        description: 'App-only accessible dialog blueprint.',
+        reasonWhy: 'Locked for App Stage 2.',
+        imageUrl: '',
+        pinnedToWorldBible: true,
+        sourceLabel: 'App Vault',
+      },
+      memory: {
+        id: 'mem_app_contrast_rule',
+        targetScope: 'app' as const,
+        kind: 'note' as const,
+        role: 'user' as const,
+        title: 'App Contrast Requirement',
+        text: 'Maintain Obsidian Dark #0B0E14 contrast ratio.',
+        stageContext: 2,
+        pinned: false,
+      },
+    },
+  };
+
+  function assertStudioStateAndIsolation(snapshot: SqliteHubSnapshot): void {
+    assert.equal(snapshot.status.engine, 'node:sqlite');
+    assert.equal(snapshot.status.journalMode, 'wal');
+    assert.equal(snapshot.status.dbPath, resolvedDbPath);
+    assert.equal(snapshot.status.counts.rooms, 3);
+    assert.equal(snapshot.status.counts.entities, 3);
+    assert.equal(snapshot.status.counts.memories, 3);
+    assert.equal(snapshot.status.counts.total, 9);
+
+    for (const studioId of studios) {
+      const expected = fixtures[studioId];
+
+      // Room isolation & field fidelity
+      const studioRooms = snapshot.rooms.filter((r) => r.studioId === studioId);
+      assert.equal(studioRooms.length, 1);
+      const room = studioRooms[0]!;
+      assert.equal(room.projectTitle, expected.room.projectTitle);
+      assert.equal(room.kindTag, expected.room.kindTag);
+      assert.equal(room.activeStage, expected.room.activeStage);
+      assert.equal(room.highestApprovedStage, expected.room.highestApprovedStage);
+      assert.equal(room.directorMode, expected.room.directorMode);
+      assert.equal(room.storyOrConceptText, expected.room.storyOrConceptText);
+      assert.equal(room.lockedStyleId, expected.room.lockedStyleId);
+      assert.equal(room.gameRuleFence, expected.room.gameRuleFence);
+      assert.equal(room.appHeadline, expected.room.appHeadline);
+      assert.equal(room.appPrimaryCta, expected.room.appPrimaryCta);
+      assert.deepEqual(JSON.parse(room.roomExtraJson), expected.room.roomExtra);
+
+      // Continuity entity isolation & field fidelity
+      const studioEntities = snapshot.entities.filter(
+        (e) => e.studioId === studioId
+      );
+      assert.deepEqual(
+        studioEntities.map((e) => e.id),
+        [expected.entity.id]
+      );
+      const entity = studioEntities[0]!;
+      assert.equal(entity.studioId, studioId);
+      assert.equal(entity.kind, expected.entity.kind);
+      assert.equal(entity.name, expected.entity.name);
+      assert.equal(entity.angleLabel, expected.entity.angleLabel);
+      assert.equal(entity.description, expected.entity.description);
+      assert.equal(entity.reasonWhy, expected.entity.reasonWhy);
+      assert.equal(entity.imageUrl, expected.entity.imageUrl);
+      assert.equal(entity.pinnedToWorldBible, expected.entity.pinnedToWorldBible);
+      assert.equal(entity.sourceLabel, expected.entity.sourceLabel);
+
+      // Agent memory isolation & field fidelity
+      const studioMemories = snapshot.memories.filter(
+        (m) => m.targetScope === studioId
+      );
+      assert.deepEqual(
+        studioMemories.map((m) => m.id),
+        [expected.memory.id]
+      );
+      const memory = studioMemories[0]!;
+      assert.equal(memory.targetScope, studioId);
+      assert.equal(memory.kind, expected.memory.kind);
+      assert.equal(memory.role, expected.memory.role);
+      assert.equal(memory.title, expected.memory.title);
+      assert.equal(memory.text, expected.memory.text);
+      assert.equal(memory.stageContext, expected.memory.stageContext);
+      assert.equal(memory.pinned, expected.memory.pinned);
+    }
+
+    // No leaked hub-scoped memories or unknown studio entries
+    assert.equal(
+      snapshot.memories.filter((m) => m.targetScope === 'hub').length,
+      0
+    );
+  }
+
+  let child1: ChildProcessWithoutNullStreams | null = null;
+  let child2: ChildProcessWithoutNullStreams | null = null;
+
+  try {
+    // --- Run #1: start server.ts against scratch DB and populate all 3 studios ---
+    const port1 = await getFreePort();
+    child1 = spawnTsxServer(
+      buildIsolatedServerEnv(tmpDir, {
+        NODE_ENV: 'production',
+        HOST: '127.0.0.1',
+        PORT: String(port1),
+        NORTHBARN_DB_PATH: dbPath,
+      })
+    );
+    let logs1 = '';
+    child1.stdout.on('data', (chunk) => {
+      logs1 += chunk.toString();
+    });
+    child1.stderr.on('data', (chunk) => {
+      logs1 += chunk.toString();
+    });
+
+    await waitForServerReady(port1, child1, () => logs1);
+    const baseUrl1 = `http://127.0.0.1:${port1}`;
+
+    const initialStatusRes = await fetch(`${baseUrl1}/api/hub/sqlite-status`);
+    assert.equal(initialStatusRes.status, 200);
+    const initialStatus = (await initialStatusRes.json()) as SqliteHubStatus;
+    assert.equal(initialStatus.dbPath, resolvedDbPath);
+    assert.equal(initialStatus.counts.total, 0);
+
+    for (const studioId of studios) {
+      const { room, entity, memory } = fixtures[studioId];
+
+      const roomRes = await fetch(`${baseUrl1}/api/hub/rooms/${studioId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(room),
+      });
+      assert.equal(roomRes.status, 200);
+
+      const entityRes = await fetch(
+        `${baseUrl1}/api/hub/entities/${encodeURIComponent(entity.id)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(entity),
+        }
+      );
+      assert.equal(entityRes.status, 200);
+
+      const memoryRes = await fetch(
+        `${baseUrl1}/api/hub/memories/${encodeURIComponent(memory.id)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(memory),
+        }
+      );
+      assert.equal(memoryRes.status, 200);
+    }
+
+    const stateRes1 = await fetch(`${baseUrl1}/api/hub/state`);
+    assert.equal(stateRes1.status, 200);
+    const snapshotBeforeRestart = (await stateRes1.json()) as SqliteHubSnapshot;
+    assertStudioStateAndIsolation(snapshotBeforeRestart);
+
+    // Cleanly stop server.ts run #1
+    await stopChild(child1);
+    assert.ok(
+      child1.exitCode !== null || child1.signalCode !== null,
+      'Expected server.ts run #1 to have exited cleanly before restart'
+    );
+    child1 = null;
+
+    // --- Run #2: start fresh server.ts against the exact same scratch DB ---
+    const port2 = await getFreePort();
+    child2 = spawnTsxServer(
+      buildIsolatedServerEnv(tmpDir, {
+        NODE_ENV: 'production',
+        HOST: '127.0.0.1',
+        PORT: String(port2),
+        NORTHBARN_DB_PATH: dbPath,
+      })
+    );
+    let logs2 = '';
+    child2.stdout.on('data', (chunk) => {
+      logs2 += chunk.toString();
+    });
+    child2.stderr.on('data', (chunk) => {
+      logs2 += chunk.toString();
+    });
+
+    await waitForServerReady(port2, child2, () => logs2);
+    const baseUrl2 = `http://127.0.0.1:${port2}`;
+
+    const restartStatusRes = await fetch(`${baseUrl2}/api/hub/sqlite-status`);
+    assert.equal(restartStatusRes.status, 200);
+    const restartStatus = (await restartStatusRes.json()) as SqliteHubStatus;
+    assert.equal(restartStatus.dbPath, resolvedDbPath);
+    assert.equal(restartStatus.journalMode, 'wal');
+    assert.deepEqual(restartStatus.counts, {
+      rooms: 3,
+      entities: 3,
+      memories: 3,
+      total: 9,
+    });
+
+    const stateRes2 = await fetch(`${baseUrl2}/api/hub/state`);
+    assert.equal(stateRes2.status, 200);
+    const snapshotAfterRestart = (await stateRes2.json()) as SqliteHubSnapshot;
+    assertStudioStateAndIsolation(snapshotAfterRestart);
+
+    // Verify all records survived the full stop/restart completely unchanged
+    const byStudio = <T extends { studioId: string }>(items: T[]) =>
+      [...items].sort((a, b) => a.studioId.localeCompare(b.studioId));
+    const byId = <T extends { id: string }>(items: T[]) =>
+      [...items].sort((a, b) => a.id.localeCompare(b.id));
+
+    assert.deepEqual(
+      byStudio(snapshotAfterRestart.rooms),
+      byStudio(snapshotBeforeRestart.rooms)
+    );
+    assert.deepEqual(
+      byId(snapshotAfterRestart.entities),
+      byId(snapshotBeforeRestart.entities)
+    );
+    assert.deepEqual(
+      byId(snapshotAfterRestart.memories),
+      byId(snapshotBeforeRestart.memories)
+    );
+  } finally {
+    if (child1) await stopChild(child1);
+    if (child2) await stopChild(child2);
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
