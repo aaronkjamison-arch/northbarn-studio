@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const INDEX_CSS_PATH = path.resolve(process.cwd(), 'src/index.css');
+const APP_TSX_PATH = path.resolve(process.cwd(), 'src/App.tsx');
+
+const REQUIRED_TOKENS = [
+  '--color-text-muted',
+  '--color-text-placeholder',
+  '--color-icon-subtle',
+  '--color-border-control',
+  '--color-slider-track',
+] as const;
+
+type SemanticTokenName = (typeof REQUIRED_TOKENS)[number];
+
+/**
+ * Parse a 6-digit hex color string (#RRGGBB) into normalized [0, 1] RGB channels.
+ */
+function parseHexColor(hex: string): [number, number, number] {
+  const clean = hex.trim().replace(/^#/, '');
+  assert.match(clean, /^[0-9a-fA-F]{6}$/, `Expected 6-digit hex color, got "${hex}"`);
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return [r, g, b];
+}
+
+/**
+ * Compute WCAG 2.2 relative luminance for an sRGB hex color.
+ * https://www.w3.org/TR/WCAG22/#dfn-relative-luminance
+ */
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = parseHexColor(hex).map((channel) =>
+    channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  );
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Compute WCAG 2.2 contrast ratio between two hex colors.
+ * https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio
+ */
+function contrastRatio(fgHex: string, bgHex: string): number {
+  const l1 = relativeLuminance(fgHex);
+  const l2 = relativeLuminance(bgHex);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Extract CSS custom property hex values from a selector block in src/index.css.
+ */
+function extractBlockTokens(css: string, blockHeaderPattern: RegExp): Record<string, string> {
+  const match = css.match(blockHeaderPattern);
+  assert.ok(match && match[1], `Could not find CSS block matching ${blockHeaderPattern}`);
+  const body = match[1];
+  const tokens: Record<string, string> = {};
+  const propRe = /(--color-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g;
+  let propMatch: RegExpExecArray | null;
+  while ((propMatch = propRe.exec(body)) !== null) {
+    tokens[propMatch[1]] = propMatch[2].toUpperCase();
+  }
+  return tokens;
+}
+
+const cssContent = fs.readFileSync(INDEX_CSS_PATH, 'utf8');
+const themeTokens = extractBlockTokens(cssContent, /@theme\s*\{([\s\S]*?)\}/);
+const darkTokens = extractBlockTokens(
+  cssContent,
+  /:root\s*,\s*\[data-theme=['"]dark['"]\]\s*\{([\s\S]*?)\}/
+);
+const lightTokens = extractBlockTokens(
+  cssContent,
+  /\[data-theme=['"]light['"]\]\s*\{([\s\S]*?)\}/
+);
+
+test('src/index.css defines all semantic contrast tokens in @theme, dark, and light scopes', () => {
+  for (const token of REQUIRED_TOKENS) {
+    assert.ok(themeTokens[token], `Missing ${token} in @theme`);
+    assert.ok(darkTokens[token], `Missing ${token} in [data-theme="dark"]`);
+    assert.ok(lightTokens[token], `Missing ${token} in [data-theme="light"]`);
+  }
+});
+
+test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
+  const textChecks: Array<{ token: SemanticTokenName; bg: string; minRatio: number }> = [
+    { token: '--color-text-muted', bg: '#0D0D12', minRatio: 4.5 },
+    { token: '--color-text-muted', bg: '#17171F', minRatio: 4.5 },
+    { token: '--color-text-muted', bg: '#080C16', minRatio: 4.5 },
+    { token: '--color-text-muted', bg: '#0B0E14', minRatio: 4.5 },
+    { token: '--color-text-muted', bg: '#14171D', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#141924', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#0F172A', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#121722', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#14171D', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#11141B', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#0B0E14', minRatio: 4.5 },
+    { token: '--color-text-placeholder', bg: '#111621', minRatio: 4.5 },
+  ];
+
+  const nonTextChecks: Array<{ token: SemanticTokenName; bg: string; minRatio: number }> = [
+    { token: '--color-icon-subtle', bg: '#0B0E14', minRatio: 3.0 },
+    { token: '--color-icon-subtle', bg: '#0D0D12', minRatio: 3.0 },
+    { token: '--color-icon-subtle', bg: '#17171F', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#0D0D12', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#17171F', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#141924', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#0F172A', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#14171D', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#11141B', minRatio: 3.0 },
+    { token: '--color-border-control', bg: '#0B0E14', minRatio: 3.0 },
+    { token: '--color-slider-track', bg: '#0D0D12', minRatio: 3.0 },
+    { token: '--color-slider-track', bg: '#17171F', minRatio: 3.0 },
+    { token: '--color-slider-track', bg: '#141924', minRatio: 3.0 },
+    { token: '--color-slider-track', bg: '#0B0E14', minRatio: 3.0 },
+  ];
+
+  for (const check of [...textChecks, ...nonTextChecks]) {
+    const fg = darkTokens[check.token];
+    const ratio = contrastRatio(fg, check.bg);
+    assert.ok(
+      ratio >= check.minRatio,
+      `Dark ${check.token} (${fg}) on ${check.bg} has contrast ${ratio.toFixed(2)}:1, expected >= ${check.minRatio}:1`
+    );
+  }
+});
+
+test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
+  const lightSurfaces = ['#FFFFFF', '#F8FAFC', '#F1F5F9'] as const;
+
+  const textTokens: SemanticTokenName[] = [
+    '--color-text-muted',
+    '--color-text-placeholder',
+  ];
+  const nonTextTokens: SemanticTokenName[] = [
+    '--color-icon-subtle',
+    '--color-border-control',
+    '--color-slider-track',
+  ];
+
+  for (const bg of lightSurfaces) {
+    for (const token of textTokens) {
+      const fg = lightTokens[token];
+      const ratio = contrastRatio(fg, bg);
+      assert.ok(
+        ratio >= 4.5,
+        `Light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 4.5:1`
+      );
+    }
+
+    for (const token of nonTextTokens) {
+      const fg = lightTokens[token];
+      const ratio = contrastRatio(fg, bg);
+      assert.ok(
+        ratio >= 3.0,
+        `Light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 3.0:1`
+      );
+    }
+  }
+});
+
+test('.studio-slider binds var(--color-slider-track) across WebKit/Firefox and supports forced-colors', () => {
+  assert.match(
+    cssContent,
+    /input\[type='range'\]\.studio-slider::-webkit-slider-runnable-track\s*\{[\s\S]*?background:\s*var\(--color-slider-track\);/,
+    'WebKit slider track must use var(--color-slider-track)'
+  );
+  assert.match(
+    cssContent,
+    /input\[type='range'\]\.studio-slider::-moz-range-track\s*\{[\s\S]*?background:\s*var\(--color-slider-track\);/,
+    'Firefox ::-moz-range-track must use var(--color-slider-track)'
+  );
+  assert.match(
+    cssContent,
+    /input\[type='range'\]\.studio-slider:focus-visible::-webkit-slider-thumb\s*\{[\s\S]*?outline:\s*2px solid/,
+    'WebKit slider thumb must preserve focus-visible outline'
+  );
+  assert.match(
+    cssContent,
+    /input\[type='range'\]\.studio-slider:focus-visible::-moz-range-thumb\s*\{[\s\S]*?outline:\s*2px solid/,
+    'Firefox slider thumb must preserve focus-visible outline'
+  );
+
+  const forcedColorsMatch = cssContent.match(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*$/);
+  assert.ok(forcedColorsMatch, 'src/index.css must include an @media (forced-colors: active) block');
+  const forcedColorsBlock = forcedColorsMatch[1];
+  assert.match(forcedColorsBlock, /\bCanvasText\b/, 'forced-colors block must reference CanvasText');
+  assert.match(forcedColorsBlock, /\bButtonBorder\b/, 'forced-colors block must reference ButtonBorder');
+  assert.match(forcedColorsBlock, /\bHighlight\b/, 'forced-colors block must reference Highlight');
+});
+
+test('src/App.tsx binds data-theme from isDarkTheme on root workspace containers', () => {
+  const appSource = fs.readFileSync(APP_TSX_PATH, 'utf8');
+  const matches = appSource.match(/data-theme=\{isDarkTheme \? 'dark' : 'light'\}/g) ?? [];
+  assert.ok(
+    matches.length >= 2,
+    `Expected data-theme={isDarkTheme ? 'dark' : 'light'} on hub and workbench root containers, found ${matches.length}`
+  );
+});

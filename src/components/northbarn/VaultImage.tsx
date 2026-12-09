@@ -36,14 +36,15 @@ export function VaultImage({
       <div
         role="img"
         aria-label={`${alt}: ${label}`}
+        data-theme="dark"
         data-vault-image-state={!cleanSrc ? 'empty' : 'broken'}
-        className={`${placeholderClassName} flex flex-col items-center justify-center gap-0.5 bg-[#0D0D12] border border-dashed border-[#3F3F46] text-center text-[#71717A]`}
+        className={`${placeholderClassName} flex flex-col items-center justify-center gap-0.5 bg-[#0D0D12] border border-dashed border-[#3F3F46] text-center text-text-muted`}
       >
         <span className={compact ? 'text-[9px] font-semibold' : 'text-[11px] font-bold'}>
           {label}
         </span>
         {!compact && cleanSrc && (
-          <span className="text-[10px] px-2 text-[#52525B]">
+          <span className="text-[10px] px-2 text-text-muted">
             Saved file could not be loaded.
           </span>
         )}

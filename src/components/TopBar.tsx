@@ -173,8 +173,8 @@ export function TopBar({
                       ? 'bg-slate-100 text-slate-950 font-semibold'
                       : 'bg-white text-slate-950 shadow-2xs font-semibold'
                     : isDarkTheme
-                      ? 'text-slate-400 hover:text-slate-100'
-                      : 'text-slate-500 hover:text-slate-900'
+                      ? 'text-text-muted hover:text-slate-100'
+                      : 'text-text-muted hover:text-slate-900'
                 }`}
               >
                 {ws.label}
@@ -198,8 +198,8 @@ export function TopBar({
                   ? 'text-white'
                   : 'text-slate-950'
                 : isDarkTheme
-                  ? 'text-slate-400 hover:text-slate-100'
-                  : 'text-slate-500 hover:text-slate-900'
+                  ? 'text-text-muted hover:text-slate-100'
+                  : 'text-text-muted hover:text-slate-900'
             }`}
           >
             {tab.label}

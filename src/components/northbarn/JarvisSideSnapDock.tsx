@@ -1106,7 +1106,7 @@ export function JarvisSideSnapDock({
                   >
                     <label
                       htmlFor={`slider-${stem.key}`}
-                      className={dimmedBySolo ? 'text-[#52525B]' : 'text-[#A1A1AA]'}
+                      className={dimmedBySolo ? 'text-text-muted' : 'text-[#E4E4E7]'}
                     >
                       {stem.label}
                     </label>

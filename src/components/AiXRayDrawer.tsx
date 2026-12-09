@@ -278,10 +278,10 @@ export function AiXRayDrawer({
                       ? 'e.g. Stage Recording Loft, 60fps rain & Shot Pack...'
                       : 'Reconnect Live Pair to drive studio tools...'
                   }
-                  className={`flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border transition-colors ${
+                  className={`flex-1 min-w-0 px-3 py-2 text-xs font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder transition-colors ${
                     isDarkTheme
-                      ? 'bg-[#141924] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
-                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
+                      ? 'bg-[#141924] text-slate-100 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                      : 'bg-white text-slate-900 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                   } disabled:opacity-50`}
                 />
                 {driving ? (

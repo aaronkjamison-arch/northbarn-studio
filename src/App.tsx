@@ -3334,7 +3334,10 @@ export default function App() {
 
   if (workspace === 'hub') {
     return (
-      <div className="w-screen h-screen overflow-hidden bg-[#09090B] text-[#F4F4F5] flex flex-col">
+      <div
+        data-theme={isDarkTheme ? 'dark' : 'light'}
+        className="w-screen h-screen overflow-hidden bg-[#09090B] text-[#F4F4F5] flex flex-col"
+      >
         <NorthBarnTopBar
           activeRoute={nbState.activeRoute}
           activeRoom={activeStudioRoom}
@@ -3945,6 +3948,7 @@ export default function App() {
 
   return (
     <div
+      data-theme={isDarkTheme ? 'dark' : 'light'}
       className={`w-screen h-screen overflow-hidden flex flex-col ${
         isDarkTheme ? 'bg-[#0B0E14]' : 'bg-[#eceef2]'
       }`}
