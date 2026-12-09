@@ -12,16 +12,23 @@ else
 fi
 
 echo "==> Checking GPU memory floor (>= 44,000 MiB required for 14B BF16 + 4K pipelines)..."
-if command -v nvidia-smi >/dev/null 2>&1; then
-  VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d '[:space:]')"
-  GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1)"
-  echo "Detected GPU: ${GPU_NAME} (${VRAM_MIB} MiB)"
-  if [ -n "${VRAM_MIB}" ] && [ "${VRAM_MIB}" -lt 44000 ]; then
-    echo "ERROR: Pod has only ${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)."
-    exit 1
-  fi
-else
-  echo "WARNING: nvidia-smi not found; continuing without GPU VRAM verification."
+if ! command -v nvidia-smi >/dev/null 2>&1; then
+  echo "ERROR: nvidia-smi not found; refusing to boot without >= 44,000 MiB GPU VRAM verification." >&2
+  exit 1
+fi
+
+VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)"
+GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+
+if [ -z "${VRAM_MIB}" ] || [[ ! "${VRAM_MIB}" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: Unable to read numeric GPU VRAM from nvidia-smi (got: '${VRAM_MIB}'). Refusing to boot without >= 44,000 MiB GPU verification." >&2
+  exit 1
+fi
+
+echo "Detected GPU: ${GPU_NAME:-unknown} (${VRAM_MIB} MiB)"
+if [ "${VRAM_MIB}" -lt 44000 ]; then
+  echo "ERROR: Pod has only ${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)." >&2
+  exit 1
 fi
 
 if [ -z "${NORTHBARN_API_TOKEN:-}" ]; then
@@ -167,6 +174,78 @@ if python3 -c "import sageattention" >/dev/null 2>&1; then
   SAGE_FLAG="--use-sage-attention"
 fi
 
+POD_READY_TIMEOUT_SEC="${POD_READY_TIMEOUT_SEC:-60}"
+POD_READY_POLL_INTERVAL_SEC="${POD_READY_POLL_INTERVAL_SEC:-0.5}"
+COMFY_PID=""
+PROXY_PID=""
+
+stop_background_processes() {
+  local pid
+  for pid in "${PROXY_PID:-}" "${COMFY_PID:-}"; do
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+      kill "${pid}" 2>/dev/null || true
+    fi
+  done
+  for pid in "${PROXY_PID:-}" "${COMFY_PID:-}"; do
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+      sleep 0.2
+      kill -9 "${pid}" 2>/dev/null || true
+    fi
+  done
+}
+
+probe_http_ready() {
+  local url="$1"
+  node -e '
+    const http = require("node:http");
+    const req = http.get(process.argv[1], { timeout: 1000 }, (res) => {
+      res.resume();
+      const code = res.statusCode || 0;
+      process.exit(code >= 200 && code < 500 ? 0 : 1);
+    });
+    req.on("timeout", () => { req.destroy(); process.exit(1); });
+    req.on("error", () => process.exit(1));
+  ' "${url}"
+}
+
+wait_for_service() {
+  local service_name="$1"
+  local pid="$2"
+  local probe_url="$3"
+  local log_file="$4"
+  local timeout_sec="${POD_READY_TIMEOUT_SEC}"
+  local deadline=$(( $(date +%s) + timeout_sec ))
+
+  while true; do
+    if ! kill -0 "${pid}" 2>/dev/null; then
+      echo "ERROR: ${service_name} (PID ${pid}) exited before becoming ready." >&2
+      if [ -f "${log_file}" ]; then
+        echo "--- Tail of ${log_file} ---" >&2
+        tail -n 40 "${log_file}" >&2 || true
+      fi
+      stop_background_processes
+      exit 1
+    fi
+
+    if probe_http_ready "${probe_url}"; then
+      echo "==> ${service_name} is ready (${probe_url}, PID ${pid})."
+      return 0
+    fi
+
+    if [ "$(date +%s)" -ge "${deadline}" ]; then
+      echo "ERROR: Timed out after ${timeout_sec}s waiting for ${service_name} (${probe_url}, PID ${pid})." >&2
+      if [ -f "${log_file}" ]; then
+        echo "--- Tail of ${log_file} ---" >&2
+        tail -n 40 "${log_file}" >&2 || true
+      fi
+      stop_background_processes
+      exit 1
+    fi
+
+    sleep "${POD_READY_POLL_INTERVAL_SEC}"
+  done
+}
+
 # NOTE: --highvram is intentionally OMITTED on 48 GB cards so ComfyUI smart-swaps
 # Wan 2.2 VACE High-Noise 14B -> Low-Noise 14B -> SeedVR2 7B cleanly in system RAM.
 echo "==> Launching Headless ComfyUI (127.0.0.1:8189) in background..."
@@ -177,6 +256,7 @@ nohup python3 "${COMFY_DIR}/main.py" \
   --fast \
   ${SAGE_FLAG} \
   > "${WORKSPACE_DIR}/comfyui.log" 2>&1 &
+COMFY_PID=$!
 
 # Configure same-pod loopback ComfyUI URL automatically so the authenticated backend reaches ComfyUI directly on 127.0.0.1:8189
 if [ -z "${CLOUD_GPU_COMFY_URL:-}" ]; then
@@ -193,9 +273,33 @@ fi
 
 npm run build
 
+wait_for_service \
+  "Headless ComfyUI" \
+  "${COMFY_PID}" \
+  "${COMFY_PROBE_URL:-http://127.0.0.1:8189/}" \
+  "${WORKSPACE_DIR}/comfyui.log"
+
 echo "==> Launching ComfyUI Bearer-token reverse proxy (0.0.0.0:8188 -> 127.0.0.1:8189)..."
 nohup node "${HUB_DIR}/node_modules/tsx/dist/cli.mjs" "${HUB_DIR}/src/cloud-gpu/comfyAuthProxy.ts" \
   > "${WORKSPACE_DIR}/comfyui-proxy.log" 2>&1 &
+PROXY_PID=$!
+
+# Unauthenticated probes to comfyAuthProxy receive HTTP 401 once listening, which probe_http_ready treats as ready.
+wait_for_service \
+  "ComfyUI Bearer-token proxy" \
+  "${PROXY_PID}" \
+  "${PROXY_PROBE_URL:-http://127.0.0.1:8188/}" \
+  "${WORKSPACE_DIR}/comfyui-proxy.log"
+
+if ! kill -0 "${COMFY_PID}" 2>/dev/null; then
+  echo "ERROR: Headless ComfyUI (PID ${COMFY_PID}) exited before hub startup." >&2
+  if [ -f "${WORKSPACE_DIR}/comfyui.log" ]; then
+    echo "--- Tail of ${WORKSPACE_DIR}/comfyui.log ---" >&2
+    tail -n 40 "${WORKSPACE_DIR}/comfyui.log" >&2 || true
+  fi
+  stop_background_processes
+  exit 1
+fi
 
 export NODE_ENV=production
 export HOST=0.0.0.0

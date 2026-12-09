@@ -1425,6 +1425,9 @@ printf 'python3 %s\\n' "$*" >> "${pythonLog}"
 if [ "\${1:-}" = "-c" ]; then
   exit 1
 fi
+if [[ "\${1:-}" == *"main.py" ]]; then
+  sleep 2
+fi
 exit 0
 `,
     { mode: 0o755 }
@@ -1451,6 +1454,9 @@ set -euo pipefail
 if [ "\${1:-}" = "-p" ]; then
   echo "${options.nodeMajor}"
   exit 0
+fi
+if [[ "$*" == *"comfyAuthProxy.ts"* ]]; then
+  sleep 2
 fi
 exit 0
 `,
