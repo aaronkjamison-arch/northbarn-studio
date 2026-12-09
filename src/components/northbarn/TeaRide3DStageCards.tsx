@@ -16,12 +16,14 @@ import {
   type RecordedBeatControlVideo,
   type TeaRide3DStageController,
 } from '../../world/teaRide3DStageBaker';
+import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
 
 export interface TeaRide3DStageCardsProps {
   room: IsolatedStudioRoomState;
   driveConnected: boolean;
   runpodConfigured: boolean;
-  runpodHasApiKey?: boolean;
+  /** Honest RunPod state from /api/runpod/config-status. */
+  runpodState?: RunpodUiState;
   runpodRunningPods?: number;
   stageConfig?: CinemaStageConfig;
   customActorGenome?: SemanticGenome | null;
@@ -93,7 +95,7 @@ export function TeaRide3DStageCards({
   room,
   driveConnected,
   runpodConfigured,
-  runpodHasApiKey = false,
+  runpodState = 'checking',
   runpodRunningPods = 0,
   stageConfig,
   customActorGenome,
@@ -551,9 +553,13 @@ export function TeaRide3DStageCards({
                 onClick={onOpenRunpodGpu}
                 className="min-h-[38px] px-3 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-xs font-bold text-[#D1FAE5]"
               >
-                {runpodConfigured || runpodHasApiKey
-                  ? `RunPod GPU (${runpodRunningPods} Active)`
-                  : 'RunPod GPU Bridge'}
+                {runpodState === 'connected'
+                  ? `RunPod GPU (${runpodRunningPods} Running)`
+                  : runpodState === 'unreachable'
+                    ? 'RunPod GPU (Unreachable)'
+                    : runpodState === 'not_configured'
+                      ? 'RunPod GPU (Not configured)'
+                      : 'RunPod GPU Bridge'}
               </button>
             )}
             <button

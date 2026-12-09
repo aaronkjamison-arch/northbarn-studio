@@ -73,6 +73,14 @@ interface CloudGpuDrawerProps {
 const ENDPOINT_STORAGE_KEY = 'loom3d_cloud48_endpoint_url';
 const CARD_STORAGE_KEY = 'loom3d_cloud48_card_id';
 
+const RUNPOD_STATE_LABELS = {
+  checking: 'Checking…',
+  not_configured: 'Not configured',
+  unreachable: 'Unreachable',
+  connected: 'Connected',
+  config_error: 'Status check failed',
+} as const;
+
 export function CloudGpuDrawer({
   open,
   onClose,
@@ -121,7 +129,12 @@ export function CloudGpuDrawer({
   const [serverDefaultUrl, setServerDefaultUrl] = useState<string | null>(null);
   const [hasServerAuthToken, setHasServerAuthToken] = useState(false);
   const [hasRunpodApiKey, setHasRunpodApiKey] = useState(false);
-  const [hfUser, setHfUser] = useState('AJ83');
+  const [hasHfToken, setHasHfToken] = useState<boolean | null>(null);
+  // Honest RunPod state: checking / not_configured / unreachable / connected,
+  // or config_error when the Hub server's own config route could not be read.
+  const [runpodState, setRunpodState] = useState<
+    'checking' | 'not_configured' | 'unreachable' | 'connected' | 'config_error'
+  >('checking');
   const [discoveredPods, setDiscoveredPods] = useState<DiscoveredRunpodPod[]>([]);
   const [loadingPods, setLoadingPods] = useState(false);
   const [podsMessage, setPodsMessage] = useState<string | null>(null);
@@ -174,9 +187,22 @@ export function CloudGpuDrawer({
     setPodsMessage(null);
     try {
       const res = await fetch('/api/runpod/pods');
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      const state = data?.state;
       if (!res.ok) {
-        setPodsMessage(data?.error || 'RunPod account not linked yet.');
+        setDiscoveredPods([]);
+        if (state === 'not_configured') {
+          setRunpodState('not_configured');
+          setHasRunpodApiKey(false);
+        } else if (state === 'unreachable') {
+          setRunpodState('unreachable');
+          setHasRunpodApiKey(true);
+        } else {
+          setRunpodState('config_error');
+        }
+        setPodsMessage(
+          data?.reason || data?.error || `RunPod status check failed (HTTP ${res.status}).`
+        );
         return;
       }
       const list = Array.isArray(data?.pods)
@@ -184,17 +210,25 @@ export function CloudGpuDrawer({
         : [];
       setDiscoveredPods(list);
       setHasRunpodApiKey(true);
+      setRunpodState('connected');
       if (list.length === 0) {
         const balanceLabel =
           typeof data?.clientBalance === 'number'
-            ? ` ($${data.clientBalance.toFixed(2)} credit · $0.00/hr idle)`
+            ? ` ($${data.clientBalance.toFixed(2)} credit)`
             : '';
         setPodsMessage(
-          `RunPod connected${balanceLabel} — 0 active pods on this account right now.`
+          `RunPod connected${balanceLabel} — 0 pods on this account right now.`
         );
+      } else {
+        setPodsMessage(data?.reason || null);
       }
-    } catch {
-      setPodsMessage('Could not reach RunPod discovery endpoint.');
+    } catch (err) {
+      setRunpodState('config_error');
+      setPodsMessage(
+        `Could not reach the Hub server's RunPod status route: ${
+          err instanceof Error ? err.message : 'network error'
+        }`
+      );
     } finally {
       setLoadingPods(false);
     }
@@ -204,7 +238,12 @@ export function CloudGpuDrawer({
   useEffect(() => {
     let cancelled = false;
     fetch('/api/cloud-gpu/config')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(`Hub server returned HTTP ${r.status} for /api/cloud-gpu/config.`);
+        }
+        return r.json();
+      })
       .then((data) => {
         if (cancelled || !data) return;
         if (typeof data.defaultEndpointUrl === 'string') {
@@ -212,17 +251,24 @@ export function CloudGpuDrawer({
           setEndpointUrl((prev) => prev || data.defaultEndpointUrl);
         }
         setHasServerAuthToken(Boolean(data.hasServerAuthToken));
+        setHasHfToken(Boolean(data.hasHfToken));
         const rpReady = Boolean(data.hasRunpodApiKey);
         setHasRunpodApiKey(rpReady);
-        if (typeof data.hfUser === 'string' && data.hfUser) {
-          setHfUser(data.hfUser);
-        }
         if (rpReady) {
           void refreshRunpodPods();
+        } else {
+          setRunpodState('not_configured');
+          setPodsMessage(null);
         }
       })
-      .catch(() => {
-        // ignore offline config check
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setRunpodState('config_error');
+        setPodsMessage(
+          `Could not load Cloud GPU config: ${
+            err instanceof Error ? err.message : 'network error'
+          }`
+        );
       });
     return () => {
       cancelled = true;
@@ -593,7 +639,7 @@ export function CloudGpuDrawer({
           <p className={`text-[11px] font-mono-tabular truncate ${mutedText}`}>
             {telemetry?.connected
               ? `${telemetry.gpuName} · ${telemetry.vramFreeGiB}/${telemetry.vramTotalGiB} GiB free`
-              : 'Standby · Bundle export or RunPod/Vast live link'}
+              : `Standby · RunPod: ${RUNPOD_STATE_LABELS[runpodState]} · bundle export works offline`}
           </p>
         </div>
 
@@ -1036,7 +1082,23 @@ export function CloudGpuDrawer({
             <div className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold">
-                  RunPod Account · HF @{hfUser}
+                  RunPod Account ·{' '}
+                  <span
+                    data-testid="runpod-state"
+                    className={
+                      runpodState === 'connected'
+                        ? isDarkTheme
+                          ? 'text-emerald-300'
+                          : 'text-emerald-700'
+                        : runpodState === 'unreachable' || runpodState === 'config_error'
+                          ? isDarkTheme
+                            ? 'text-amber-300'
+                            : 'text-amber-700'
+                          : mutedText
+                    }
+                  >
+                    {RUNPOD_STATE_LABELS[runpodState]}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -1056,15 +1118,35 @@ export function CloudGpuDrawer({
               </div>
 
               <p className={`text-[11px] leading-snug ${mutedText}`}>
-                {hasRunpodApiKey
+                {runpodState === 'connected'
                   ? 'Authenticated via server-side RunPod credentials. Select any running pod below to auto-fill its port 8188 HTTPS proxy.'
-                  : 'Complete RunPod CLI verification or set RUNPOD_API_KEY in Settings > Secrets to list live pods automatically.'}
+                  : runpodState === 'unreachable'
+                    ? 'A RunPod API key was found on the Hub server, but RunPod did not answer. Reason below.'
+                    : runpodState === 'config_error'
+                      ? 'RunPod status is unknown because the Hub server check failed. Reason below.'
+                      : runpodState === 'checking'
+                        ? 'Checking RunPod configuration…'
+                        : 'Not configured: no RunPod API key on the Hub server. Set the RUNPOD_API_KEY environment variable, or sign in with the RunPod CLI (it writes ~/.runpod/config.toml), then restart the Hub.'}
+              </p>
+              <p
+                data-testid="hf-token-state"
+                className={`text-[11px] leading-snug ${mutedText}`}
+              >
+                Hugging Face token:{' '}
+                {hasHfToken === null ? 'unknown' : hasHfToken ? 'set' : 'not set'}
               </p>
 
               {podsMessage && (
                 <p
+                  data-testid="runpod-reason"
                   className={`text-[11px] font-mono-tabular leading-snug ${
-                    isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                    runpodState === 'unreachable' || runpodState === 'config_error'
+                      ? isDarkTheme
+                        ? 'text-amber-300'
+                        : 'text-amber-700'
+                      : isDarkTheme
+                        ? 'text-sky-300'
+                        : 'text-sky-700'
                   }`}
                 >
                   {podsMessage}

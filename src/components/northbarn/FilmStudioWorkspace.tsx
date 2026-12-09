@@ -40,6 +40,7 @@ import {
   buildAutoStyleSwitchWorkflow,
   type ZeroApiStyleEngineId,
 } from '../../cloud-gpu/cloudGpuBridge';
+import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
 import { TeaRide3DStageCards } from './TeaRide3DStageCards';
 import { VaultImage } from './VaultImage';
 import {
@@ -251,7 +252,8 @@ export function FilmStudioWorkspace({
   const [audioUploadBusy, setAudioUploadBusy] = useState(false);
   const [audioErrorBanner, setAudioErrorBanner] = useState<string | null>(null);
   const [runpodConfigured, setRunpodConfigured] = useState(false);
-  const [runpodHasApiKey, setRunpodHasApiKey] = useState(false);
+  const [runpodState, setRunpodState] = useState<RunpodUiState>('checking');
+  const [runpodReason, setRunpodReason] = useState<string>('');
   const [runpodRunningPods, setRunpodRunningPods] = useState(0);
   const [stage5Notice, setStage5Notice] = useState<string | null>(null);
 
@@ -336,28 +338,53 @@ export function FilmStudioWorkspace({
       (sc) => room.playheadSec >= sc.startSec && room.playheadSec < sc.endSec
     ) ?? room.filmScenes[0];
 
-  // Check RunPod API key & live pod/serverless readiness (no secret keys exposed to client)
+  // Check RunPod state (not_configured / unreachable / connected) with the real reason.
+  // No secret keys are exposed to the client.
   useEffect(() => {
     let cancelled = false;
     fetch('/api/runpod/config-status')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(`Hub server returned HTTP ${r.status} for /api/runpod/config-status.`);
+        }
+        return r.json();
+      })
       .then(
         (
           data: {
+            state?: string;
+            reason?: string;
             configured?: boolean;
-            hasApiKey?: boolean;
             runningPodsCount?: number;
           } | null
         ) => {
-          if (!cancelled && data) {
-            setRunpodConfigured(Boolean(data.configured));
-            setRunpodHasApiKey(Boolean(data.hasApiKey));
-            setRunpodRunningPods(Number(data.runningPodsCount ?? 0));
-          }
+          if (cancelled || !data) return;
+          const state: RunpodUiState =
+            data.state === 'connected' ||
+            data.state === 'unreachable' ||
+            data.state === 'not_configured'
+              ? data.state
+              : 'status_error';
+          setRunpodState(state);
+          setRunpodReason(
+            typeof data.reason === 'string'
+              ? data.reason
+              : 'Hub server returned no RunPod state.'
+          );
+          setRunpodConfigured(state === 'connected' && Boolean(data.configured));
+          setRunpodRunningPods(
+            state === 'connected' ? Number(data.runningPodsCount ?? 0) : 0
+          );
         }
       )
-      .catch(() => {
-        // Optional endpoint status check
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setRunpodState('status_error');
+        setRunpodReason(
+          err instanceof Error ? err.message : 'RunPod status check failed.'
+        );
+        setRunpodConfigured(false);
+        setRunpodRunningPods(0);
       });
     return () => {
       cancelled = true;
@@ -2797,7 +2824,7 @@ export function FilmStudioWorkspace({
             room={room}
             driveConnected={driveConnected}
             runpodConfigured={runpodConfigured}
-            runpodHasApiKey={runpodHasApiKey}
+            runpodState={runpodState}
             runpodRunningPods={runpodRunningPods}
             stageConfig={stageConfig}
             customActorGenome={customActorGenome}
@@ -3037,7 +3064,8 @@ export function FilmStudioWorkspace({
               <p className="text-xs text-[#A1A1AA]">
                 Dial Wan 2.2 VACE adherence per scene (0.62 close-up silent
                 acting, 0.72 balanced motion, 0.82 wide 3D lock). Dispatch
-                straight to RunPod Serverless when configured in Secrets, or
+                straight to RunPod Serverless when a RunPod API key is set on
+                the Hub server (RUNPOD_API_KEY or the RunPod CLI config), or
                 export portable Shot Pack manifests for Google Drive /
                 Antigravity.
               </p>
@@ -3075,16 +3103,36 @@ export function FilmStudioWorkspace({
                   Open RunPod GPU Bridge
                 </button>
               )}
-              <span className="px-3 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/50 text-xs font-semibold text-[#D1FAE5]">
-                {runpodConfigured
-                  ? `RunPod GPU Active (${runpodRunningPods} Running)`
-                  : runpodHasApiKey
-                    ? `RunPod API Connected · ${runpodRunningPods} Pods Running ($0/hr Idle)`
-                    : driveConnected
-                      ? 'Google Drive Shot Pack Bridge Connected'
-                      : 'Portable Shot Pack JSON Bridge Ready'}
+              <span
+                data-testid="stage5-runpod-badge"
+                title={runpodReason || undefined}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  runpodState === 'unreachable' || runpodState === 'status_error'
+                    ? 'bg-[#2A1E0A] border border-[#F59E0B]/60 text-[#FEF3C7]'
+                    : 'bg-[#0E221B] border border-[#34D399]/50 text-[#D1FAE5]'
+                }`}
+              >
+                {runpodState === 'connected'
+                  ? `RunPod Connected · ${runpodRunningPods} Pod(s) Running`
+                  : runpodState === 'unreachable'
+                    ? 'RunPod Unreachable · Shot Pack JSON export still works'
+                    : runpodState === 'status_error'
+                      ? 'RunPod status check failed · Shot Pack JSON export still works'
+                      : driveConnected
+                        ? 'Google Drive Shot Pack Bridge Connected'
+                        : 'Portable Shot Pack JSON Bridge Ready'}
               </span>
             </div>
+            {(runpodState === 'unreachable' || runpodState === 'status_error') &&
+              runpodReason && (
+                <p
+                  role="status"
+                  data-testid="stage5-runpod-reason"
+                  className="basis-full w-full text-[11px] text-[#FEF3C7]"
+                >
+                  {runpodReason}
+                </p>
+              )}
           </div>
 
           {stage5Notice && (

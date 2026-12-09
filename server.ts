@@ -33,6 +33,13 @@ import {
   type VaceMotionPresetId,
 } from './src/cloud-gpu/cloudGpuBridge';
 import {
+  RUNPOD_NOT_CONFIGURED_REASON,
+  buildRunpodStatusReport,
+  queryRunpodMyselfGraphql,
+  resolveRunpodApiKey,
+  scrubRunpodSecret,
+} from './src/cloud-gpu/runpodStatus';
+import {
   runContinuityCriticAudit,
   sanitizeBeatCards,
   type StoryThoughtItem,
@@ -281,188 +288,18 @@ function buildCloudGpuHeaders(
 /**
  * Resolves the Runpod API key strictly on the server from RUNPOD_API_KEY,
  * Loom3D-48GB (including ancestor /proc environ when /bin/sh strips hyphenated names),
- * or ~/.runpod/config.toml. Never logged or exposed.
+ * or ~/.runpod/config.toml. Never logged or exposed. Lookup lives in
+ * src/cloud-gpu/runpodStatus.ts so it can be unit-tested with injected env/home.
  */
 function readRunpodApiKey(): string | null {
-  const acceptedNames = new Set([
-    'runpod_api_key',
-    'runpod',
-    'loom3d-48gb',
-    'loom3d_48gb',
-    'northbarn_runpod_key',
-    'runpod_key',
-    'runpod_secret',
-  ]);
-
-  for (const [k, v] of Object.entries(process.env)) {
-    if (acceptedNames.has(k.toLowerCase()) && v?.trim()) {
-      return v.trim();
-    }
-  }
-
-  for (const pid of [process.ppid, 1]) {
-    if (!pid) continue;
-    try {
-      const envPath = `/proc/${pid}/environ`;
-      if (!fs.existsSync(envPath)) continue;
-      const entries = fs.readFileSync(envPath, 'utf8').split('\0');
-      for (const entry of entries) {
-        const eqIdx = entry.indexOf('=');
-        if (eqIdx <= 0) continue;
-        const key = entry.slice(0, eqIdx).trim().toLowerCase();
-        if (acceptedNames.has(key)) {
-          const val = entry.slice(eqIdx + 1).trim();
-          if (val) return val;
-        }
-      }
-    } catch {
-      // ignore /proc permission errors
-    }
-  }
-
-  try {
-    const cfgPath = path.join(os.homedir(), '.runpod', 'config.toml');
-    if (!fs.existsSync(cfgPath)) return null;
-    const raw = fs.readFileSync(cfgPath, 'utf8');
-    const match = raw.match(/^\s*api_key\s*=\s*"([^"]+)"/m);
-    return match?.[1]?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-interface NormalizedRunpodPod {
-  id: string;
-  name: string;
-  desiredStatus: string;
-  gpuDisplayName: string;
-  costPerHr: number;
-  comfyProxyUrl: string | null;
-}
-
-interface NormalizedRunpodEndpoint {
-  id: string;
-  name: string;
-  gpuIds: string;
-  workersMax: number;
-}
-
-interface RunpodMyselfSnapshot {
-  accountVerified: boolean;
-  clientBalance: number | null;
-  pods: NormalizedRunpodPod[];
-  endpoints: NormalizedRunpodEndpoint[];
-}
-
-async function queryRunpodMyselfGraphql(
-  apiKey: string,
-  timeoutMs = 8000
-): Promise<RunpodMyselfSnapshot> {
-  const rpRes = await fetch('https://api.runpod.io/graphql', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      query:
-        'query { myself { id clientBalance pods { id name desiredStatus costPerHr machine { gpuDisplayName } } endpoints { id name gpuIds workersMax } } }',
-    }),
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeoutMs),
+  return resolveRunpodApiKey({
+    env: process.env,
+    ppid: process.ppid,
+    homeDir: os.homedir(),
+    joinPath: path.join,
+    fileExists: fs.existsSync,
+    readTextFile: (p) => fs.readFileSync(p, 'utf8'),
   });
-
-  if (!rpRes.ok) {
-    throw new Error(
-      `RunPod GraphQL API returned HTTP ${rpRes.status}. Verify your RunPod credentials.`
-    );
-  }
-
-  const rawJson = (await rpRes.json()) as {
-    data?: {
-      myself?: {
-        id?: string;
-        clientBalance?: number;
-        pods?: unknown[];
-        endpoints?: unknown[];
-      } | null;
-    };
-    errors?: Array<{ message?: string }>;
-  };
-
-  if (Array.isArray(rawJson?.errors) && rawJson.errors.length > 0) {
-    throw new Error(
-      rawJson.errors[0]?.message || 'RunPod GraphQL rejected credentials.'
-    );
-  }
-
-  const myself = rawJson?.data?.myself;
-  if (!myself || typeof myself !== 'object') {
-    throw new Error('RunPod account query returned an empty profile.');
-  }
-
-  const rawPods = Array.isArray(myself.pods) ? myself.pods : [];
-  const pods: NormalizedRunpodPod[] = rawPods
-    .filter((item): item is Record<string, unknown> =>
-      Boolean(item && typeof item === 'object')
-    )
-    .map((pod) => {
-      const id =
-        typeof pod.id === 'string' && /^[a-zA-Z0-9_-]{4,40}$/.test(pod.id)
-          ? pod.id
-          : '';
-      const name = typeof pod.name === 'string' ? pod.name.slice(0, 80) : id;
-      const desiredStatus =
-        typeof pod.desiredStatus === 'string' ? pod.desiredStatus : 'UNKNOWN';
-      const costPerHr = Number(pod.costPerHr ?? 0) || 0;
-      const machine =
-        pod.machine && typeof pod.machine === 'object'
-          ? (pod.machine as Record<string, unknown>)
-          : {};
-      const gpuDisplayName =
-        (typeof machine.gpuDisplayName === 'string' &&
-          machine.gpuDisplayName) ||
-        'RunPod GPU';
-      return {
-        id,
-        name,
-        desiredStatus,
-        gpuDisplayName,
-        costPerHr: Number(costPerHr.toFixed(3)),
-        comfyProxyUrl: id ? `https://${id}-8188.proxy.runpod.net` : null,
-      };
-    })
-    .filter((p) => Boolean(p.id));
-
-  const rawEndpoints = Array.isArray(myself.endpoints) ? myself.endpoints : [];
-  const endpoints: NormalizedRunpodEndpoint[] = rawEndpoints
-    .filter((item): item is Record<string, unknown> =>
-      Boolean(item && typeof item === 'object')
-    )
-    .map((ep) => ({
-      id:
-        typeof ep.id === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(ep.id)
-          ? ep.id
-          : '',
-      name: typeof ep.name === 'string' ? ep.name.slice(0, 80) : '',
-      gpuIds: typeof ep.gpuIds === 'string' ? ep.gpuIds : '',
-      workersMax: Number(ep.workersMax ?? 0) || 0,
-    }))
-    .filter((ep) => Boolean(ep.id));
-
-  const clientBalance =
-    typeof myself.clientBalance === 'number' &&
-    Number.isFinite(myself.clientBalance)
-      ? Number(myself.clientBalance.toFixed(2))
-      : null;
-
-  return {
-    accountVerified: Boolean(myself.id),
-    clientBalance,
-    pods,
-    endpoints,
-  };
 }
 
 interface ExtractedComfyArtifact {
@@ -847,32 +684,39 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       hasServerAuthToken: Boolean(process.env.CLOUD_GPU_AUTH_TOKEN?.trim()),
       hasRunpodApiKey: Boolean(readRunpodApiKey()),
       hasHfToken: Boolean(process.env.HF_TOKEN?.trim()),
-      hfUser: 'AJ83',
     });
   });
 
+  // Read-only pod discovery. States: not_configured (503) / unreachable (502) / connected (200).
   app.get('/api/runpod/pods', async (_req, res) => {
     const apiKey = readRunpodApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error:
-          'RunPod is not signed in yet. Complete the 6-digit email verification code or add RUNPOD_API_KEY in Settings > Secrets.',
+        state: 'not_configured',
+        reason: RUNPOD_NOT_CONFIGURED_REASON,
+        error: RUNPOD_NOT_CONFIGURED_REASON,
       });
       return;
     }
 
     try {
       const snapshot = await queryRunpodMyselfGraphql(apiKey, 10000);
+      const runningPodsCount = snapshot.pods.filter(
+        (p) => p.desiredStatus === 'RUNNING'
+      ).length;
       res.json({
+        state: 'connected',
+        reason: `RunPod account reached · ${snapshot.pods.length} pod(s), ${runningPodsCount} running · ${snapshot.endpoints.length} serverless endpoint(s).`,
         pods: snapshot.pods,
         accountVerified: snapshot.accountVerified,
         clientBalance: snapshot.clientBalance,
         serverlessEndpointsCount: snapshot.endpoints.length,
       });
     } catch (err: unknown) {
-      const msg =
+      const raw =
         err instanceof Error ? err.message : 'Unable to query RunPod pods.';
-      res.status(502).json({ error: msg });
+      const reason = `RunPod API key found, but RunPod could not be reached: ${scrubRunpodSecret(raw, apiKey)}`;
+      res.status(502).json({ state: 'unreachable', reason, error: reason });
     }
   });
 
@@ -1830,41 +1674,17 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   });
 
+  // Honest RunPod status: state = not_configured | unreachable | connected, with the real reason.
+  // Always HTTP 200 so the UI can show the state; a RunPod failure is reported, never hidden.
   app.get('/api/runpod/config-status', async (_req, res) => {
-    const apiKey = readRunpodApiKey();
-    const hasApiKey = Boolean(apiKey);
-    const envEndpointId = process.env.RUNPOD_ENDPOINT_ID?.trim();
-    const hasComfyUrl = Boolean(getConfiguredComfyUrl());
-    let accountVerified = false;
-    let clientBalance: number | null = null;
-    let runningPodsCount = 0;
-    let totalPodsCount = 0;
-    let serverlessEndpointsCount = 0;
-    if (apiKey) {
-      try {
-        const snapshot = await queryRunpodMyselfGraphql(apiKey, 5000);
-        accountVerified = snapshot.accountVerified;
-        clientBalance = snapshot.clientBalance;
-        totalPodsCount = snapshot.pods.length;
-        runningPodsCount = snapshot.pods.filter(
-          (p) => p.desiredStatus === 'RUNNING'
-        ).length;
-        serverlessEndpointsCount = snapshot.endpoints.length;
-      } catch {
-        // Keep config-status non-blocking if RunPod API times out
-      }
-    }
-    const hasEndpointId = Boolean(envEndpointId) || serverlessEndpointsCount > 0;
+    const report = await buildRunpodStatusReport({
+      apiKey: readRunpodApiKey(),
+      envEndpointId: process.env.RUNPOD_ENDPOINT_ID,
+      hasComfyUrl: Boolean(getConfiguredComfyUrl()),
+      query: (key) => queryRunpodMyselfGraphql(key, 5000),
+    });
     res.json({
-      configured: hasApiKey && (hasEndpointId || runningPodsCount > 0),
-      hasApiKey,
-      accountVerified,
-      clientBalance,
-      hasEndpointId,
-      hasComfyUrl,
-      totalPodsCount,
-      runningPodsCount,
-      serverlessEndpointsCount,
+      ...report,
       runnerModes: [
         'runpod_serverless',
         'runpod_pod_comfyui',

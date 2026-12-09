@@ -9,6 +9,8 @@ import {
 export interface DriveAuthUser {
   email: string | null;
   displayName?: string | null;
+  /** Why the account email is unknown (Drive access itself was still granted). */
+  profileError?: string | null;
 }
 
 interface GisTokenResponse {
@@ -136,7 +138,10 @@ export async function googleDriveSignIn(): Promise<{
     tokenClient.requestAccessToken({ prompt: 'consent' });
   });
 
-  let email: string | null = 'Google Drive Connected';
+  // Drive access was granted. The account email is optional: if Google does not return it,
+  // we keep email = null and record the real reason instead of inventing a label.
+  let email: string | null = null;
+  let profileError: string | null = null;
   try {
     const profileRes = await fetch(
       'https://www.googleapis.com/oauth2/v3/userinfo',
@@ -149,14 +154,20 @@ export async function googleDriveSignIn(): Promise<{
         email?: string;
         name?: string;
       };
-      email = profileJson.email || profileJson.name || email;
+      email = profileJson.email || profileJson.name || null;
+      if (!email) profileError = 'Google returned no email for this account.';
+    } else {
+      profileError = `Google account profile returned HTTP ${profileRes.status}.`;
     }
-  } catch {
-    // Non-fatal: Drive token itself is valid
+  } catch (err) {
+    profileError =
+      err instanceof Error
+        ? `Google account profile request failed: ${err.message}`
+        : 'Google account profile request failed.';
   }
 
   cachedAccessToken = accessToken;
-  cachedDriveUser = { email };
+  cachedDriveUser = { email, profileError };
   return { user: cachedDriveUser, accessToken };
 }
 
@@ -186,15 +197,57 @@ interface RawDriveFile {
 export interface DriveWorkspaceScanResult {
   northBarnFolder: { id: string; name: string } | null;
   duplicateWarning: DuplicateDriveFolderWarning | null;
-  workerHeartbeat: {
-    gpuName?: string;
-    freeVramMib?: number;
-    comfyReady?: boolean;
-    activeJob?: string | null;
-    updatedAt?: string;
-  } | null;
+  workerHeartbeat: DriveWorkerHeartbeat | null;
+  /** Real reason the worker_heartbeat.json lookup or read failed (null when it worked or none exists). */
+  heartbeatError?: string | null;
   projectFolders: StudioDriveFileItem[];
   recentStudioFiles: StudioDriveFileItem[];
+}
+
+export interface DriveWorkerHeartbeat {
+  /** Only set when the heartbeat file reports a GPU name. */
+  gpuName?: string;
+  /** Only set when the heartbeat file reports total VRAM. */
+  totalVramMib?: number;
+  freeVramMib?: number;
+  comfyReady?: boolean;
+  activeJob?: string | null;
+  updatedAt?: string;
+}
+
+function positiveNumberOrUndefined(value: unknown): number | undefined {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * Parses worker_heartbeat.json strictly: fields the worker did not report stay undefined.
+ * No invented GPU names, sizes, or "ready" flags.
+ */
+export function parseWorkerHeartbeat(
+  hbJson: Record<string, unknown>,
+  fileModifiedTime?: string
+): DriveWorkerHeartbeat {
+  const gpuName =
+    typeof hbJson.gpuName === 'string' && hbJson.gpuName.trim()
+      ? hbJson.gpuName.trim()
+      : typeof hbJson.gpu === 'string' && hbJson.gpu.trim()
+        ? hbJson.gpu.trim()
+        : undefined;
+  const rawReady = hbJson.comfyReady ?? hbJson.comfy_ready;
+  return {
+    gpuName,
+    totalVramMib: positiveNumberOrUndefined(
+      hbJson.totalVramMib ?? hbJson.total_vram_mib
+    ),
+    freeVramMib: positiveNumberOrUndefined(
+      hbJson.freeVramMib ?? hbJson.free_vram_mib
+    ),
+    comfyReady: rawReady === true || rawReady === 'true' || rawReady === 1,
+    activeJob: typeof hbJson.activeJob === 'string' ? hbJson.activeJob : null,
+    updatedAt:
+      typeof hbJson.updatedAt === 'string' ? hbJson.updatedAt : fileModifiedTime,
+  };
 }
 
 function mapRawDriveFile(f: RawDriveFile): StudioDriveFileItem | null {
@@ -239,6 +292,7 @@ export async function scanNorthBarnDriveWorkspace(
 
   const fields = 'files(id,name,mimeType,size,modifiedTime,webViewLink,parents)';
 
+  let heartbeatError: string | null = null;
   const [foldersRes, mediaRes, heartbeatRes] = await Promise.all([
     driveGetJson<{ files?: RawDriveFile[] }>(
       `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
@@ -257,7 +311,12 @@ export async function scanNorthBarnDriveWorkspace(
         "name = 'worker_heartbeat.json' and trashed = false"
       )}&pageSize=3&orderBy=modifiedTime desc&fields=${encodeURIComponent(fields)}`,
       token
-    ).catch(() => ({ files: [] })),
+    ).catch((err: unknown): { files?: RawDriveFile[] } => {
+      heartbeatError = `Could not look up worker_heartbeat.json: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      return { files: [] };
+    }),
   ]);
 
   const rawFolders = (foldersRes.files ?? [])
@@ -282,24 +341,11 @@ export async function scanNorthBarnDriveWorkspace(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(hbFile.id)}?alt=media`,
         token
       );
-      workerHeartbeat = {
-        gpuName:
-          typeof hbJson.gpuName === 'string'
-            ? hbJson.gpuName
-            : typeof hbJson.gpu === 'string'
-              ? hbJson.gpu
-              : 'Cloud GPU Worker',
-        freeVramMib: Number(hbJson.freeVramMib ?? hbJson.free_vram_mib ?? 0) || undefined,
-        comfyReady: Boolean(hbJson.comfyReady ?? hbJson.comfy_ready),
-        activeJob:
-          typeof hbJson.activeJob === 'string' ? hbJson.activeJob : null,
-        updatedAt:
-          typeof hbJson.updatedAt === 'string'
-            ? hbJson.updatedAt
-            : hbFile.modifiedTime,
-      };
-    } catch {
-      // ignore unreadable heartbeat file
+      workerHeartbeat = parseWorkerHeartbeat(hbJson, hbFile.modifiedTime);
+    } catch (err) {
+      heartbeatError = `worker_heartbeat.json exists but could not be read: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
     }
   }
 
@@ -341,6 +387,7 @@ export async function scanNorthBarnDriveWorkspace(
       : null,
     duplicateWarning,
     workerHeartbeat,
+    heartbeatError,
     projectFolders: rawFolders.slice(0, 24),
     recentStudioFiles: recentStudioFiles.slice(0, 40),
   };

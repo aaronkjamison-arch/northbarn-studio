@@ -761,7 +761,7 @@ export function UnifiedHubLanding({
                       onClick={onScanDrive}
                       className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
                     >
-                      {driveScanBusy ? 'Scanning Drive...' : `Rescan Google Drive (${driveUserEmail ?? 'Connected'})`}
+                      {driveScanBusy ? 'Scanning Drive...' : `Rescan Google Drive (${driveUserEmail ?? 'signed in · account email unavailable'})`}
                     </button>
                     <button
                       type="button"
@@ -793,12 +793,39 @@ export function UnifiedHubLanding({
               )}
 
               {driveScan?.workerHeartbeat && (
-                <div className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/50 rounded-lg p-2.5 tabular-nums">
-                  96 GB Cloud GPU Worker: {driveScan.workerHeartbeat.gpuName ?? 'Active'} ·{' '}
+                <div
+                  data-testid="drive-worker-heartbeat"
+                  className={`text-xs rounded-lg p-2.5 tabular-nums border ${
+                    driveScan.workerHeartbeat.comfyReady
+                      ? 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50'
+                      : 'text-[#FEF3C7] bg-[#2A1E0A] border-[#F59E0B]/60'
+                  }`}
+                >
+                  Cloud GPU Worker heartbeat:{' '}
+                  {driveScan.workerHeartbeat.gpuName ?? 'GPU not reported'}
+                  {driveScan.workerHeartbeat.totalVramMib
+                    ? ` (${Math.round(driveScan.workerHeartbeat.totalVramMib / 1024)} GB)`
+                    : ''}{' '}
+                  ·{' '}
+                  {driveScan.workerHeartbeat.comfyReady
+                    ? 'ComfyUI ready'
+                    : 'ComfyUI NOT ready'}
                   {driveScan.workerHeartbeat.freeVramMib
-                    ? `${Math.round(driveScan.workerHeartbeat.freeVramMib / 1024)} GB Free VRAM`
-                    : 'ComfyUI Ready'}
+                    ? ` · ${Math.round(driveScan.workerHeartbeat.freeVramMib / 1024)} GB free VRAM`
+                    : ''}
+                  {driveScan.workerHeartbeat.updatedAt
+                    ? ` · updated ${driveScan.workerHeartbeat.updatedAt}`
+                    : ' · update time not reported'}
                 </div>
+              )}
+
+              {driveScan?.heartbeatError && (
+                <p
+                  role="alert"
+                  className="text-xs text-[#FEF3C7] bg-[#F59E0B]/15 border border-[#F59E0B] rounded-lg p-2.5"
+                >
+                  {driveScan.heartbeatError}
+                </p>
               )}
             </div>
 
