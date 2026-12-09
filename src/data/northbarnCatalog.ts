@@ -1,12 +1,8 @@
-import heroArchitectureImg from '../assets/images/northbarn_system_isometric_1796755653223.jpg';
-import cinemaAovStageImg from '../assets/images/cinema_aov_stage_diagram_1796755651737.jpg';
-import characterForgeRigImg from '../assets/images/character_forge_rig_render_1796755651572.jpg';
-
 export type AgentRoleId =
   | 'full_stack'
   | 'film_director'
-  | 'game_physicist'
-  | 'character_sculptor';
+  | 'game_architect'
+  | 'gpu_ops';
 
 export type ReferenceCategory =
   | 'all'
@@ -44,9 +40,9 @@ export interface AgentPlaybook {
   id: string;
   indexLabel: string;
   subsystem: string;
+  readTime: string;
   title: string;
   subtitle: string;
-  readTime: string;
   visualAsset?: {
     src: string;
     alt: string;
@@ -77,86 +73,85 @@ export interface WireDslSpec {
 }
 
 export const GENERATED_MANUAL_IMAGES = {
-  heroArchitecture: heroArchitectureImg,
-  cinemaAovStage: cinemaAovStageImg,
-  characterForgeRig: characterForgeRigImg,
+  heroArchitecture:
+    '/src/assets/images/northbarn_system_isometric_1796755653223.jpg',
+  cinemaAovStage:
+    '/src/assets/images/cinema_aov_stage_diagram_1796755651737.jpg',
+  characterForgeRig:
+    '/src/assets/images/character_forge_rig_render_1796755651572.jpg',
 } as const;
 
 export const AGENT_ROLE_PROFILES: AgentRoleProfile[] = [
   {
     id: 'full_stack',
-    label: 'Full-Stack Hub Orchestrator',
-    targetWorkspace: 'hub · film · game · asset · app',
+    label: 'Full-Stack Studio Architect',
+    targetWorkspace: 'NorthBarn Hub + Loom3D + Built-in SQLite + 48 GB Pod',
     primaryObjective:
-      'Coordinate all four isolated creative studios with deterministic 3D Pair Runtime steps, local node:sqlite WAL persistence, and zero-fallback Ollama + RunPod 48 GB pipelines.',
+      'Coordinate end-to-end 3D asset forging, multi-scene film blocking, 60Hz game physics, and local WAL-mode SQLite persistence across isolated studio rooms.',
     coreTools: [
-      'set_workspace',
-      'POST /api/agent-drive',
-      'GET /api/hub/state',
-      'GET /api/ai/status',
-      'POST /api/cloud-gpu/submit',
+      'POST /api/agent-drive (14 guarded 3D Pair-Runtime tools)',
+      'GET /api/hub/state & PUT /api/hub/rooms/:studioId (node:sqlite WAL + STRICT)',
+      'Loom3D Left Sidebar Workbench (Cinema Film Director, Sculpt, Game Engine)',
+      'POST /api/cloud-gpu/submit (6 headless 48 GB ComfyUI pipelines)',
     ],
     criticalInvariants: [
-      'Strict Tool Cage: reject hallucinated tool names and non-allowlisted enum values.',
-      'Zero-Fallback Local Ollama: fail explicitly with 4xx/5xx if qwen3:14b or qwen3-vl:8b is offline.',
-      'Never pass --highvram on 48 GB RunPod pods; allow ComfyUI smart-swap in system RAM.',
+      'Zero external cloud DB / Zero Firebase: persist strictly to node:sqlite WAL + STRICT tables (/workspace/data/northbarn-hub.db on RunPod).',
+      'Enforce all 5 TaskGuard mechanical cages: tool allowlist, Ruskin luminance <= 0.84, flash <= 3.0 Hz, VACE 0.55–0.85, and non-zero byte receipts.',
+      'Never pass --highvram to ComfyUI on 48 GB pods so dual 14B Wan 2.2 VACE models smart-swap cleanly at 36.4 GB peak VRAM.',
     ],
   },
   {
     id: 'film_director',
-    label: 'Music & Video Director (Jarvis Crew)',
-    targetWorkspace: 'film · world',
+    label: '3D Cinema & Music Video Director',
+    targetWorkspace: 'Music & Video Studio + Loom3D Film Director',
     primaryObjective:
-      'Plan 12-Beat / 4-Act story arcs, stage 3D cast blocking, enforce 5-Lock continuity, and bake northbarn.shotpack.v2 Start/Mid/End PNGs + 24fps Depth/Normal AOVs.',
+      'Direct multi-scene 3D character blocking, sung/spoken phoneme-to-viseme lip-sync, and keyframed camera cuts in Loom3D before overlaying Wan 2.2 VACE video photorealism.',
     coreTools: [
-      'stage_sculpt_in_cinema',
-      'set_cinema_stage_and_cast',
-      'set_cinema_beat_fx',
-      'set_cinema_rig',
-      'build_wan22_shot_pack',
+      'Loom3D Film Director (Scene Sequencer, Start->End Floor Paths, 79-Bone Viseme Lip-Sync)',
+      'set_cinema_stage_and_cast / set_cinema_beat_fx / set_cinema_rig',
+      'build_wan22_shot_pack (Start/Mid/End PNGs + Continuous Depth+Normal .webm control_video)',
+      'POST /api/jarvis/critic-scene (5-Lock Continuity Critic)',
     ],
     criticalInvariants: [
-      'Ruskin luminance ceiling <= 0.84 and flash rate <= 3.0 Hz on every Beat FX frame.',
-      'VACE motion lock strictly clamped to [0.55, 0.85] (never 0.96 stiff polygon lock).',
-      'Anti-Faker Receipt Gate: require non-zero PNG/AOV/GLB byte receipts before completion.',
+      'Keep VACE motion strength clamped between 0.55 and 0.85 (0.62 vocal close-up, 0.72 tracking two-shot, 0.82 wide crane).',
+      'Clamp Beat FX luminance <= 0.84 (Ruskin ceiling) and pulse frequency <= 3.0 Hz.',
+      'Lock 3-angle Soul-ID turnaround sheets in the Continuity Vault before queueing 48 GB realism takes.',
     ],
   },
   {
-    id: 'game_physicist',
-    label: 'HBHL & ECS Physics Engineer',
-    targetWorkspace: 'game · engine',
+    id: 'game_architect',
+    label: '60Hz Physics & ECS Game Architect',
+    targetWorkspace: 'Game Studio + Loom3D Game Engine (ECS & HBHL)',
     primaryObjective:
-      'Run deterministic 60 Hz HBHL ice simulation, fork 12 parallel counterfactual futures, evolve honest Fair-Play AI, and pass mandatory 3-second ECS Playability Audits.',
+      'Synthesize and audit playable 3D ECS cartridges and deterministic 60Hz HBHL ice-hockey simulations with fair-play AI and 12-branch counterfactual time travel.',
     coreTools: [
-      'load_ecs_cartridge',
-      'set_age_tier',
-      'capture_sim_burst',
-      'fork_12_futures',
-      'adopt_best_future',
-      'train_fair_play_ai',
+      'load_ecs_cartridge (mandatory 3-second Playability Audit)',
+      'set_age_tier / select_hbhl_play / select_hbhl_club',
+      'capture_sim_burst -> fork_12_futures -> adopt_best_future',
+      'train_fair_play_ai (zero rubber-band speed or magnet cheating)',
     ],
     criticalInvariants: [
-      'Zero NaN or out-of-bounds invariant errors across all 12 forked future branches.',
-      'Anti-rubber-band Fair-Play AI: reward Teamwork IQ and spacing without artificial stat boosts.',
-      'ECS synthesis fails closed (422) if the 3-second Playability Audit does not pass.',
+      'Every ECS cartridge mutation must pass the 3-second Playability Audit (zero unrecoverable void falls or spawn collisions).',
+      'Fair-Play AI training evolves tactical positioning IQ only—never hidden speed multipliers or puck magnetism.',
+      'Respect active Game Division rule fences (standard, hbhl_sim, pure_beef).',
     ],
   },
   {
-    id: 'character_sculptor',
-    label: 'Hero Character Forge Sculptor',
-    targetWorkspace: 'asset · stage-3',
+    id: 'gpu_ops',
+    label: '48 GB RunPod & CharacterForge Operator',
+    targetWorkspace: 'CharacterForge 79-Bone Mesher + Cloud GPU Bridge (:8188)',
     primaryObjective:
-      'Compile adaptive 256^3+ sparse SDF character meshes (60,000 tris), unwrap non-overlapping UVs, bake 2048x2048 albedo, skin 79-bone rigs, and export 0-error GLBs.',
+      'Forge Khronos-valid 79-bone rigged humanoid .GLB actors and dispatch smart-swapped 48 GB ComfyUI workflows without VRAM OOMs.',
     coreTools: [
-      'POST /api/synthesize',
-      'buildCharacterForgeGlb',
-      'stage_sculpt_in_cinema',
-      'trellis2_glb_48gb',
+      'CharacterForge 256³ Sparse-Grid SDF + 79-Bone Mixamo/VRM Rig + PBD Cloth',
+      'POST /api/cloud-gpu/probe & POST /api/cloud-gpu/free-vram',
+      'POST /api/cloud-gpu/submit (wan22_vace_48gb, trellis2_glb_48gb, wan22_s2v_48gb, seedvr2_4k_48gb)',
+      'GET /api/runpod/pods & POST /api/runpod/dispatch',
     ],
     criticalInvariants: [
-      'Khronos glTF-Validator must report numErrors === 0 on every exported GLB.',
-      'Maintain 4-joint heat-diffusion skin weights and PBD cloth/braid collision resolution.',
-      'Keep compiled Loom 3D meshes grounded flush at y = 0 with finite vertex positions.',
+      'Require >= 44,000 MiB total VRAM (A40 48GB, L40S 48GB, or RTX 6000 Ada 48GB).',
+      'Strip TorchCompile on trellis2_glb_48gb mesh forging to prevent dynamic voxel-shape recompilation stalls.',
+      'Validate every forged .GLB with glTF-Validator (numErrors === 0) before mounting onto stage marks.',
     ],
   },
 ];
@@ -165,263 +160,256 @@ export const AGENT_PLAYBOOKS: AgentPlaybook[] = [
   {
     id: 'pod-boot',
     indexLabel: '01',
-    subsystem: 'RunPod 48 GB + SQLite Boot',
-    title: 'Pod Boot, SQLite WAL Hydration & Smart-Swap Guard',
-    subtitle:
-      'Initialize persistent SQLite storage at /workspace/data/northbarn-hub.db and verify 48 GB VRAM smart-swap configuration before dispatching GPU work.',
+    subsystem: 'Boot & SQLite Persistence',
     readTime: '3 min',
+    title: 'Boot NorthBarn Hub & Verify Built-In SQLite WAL + STRICT State',
+    subtitle:
+      'Confirm zero-Firebase local persistence on ./data/northbarn-hub.db or RunPod /workspace/data/northbarn-hub.db before mutating studio rooms.',
     visualAsset: {
-      src: heroArchitectureImg,
-      alt: 'NorthBarn Studio unified system architecture diagram',
+      src: GENERATED_MANUAL_IMAGES.heroArchitecture,
+      alt: 'NorthBarn Studio unified architecture diagram',
       caption:
-        'Unified NorthBarn Studio Hub topology: local SQLite WAL, zero-fallback Ollama, and 48 GB RunPod ComfyUI worker.',
+        'Unified topology: Multi-Studio SQLite Hub (:3000), Loom3D Left-Sidebar Workbench, and 48 GB Headless ComfyUI Worker (:8188).',
     },
     steps: [
       {
         stepNumber: '1.1',
-        title: 'Verify SQLite WAL & STRICT tables',
+        title: 'Probe Built-In Node 22 SQLite Health',
         rationale:
-          'Confirm node:sqlite opened with WAL journaling and all three STRICT tables (studio_rooms, continuity_entities, agent_memories) are ready.',
-        verificationCheck: 'GET /api/hub/sqlite-status returns journalMode === "wal"',
+          'Verify node:sqlite is running in WAL journal mode with all three STRICT tables (studio_rooms, continuity_entities, agent_memories) online.',
+        verificationCheck:
+          'engine === "node:sqlite" && journalMode === "wal" && strictTables === true',
         codeBlock: {
-          label: 'Probe SQLite status',
-          content: 'curl -s http://127.0.0.1:3000/api/hub/sqlite-status',
+          label: 'Probe SQLite WAL Status',
+          content: 'curl -s http://localhost:3000/api/hub/sqlite-status | jq .',
         },
       },
       {
         stepNumber: '1.2',
-        title: 'Probe local Ollama models (Zero-Fallback)',
+        title: 'Hydrate Isolated Studio Blueprints & Continuity Vault',
         rationale:
-          'Ensure both qwen3:14b and qwen3-vl:8b are installed on 127.0.0.1:11434 before invoking any synthesis or Jarvis endpoints.',
-        verificationCheck: 'GET /api/ai/status returns HTTP 200',
+          'Fetch the full persisted snapshot so Film, Game, and App studio rooms preserve stage locks, Soul-ID sheets, and permanent Jarvis rules across restarts.',
+        verificationCheck: 'HTTP 200 with { rooms, entities, memories, status }',
         codeBlock: {
-          label: 'Probe local Ollama readiness',
-          content: 'curl -s http://127.0.0.1:3000/api/ai/status',
+          label: 'Fetch Persisted Hub Snapshot',
+          content: 'curl -s http://localhost:3000/api/hub/state | jq .status',
         },
-      },
-      {
-        stepNumber: '1.3',
-        title: 'Start ComfyUI without --highvram',
-        rationale:
-          'Dual Wan 2.2 VACE 14B BF16 + UMT5-XXL + SeedVR2 7B exceed 48 GB if pinned simultaneously; omitting --highvram keeps peak VRAM at 36.4 GB.',
-        verificationCheck: 'start-pod.sh omits --highvram and GPU VRAM >= 44,000 MiB',
       },
     ],
     failureModes: [
       {
-        symptom: 'CUDA OOM on Wan 2.2 VACE 14B',
-        rootCause: '--highvram flag pinned both High-Noise and Low-Noise 14B models in VRAM.',
-        deterministicFix: 'Remove --highvram and call POST /api/ai/unload to free Ollama VRAM before ComfyUI dispatch.',
-      },
-      {
-        symptom: 'HTTP 503 on /api/ai/status',
-        rootCause: 'Ollama daemon is stopped or qwen3:14b / qwen3-vl:8b is not pulled.',
-        deterministicFix: 'Start ollama serve and pull the missing model; never introduce silent fallback mocks.',
+        symptom: 'Database locked under rapid concurrent writes',
+        rootCause: 'Missing busy_timeout or non-WAL journal on network mount',
+        deterministicFix:
+          'sqliteHubDb.ts enforces PRAGMA journal_mode = WAL and PRAGMA busy_timeout = 5000 automatically on boot.',
       },
     ],
   },
   {
-    id: 'task-guard',
+    id: 'film-director-realism',
     indexLabel: '02',
-    subsystem: 'Mechanical Hard Guardrails',
-    title: 'Enforcing the 5 TaskGuard Cages on Pair-Runtime Plans',
+    subsystem: 'Loom3D Film Director -> Realism Overlay',
+    readTime: '5 min',
+    title: 'Direct Multi-Scene 3D Cuts, Lip-Sync & Camera Rails for Video Realism',
     subtitle:
-      'Every /api/agent-drive plan passes through enforceTaskGuardOnPlan() to mathematically clamp safety, motion, scope, and receipt invariants.',
-    readTime: '3 min',
+      'Build an exact 3D performance base (character movement paths, sung/spoken viseme lip-sync, and camera cuts) in Loom3D, then overlay Wan 2.2 VACE photorealism with zero spatial drift.',
+    visualAsset: {
+      src: GENERATED_MANUAL_IMAGES.cinemaAovStage,
+      alt: 'Loom3D 3D stage blocking to Fused Depth+Normal AOV pass diagram',
+      caption:
+        'Loom3D bakes Start/Mid/End RGB anchors plus a continuous Fused Depth+Normal .webm control_video for Wan 2.2 VACE.',
+    },
     steps: [
       {
         stepNumber: '2.1',
-        title: 'Validate tool allowlist and workspace scope',
+        title: 'Sequence Cuts & Block Start-to-End Floor Waypoints',
         rationale:
-          'Prevent hallucinated tool names and cross-workspace drift by matching inferred ExpectedTaskContract against the 14 allowlisted LiveToolName tools.',
-        verificationCheck: 'Zero hallucinated_tool or off_task_drift rejections',
+          'Open Loom3D -> Cinema -> Film Director in the left sidebar. Add scene cuts, pick indoor rooms or outdoor terrain, and drag each actor’s ○ Start and ● End floor markers.',
+        verificationCheck:
+          'Unobstructed 3D stage updates actor travel paths, gaze lock, and 2.39:1 framing live.',
       },
       {
         stepNumber: '2.2',
-        title: 'Clamp visual safety and VACE strength',
+        title: 'Author Sung Lyrics or Spoken Dialogue for 79-Bone Lip-Sync',
         rationale:
-          'Keep luminance <= 0.84, flash rate <= 3.0 Hz, and vaceStrength inside [0.55, 0.85].',
-        verificationCheck: 'All emitted steps satisfy Ruskin and VACE bounds',
+          'Switch an actor to Singing or Talking and enter lyrics/dialogue. The deterministic phoneme-to-viseme solver drives Jaw, Lips, Eyebrows, Chest Breath, and optional Web Audio formant vocal guide.',
+        verificationCheck:
+          'Live subtitle HUD and 3D character jaw/body articulation track every word across the timeline.',
+      },
+      {
+        stepNumber: '2.3',
+        title: 'Bake 3D Base & Open Video Realism Overlay Tool',
+        rationale:
+          'Click "Bake Scene Base & Open Video Realism Tool" to capture Start/Mid/End PNGs + continuous Depth+Normal .webm control_video and pre-load the docked 48 GB Cloud GPU drawer.',
+        verificationCheck:
+          'Cloud GPU drawer opens docked on the right with Start/Mid/End/AOV previews and VACE clamped to 0.62–0.82.',
       },
     ],
     failureModes: [
       {
-        symptom: 'HTTP 422 from /api/agent-drive',
-        rootCause: 'All proposed steps failed tool_allowlist or scope_drift_lock.',
-        deterministicFix: 'Emit ordered steps strictly from the 14 LiveToolName tools matching the active workspace.',
+        symptom: 'Plastic / rigid facial motion in Wan 2.2 VACE output',
+        rootCause: 'VACE motion strength set above 0.85 on a vocal close-up',
+        deterministicFix:
+          'Use VACE 0.62 for vocal close-ups, 0.72 for tracking two-shots, and 0.82 for wide chorus crane shots.',
       },
     ],
   },
   {
     id: 'character-forge',
     indexLabel: '03',
-    subsystem: '3D Sculpt & Hero Character Forge',
-    title: 'Adaptive 256^3+ SDF Sculpting, 79-Bone Rig & GLB Export',
-    subtitle:
-      'Build 60,000-triangle organic characters with 2048x2048 albedo baking, 4-influence skinning, PBD silk cloth/braids, and 0-error glTF validation.',
+    subsystem: 'CharacterForge 79-Bone GLB',
     readTime: '4 min',
+    title: 'Forge Rigged 79-Bone Humanoid .GLB Performers for Stage Marks',
+    subtitle:
+      'Generate watertight 60k-triangle humanoid actors with facial jaw/eyebrow bones, 2K UV albedo textures, and PBD cloth/hair physics.',
     visualAsset: {
-      src: characterForgeRigImg,
-      alt: 'Hero Character Forge 79-bone rig and high-resolution sculpt render',
+      src: GENERATED_MANUAL_IMAGES.characterForgeRig,
+      alt: 'CharacterForge 79-bone humanoid skeleton and UV-unwrapped mesh',
       caption:
-        'Stage 3 Hero Character Forge: 256^3+ sparse SDF meshing, 79-bone Mixamo/VRM rig, and PBD cloth/hair clips.',
+        '79-bone Mixamo/VRM skeleton including Jaw, Eyes, Eyebrows, Spine1/2, and 30 finger bones for full Film Director articulation.',
     },
     steps: [
       {
         stepNumber: '3.1',
-        title: 'Run buildCharacterForgeGlb() with validated spec',
+        title: 'Forge & Validate Rigged Performer onto Lead or Co-Star Mark',
         rationale:
-          'Extracts high-resolution sparse SDF mesh, unwraps non-overlapping UVs, bakes 2048x2048 albedo, and solves 6 secondary-motion clips.',
-        verificationCheck: 'report.gltfValidation.numErrors === 0 and triangleCount in [40000, 80000]',
-      },
-      {
-        stepNumber: '3.2',
-        title: 'Mount validated GLB in Cinema Stage',
-        rationale:
-          'Transfer the validated GLB blob directly onto lead, support_a, or support_b stage marks.',
-        verificationCheck: 'stage_sculpt_in_cinema returns non-zero GLB byte receipt',
+          'Click "Forge Rigged .GLB" inside Film Director or Stage & Cast to compile a 79-bone humanoid and mount it directly onto mark_lead or mark_support_a.',
+        verificationCheck:
+          'Khronos glTF-Validator reports 0 errors and discoverHumanoidRigOnObject binds Jaw, Head, Neck, and Arms.',
       },
     ],
     failureModes: [
       {
-        symptom: 'glTF-Validator reports non-zero errors',
-        rootCause: 'Invalid accessor bounds, unnormalized skin weights, or NaN vertex positions.',
-        deterministicFix: 'Run npm test to isolate characterForge.test.ts and verify weight normalization.',
+        symptom: 'Imported custom GLB stays in static T-pose during lyrics',
+        rootCause: 'Non-standard bone prefixes (mixamorig: or VRM J_Bip_C_)',
+        deterministicFix:
+          'indoorStage3D.ts strips mixamorig:/J_Bip_ prefixes automatically and falls back to blendshape morph targets if no Jaw bone exists.',
       },
     ],
   },
   {
-    id: 'cinema-stage',
+    id: 'pair-runtime-guard',
     indexLabel: '04',
-    subsystem: 'Music & Video Studio (7 Stages)',
-    title: 'Cinema Stage Blocking, Beat FX & Wan 2.2 Shot Pack Export',
+    subsystem: 'AI Pair Runtime & TaskGuard',
+    readTime: '3 min',
+    title: 'Drive Live 3D Workspaces via Guarded Tool Plans',
     subtitle:
-      'Configure indoor soundstages or outdoor worlds, sync Beat FX to BPM under Ruskin caps, and bake northbarn.shotpack.v2 manifests.',
-    readTime: '4 min',
-    visualAsset: {
-      src: cinemaAovStageImg,
-      alt: 'Cinema Stage AOV depth and normal pass pipeline diagram',
-      caption:
-        'Stage 5 Cinema AOV pipeline: Start/Mid/End PNG frames plus continuous 24fps Depth and Normal control passes.',
-    },
+      'Submit natural-language director prompts to /api/agent-drive while TaskGuard enforces mechanical safety and anti-faker receipts.',
     steps: [
       {
         stepNumber: '4.1',
-        title: 'Set stage mode, room, and cast formation',
+        title: 'Compile & Guard a Multi-Step 3D Plan',
         rationale:
-          'Use set_cinema_stage_and_cast to place actors cleanly inside architectural wall clearances.',
-        verificationCheck: 'All actor marks stay within stage bounds',
-      },
-      {
-        stepNumber: '4.2',
-        title: 'Bake Wan 2.2 Shot Pack (northbarn.shotpack.v2)',
-        rationale:
-          'Call build_wan22_shot_pack to render Start/Mid/End PNGs and 24fps Depth/Normal AOVs.',
-        verificationCheck: 'Manifest schema === "northbarn.shotpack.v2" with non-zero byte receipts',
+          'POST /api/agent-drive inspects live Ground-Truth telemetry and returns ordered LiveToolName calls vetted by enforceTaskGuardOnPlan().',
+        verificationCheck:
+          'Every span records real post-execution byte/state receipts in AI X-Ray.',
+        codeBlock: {
+          label: 'Dispatch Guarded Pair-Runtime Prompt',
+          content: `curl -s -X POST http://localhost:3000/api/agent-drive \\
+  -H "Content-Type: application/json" \\
+  -d '{"prompt":"Stage duet in recording loft with starlight at 124 BPM and build Wan 2.2 shot pack","workspace":"world"}' | jq .`,
+        },
       },
     ],
     failureModes: [
       {
-        symptom: 'Anti-Faker Receipt Gate blocks completion',
-        rootCause: 'build_wan22_shot_pack was skipped or produced 0-byte image buffers.',
-        deterministicFix: 'Execute build_wan22_shot_pack and verify non-empty PNG/AOV buffers.',
+        symptom: 'TaskGuard blocks completion with unverified_artifact',
+        rootCause: 'Plan omitted build_wan22_shot_pack when shot pack was requested',
+        deterministicFix:
+          'TaskGuard automatically appends build_wan22_shot_pack and verifies data:image/png lengths > 512 bytes.',
       },
     ],
   },
   {
-    id: 'hbhl-time-travel',
+    id: 'ecs-and-hbhl',
     indexLabel: '05',
-    subsystem: 'Game Studio — HBHL Ice Simulator',
-    title: '60 Hz Burst Capture, 12-Future Forking & Fair-Play AI',
+    subsystem: '60Hz HBHL & Universal ECS Engine',
+    readTime: '4 min',
+    title: 'Synthesize ECS Games, Fork 12 Futures & Train Fair-Play AI',
     subtitle:
-      'Record deterministic 60 Hz snapshots in TimelineRecorder, evaluate 12 counterfactual branches, and adopt the highest-fitness physics/tactics branch.',
-    readTime: '3 min',
+      'Run deterministic 60Hz sports and 3D action cartridges inside the unobstructed Game Engine viewport.',
     steps: [
       {
         stepNumber: '5.1',
-        title: 'Capture live 60 Hz burst into ring buffer',
+        title: 'Load or Synthesize an ECS Cartridge with 3s Sensor Audit',
         rationale:
-          'Seed TimelineRecorder with deterministic 60 Hz frames for zero-drift rewind and counterfactual branching.',
-        verificationCheck: 'recorder.getMeta().frameCount >= 60',
+          'Switch Loom3D to Game Engine -> Universal ECS and load or synthesize a cartridge; runPlayabilityAudit() simulates 180 frames to guarantee survivable spawn geometry.',
+        verificationCheck: '3s Sensor badge displays PASS in the left sidebar.',
       },
       {
         stepNumber: '5.2',
-        title: 'Fork 12 parallel futures and adopt winner',
+        title: 'Capture 60Hz Burst & Fork 12 Counterfactual Futures',
         rationale:
-          'Evaluate physics and tactics variants over a 2.5s-3.0s horizon and commit the top-fitness branch.',
-        verificationCheck: 'report.branches.length === 12 and all invariantErrors === 0',
+          'In HBHL & Sports Arenas -> Physics Lab -> Time-Travel, capture a live physics burst, scrub any frame, and fork 12 parallel 3-second tactical futures.',
+        verificationCheck:
+          'Top-scoring branch highlights goal/possession delta and adopts cleanly into live play.',
       },
     ],
     failureModes: [
       {
-        symptom: 'Branch invariantErrors > 0',
-        rootCause: 'Unclamped physics patch pushed ball or actor out of arena bounds.',
-        deterministicFix: 'Clamp lateralGrip, glideFriction, and impulse patches inside FORK_VARIANTS bounds.',
+        symptom: 'AI opponents feel unfair for younger age tiers',
+        rootCause: 'Mismatch between age coaching tier and tactical press speed',
+        deterministicFix:
+          'Select u8 or u11 age tier and run Fair-Play AI Trainer (zero rubber-band speed cheats enforced).',
       },
     ],
   },
   {
-    id: 'ecs-cartridges',
+    id: 'runpod-48gb',
     indexLabel: '06',
-    subsystem: 'Universal 3D ECS Engine',
-    title: 'ECS-Wire Synthesis, 3-Second Playability Audit & HTML5 Export',
+    subsystem: 'RunPod 48 GB Headless ComfyUI',
+    readTime: '4 min',
+    title: 'Run Smart-Swapped 48 GB Video Realism & Native 4K Mastering',
     subtitle:
-      'Load or synthesize 3D game cartridges (space_6dof, sky_platformer, mech_dungeon, canyon_hover) and verify playability before standalone export.',
-    readTime: '3 min',
+      'Link an NVIDIA A40 / L40S / 6000 Ada 48 GB pod on :8188 and execute all 6 open-weight pipelines under 38.6 GB peak VRAM.',
     steps: [
       {
         stepNumber: '6.1',
-        title: 'Load or synthesize ECS cartridge',
+        title: 'Probe 48 GB Pod & Smart-Swap Flags',
         rationale:
-          'Use load_ecs_cartridge or POST /api/synthesize-ecs to compile an ECS-Wire blueprint.',
-        verificationCheck: '3-second Playability Audit passes with finite transforms and valid win condition',
+          'Ensure ComfyUI booted via start-pod.sh WITHOUT --highvram so High-Noise 14B, Low-Noise 14B, and SeedVR2 7B swap cleanly through host RAM.',
+        verificationCheck: 'Total VRAM >= 44,000 MiB and queue status online.',
+        codeBlock: {
+          label: 'Probe Linked ComfyUI Worker',
+          content: `curl -s -X POST http://localhost:3000/api/cloud-gpu/probe \\
+  -H "Content-Type: application/json" \\
+  -d '{}' | jq .`,
+        },
       },
     ],
     failureModes: [
       {
-        symptom: 'HTTP 422 on /api/synthesize-ecs',
-        rootCause: 'Synthesized ECS-Wire failed structural validation or the 3-second Playability Audit.',
-        deterministicFix: 'Verify player controller, camera rig, and win condition entities in the ECS-Wire payload.',
+        symptom: 'CUDA OOM when transitioning from Wan 2.2 Low-Noise 14B to SeedVR2 4K',
+        rootCause: 'ComfyUI launched with --highvram pinning models in GPU memory',
+        deterministicFix:
+          'Relaunch with start-pod.sh (no --highvram) and call POST /api/cloud-gpu/free-vram between heavy stages.',
       },
     ],
   },
   {
-    id: 'verification-gate',
+    id: 'continuity-critic',
     indexLabel: '07',
-    subsystem: 'CI & Performance Verification',
-    title: 'Pre-Commit Lint, Test, Build & Performance Benchmark Gate',
+    subsystem: '5-Lock Continuity Critic',
+    readTime: '3 min',
+    title: 'Audit Multi-Beat Blueprints Before Full GPU Batch Renders',
     subtitle:
-      'Verify TypeScript types, all unit test suites, production Vite bundle, and the three performance loop benchmarks before pushing.',
-    readTime: '2 min',
+      'Run deterministic 5-Lock checks + calibrated rubric scoring across all 12 story beats.',
     steps: [
       {
         stepNumber: '7.1',
-        title: 'Run lint, unit tests, and production build',
+        title: 'Verify Soul-ID Pins & Safe Luminance / VACE Locks',
         rationale:
-          'Matches the GitHub Actions CI workflow executed on every push and pull request.',
-        verificationCheck: 'All three commands exit with status 0',
-        codeBlock: {
-          label: 'Standard verification suite',
-          content: 'npm run lint && npm test && npm run build',
-        },
-      },
-      {
-        stepNumber: '7.2',
-        title: 'Run standalone performance benchmarks',
-        rationale:
-          'Measure Character Forge build time, Loom 3D seed archetype compile median, and 12-future fork latency separately from unit tests.',
-        verificationCheck: 'npm run bench prints timing results and target thresholds cleanly',
-        codeBlock: {
-          label: 'Run performance benchmarks',
-          content: 'npm run bench',
-        },
+          'Pin 3-angle character turnaround sheets in the Continuity Vault and run the Blind Critic before dispatching Stage 5–7 renders.',
+        verificationCheck:
+          'All beats pass Ruskin <= 0.84, Flash <= 3.0 Hz, and VACE 0.55–0.85.',
       },
     ],
     failureModes: [
       {
-        symptom: 'tsc --noEmit fails on missing module',
-        rootCause: 'Source file ignored by .gitignore or broken relative import.',
-        deterministicFix: 'Inspect git status --ignored and fix import paths before committing.',
+        symptom: 'Wardrobe or face drift across cuts in AI music video',
+        rootCause: 'Unpinned Soul-ID entity sheet or missing 3D Depth+Normal control_video',
+        deterministicFix:
+          'Pin the character sheet in the Continuity Vault and bake the 3D scene base in Loom3D Film Director.',
       },
     ],
   },
@@ -433,300 +421,337 @@ export const REFERENCE_CATALOG: ReferenceCatalogItem[] = [
     id: 'tool_set_workspace',
     category: 'live_tool',
     name: 'set_workspace',
-    methodOrScope: 'any',
-    metricBadge: 'Live Tool',
-    summary: 'Switch active 3D runtime workspace between engine, asset, and world.',
-    parametersSchema: '{ workspace: "engine" | "asset" | "world" }',
-    guardrailNote: 'Validated against allowlisted workspace enum.',
-  },
-  {
-    id: 'tool_load_ecs_cartridge',
-    category: 'live_tool',
-    name: 'load_ecs_cartridge',
-    methodOrScope: 'engine',
-    metricBadge: '3s Audit',
-    summary: 'Load a universal 3D ECS cartridge and run the mandatory 3-second Playability Audit.',
-    parametersSchema: '{ cartridgeId: "space_6dof" | "sky_platformer" | "mech_dungeon" | "canyon_hover" }',
-    guardrailNote: 'Fails closed if 3-second Playability Audit detects invalid state.',
-  },
-  {
-    id: 'tool_set_age_tier',
-    category: 'live_tool',
-    name: 'set_age_tier',
-    methodOrScope: 'engine',
-    metricBadge: '60 Hz',
-    summary: 'Configure HBHL skating speed, reaction cadence, and coaching tier.',
-    parametersSchema: '{ tierId: "u8" | "u11" | "u14" | "u18" }',
-    guardrailNote: 'Enum-locked to valid HBHL age coaching tiers.',
-  },
-  {
-    id: 'tool_select_hbhl_play',
-    category: 'live_tool',
-    name: 'select_hbhl_play',
-    methodOrScope: 'engine',
-    metricBadge: 'Playbook',
-    summary: 'Project 3D HBHL playbook splines onto the ice surface.',
-    parametersSchema: '{ playId: string }',
-    guardrailNote: 'Requires engine workspace scope.',
-  },
-  {
-    id: 'tool_select_hbhl_club',
-    category: 'live_tool',
-    name: 'select_hbhl_club',
-    methodOrScope: 'engine',
-    metricBadge: '8 Clubs',
-    summary: 'Apply one of the 8 HBHL club jersey palettes and tactical profiles.',
-    parametersSchema: '{ clubId: string }',
-    guardrailNote: 'Requires engine workspace scope.',
-  },
-  {
-    id: 'tool_capture_sim_burst',
-    category: 'live_tool',
-    name: 'capture_sim_burst',
-    methodOrScope: 'engine',
-    metricBadge: 'Ring Buffer',
-    summary: 'Record a deterministic 60 Hz physics burst into TimelineRecorder.',
-    parametersSchema: '{ frames?: number }',
-    guardrailNote: 'Stores up to 360 snapshots at 30 Hz cadence.',
-  },
-  {
-    id: 'tool_fork_12_futures',
-    category: 'live_tool',
-    name: 'fork_12_futures',
-    methodOrScope: 'engine',
-    metricBadge: '12 Branches',
-    summary: 'Simulate 12 parallel counterfactual physics/tactics futures from the current snapshot.',
-    parametersSchema: '{ horizonSec?: number }',
-    guardrailNote: 'Must report 0 NaN/out-of-bounds invariant errors.',
-  },
-  {
-    id: 'tool_adopt_best_future',
-    category: 'live_tool',
-    name: 'adopt_best_future',
-    methodOrScope: 'engine',
-    metricBadge: 'Top Fitness',
-    summary: 'Commit the highest-fitness forked future branch to live physics and AI.',
-    parametersSchema: '{ branchIndex?: number }',
-    guardrailNote: 'Requires an active parallel fork report.',
-  },
-  {
-    id: 'tool_train_fair_play_ai',
-    category: 'live_tool',
-    name: 'train_fair_play_ai',
-    methodOrScope: 'engine',
-    metricBadge: 'Anti-Cheat',
-    summary: 'Evolve honest Teamwork IQ policies with zero rubber-banding.',
-    parametersSchema: '{ generations?: number }',
-    guardrailNote: 'Blocks adversarial exploit mutants automatically.',
-  },
-  {
-    id: 'tool_stage_sculpt_in_cinema',
-    category: 'live_tool',
-    name: 'stage_sculpt_in_cinema',
-    methodOrScope: 'world',
-    metricBadge: 'GLB Mount',
-    summary: 'Mount a compiled Loom 3D sculpt or Hero Character Forge GLB onto a stage mark.',
-    parametersSchema: '{ slotRole?: "lead" | "support_a" | "support_b" }',
-    guardrailNote: 'Verifies non-zero GLB receipt before marking complete.',
+    methodOrScope: 'Pair Tool · any',
+    metricBadge: 'UI Switch',
+    summary: 'Switch Loom3D between 3D Cinema Stage, 3D Sculptor, and 60fps Game Engine.',
+    parametersSchema: '{ workspace: "world" | "asset" | "engine" }',
+    guardrailNote: 'Checked against ExpectedTaskContract to prevent off-task workspace drift.',
   },
   {
     id: 'tool_set_cinema_stage_and_cast',
     category: 'live_tool',
     name: 'set_cinema_stage_and_cast',
-    methodOrScope: 'world',
-    metricBadge: 'Blocking',
-    summary: 'Select indoor room or outdoor world stage and position multi-actor formation marks.',
+    methodOrScope: 'Pair Tool · world',
+    metricBadge: 'Stage & Marks',
+    summary: 'Configure indoor soundstage/loft room or outdoor terrain and ground multi-character floor marks.',
     parametersSchema:
-      '{ mode: "indoor_room" | "outdoor_world", roomId?: string, formationId?: string }',
-    guardrailNote: 'Clamps all actor marks inside architectural wall bounds.',
+      '{ mode: "indoor_room" | "outdoor_world", roomId?: "recording_loft" | "obsidian_soundstage" | "cathedral_hall" | "barn_workshop", formationId?: "solo_center" | "duet_conversation" | "band_triangle" | "dramatic_diagonal" }',
+    guardrailNote: 'Clamps all actor X/Z coordinates inside room walls automatically.',
+  },
+  {
+    id: 'tool_stage_sculpt_in_cinema',
+    category: 'live_tool',
+    name: 'stage_sculpt_in_cinema',
+    methodOrScope: 'Pair Tool · world',
+    metricBadge: 'Actor Mount',
+    summary: 'Mount the active 3D Sculpt or imported/forged rigged .GLB onto a stage mark.',
+    parametersSchema: '{ slotRole?: "lead" | "support_a" | "support_b" }',
+    guardrailNote: 'Preserves 79-bone humanoid rig bindings for Film Director lip-sync.',
   },
   {
     id: 'tool_set_cinema_beat_fx',
     category: 'live_tool',
     name: 'set_cinema_beat_fx',
-    methodOrScope: 'world',
-    metricBadge: '<= 0.84 Lum',
-    summary: 'Configure BPM-synced atmospheric Beat FX presets for the Cinema Stage.',
+    methodOrScope: 'Pair Tool · world',
+    metricBadge: '60fps Shader FX',
+    summary: 'Drive BPM-locked starlight, rain, aurora, floor ripples, or beat halo lighting.',
     parametersSchema:
       '{ preset: "off" | "rain_streaks" | "starlight_motes" | "aurora_ribbons" | "reflection_ripple" | "beat_bloom", bpm: number, intensity: number }',
-    guardrailNote: 'Hard-clamped to Ruskin luminance <= 0.84 and flash rate <= 3.0 Hz.',
+    guardrailNote: 'Clamped mathematically to Ruskin luminance <= 0.84 and flash <= 3.0 Hz.',
   },
   {
     id: 'tool_set_cinema_rig',
     category: 'live_tool',
     name: 'set_cinema_rig',
-    methodOrScope: 'world',
-    metricBadge: 'Camera Rig',
-    summary: 'Select Cinema camera rig motion path and playback state.',
-    parametersSchema: '{ rigMode: "orbit" | "crane" | "dolly" | "canyon", playing: boolean }',
-    guardrailNote: 'Maintains strict wall, ceiling, terrain, and water clearance.',
+    methodOrScope: 'Pair Tool · world',
+    metricBadge: 'Camera Rail',
+    summary: 'Activate automated orbit, crane, dolly, or close-up camera rail trajectories.',
+    parametersSchema:
+      '{ rigMode: "orbit" | "crane" | "dolly" | "canyon", playing: boolean }',
+    guardrailNote: 'Maps camera motion class directly to recommended Wan 2.2 VACE strength.',
   },
   {
     id: 'tool_build_wan22_shot_pack',
     category: 'live_tool',
     name: 'build_wan22_shot_pack',
-    methodOrScope: 'world',
-    metricBadge: 'shotpack.v2',
-    summary: 'Bake Start/Mid/End PNGs and 24fps Depth/Normal AOVs into northbarn.shotpack.v2.',
+    methodOrScope: 'Pair Tool · world',
+    metricBadge: 'Shot Pack v2',
+    summary: 'Capture Start/Mid/End RGB PNG anchors + Fused Depth/Normal AOV pass for 48 GB video realism.',
     parametersSchema: '{ openCloudDrawer?: boolean }',
-    guardrailNote: 'Enforced by Anti-Faker Receipt Gate (non-zero byte receipts required).',
+    guardrailNote: 'Anti-Faker Gate verifies non-zero PNG data URLs before marking complete.',
+  },
+  {
+    id: 'tool_load_ecs_cartridge',
+    category: 'live_tool',
+    name: 'load_ecs_cartridge',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: '3s Sensor Audit',
+    summary: 'Mount a 3D Universal ECS game cartridge and execute a 180-frame playability audit.',
+    parametersSchema:
+      '{ cartridgeId: "space_6dof" | "sky_platformer" | "mech_dungeon" | "canyon_hover" }',
+    guardrailNote: 'Fails audit if player falls into void or collides unavoidably within 3s.',
+  },
+  {
+    id: 'tool_set_age_tier',
+    category: 'live_tool',
+    name: 'set_age_tier',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: 'HBHL Physics',
+    summary: 'Calibrate skating speed, pass assist, and AI reaction cadence for youth-to-varsity tiers.',
+    parametersSchema: '{ tierId: "u8" | "u11" | "u14" | "u18" }',
+    guardrailNote: 'Strict enum validation in TaskGuard.',
+  },
+  {
+    id: 'tool_select_hbhl_play',
+    category: 'live_tool',
+    name: 'select_hbhl_play',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: '3D Playbook',
+    summary: 'Project animated coaching spline routes onto the 3D HBHL ice sheet.',
+    parametersSchema: '{ playId: string }',
+    guardrailNote: 'Updates live AI formation targets immediately.',
+  },
+  {
+    id: 'tool_select_hbhl_club',
+    category: 'live_tool',
+    name: 'select_hbhl_club',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: '8 HBHL Clubs',
+    summary: 'Apply authentic HBHL club jersey colors, crest identity, and line tendencies.',
+    parametersSchema: '{ clubId: string }',
+    guardrailNote: 'Zero impact on physics fairness invariants.',
+  },
+  {
+    id: 'tool_capture_sim_burst',
+    category: 'live_tool',
+    name: 'capture_sim_burst',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: '60Hz Ring Buffer',
+    summary: 'Snapshot live 60Hz deterministic rigid-body frames for time-travel scrubbing.',
+    parametersSchema: '{ frames?: number }',
+    guardrailNote: 'Required prerequisite before fork_12_futures.',
+  },
+  {
+    id: 'tool_fork_12_futures',
+    category: 'live_tool',
+    name: 'fork_12_futures',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: '12x Sim Fork',
+    summary: 'Simulate 12 parallel 3-second tactical policy variations from the current physics frame.',
+    parametersSchema: '{ horizonSec?: number }',
+    guardrailNote: 'Deterministic rollouts scored by honest possession & shot quality.',
+  },
+  {
+    id: 'tool_adopt_best_future',
+    category: 'live_tool',
+    name: 'adopt_best_future',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: 'Commit Branch',
+    summary: 'Adopt the winning counterfactual future policy into live gameplay.',
+    parametersSchema: '{ branchIndex?: number }',
+    guardrailNote: 'Verifies forkReport exists before committing.',
+  },
+  {
+    id: 'tool_train_fair_play_ai',
+    category: 'live_tool',
+    name: 'train_fair_play_ai',
+    methodOrScope: 'Pair Tool · engine',
+    metricBadge: 'Anti-Cheat AI',
+    summary: 'Evolve honest AI spacing and passing weights without rubber-band speed cheats.',
+    parametersSchema: '{ generations?: number }',
+    guardrailNote: 'Hard-locks speedMultiplier === 1.0 and puckMagnet === 0.',
   },
 
-  // Key HTTP Endpoints
+  // HTTP Endpoints
   {
     id: 'http_sqlite_status',
     category: 'http_endpoint',
     name: 'GET /api/hub/sqlite-status',
-    methodOrScope: 'HTTP GET',
-    metricBadge: 'node:sqlite',
-    summary: 'Return active SQLite engine, dbPath, WAL journal mode, STRICT tables, and row counts.',
-    parametersSchema: 'No request body',
-    guardrailNote: 'Zero external cloud DB; resolves NORTHBARN_DB_PATH -> /workspace/data -> ./data.',
+    methodOrScope: 'HTTP · SQLite WAL',
+    metricBadge: '0ms Local DB',
+    summary: 'Return built-in node:sqlite WAL journal status, active DB file path, and STRICT row counts.',
+    parametersSchema: 'Query: none -> { ok, engine: "node:sqlite", dbPath, journalMode: "wal", counts }',
+    guardrailNote: 'Zero Firebase / zero external cloud credentials required.',
   },
   {
     id: 'http_hub_state',
     category: 'http_endpoint',
     name: 'GET /api/hub/state',
-    methodOrScope: 'HTTP GET',
-    metricBadge: 'Hydration',
-    summary: 'Return full persisted snapshot of rooms, continuity entities, and agent memories.',
-    parametersSchema: 'No request body',
-    guardrailNote: 'Backed by STRICT tables with foreign_keys = ON.',
+    methodOrScope: 'HTTP · SQLite WAL',
+    metricBadge: 'Full Hydration',
+    summary: 'Load all persisted studio rooms, Continuity Vault sheets, and scoped Jarvis memories.',
+    parametersSchema: 'Query: none -> { ok, rooms, entities, memories, status }',
+    guardrailNote: 'Used on app boot and page refresh for deterministic state recovery.',
   },
   {
-    id: 'http_ai_status',
+    id: 'http_put_room',
     category: 'http_endpoint',
-    name: 'GET /api/ai/status',
-    methodOrScope: 'HTTP GET',
-    metricBadge: 'Ollama',
-    summary: 'Probe local Ollama reachability, required models (qwen3:14b, qwen3-vl:8b), and VRAM state.',
-    parametersSchema: 'No request body',
-    guardrailNote: 'Returns 200 when ready, 503 if offline or missing models (zero fallback).',
+    name: 'PUT /api/hub/rooms/:studioId',
+    methodOrScope: 'HTTP · SQLite WAL',
+    metricBadge: 'STRICT Upsert',
+    summary: 'Persist stage approvals, locked style, rule fences, and film scene blocks for film | game | app.',
+    parametersSchema: 'Body: IsolatedStudioRoomState JSON',
+    guardrailNote: 'Validated against studio_rooms STRICT table schema.',
+  },
+  {
+    id: 'http_put_entity',
+    category: 'http_endpoint',
+    name: 'PUT /api/hub/entities/:id',
+    methodOrScope: 'HTTP · SQLite WAL',
+    metricBadge: 'Soul-ID Vault',
+    summary: 'Upsert a Continuity Vault character, location, or prop sheet (plus /batch and DELETE).',
+    parametersSchema: 'Body: { studioId, entity: VaultEntitySheet }',
+    guardrailNote: 'Preserves pinnedToWorldBible integer constraint (0 | 1).',
+  },
+  {
+    id: 'http_put_memory',
+    category: 'http_endpoint',
+    name: 'PUT /api/hub/memories/:id',
+    methodOrScope: 'HTTP · SQLite WAL',
+    metricBadge: 'Scoped Memory',
+    summary: 'Persist permanent co-director rules and notes scoped to hub, film, game, or app.',
+    parametersSchema: 'Body: PermanentStudioNote JSON',
+    guardrailNote: 'Enforces cross-studio memory isolation.',
   },
   {
     id: 'http_agent_drive',
     category: 'http_endpoint',
     name: 'POST /api/agent-drive',
-    methodOrScope: 'HTTP POST',
-    metricBadge: 'TaskGuard',
-    summary: 'Compile director prompt and Ground-Truth Bus state into guarded LiveToolName steps.',
-    parametersSchema: '{ prompt: string, groundTruth?: object, workspace?: string }',
-    guardrailNote: 'Returns HTTP 422 if zero valid steps survive enforceTaskGuardOnPlan().',
+    methodOrScope: 'HTTP · Pair Runtime',
+    metricBadge: 'TaskGuard Vetted',
+    summary: 'Compile natural-language direction + 3D telemetry into guarded LiveToolName execution steps.',
+    parametersSchema: 'Body: { prompt: string, workspace: string, groundTruth?: object }',
+    guardrailNote: 'Falls back to deterministic local planner if Gemini key is absent.',
+  },
+  {
+    id: 'http_synthesize_wires',
+    category: 'http_endpoint',
+    name: 'POST /api/synthesize[-world|-game|-ecs]',
+    methodOrScope: 'HTTP · Wire DSLs',
+    metricBadge: '~75% Token Save',
+    summary: 'Synthesize or mutate 3D Sculpt (SMG), World (SWG), Arena (SPG), or ECS cartridges.',
+    parametersSchema: 'Body: { prompt: string, mode: "generate" | "mutate", currentGenome?: object }',
+    guardrailNote: 'Validates and repairs wire grammar deterministically before returning.',
   },
   {
     id: 'http_cloud_gpu_submit',
     category: 'http_endpoint',
     name: 'POST /api/cloud-gpu/submit',
-    methodOrScope: 'HTTP POST',
+    methodOrScope: 'HTTP · 48 GB Bridge',
     metricBadge: 'ComfyUI :8188',
-    summary: 'Submit a deterministic 48 GB workflow payload to the headless RunPod ComfyUI worker.',
-    parametersSchema: '{ pipelineId: string, payload: object }',
-    guardrailNote: 'Requires reachable RunPod ComfyUI endpoint; never fakes connection state.',
+    summary: 'Upload 3D Shot Pack anchors / Depth+Normal control_video and queue a 48 GB ComfyUI workflow.',
+    parametersSchema: 'Body: { pipelineId, prompt, vaceStrength, shotPack?, podUrl? }',
+    guardrailNote: 'Clamps VACE strength to [0.55, 0.85] before dispatch.',
   },
 
-  // 6 Deterministic 48 GB GPU Pipelines
+  // 6 ComfyUI 48 GB Pipelines
   {
-    id: 'gpu_wan22_vace_48gb',
+    id: 'gpu_wan22_vace',
     category: 'gpu_pipeline',
     name: 'wan22_vace_48gb',
-    methodOrScope: 'Stage 5',
-    metricBadge: '36.4 GB peak',
-    summary: '720p 24fps 3D-to-Paint Cinema pipeline with VACE depth/normal control conditioning.',
-    parametersSchema: 'vaceStrength in [0.55, 0.85], 24fps Depth+Normal AOV control video',
-    guardrailNote: 'Never pass --highvram; relies on ComfyUI smart-swap in system RAM.',
+    methodOrScope: 'Stage 5 · Video Realism',
+    metricBadge: '36.4 GB Peak',
+    summary: 'Overlay photorealistic skin, fabric, lighting, and hair onto Loom3D Depth+Normal blocking videos.',
+    parametersSchema: 'Inputs: Start/Mid/End PNGs + Fused Depth/Normal .webm + VACE 0.62–0.82',
+    guardrailNote: 'Smart-swaps High-Noise 14B and Low-Noise 14B BF16 in RAM (never pass --highvram).',
   },
   {
-    id: 'gpu_trellis2_glb_48gb',
-    category: 'gpu_pipeline',
-    name: 'trellis2_glb_48gb',
-    methodOrScope: 'Stage 3',
-    metricBadge: '29.8 GB peak',
-    summary: '3D Mesh Forge and 4K PBR .glb generation with TorchCompile stripped for stability.',
-    parametersSchema: 'Reference turnaround image + PBR material bake target',
-    guardrailNote: 'Validate output GLB with Khronos glTF-Validator (numErrors === 0).',
-  },
-  {
-    id: 'gpu_wan22_s2v_48gb',
+    id: 'gpu_wan22_s2v',
     category: 'gpu_pipeline',
     name: 'wan22_s2v_48gb',
-    methodOrScope: 'Stage 5',
-    metricBadge: '34.8 GB peak',
-    summary: 'Vocal and dialogue lip-sync generation driven by wav2vec2 audio features.',
-    parametersSchema: 'Audio stem + character keyframe + allowSinging lock',
-    guardrailNote: 'Respects allowSinging: 0 Silent Acting default unless explicitly unlocked.',
+    methodOrScope: 'Stage 5 · Lip-Sync',
+    metricBadge: '33.2 GB Peak',
+    summary: 'Audio-driven vocal and dialogue lip-sync refinement paired with 3D jaw/viseme blocking.',
+    parametersSchema: 'Inputs: Hero portrait/frame + vocal stem WAV + wav2vec2 conditioning',
+    guardrailNote: 'Fits comfortably on single 48 GB A40 / L40S with 14.8 GB headroom.',
   },
   {
-    id: 'gpu_seedvr2_4k_48gb',
+    id: 'gpu_trellis2_glb',
+    category: 'gpu_pipeline',
+    name: 'trellis2_glb_48gb',
+    methodOrScope: 'Stage 3 · 3D Mesh Forge',
+    metricBadge: '29.8 GB Peak',
+    summary: 'Image-to-3D textured PBR .GLB hero asset and prop generation for Loom3D stage marks.',
+    parametersSchema: 'Inputs: Clean reference turnaround PNG -> 4K PBR .glb',
+    guardrailNote: 'TorchCompile stripped automatically to avoid dynamic voxel recompilation hangs.',
+  },
+  {
+    id: 'gpu_seedvr2_4k',
     category: 'gpu_pipeline',
     name: 'seedvr2_4k_48gb',
-    methodOrScope: 'Stage 7',
-    metricBadge: '38.2 GB peak',
-    summary: 'Native 3840x2160 4K temporal master upscaling in 17-frame chunks.',
-    parametersSchema: '720p/1080p master frames -> 17-frame temporal 4K chunks',
-    guardrailNote: 'Requires >= 44,000 MiB VRAM floor (A40 / L40S / RTX 6000 Ada).',
+    methodOrScope: 'Stage 7 · 4K Master',
+    metricBadge: '38.6 GB Peak',
+    summary: 'Temporal diffusion upscaling from 720p production cuts to native 3840×2160 24fps cinema master.',
+    parametersSchema: 'Inputs: Stage 5 MP4/WebM cut -> 17-frame temporal overlapping chunks',
+    guardrailNote: 'Call /api/cloud-gpu/free-vram before launching after a Wan 2.2 run.',
   },
   {
-    id: 'gpu_qwen_image_edit_style_48gb',
+    id: 'gpu_qwen_style',
     category: 'gpu_pipeline',
     name: 'qwen_image_edit_style_48gb',
-    methodOrScope: 'Stage 2',
-    metricBadge: '35.0 GB peak',
-    summary: 'Zero-API 20B style switching and 3-angle Soul-ID turnaround stitching.',
-    parametersSchema: 'Source portrait + target look-dev prompt + 3-angle sheet layout',
-    guardrailNote: 'Pinned turnarounds lock identity across all downstream stages.',
+    methodOrScope: 'Stage 1 & 3 · 20B Edit',
+    metricBadge: '34.8 GB Peak',
+    summary: 'Zero-API 20B style switching and 3-angle Soul-ID character turnaround sheet generation.',
+    parametersSchema: 'Inputs: Source frame/concept + locked production style prompt',
+    guardrailNote: 'Maintains facial and wardrobe identity across front, 3/4, and profile views.',
   },
   {
-    id: 'gpu_flux_kontext_style_48gb',
+    id: 'gpu_flux_kontext',
     category: 'gpu_pipeline',
     name: 'flux_kontext_style_48gb',
-    methodOrScope: 'Stage 4',
-    metricBadge: '28.4 GB peak',
-    summary: 'Geometry-locked look-dev restyling preserving silhouette and lighting structure.',
-    parametersSchema: 'Viewport render + style reference + geometry lock weight',
-    guardrailNote: 'Preserves 3D camera geometry while updating surface look-dev.',
+    methodOrScope: 'Stage 1 & 3 · Look-Dev',
+    metricBadge: '26.4 GB Peak',
+    summary: 'Fast geometry-locked set and lighting look-development restyling on 3D viewport captures.',
+    parametersSchema: 'Inputs: Loom3D viewport PNG + lighting/material prompt',
+    guardrailNote: 'Preserves 3D camera perspective and architectural lines.',
   },
 ];
 
 export const WIRE_DSL_SPECS: WireDslSpec[] = [
   {
     id: 'smg_wire',
-    name: 'SMG-Wire (3D Sculpt Genome)',
-    tokenReduction: '~75% fewer tokens vs JSON',
+    name: 'SMG-Wire (Semantic Mesh Genome)',
+    tokenReduction: '~76% fewer tokens vs JSON',
     purpose:
-      'Compact line-oriented DSL for Loom 3D procedural assemblies, mirrored appendages, and SDF/loft blends.',
-    codeLookupSummary: 'src/engine/smgWire.ts · encodeSmgWire / parseSmgWire',
-    samplePayload: `#Mantis Automaton|Biomech|-0.55,0.35|Articulated biomimetic sculpture
-P:abdomen|Segmented Abdomen|core|0|S|0.14|#3b5c7d,0.32,0.72,0.35|0,0.92,-0.15,0.16,1.15,O,0,0;0,0.88,-0.58,0.27,1.25,H,0,0`,
+      'Encodes multi-part 3D articulated sculptures, CSG boolean carves, PBR materials, and spline radii for sub-2s LLM synthesis.',
+    codeLookupSummary: 'src/engine/smgWire.ts · encodeSmgWire() / parseSmgWire()',
+    samplePayload: `#Aria Stage Mic|prop|0.12,-0.24|Vintage ribbon vocal microphone
+P:stand|Tripod Base|limb|0|L|0.08|#2a2f3a,0.35,0.85,0.2|0,0,0,0.18,1,C,0.2,0;0,1.35,0,0.025,1,C,0.3,0
+P:capsule|Ribbon Head|head|0|L|0.05|#d4af37,0.22,0.92,0.5|0,1.42,0,0.065,1.2,O,0.4,0;0,1.56,0,0.06,1.2,O,0.4,0`,
   },
   {
     id: 'swg_wire',
-    name: 'SWG-Wire (Outdoor World Genome)',
-    tokenReduction: '~74% fewer tokens vs JSON',
+    name: 'SWG-Wire (Semantic World Genome)',
+    tokenReduction: '~78% fewer tokens vs JSON',
     purpose:
-      'Compact terrain heightfield, water plane (OC/LV/IC/CL), flora (PN/PM/CY/CR/AP), and landmark (MA/CS/OD/AQ/OR/BT) spec.',
-    codeLookupSummary: 'src/world/swgWire.ts · encodeSwgWire / parseSwgWire',
-    samplePayload: `#Starlight Fjord|Alpine|0.2,-0.4|Glacial valley with clear reflection basin
-W:OC|0.0|#0f2942|0.18
-F:PN|120|0.4,1.2|0.8`,
+      'Encodes outdoor heightfield geology, erosion, water bodies, biome flora clusters, atmosphere sun/fog, and architectural landmarks.',
+    codeLookupSummary: 'src/world/swgWire.ts · encodeSwgWire() / parseSwgWire()',
+    samplePayload: `#Aethelgard Basin|cinematic_fantasy|-0.35,0.42| flooded obsidian caldera
+T:42|0.58|0.44|0.62|0.18|OC
+A:28|195|#f59e0b|#1e293b|0.24
+B:PN,0.65|AP,0.35
+L:MA,0,0,1.25|OB,-18,22,1.1`,
   },
   {
     id: 'spg_wire',
-    name: 'SPG-Wire (60 Hz Physics Game Genome)',
-    tokenReduction: '~76% fewer tokens vs JSON',
+    name: 'SPG-Wire (60Hz Sports & Arena Physics Genome)',
+    tokenReduction: '~74% fewer tokens vs JSON',
     purpose:
-      'Deterministic 60 Hz arena bounds (34..68m), surface physics (ice/turf/asphalt/lunar_regolith/neon_grid), and tactical AI policies.',
-    codeLookupSummary: 'src/physics-engine/spgWire.ts · GAME_TEMPLATES',
-    samplePayload: `#HBHL Barn Hockey|ice|56,28|0.18,7.4,0.78|balanced_122
-A:home|3|14.2,28.5|away|3|14.2,28.5`,
+      'Encodes rink/arena dimensions, surface glide friction, carving grip, puck/ball restitution, and Fair-Play tactical policies.',
+    codeLookupSummary: 'src/physics-engine/spgWire.ts · encodeSpgWire() / parseSpgWire()',
+    samplePayload: `#NorthBarn Pond Classic|hockey_5v5|ice|60x28
+P:friction=0.014|grip=0.86|restitution=0.78|maxSpeed=9.4
+T:home=balanced_122|away=aggressive_press|fairPlay=1`,
   },
   {
     id: 'ecs_wire',
-    name: 'ECS-Wire (Universal 3D Game Cartridge)',
+    name: 'ECS-Wire (Universal 3D Entity-Component-System)',
     tokenReduction: '~75% fewer tokens vs JSON',
     purpose:
-      'Space type (void_space, ground_plane, sky_islands, dungeon_grid, canyon_corridor), camera rig, win condition, entities, and AI brains.',
-    codeLookupSummary: 'src/ecs-engine/ecsWire.ts · compileEcsWire',
-    samplePayload: `#Canyon Hover|canyon_corridor|chase_cam|checkpoint_race
-E:player|hover_craft|0,1.2,0|ctrl:arcade_hover|hp:100`,
+      'Encodes any 3D game genre (6DoF space dogfighter, sky platformer, mech dungeon, canyon hover-racer) with controllers, AI brains, and win rules.',
+    codeLookupSummary: 'src/ecs-engine/ecsWire.ts · encodeEcsWire() / parseEcsWire()',
+    samplePayload: `#Nebula Viper 6DoF|space_6dof|void_space|rig=6dof_chase|win=score:500
+E:player|ship_viper|0,0,0|ctrl=6dof_flight|wpn=plasma_twin
+E:drone_squad|drone_orbiter|0,12,-65|count=8|ai=orbit_strafe`,
   },
 ];
