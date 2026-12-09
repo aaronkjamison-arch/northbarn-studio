@@ -6,6 +6,29 @@
   --color-icon-subtle: #94a3b8;
   --color-border-control: #64748b;
   --color-slider-track: #64748b;
+
+  /* Obsidian Studio tonal surface tiers */
+  --color-surface-lowest: #0e0e10;
+  --color-surface-canvas: #131315;
+  --color-surface-low: #1c1b1d;
+  --color-surface-container: #201f22;
+  --color-surface-high: #2a2a2c;
+  --color-surface-highest: #353437;
+  --color-surface-bright: #39393b;
+
+  /* Obsidian Studio ink & semantic accents */
+  --color-ink-primary: #f4f4f5;
+  --color-ink-soft: #e5e1e4;
+  --color-accent-primary: #ffc174;
+  --color-accent-container: #f59e0b;
+  --color-accent-amber-ink: #fef3c7;
+  --color-accent-sky: #38bdf8;
+  --color-accent-sky-ink: #e0f2fe;
+  --color-status-healthy: #4edea3;
+  --color-status-emerald: #10b981;
+  --color-status-ok-ink: #d1fae5;
+  --color-status-danger: #f87171;
+  --color-status-danger-ink: #fee2e2;
 }
 
 @layer base {
@@ -19,6 +42,36 @@
     --color-icon-subtle: #94a3b8;
     --color-border-control: #64748b;
     --color-slider-track: #64748b;
+
+    /* Obsidian Studio dark surface tiers */
+    --color-surface-lowest: #0e0e10;
+    --color-surface-canvas: #131315;
+    --color-surface-low: #1c1b1d;
+    --color-surface-container: #201f22;
+    --color-surface-high: #2a2a2c;
+    --color-surface-highest: #353437;
+    --color-surface-bright: #39393b;
+
+    /* Ink & hairline borders */
+    --color-ink-primary: #f4f4f5;
+    --color-ink-soft: #e5e1e4;
+    --color-accent-primary: #ffc174;
+    --color-accent-container: #f59e0b;
+    --color-accent-amber-ink: #fef3c7;
+    --color-accent-amber-bg: rgba(245, 158, 11, 0.14);
+    --color-accent-sky: #38bdf8;
+    --color-accent-sky-ink: #e0f2fe;
+    --color-accent-sky-bg: rgba(56, 189, 248, 0.14);
+    --color-status-healthy: #4edea3;
+    --color-status-emerald: #10b981;
+    --color-status-ok-ink: #d1fae5;
+    --color-status-ok-bg: rgba(16, 185, 129, 0.14);
+    --color-status-danger: #f87171;
+    --color-status-danger-ink: #fee2e2;
+    --color-status-danger-bg: rgba(248, 113, 113, 0.14);
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --border-hairline-hover: rgba(255, 255, 255, 0.16);
+    --border-divider: rgba(255, 255, 255, 0.06);
   }
 
   [data-theme='light'] {
@@ -27,6 +80,36 @@
     --color-icon-subtle: #64748b;
     --color-border-control: #64748b;
     --color-slider-track: #64748b;
+
+    /* Sunlight Paper light surface tiers */
+    --color-surface-lowest: #e5e7eb;
+    --color-surface-canvas: #f4f5f7;
+    --color-surface-low: #ffffff;
+    --color-surface-container: #f8fafc;
+    --color-surface-high: #f1f5f9;
+    --color-surface-highest: #e2e8f0;
+    --color-surface-bright: #cbd5e1;
+
+    /* Light ink & hairline borders */
+    --color-ink-primary: #111827;
+    --color-ink-soft: #1f2937;
+    --color-accent-primary: #b45309;
+    --color-accent-container: #f59e0b;
+    --color-accent-amber-ink: #78350f;
+    --color-accent-amber-bg: rgba(217, 119, 6, 0.12);
+    --color-accent-sky: #0369a1;
+    --color-accent-sky-ink: #0c4a6e;
+    --color-accent-sky-bg: rgba(3, 105, 161, 0.1);
+    --color-status-healthy: #047857;
+    --color-status-emerald: #059669;
+    --color-status-ok-ink: #065f46;
+    --color-status-ok-bg: rgba(5, 150, 105, 0.11);
+    --color-status-danger: #dc2626;
+    --color-status-danger-ink: #991b1b;
+    --color-status-danger-bg: rgba(220, 38, 38, 0.1);
+    --border-hairline: rgba(15, 23, 42, 0.1);
+    --border-hairline-hover: rgba(15, 23, 42, 0.22);
+    --border-divider: rgba(15, 23, 42, 0.08);
   }
 
   html,
@@ -64,6 +147,39 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Obsidian Studio reusable hairline surface primitives */
+.obsidian-card {
+  background-color: var(--color-surface-low);
+  border: 1px solid var(--border-hairline);
+}
+
+.obsidian-card-interactive {
+  background-color: var(--color-surface-low);
+  border: 1px solid var(--border-hairline);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.obsidian-card-interactive:hover {
+  border-color: var(--border-hairline-hover);
+}
+
+.obsidian-well {
+  background-color: var(--color-surface-lowest);
+  border: 1px solid var(--border-hairline);
+}
+
+.obsidian-hairline {
+  border: 1px solid var(--border-hairline);
+}
+
+.obsidian-hairline-b {
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.obsidian-hairline-t {
+  border-top: 1px solid var(--border-divider);
 }
 
 /* Custom precision range slider */

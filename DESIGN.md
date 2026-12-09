@@ -4,26 +4,32 @@ This document defines the canonical visual tokens, layout ergonomics, visual-saf
 
 ---
 
-## 1. Dual-Theme Color Tokens
+## 1. Dual-Theme Color Tokens (Obsidian Studio & Sunlight Paper)
 
-North Barn Studio uses a **Dual-Theme** palette audited side-by-side in **Obsidian Dark** (default studio cockpit) and **Sunlight Paper** (high-legibility light surface), unified by the **Warm Lantern Amber** accent.
+North Barn Studio uses a **Dual-Theme** palette audited side-by-side in **Obsidian Studio Dark** (default studio cockpit) and **Sunlight Paper** (`#F4F5F7`, high-legibility light surface), unified by the **Warm Lantern Amber** (`#F59E0B` / `#FFC174`) primary accent and crisp **Emerald** (`#10B981` / `#4EDEA3`) status dots.
 
-| Token Role | Obsidian Dark | Sunlight Paper | Repo Grounding |
+| Token Role | Obsidian Studio Dark | Sunlight Paper | Repo Grounding |
 | :--- | :--- | :--- | :--- |
-| **Canvas Background** (`--bg`) | `#0B0E14` | `#F4F5F7` | `src/components/northbarn/AppWebStudioWorkspace.tsx`, `StudioAuthGate.tsx`, `StudioHubWorkspace.tsx`, `TopBar.tsx`, `CloudGpuDrawer.tsx` |
-| **Elevated Surface** (`--surface`) | `#141923` | `#FFFFFF` | `src/components/northbarn/AppWebStudioWorkspace.tsx` |
-| **Primary Ink** (`--ink`) | `#F4F5F7` | `#111827` | `src/components/northbarn/AppWebStudioWorkspace.tsx` (`obsidianDarkText`, `sunlightPaperText`) |
-| **Muted Ink** (`--muted`) | `#9CA3AF` | `#4B5563` | `src/components/northbarn/AppWebStudioWorkspace.tsx` |
-| **Subtle Border** | `#252530` | `#D1D5DB` | `src/components/northbarn/AppWebStudioWorkspace.tsx`, `StudioAuthGate.tsx` |
-| **Primary Accent** (`--accent`) | `#F59E0B` | `#F59E0B` | `DEFAULT_APP_ACCENT_HEX` in `src/components/northbarn/AppWebStudioWorkspace.tsx` |
-| **Accent Hover / Pressed** | `#FBBF24` / `#D97706` | `#D97706` | `src/components/northbarn/NorthBarnTopBar.tsx`, `StudioAuthGate.tsx` |
+| **Recessed Well / Lowest Container** (`--color-surface-lowest`) | `#0E0E10` | `#E5E7EB` | `src/index.css`, `UnifiedHubLanding.tsx`, `SqliteSyncInspectorDrawer.tsx` |
+| **Base Canvas / Surface** (`--color-surface-canvas`) | `#131315` | `#F4F5F7` | `src/index.css`, `src/App.tsx`, `StudioPageShell.tsx` |
+| **Elevated Card / Panel / Drawer** (`--color-surface-low`) | `#1C1B1D` | `#FFFFFF` | `src/index.css`, `UnifiedHubLanding.tsx`, `GameStudioWorkspace.tsx`, `AppWebStudioWorkspace.tsx` |
+| **Floating Bar / Overlay Container** (`--color-surface-container`) | `#201F22` | `#F8FAFC` | `src/index.css`, `JarvisSideSnapDock.tsx`, `CloudGpuDrawer.tsx` |
+| **Elevated Control / Pill** (`--color-surface-high`) | `#2A2A2C` | `#F1F5F9` | `src/index.css`, `NorthBarnTopBar.tsx` |
+| **Progress Track / Subtle Well** (`--color-surface-highest`) | `#353437` | `#E2E8F0` | `src/index.css`, `CloudGpuDrawer.tsx` |
+| **Surface Bright (Borders/Hover/Bright Ink Pills Only)** (`--color-surface-bright`) | `#39393B` | `#CBD5E1` | `src/index.css` — strictly reserved for hairline hover states & `#F4F4F5` ink pills; never place muted `#A1A1AA` copy on `#39393B` |
+| **Primary Ink** (`--color-ink-primary` / `--color-ink-soft`) | `#F4F4F5` / `#E5E1E4` | `#111827` / `#1F2937` | `src/index.css`, `src/components/northbarn/AppWebStudioWorkspace.tsx` |
+| **Muted Secondary Ink** (`--color-text-muted`) | `#A1A1AA` | `#475569` | `src/index.css`, `src/styles/contrastTokens.test.ts` |
+| **Hairline Border / Hover / Divider** | `rgba(255,255,255,0.08)` / `0.16` / `0.06` | `rgba(15,23,42,0.10)` / `0.22` / `0.08` | `src/index.css` (`--border-hairline`, `--border-hairline-hover`, `--border-divider`) |
+| **Primary Accent** (`--color-accent-container` / `--color-accent-primary`) | `#F59E0B` / `#FFC174` | `#F59E0B` / `#B45309` | Active stage, generation, and high-priority CTAs (`DEFAULT_APP_ACCENT_HEX`) |
 | **On-Accent Ink** | `#09090B` | `#09090B` | Dark ink on solid `#F59E0B` buttons for high contrast |
-| **Soft Accent Ink (Dark Tinted BG)** | `#FEF3C7` | — | Used on `bg-[#F59E0B]/15`–`25` dark badges/pills |
+| **Healthy / Synced Status Dot** (`--color-status-healthy` / `--color-status-emerald`) | `#4EDEA3` / `#10B981` | `#047857` / `#059669` | `6px` (`w-1.5 h-1.5`) status dots paired with subtle text instead of loud filled badges |
 
 ### Contrast Requirements
-- Normal body and UI text must meet **WCAG AA `>= 4.5:1`** contrast (`>= 3.0:1` for large text / bold UI icons).
-- `src/components/northbarn/AppWebStudioWorkspace.tsx` runs deterministic contrast checks for `#F4F5F7` on `#0B0E14` (Obsidian Dark), `#111827` on `#F4F5F7` (Sunlight Paper), and the active accent on both themes.
-- Avoid placing `#F59E0B` text directly on `#F4F5F7` light backgrounds for small body copy; pair amber accents with `#09090B` dark ink on filled controls or darker amber/ink tones on light surfaces.
+- Normal body and UI text must meet **WCAG 2.2 AA `>= 4.5:1`** contrast (`>= 3.0:1` for large text / bold UI icons / non-text controls).
+- `src/styles/contrastTokens.test.ts` verifies WCAG 2.2 AA contrast for `--color-text-muted` (`#A1A1AA`), `--color-text-placeholder` (`#94A3B8`), `--color-icon-subtle`, `--color-border-control`, and `--color-slider-track` across all Obsidian Studio dark surfaces (`#0E0E10`, `#131315`, `#1C1B1D`) and Sunlight Paper light surfaces (`#F4F5F7`, `#FFFFFF`, `#F8FAFC`, `#F1F5F9`).
+- Never place muted `#A1A1AA` text on `#39393B` (`--color-surface-bright`).
+- `src/components/northbarn/AppWebStudioWorkspace.tsx` runs deterministic contrast checks for Obsidian Dark, Sunlight Paper (`#F4F5F7`), and the active accent on both themes.
+- Avoid placing `#F59E0B` text directly on `#F4F5F7` light backgrounds for small body copy; pair amber accents with `#09090B` dark ink on filled controls or `#B45309` darker amber ink on light surfaces.
 
 ---
 

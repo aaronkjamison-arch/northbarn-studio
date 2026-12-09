@@ -222,7 +222,11 @@ test('start-pod.sh omits --highvram on main.py and never uses || true on pip ins
   }
 });
 
-test('start-pod.sh fails closed with exit 1 when nvidia-smi is missing', () => {
+test('start-pod.sh fails closed with exit 1 when nvidia-smi is missing', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-novram-'));
   try {
     // Build a minimal PATH directory containing bash essentials but no nvidia-smi.
@@ -254,7 +258,11 @@ test('start-pod.sh fails closed with exit 1 when nvidia-smi is missing', () => {
   }
 });
 
-test('start-pod.sh fails closed when nvidia-smi returns empty, non-numeric, or < 44000 MiB VRAM', () => {
+test('start-pod.sh fails closed when nvidia-smi returns empty, non-numeric, or < 44000 MiB VRAM', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
   const cases = [
     { label: 'empty output', vram: '', expectedError: /numeric GPU VRAM/i },
     { label: 'non-numeric output', vram: 'N/A', expectedError: /numeric GPU VRAM/i },
@@ -291,7 +299,11 @@ test('start-pod.sh fails closed when nvidia-smi returns empty, non-numeric, or <
   }
 });
 
-test('start-pod.sh stops boot on pip install failure without writing .deps_installed', () => {
+test('start-pod.sh stops boot on pip install failure without writing .deps_installed', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-pip-'));
   try {
     const { binDir, workspaceDir, hubDir } = createFakeWorkspaceAndHub(tmpDir, {
@@ -321,7 +333,11 @@ test('start-pod.sh stops boot on pip install failure without writing .deps_insta
   }
 });
 
-test('start-pod.sh exits 1 and prints comfyui.log tail when ComfyUI exits early', async () => {
+test('start-pod.sh exits 1 and prints comfyui.log tail when ComfyUI exits early', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-dead-comfy-'));
   try {
     const upstreamPort = await getFreePort();
@@ -355,7 +371,11 @@ test('start-pod.sh exits 1 and prints comfyui.log tail when ComfyUI exits early'
   }
 });
 
-test('start-pod.sh exits 1, prints proxy log tail, and terminates surviving ComfyUI when proxy dies', async () => {
+test('start-pod.sh exits 1, prints proxy log tail, and terminates surviving ComfyUI when proxy dies', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-dead-proxy-'));
   try {
     const upstreamPort = await getFreePort();
@@ -401,7 +421,11 @@ test('start-pod.sh exits 1, prints proxy log tail, and terminates surviving Comf
   }
 });
 
-test('start-pod.sh treats HTTP 401 on proxy port as ready and reaches exec npm start', async () => {
+test('start-pod.sh treats HTTP 401 on proxy port as ready and reaches exec npm start', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-healthy-'));
   let comfyPid: number | null = null;
   let proxyPid: number | null = null;

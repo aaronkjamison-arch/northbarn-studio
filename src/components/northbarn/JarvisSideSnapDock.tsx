@@ -52,6 +52,7 @@ export interface JarvisSideSnapDockProps {
   onDismissProposal?: (msgId: string) => void;
   onImportDriveFileToVault: (file: StudioDriveFileItem) => void;
   onTogglePinVaultEntity: (entityId: string) => void;
+  onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
   onUpdateTeaMix: (patch: Partial<TeaStemMixLevels>) => void;
   onOpen3DSculptorWithAngle: (angleLabel: string) => void;
   onGoogleSignIn: () => void;
@@ -147,6 +148,7 @@ export function JarvisSideSnapDock({
   onDismissProposal,
   onImportDriveFileToVault,
   onTogglePinVaultEntity,
+  onInspectVaultEntity,
   onUpdateTeaMix,
   onOpen3DSculptorWithAngle,
   onGoogleSignIn,
@@ -384,7 +386,7 @@ export function JarvisSideSnapDock({
           aria-label="Resize Jarvis Side Snap Dock"
           tabIndex={0}
           onMouseDown={handleStartResize}
-          className="hidden md:block w-1.5 shrink-0 cursor-col-resize bg-[#09090B] hover:bg-[#38BDF8]/50 transition-colors self-stretch"
+          className="hidden md:block w-1.5 shrink-0 cursor-col-resize bg-[var(--color-surface-canvas)] hover:bg-[var(--color-accent-container)]/50 transition-colors self-stretch focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
         />
       )}
 
@@ -405,9 +407,9 @@ export function JarvisSideSnapDock({
                 '--dock-width': `${widthPx}px`,
               } as React.CSSProperties)
         }
-        className={`shrink-0 bg-[#111116] border-[#252530] ${
+        className={`shrink-0 bg-[var(--color-surface-low)] text-[var(--color-ink-primary)] border-[var(--border-hairline)] ${
           floating
-            ? 'h-[min(640px,calc(100vh-2rem))] h-[min(640px,calc(100dvh-2rem))] rounded-xl border shadow-2xl'
+            ? 'h-[min(640px,calc(100vh-2rem))] h-[min(640px,calc(100dvh-2rem))] rounded-2xl border shadow-2xl backdrop-blur-xl'
             : 'w-full md:w-[min(var(--dock-width),100vw)] border-t md:border-t-0 md:border-l md:h-[calc(100vh-56px)] md:h-[calc(100dvh-56px)] md:max-h-none md:sticky md:top-0'
         }`}
       >
@@ -418,8 +420,8 @@ export function JarvisSideSnapDock({
         >
         <div
           onMouseDown={handleStartFloatDrag}
-          className={`px-3 py-2 border-b border-[#252530] flex flex-wrap items-center justify-between gap-2 ${
-            floating ? 'cursor-move bg-[#17171F] rounded-t-xl' : ''
+          className={`px-3 py-2 border-b border-[var(--border-divider)] flex flex-wrap items-center justify-between gap-2 ${
+            floating ? 'cursor-move bg-[var(--color-surface-container)] rounded-t-2xl' : ''
           }`}
         >
           <TabList
@@ -439,10 +441,10 @@ export function JarvisSideSnapDock({
                 <Tab
                   key={t.id}
                   value={t.id}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative ${
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     selected
-                      ? 'bg-[#17171F] text-[#FEF3C7] border border-[#F59E0B]/70'
-                      : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                      ? 'bg-[var(--color-surface-high)] text-[var(--color-accent-amber-ink)] border border-[var(--color-accent-container)]/70'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                   }`}
                 >
                   {t.label}
@@ -457,7 +459,7 @@ export function JarvisSideSnapDock({
               aria-pressed={floating}
               onClick={onToggleFloating}
               title="Undock panel to move freely across your screen"
-              className="h-8 px-2 rounded-lg text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] border border-[#252530] whitespace-nowrap"
+              className="h-8 px-2 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {floating ? 'Snap Right' : 'Move'}
             </button>
@@ -465,7 +467,7 @@ export function JarvisSideSnapDock({
               type="button"
               onClick={onClose}
               aria-label="Close Side Snap Dock"
-              className="h-8 px-2 rounded-lg text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] border border-[#252530]"
+              className="h-8 px-2 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Close
             </button>
@@ -474,16 +476,16 @@ export function JarvisSideSnapDock({
 
         {/* TAB 0: ISOLATED PER-STUDIO JARVIS CHAT & PERSISTENT MEMORY */}
         <TabPanel value="jarvis" className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
-            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 space-y-1">
+            <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-2.5 space-y-1">
               <div className="flex items-center justify-between gap-2">
-                <strong className="text-xs font-bold text-[#FEF3C7] truncate">
+                <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)] truncate">
                   {persona.name}
                 </strong>
-                <span className="text-[11px] text-[#38BDF8] font-semibold whitespace-nowrap tabular-nums">
+                <span className="text-[11px] text-[var(--color-accent-sky)] font-semibold whitespace-nowrap tabular-nums">
                   {scopedNotes.length} Memory Rules
                 </span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--color-text-muted)]">
                 {persona.badge} · {stageDef.shortLabel} · Zero cross-studio bleed
               </p>
             </div>
@@ -495,7 +497,7 @@ export function JarvisSideSnapDock({
                   type="button"
                   disabled={jarvisBusy}
                   onClick={onPopulateCurrentStep}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/60 text-[11px] font-bold text-[#E0F2FE] transition-colors"
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--color-accent-sky-bg)] hover:opacity-90 border border-[var(--color-accent-sky)]/60 text-[11px] font-bold text-[var(--color-accent-sky-ink)] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Populate Current Step
                 </button>
@@ -503,7 +505,7 @@ export function JarvisSideSnapDock({
               <button
                 type="button"
                 onClick={onAutoFinishAllStages}
-                className="px-2.5 py-1.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/60 text-[11px] font-bold text-[#FEF3C7] transition-colors"
+                className="px-2.5 py-1.5 rounded-lg bg-[var(--color-accent-amber-bg)] hover:opacity-90 border border-[var(--color-accent-container)]/60 text-[11px] font-bold text-[var(--color-accent-amber-ink)] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Auto-Finish All Stages →
               </button>
@@ -513,7 +515,7 @@ export function JarvisSideSnapDock({
                   type="button"
                   disabled={jarvisBusy}
                   onClick={() => onSendMessage(chip, [])}
-                  className="text-left px-2.5 py-1.5 rounded-lg bg-[#17171F] hover:bg-[#1F1F2B] border border-[#252530] hover:border-[#38BDF8]/60 text-[11px] text-[#F4F4F5] transition-colors"
+                  className="text-left px-2.5 py-1.5 rounded-lg bg-[var(--color-surface-container)] hover:bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[11px] text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {chip}
                 </button>
@@ -524,18 +526,18 @@ export function JarvisSideSnapDock({
             <div
               role="log"
               aria-live="polite"
-              className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-[#09090B] border border-[#252530] p-2.5 space-y-2.5"
+              className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-2.5 space-y-2.5"
             >
               {room.chatLog.map((msg) => (
                 <div
                   key={msg.id}
                   className={`rounded-lg p-2.5 text-xs leading-relaxed border ${
                     msg.role === 'user'
-                      ? 'bg-[#38BDF8]/10 border-[#38BDF8]/40 text-[#F4F4F5] ml-4'
-                      : 'bg-[#17171F] border-[#252530] text-[#F4F4F5] mr-2'
+                      ? 'bg-[var(--color-accent-sky-bg)] border-[var(--color-accent-sky)]/40 text-[var(--color-ink-primary)] ml-4'
+                      : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] mr-2'
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[10px] text-[#A1A1AA] mb-1">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--color-text-muted)] mb-1">
                     <span className="font-bold">
                       {msg.role === 'user' ? 'Aaron (Director)' : persona.name}
                     </span>
@@ -552,7 +554,7 @@ export function JarvisSideSnapDock({
                           src={att.dataUrl}
                           alt={att.name}
                           referrerPolicy="no-referrer"
-                          className="h-14 w-20 object-cover rounded border border-[#252530]"
+                          className="h-14 w-20 object-cover rounded border border-[var(--border-hairline)]"
                         />
                       ))}
                     </div>
@@ -562,17 +564,17 @@ export function JarvisSideSnapDock({
                     !pendingProposals[msg.id]?.applied && (
                       <div
                         data-testid="jarvis-pending-proposal"
-                        className="mt-2.5 rounded-lg bg-[#09090B] border border-[#F59E0B]/70 p-2.5 space-y-2"
+                        className="mt-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/70 p-2.5 space-y-2"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <strong className="text-[11px] font-extrabold text-[#FEF3C7]">
+                          <strong className="text-[11px] font-extrabold text-[var(--color-accent-amber-ink)]">
                             Pending Board Proposal (Not Saved Yet)
                           </strong>
-                          <span className="text-[10px] text-[#F59E0B]">
+                          <span className="text-[10px] text-[var(--color-accent-primary)]">
                             Awaiting Apply
                           </span>
                         </div>
-                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#E4E4E7]">
+                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-[var(--color-ink-soft)]">
                           {pendingProposals[msg.id]!.summaryLines.map(
                             (line, idx) => (
                               <li key={idx}>{line}</li>
@@ -590,7 +592,7 @@ export function JarvisSideSnapDock({
                               };
                               onApplyProposal?.(msg.id);
                             }}
-                            className="min-h-[30px] px-3 rounded-md bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-[11px] font-extrabold"
+                            className="min-h-[30px] px-3 rounded-md bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-[11px] font-extrabold"
                           >
                             Apply Proposal
                           </button>
@@ -598,7 +600,7 @@ export function JarvisSideSnapDock({
                             type="button"
                             data-testid="dismiss-jarvis-proposal"
                             onClick={() => onDismissProposal?.(msg.id)}
-                            className="min-h-[30px] px-2.5 rounded-md bg-[#17171F] border border-[#252530] hover:border-[#F87171] text-[11px] font-semibold text-[#A1A1AA] hover:text-[#FEE2E2]"
+                            className="min-h-[30px] px-2.5 rounded-md bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
                           >
                             Dismiss
                           </button>
@@ -611,7 +613,7 @@ export function JarvisSideSnapDock({
                       <div
                         role="alert"
                         data-testid="jarvis-applied-proposal-error"
-                        className="mt-2 rounded-md bg-[#2A1215] border border-[#F87171]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[#FEE2E2]"
+                        className="mt-2 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-danger-ink)]"
                       >
                         Applied to board, but vault sheet NOT saved to SQLite:{' '}
                         {proposalSaveErrors[msg.id]}
@@ -619,20 +621,20 @@ export function JarvisSideSnapDock({
                     ) : (
                       <div
                         data-testid="jarvis-applied-proposal"
-                        className="mt-2 rounded-md bg-[#0E221B] border border-[#34D399]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[#D1FAE5]"
+                        className="mt-2 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-ok-ink)]"
                       >
                         Proposal Applied to Board &amp; SQLite ✓
                       </div>
                     ))}
                   {msg.role === 'jarvis' && onPlaceReplyInStoryBox && (
-                    <div className="mt-2 pt-1.5 border-t border-[#252530]/70 flex items-center justify-between gap-2">
+                    <div className="mt-2 pt-1.5 border-t border-[var(--border-divider)] flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           onPlaceReplyInStoryBox(msg.text);
                           setPlacedMsgId(msg.id);
                         }}
-                        className="min-h-[28px] px-2.5 rounded-md bg-[#09090B] hover:bg-[#1E1E29] border border-[#38BDF8]/50 text-[11px] font-semibold text-[#E0F2FE] transition-colors"
+                        className="min-h-[28px] px-2.5 rounded-md bg-[var(--color-accent-sky-bg)] hover:opacity-90 border border-[var(--color-accent-sky)]/50 text-[11px] font-semibold text-[var(--color-accent-sky-ink)] transition-opacity"
                       >
                         {placedMsgId === msg.id
                           ? room.studioId === 'film'
@@ -642,7 +644,7 @@ export function JarvisSideSnapDock({
                             ? 'Place in Story Box'
                             : 'Place in Concept Box'}
                       </button>
-                      <span className="text-[10px] text-[#A1A1AA]">
+                      <span className="text-[10px] text-[var(--color-text-muted)]">
                         1-click insert
                       </span>
                     </div>
@@ -651,12 +653,12 @@ export function JarvisSideSnapDock({
               ))}
 
               {jarvisBusy && (
-                <div className="rounded-lg p-2.5 bg-[#17171F] border border-[#F59E0B]/50 text-xs text-[#FEF3C7] flex items-center justify-between gap-2">
+                <div className="rounded-lg p-2.5 bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-xs text-[var(--color-accent-amber-ink)] flex items-center justify-between gap-2">
                   <span>Jarvis is thinking with this studio&apos;s memory...</span>
                   <button
                     type="button"
                     onClick={onStopJarvis}
-                    className="px-2.5 py-1 rounded bg-[#291015] border border-[#F87171] text-[#FEE2E2] text-[11px] font-bold"
+                    className="px-2.5 py-1 rounded bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)] text-[11px] font-bold"
                   >
                     Stop (Esc)
                   </button>
@@ -666,7 +668,7 @@ export function JarvisSideSnapDock({
               {jarvisError && (
                 <div
                   role="alert"
-                  className="rounded-lg p-2.5 bg-[#291015] border border-[#F87171] text-xs text-[#FEE2E2]"
+                  className="rounded-lg p-2.5 bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs text-[var(--color-status-danger-ink)]"
                 >
                   {jarvisError}
                 </div>
@@ -675,8 +677,8 @@ export function JarvisSideSnapDock({
             </div>
 
             {/* Inline Quick Pin to Persistent Agent Memory */}
-            <details className="rounded-lg bg-[#17171F] border border-[#252530] px-2.5 py-1.5 text-xs">
-              <summary className="cursor-pointer font-semibold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[28px] flex items-center">
+            <details className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs">
+              <summary className="cursor-pointer font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[28px] flex items-center">
                 + Pin Permanent Rule to {room.studioId.toUpperCase()} Jarvis Memory
               </summary>
               <div className="pt-2 pb-1 space-y-2">
@@ -686,7 +688,7 @@ export function JarvisSideSnapDock({
                   onChange={(e) => setNewRuleTitle(e.target.value)}
                   placeholder="Rule title (e.g. Aiyla Outfit Continuity)"
                   aria-label="Permanent rule title"
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                 />
                 <input
                   type="text"
@@ -694,7 +696,7 @@ export function JarvisSideSnapDock({
                   onChange={(e) => setNewRuleText(e.target.value)}
                   placeholder="What Jarvis must always enforce in this studio..."
                   aria-label="Permanent rule text"
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                 />
                 <button
                   type="button"
@@ -708,7 +710,7 @@ export function JarvisSideSnapDock({
                     setNewRuleTitle('');
                     setNewRuleText('');
                   }}
-                  className="w-full min-h-[38px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold hover:bg-[#FBBF24]"
+                  className="w-full min-h-[38px] rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-bold hover:brightness-105"
                 >
                   Save Rule to Persistent Memory
                 </button>
@@ -722,14 +724,14 @@ export function JarvisSideSnapDock({
               className="space-y-2"
             >
               {attachments.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 p-1.5 rounded-lg bg-[#0D0D12] border border-[#252530]">
+                <div className="flex flex-wrap gap-1.5 p-1.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)]">
                   {attachments.map((att) => (
                     <div key={att.id} className="relative">
                       <img
                         src={att.dataUrl}
                         alt={att.name}
                         referrerPolicy="no-referrer"
-                        className="h-12 w-16 object-cover rounded border border-[#38BDF8]/50"
+                        className="h-12 w-16 object-cover rounded border border-[var(--color-accent-sky)]/50"
                       />
                       <button
                         type="button"
@@ -739,7 +741,7 @@ export function JarvisSideSnapDock({
                             prev.filter((x) => x.id !== att.id)
                           )
                         }
-                        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[#291015] border border-[#F87171] text-[10px] text-[#FEE2E2] flex items-center justify-center"
+                        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[10px] text-[var(--color-status-danger-ink)] flex items-center justify-center"
                       >
                         ×
                       </button>
@@ -767,7 +769,7 @@ export function JarvisSideSnapDock({
                   }
                 }}
                 placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
-                className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] focus:border-[#38BDF8] p-2.5 text-xs text-[#F4F4F5] resize-none"
+                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
               />
 
               <div className="flex items-center justify-between gap-1.5">
@@ -786,7 +788,7 @@ export function JarvisSideSnapDock({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[38px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+                    className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-ink-primary)]"
                     title="Attach PNG/JPG/WEBP or short MP4/WEBM reference"
                   >
                     Media
@@ -797,8 +799,8 @@ export function JarvisSideSnapDock({
                     onClick={handleToggleVoice}
                     className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold ${
                       listening
-                        ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
-                        : 'bg-[#17171F] border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60'
+                        ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
+                        : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--color-accent-sky)]/60'
                     }`}
                   >
                     {listening ? 'Listening...' : 'Speak'}
@@ -807,7 +809,7 @@ export function JarvisSideSnapDock({
                     type="button"
                     onClick={handleDeleteLastWord}
                     title="Delete last word (Shift+Click clears box)"
-                    className="min-h-[38px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                    className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
                   >
                     Delete
                   </button>
@@ -817,14 +819,14 @@ export function JarvisSideSnapDock({
                   <button
                     type="button"
                     onClick={onStopJarvis}
-                    className="min-h-[38px] px-3.5 rounded-lg bg-[#291015] border border-[#F87171] text-[#FEE2E2] text-xs font-bold"
+                    className="min-h-[38px] px-3.5 rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)] text-xs font-bold"
                   >
                     Stop
                   </button>
                 ) : (
                   <button
                     type="submit"
-                    className="min-h-[38px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+                    className="min-h-[38px] px-4 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold"
                   >
                     Send →
                   </button>
@@ -835,12 +837,12 @@ export function JarvisSideSnapDock({
 
         {/* TAB 1: ISOLATED CONTINUITY VAULT & GOOGLE DRIVE REFERENCES */}
         <TabPanel value="references" className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-1.5">
+            <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#F4F4F5]">
+                <span className="text-xs font-bold text-[var(--color-ink-primary)]">
                   Locked Art Style Pack
                 </span>
-                <span className="text-[11px] text-[#F59E0B] font-semibold">
+                <span className="text-[11px] text-[var(--color-accent-primary)] font-semibold">
                   Locked Across Stages
                 </span>
               </div>
@@ -850,13 +852,13 @@ export function JarvisSideSnapDock({
                     src={lockedStyle.previewUrl}
                     alt={lockedStyle.title}
                     referrerPolicy="no-referrer"
-                    className="h-12 w-20 object-cover rounded border border-[#F59E0B]/50 shrink-0"
+                    className="h-12 w-20 object-cover rounded border border-[var(--color-accent-container)]/50 shrink-0"
                   />
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#FEF3C7] truncate">
+                    <p className="text-xs font-bold text-[var(--color-accent-amber-ink)] truncate">
                       {lockedStyle.title}
                     </p>
-                    <p className="text-[11px] text-[#A1A1AA] truncate">
+                    <p className="text-[11px] text-[var(--color-text-muted)] truncate">
                       {lockedStyle.subtitle}
                     </p>
                   </div>
@@ -866,10 +868,10 @@ export function JarvisSideSnapDock({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-[#F4F4F5]">
+                <h3 className="text-xs font-bold text-[var(--color-ink-primary)]">
                   Continuity Vault ({room.vaultEntities.length} Sheets)
                 </h3>
-                <span className="text-[11px] text-[#A1A1AA]">
+                <span className="text-[11px] text-[var(--color-text-muted)]">
                   {room.studioId.toUpperCase()} Only
                 </span>
               </div>
@@ -877,32 +879,48 @@ export function JarvisSideSnapDock({
               {room.vaultEntities.map((ent: VaultEntitySheet) => (
                 <div
                   key={ent.id}
-                  className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 flex gap-2.5"
+                  className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-2.5 flex gap-2.5"
                 >
-                  <div className="h-14 w-14 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onInspectVaultEntity?.(ent)}
+                    aria-label={`Inspect ${ent.name}`}
+                    className="h-14 w-14 rounded-lg overflow-hidden border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  >
                     <VaultImage src={ent.imageUrl} alt={ent.name} compact />
-                  </div>
+                  </button>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between gap-1">
-                      <strong className="text-xs text-[#F4F4F5] truncate">
+                      <strong className="text-xs text-[var(--color-ink-primary)] truncate">
                         {ent.name}
                       </strong>
-                      <button
-                        type="button"
-                        onClick={() => onTogglePinVaultEntity(ent.id)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                          ent.pinnedToWorldBible
-                            ? 'bg-[#F59E0B]/15 border-[#F59E0B]/60 text-[#FEF3C7]'
-                            : 'bg-[#09090B] border-[#252530] text-[#A1A1AA]'
-                        }`}
-                      >
-                        {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onInspectVaultEntity && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectVaultEntity(ent)}
+                            className="px-2 py-0.5 rounded text-[10px] font-bold border bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                          >
+                            Inspect
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onTogglePinVaultEntity(ent.id)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            ent.pinnedToWorldBible
+                              ? 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/60 text-[var(--color-accent-amber-ink)]'
+                              : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
+                          }`}
+                        >
+                          {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-[11px] text-[#38BDF8]">
+                    <p className="text-[11px] text-[var(--color-accent-sky)]">
                       {ent.kind.toUpperCase()} · {ent.angleLabel}
                     </p>
-                    <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                    <p className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">
                       {ent.reasonWhy}
                     </p>
                   </div>
@@ -911,12 +929,12 @@ export function JarvisSideSnapDock({
             </div>
 
             {/* Google Drive Quick Import to THIS Studio Only */}
-            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-2">
+            <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <strong className="text-xs text-[#F4F4F5]">
+                <strong className="text-xs text-[var(--color-ink-primary)]">
                   Google Drive Reference Sheets
                 </strong>
-                <span className="text-[11px] text-[#A1A1AA]">
+                <span className="text-[11px] text-[var(--color-text-muted)]">
                   {driveConnected ? `${driveFiles.length} found` : 'Not connected'}
                 </span>
               </div>
@@ -924,12 +942,12 @@ export function JarvisSideSnapDock({
                 <button
                   type="button"
                   onClick={onGoogleSignIn}
-                  className="w-full min-h-[40px] rounded-lg bg-[#0D0D12] border border-[#38BDF8]/50 text-xs font-bold text-[#E0F2FE] hover:bg-[#161D29]"
+                  className="w-full min-h-[40px] rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-bold text-[var(--color-accent-sky-ink)] hover:opacity-90"
                 >
                   Sign in with Google Drive & Cloud Memory
                 </button>
               ) : driveFiles.length === 0 ? (
-                <p className="text-[11px] text-[#A1A1AA]">
+                <p className="text-[11px] text-[var(--color-text-muted)]">
                   Connected to Google Drive. Any Runway, Higgsfield, Flow, audio, or 3D GLB files in your Drive appear here for 1-click import.
                 </p>
               ) : (
@@ -937,15 +955,15 @@ export function JarvisSideSnapDock({
                   {driveFiles.slice(0, 10).map((df) => (
                     <div
                       key={df.id}
-                      className="flex items-center justify-between gap-2 p-2 rounded bg-[#09090B] border border-[#252530]"
+                      className="flex items-center justify-between gap-2 p-2 rounded bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)]"
                     >
-                      <span className="text-[11px] text-[#F4F4F5] truncate">
+                      <span className="text-[11px] text-[var(--color-ink-primary)] truncate">
                         {df.name}
                       </span>
                       <button
                         type="button"
                         onClick={() => onImportDriveFileToVault(df)}
-                        className="px-2 py-1 rounded bg-[#F59E0B] text-[#09090B] text-[10px] font-bold shrink-0"
+                        className="px-2 py-1 rounded bg-[var(--color-accent-container)] text-[#09090B] text-[10px] font-bold shrink-0"
                       >
                         + Vault
                       </button>
@@ -956,12 +974,12 @@ export function JarvisSideSnapDock({
             </div>
 
             {/* Embedded Runway / Higgsfield / Google Flow Reference Contact Sheets */}
-            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-2">
+            <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <strong className="text-xs text-[#F4F4F5]">
+                <strong className="text-xs text-[var(--color-ink-primary)]">
                   Studio Architecture Contact Sheets
                 </strong>
-                <span className="text-[11px] text-[#38BDF8]">
+                <span className="text-[11px] text-[var(--color-accent-sky)]">
                   Tap to Zoom
                 </span>
               </div>
@@ -971,19 +989,19 @@ export function JarvisSideSnapDock({
                     key={sheet.id}
                     type="button"
                     onClick={() => setZoomContactSheet(sheet)}
-                    className="w-full text-left rounded-lg bg-[#09090B] hover:bg-[#12121A] border border-[#252530] hover:border-[#38BDF8]/60 p-2 flex items-center gap-2.5 transition-colors"
+                    className="w-full text-left rounded-lg bg-[var(--color-surface-low)] hover:bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 p-2 flex items-center gap-2.5 transition-colors"
                   >
                     <img
                       src={sheet.imageUrl}
                       alt={sheet.sourceName}
                       referrerPolicy="no-referrer"
-                      className="h-12 w-20 object-cover rounded border border-[#252530] shrink-0"
+                      className="h-12 w-20 object-cover rounded border border-[var(--border-hairline)] shrink-0"
                     />
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#FEF3C7] truncate">
+                      <p className="text-xs font-bold text-[var(--color-accent-amber-ink)] truncate">
                         {sheet.sourceName}
                       </p>
-                      <p className="text-[10px] text-[#38BDF8] truncate">
+                      <p className="text-[10px] text-[var(--color-accent-sky)] truncate">
                         {sheet.badge}
                       </p>
                     </div>
@@ -993,17 +1011,17 @@ export function JarvisSideSnapDock({
             </div>
 
             {/* Active Studio Permanent Memory Rules */}
-            <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-1.5">
-              <strong className="text-xs text-[#F4F4F5]">
+            <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-1.5">
+              <strong className="text-xs text-[var(--color-ink-primary)]">
                 Active Persistent Jarvis Rules ({scopedNotes.length})
               </strong>
               {scopedNotes.map((note) => (
                 <div
                   key={note.id}
-                  className="p-2 rounded bg-[#09090B] border border-[#252530] text-[11px]"
+                  className="p-2 rounded bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-[11px]"
                 >
-                  <p className="font-bold text-[#FEF3C7]">{note.title}</p>
-                  <p className="text-[#A1A1AA]">{note.text}</p>
+                  <p className="font-bold text-[var(--color-accent-amber-ink)]">{note.title}</p>
+                  <p className="text-[var(--color-text-muted)]">{note.text}</p>
                 </div>
               ))}
             </div>
@@ -1014,7 +1032,7 @@ export function JarvisSideSnapDock({
             <div className="space-y-1.5">
               <label
                 htmlFor="snap-research-input"
-                className="text-xs font-bold text-[#F4F4F5]"
+                className="text-xs font-bold text-[var(--color-ink-primary)]"
               >
                 Search Free Stills, Animation Frames & Lighting
               </label>
@@ -1024,9 +1042,9 @@ export function JarvisSideSnapDock({
                 value={researchQuery}
                 onChange={(e) => setResearchQuery(e.target.value)}
                 placeholder="e.g. misty shoreline lantern dusk 35mm..."
-                className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
               />
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--color-text-muted)]">
                 Open any curated reference source below, right-click Copy Image, and press Ctrl+V inside Jarvis Chat or Stage 2 Vault.
               </p>
             </div>
@@ -1037,23 +1055,23 @@ export function JarvisSideSnapDock({
                   key={sheet.id}
                   type="button"
                   onClick={() => setZoomContactSheet(sheet)}
-                  className="w-full text-left rounded-lg bg-[#17171F] hover:bg-[#1E1E29] border border-[#252530] hover:border-[#F59E0B]/60 p-2.5 space-y-1.5 transition-colors"
+                  className="w-full text-left rounded-lg bg-[var(--color-surface-container)] hover:bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 p-2.5 space-y-1.5 transition-colors"
                 >
                   <img
                     src={sheet.imageUrl}
                     alt={sheet.sourceName}
                     referrerPolicy="no-referrer"
-                    className="h-24 w-full object-cover rounded border border-[#252530]"
+                    className="h-24 w-full object-cover rounded border border-[var(--border-hairline)]"
                   />
                   <div className="flex items-center justify-between gap-2">
-                    <strong className="text-xs text-[#FEF3C7] truncate">
+                    <strong className="text-xs text-[var(--color-accent-amber-ink)] truncate">
                       {sheet.sourceName}
                     </strong>
-                    <span className="text-[10px] text-[#38BDF8] shrink-0">
+                    <span className="text-[10px] text-[var(--color-accent-sky)] shrink-0">
                       Zoom Sheet
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                  <p className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">
                     {sheet.summary}
                   </p>
                 </button>
@@ -1088,15 +1106,15 @@ export function JarvisSideSnapDock({
                   href={item.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block rounded-lg bg-[#17171F] hover:bg-[#1E1E29] border border-[#252530] hover:border-[#38BDF8]/60 p-3 transition-colors"
+                  className="block rounded-lg bg-[var(--color-surface-container)] hover:bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 p-3 transition-colors"
                 >
                   <div className="flex items-center justify-between">
-                    <strong className="text-xs text-[#F4F4F5]">
+                    <strong className="text-xs text-[var(--color-ink-primary)]">
                       {item.name}
                     </strong>
-                    <span className="text-[11px] text-[#38BDF8]">Open ↗</span>
+                    <span className="text-[11px] text-[var(--color-accent-sky)]">Open ↗</span>
                   </div>
-                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                  <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
                     {item.desc}
                   </p>
                 </a>
@@ -1107,13 +1125,13 @@ export function JarvisSideSnapDock({
         {/* TAB 3: SNAP-ON WORKBENCH TOOLS (TEA RIDE 4-STEM & 3D 6-VIEW RIG) */}
         <TabPanel value="tools" className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
             {/* Snap-On 1: Tea Ride 4-Stem Resonator */}
-            <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5">
+            <div className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <strong className="text-xs font-bold text-[#FEF3C7]">
+                <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">
                   Tea Ride 4-Stem Resonator
                 </strong>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-[#38BDF8] font-semibold tabular-nums">
+                  <span className="text-[11px] text-[var(--color-accent-sky)] font-semibold tabular-nums">
                     {room.teaMix.lookAheadMs}ms Wind-Up
                   </span>
                   <button
@@ -1127,7 +1145,7 @@ export function JarvisSideSnapDock({
                         soloLane: 'all',
                       })
                     }
-                    className="px-2 py-0.5 rounded bg-[#09090B] border border-[#252530] hover:border-[#38BDF8]/60 text-[10px] font-bold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                    className="px-2 py-0.5 rounded bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[10px] font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
                   >
                     Reset Mix
                   </button>
@@ -1157,7 +1175,7 @@ export function JarvisSideSnapDock({
                   >
                     <label
                       htmlFor={`slider-${stem.key}`}
-                      className={dimmedBySolo ? 'text-text-muted' : 'text-[#E4E4E7]'}
+                      className={dimmedBySolo ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-ink-primary)]'}
                     >
                       {stem.label}
                     </label>
@@ -1173,7 +1191,7 @@ export function JarvisSideSnapDock({
                       }
                       className="w-full accent-[#F59E0B]"
                     />
-                    <span className="text-right font-mono text-[11px] text-[#38BDF8] tabular-nums">
+                    <span className="text-right font-mono text-[11px] text-[var(--color-accent-sky)] tabular-nums">
                       {isMuted
                         ? 'MUTE'
                         : `${dbVal > 0 ? '+' : ''}${dbVal.toFixed(1)}dB`}
@@ -1189,8 +1207,8 @@ export function JarvisSideSnapDock({
                       }
                       className={`min-h-[26px] px-1.5 rounded text-[10px] font-extrabold border ${
                         isSolo
-                          ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                          : 'bg-[#09090B] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                          ? 'bg-[var(--color-accent-container)] border-[var(--color-accent-container)] text-[#09090B]'
+                          : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                       }`}
                     >
                       Solo
@@ -1199,8 +1217,8 @@ export function JarvisSideSnapDock({
                 );
               })}
 
-              <div className="grid grid-cols-[68px_1fr_48px] items-center gap-2 text-xs pt-1 border-t border-[#252530]">
-                <label htmlFor="slider-lookahead" className="text-[#A1A1AA]">
+              <div className="grid grid-cols-[68px_1fr_48px] items-center gap-2 text-xs pt-1 border-t border-[var(--border-divider)]">
+                <label htmlFor="slider-lookahead" className="text-[var(--color-text-muted)]">
                   Wind-Up
                 </label>
                 <input
@@ -1215,23 +1233,23 @@ export function JarvisSideSnapDock({
                   }
                   className="w-full accent-[#38BDF8]"
                 />
-                <span className="text-right font-mono text-[11px] text-[#38BDF8] tabular-nums">
+                <span className="text-right font-mono text-[11px] text-[var(--color-accent-sky)] tabular-nums">
                   {room.teaMix.lookAheadMs}ms
                 </span>
               </div>
             </div>
 
             {/* Snap-On 2: 3D 6-View Rig & Sculpt Workshop (Loom3D Blender Replacement) */}
-            <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5">
+            <div className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2.5">
               <div className="flex items-center justify-between">
-                <strong className="text-xs font-bold text-[#F4F4F5]">
+                <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
                   Loom3D 6-View Rig Workshop
                 </strong>
-                <span className="text-[11px] text-[#34D399] font-semibold">
+                <span className="text-[11px] text-[var(--color-status-healthy)] font-semibold">
                   Blender-Free
                 </span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--color-text-muted)]">
                 Inspect orthographic turnaround angles or open Loom3D&apos;s watertight 3D Sculptor & Auto-Rigger.
               </p>
               <div className="grid grid-cols-2 gap-1.5">
@@ -1243,8 +1261,8 @@ export function JarvisSideSnapDock({
                     onClick={() => setSelectedRigAngle(view)}
                     className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border flex items-center justify-between ${
                       selectedRigAngle === view
-                        ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
-                        : 'bg-[#09090B] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
+                        : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                     }`}
                   >
                     <span>{view}</span>
@@ -1255,7 +1273,7 @@ export function JarvisSideSnapDock({
               <button
                 type="button"
                 onClick={() => onOpen3DSculptorWithAngle(selectedRigAngle)}
-                className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+                className="w-full min-h-[40px] rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold"
               >
                 Open 3D Sculptor ({selectedRigAngle} View) →
               </button>
@@ -1271,23 +1289,23 @@ export function JarvisSideSnapDock({
           aria-labelledby="contact-sheet-zoom-title"
           className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
         >
-          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3">
+          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-5 space-y-3 text-[var(--color-ink-primary)]">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2
                   id="contact-sheet-zoom-title"
-                  className="text-base font-bold text-[#FEF3C7]"
+                  className="text-base font-bold text-[var(--color-accent-amber-ink)]"
                 >
                   {zoomContactSheet.sourceName}
                 </h2>
-                <p className="text-xs text-[#38BDF8]">
+                <p className="text-xs text-[var(--color-accent-sky)]">
                   {zoomContactSheet.badge}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setZoomContactSheet(null)}
-                className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
               >
                 Close
               </button>
@@ -1296,16 +1314,16 @@ export function JarvisSideSnapDock({
               src={zoomContactSheet.imageUrl}
               alt={zoomContactSheet.sourceName}
               referrerPolicy="no-referrer"
-              className="w-full max-h-[60vh] object-contain rounded-xl border border-[#252530] bg-[#09090B]"
+              className="w-full max-h-[60vh] object-contain rounded-xl border border-[var(--border-hairline)] bg-[#0E0E10]"
             />
-            <p className="text-xs text-[#A1A1AA]">
+            <p className="text-xs text-[var(--color-text-muted)]">
               {zoomContactSheet.summary}
             </p>
             <ul className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
               {zoomContactSheet.patternsMapped.map((pat) => (
                 <li
                   key={pat}
-                  className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 text-[#D1FAE5]"
+                  className="rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-2.5 text-[var(--color-status-ok-ink)]"
                 >
                   ✓ {pat}
                 </li>

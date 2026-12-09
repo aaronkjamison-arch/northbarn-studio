@@ -14,6 +14,27 @@ const REQUIRED_TOKENS = [
   '--color-slider-track',
 ] as const;
 
+const OBSIDIAN_SURFACE_TOKENS = [
+  '--color-surface-lowest',
+  '--color-surface-canvas',
+  '--color-surface-low',
+  '--color-surface-container',
+  '--color-surface-high',
+  '--color-surface-highest',
+  '--color-surface-bright',
+  '--color-ink-primary',
+  '--color-ink-soft',
+  '--color-accent-primary',
+  '--color-accent-container',
+  '--color-accent-amber-ink',
+  '--color-accent-sky',
+  '--color-accent-sky-ink',
+  '--color-status-healthy',
+  '--color-status-ok-ink',
+  '--color-status-danger',
+  '--color-status-danger-ink',
+] as const;
+
 type SemanticTokenName = (typeof REQUIRED_TOKENS)[number];
 
 /**
@@ -79,15 +100,34 @@ const lightTokens = extractBlockTokens(
 );
 
 test('src/index.css defines all semantic contrast tokens in @theme, dark, and light scopes', () => {
-  for (const token of REQUIRED_TOKENS) {
+  for (const token of [...REQUIRED_TOKENS, ...OBSIDIAN_SURFACE_TOKENS]) {
     assert.ok(themeTokens[token], `Missing ${token} in @theme`);
     assert.ok(darkTokens[token], `Missing ${token} in [data-theme="dark"]`);
     assert.ok(lightTokens[token], `Missing ${token} in [data-theme="light"]`);
   }
+  assert.equal(darkTokens['--color-surface-lowest'], '#0E0E10');
+  assert.equal(darkTokens['--color-surface-canvas'], '#131315');
+  assert.equal(darkTokens['--color-surface-low'], '#1C1B1D');
+  assert.equal(darkTokens['--color-surface-container'], '#201F22');
+  assert.equal(darkTokens['--color-surface-high'], '#2A2A2C');
+  assert.equal(darkTokens['--color-surface-highest'], '#353437');
+  assert.equal(darkTokens['--color-surface-bright'], '#39393B');
+  assert.equal(lightTokens['--color-surface-canvas'], '#F4F5F7');
 });
 
 test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
+  const obsidianSurfaces = ['#0E0E10', '#131315', '#1C1B1D'] as const;
   const textChecks: Array<{ token: SemanticTokenName; bg: string; minRatio: number }> = [
+    ...obsidianSurfaces.map((bg) => ({
+      token: '--color-text-muted' as const,
+      bg,
+      minRatio: 4.5,
+    })),
+    ...obsidianSurfaces.map((bg) => ({
+      token: '--color-text-placeholder' as const,
+      bg,
+      minRatio: 4.5,
+    })),
     { token: '--color-text-muted', bg: '#0D0D12', minRatio: 4.5 },
     { token: '--color-text-muted', bg: '#17171F', minRatio: 4.5 },
     { token: '--color-text-muted', bg: '#080C16', minRatio: 4.5 },
@@ -103,6 +143,21 @@ test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', ()
   ];
 
   const nonTextChecks: Array<{ token: SemanticTokenName; bg: string; minRatio: number }> = [
+    ...obsidianSurfaces.map((bg) => ({
+      token: '--color-icon-subtle' as const,
+      bg,
+      minRatio: 3.0,
+    })),
+    ...obsidianSurfaces.map((bg) => ({
+      token: '--color-border-control' as const,
+      bg,
+      minRatio: 3.0,
+    })),
+    ...obsidianSurfaces.map((bg) => ({
+      token: '--color-slider-track' as const,
+      bg,
+      minRatio: 3.0,
+    })),
     { token: '--color-icon-subtle', bg: '#0B0E14', minRatio: 3.0 },
     { token: '--color-icon-subtle', bg: '#0D0D12', minRatio: 3.0 },
     { token: '--color-icon-subtle', bg: '#17171F', minRatio: 3.0 },
@@ -127,10 +182,39 @@ test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', ()
       `Dark ${check.token} (${fg}) on ${check.bg} has contrast ${ratio.toFixed(2)}:1, expected >= ${check.minRatio}:1`
     );
   }
+
+  // Primary ink, soft ink, amber primary, and emerald healthy ink on Obsidian Studio surfaces
+  for (const bg of obsidianSurfaces) {
+    for (const token of [
+      '--color-ink-primary',
+      '--color-ink-soft',
+      '--color-accent-primary',
+      '--color-accent-amber-ink',
+      '--color-accent-sky',
+      '--color-accent-sky-ink',
+      '--color-status-healthy',
+      '--color-status-ok-ink',
+      '--color-status-danger',
+      '--color-status-danger-ink',
+    ] as const) {
+      const fg = darkTokens[token];
+      const ratio = contrastRatio(fg, bg);
+      assert.ok(
+        ratio >= 4.5,
+        `Obsidian dark ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 4.5:1`
+      );
+    }
+  }
+
+  // Bright #F4F4F5 ink pill on #39393B (--color-surface-bright) passes WCAG AA
+  assert.ok(
+    contrastRatio(darkTokens['--color-ink-primary'], darkTokens['--color-surface-bright']) >= 4.5,
+    'Primary ink on --color-surface-bright (#39393B) must pass WCAG AA'
+  );
 });
 
 test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
-  const lightSurfaces = ['#FFFFFF', '#F8FAFC', '#F1F5F9'] as const;
+  const lightSurfaces = ['#FFFFFF', '#F4F5F7', '#F8FAFC', '#F1F5F9'] as const;
 
   const textTokens: SemanticTokenName[] = [
     '--color-text-muted',
@@ -158,6 +242,25 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
       assert.ok(
         ratio >= 3.0,
         `Light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 3.0:1`
+      );
+    }
+
+    for (const token of [
+      '--color-ink-primary',
+      '--color-ink-soft',
+      '--color-accent-primary',
+      '--color-accent-amber-ink',
+      '--color-accent-sky',
+      '--color-accent-sky-ink',
+      '--color-status-healthy',
+      '--color-status-ok-ink',
+      '--color-status-danger-ink',
+    ] as const) {
+      const fg = lightTokens[token];
+      const ratio = contrastRatio(fg, bg);
+      assert.ok(
+        ratio >= 4.5,
+        `Sunlight Paper light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 4.5:1`
       );
     }
   }

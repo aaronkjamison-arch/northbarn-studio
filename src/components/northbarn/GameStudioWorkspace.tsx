@@ -36,7 +36,8 @@ export function getGameStage6AntiCheatBanner(
     return {
       status: 'unaudited',
       prefix: 'Audit Pending',
-      toneClass: 'text-[#FEF3C7] bg-[#261B0A] border-[#F59E0B]/60',
+      toneClass:
+        'text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border-[#F59E0B]/60',
       antiCheatSummary:
         'Fair-Play Anti-Cheat not audited yet — run Stage 3 sweep.',
     };
@@ -45,7 +46,8 @@ export function getGameStage6AntiCheatBanner(
     return {
       status: 'pass',
       prefix: 'Verified Front-to-Back',
-      toneClass: 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50',
+      toneClass:
+        'text-[var(--color-status-ok-ink)] bg-[var(--color-status-ok-bg)] border-[#34D399]/50',
       antiCheatSummary: `Fair-Play Anti-Cheat PASS (${sweepReport.fairPlayScore}/100, ${sweepReport.ticksSimulated} ticks).`,
     };
   }
@@ -53,7 +55,8 @@ export function getGameStage6AntiCheatBanner(
   return {
     status: 'flagged',
     prefix: 'Anti-Cheat Flagged',
-    toneClass: 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60',
+    toneClass:
+      'text-[var(--color-status-danger-ink)] bg-[var(--color-status-danger-bg)] border-[#F87171]/60',
     antiCheatSummary: `Fair-Play Anti-Cheat FLAGGED (${violationCount} ${
       violationCount === 1 ? 'violation' : 'violations'
     } — review Stage 3 sweep).`,
@@ -71,6 +74,7 @@ export interface GameStudioWorkspaceProps {
   onApproveCurrentStage: () => void;
   onBounceBackStage: (targetStage: number, revisionNote: string) => void;
   onAddVaultEntity: (entity: Omit<VaultEntitySheet, 'id' | 'studioId'>) => void;
+  onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
   onToggleStageMagicArm: (trickId: string) => string | null;
   onLaunchLive60fpsEngine: (division: 'hbhl_sim' | 'pure_beef') => void;
   onOpen3DSculptor: () => void;
@@ -135,6 +139,7 @@ export function GameStudioWorkspace({
   onApproveCurrentStage,
   onBounceBackStage,
   onAddVaultEntity,
+  onInspectVaultEntity,
   onToggleStageMagicArm,
   onLaunchLive60fpsEngine,
   onOpen3DSculptor,
@@ -208,21 +213,36 @@ export function GameStudioWorkspace({
       {room.guideVisible && (
         <section
           aria-label="Game Studio Stage Guide"
-          className="rounded-xl bg-[#111116] border border-[#252530] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-bold tabular-nums">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-[11px] font-mono font-medium text-[var(--color-ink-primary)] tabular-nums">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0"
+              />
               Step {room.activeStage} of 6
             </span>
-            <strong className="text-xs font-bold text-[#F4F4F5]">
+            <strong className="font-display text-xs font-semibold text-[var(--color-ink-primary)]">
               {stageDef.fullTitle}
             </strong>
-            <span className="text-xs text-[#A1A1AA]">
+            <span className="text-xs text-[var(--color-text-muted)]">
               — {stageDef.coachSummary}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onLaunchLive60fpsEngine(
+                  isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
+                )
+              }
+              className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            >
+              Test Arena (60 FPS)
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -230,21 +250,21 @@ export function GameStudioWorkspace({
                   room.directorMode === 'co_direct' ? 'one_shot' : 'co_direct'
                 )
               }
-              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Mode: {room.directorMode === 'co_direct' ? 'Co-Direct' : 'One-Shot'}
             </button>
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[34px] px-3 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FEF3C7] text-xs font-bold"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Plan With Game Jarvis
             </button>
             <button
               type="button"
               onClick={onAutoFinishAllStages}
-              className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/50 text-[#E0F2FE] text-xs font-bold"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Auto-Finish 1→6
             </button>
@@ -256,7 +276,7 @@ export function GameStudioWorkspace({
         <div
           role="alert"
           data-testid="game-vault-save-error"
-          className="rounded-xl bg-[#2A1215] border border-[#F87171]/70 px-4 py-2.5 text-xs text-[#FEE2E2] flex items-start justify-between gap-3"
+          className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
         >
           <span>
             <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
@@ -265,7 +285,7 @@ export function GameStudioWorkspace({
           <button
             type="button"
             onClick={() => setVaultSaveError(null)}
-            className="px-2 py-0.5 rounded bg-[#3B191E] border border-[#F87171]/60 text-[11px] font-semibold text-[#FEE2E2] shrink-0"
+            className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             Dismiss
           </button>
@@ -277,44 +297,52 @@ export function GameStudioWorkspace({
         <section
           data-stage-panel="1"
           aria-label="Game Stage 1 — Core Loop, Division Fence and Menu Flow"
-          className="grid grid-cols-1 xl:grid-cols-12 gap-4"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6"
         >
-          <div className="xl:col-span-5 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="lg:col-span-8 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
                 Full Game Blueprint &amp; Division Rule Fence
               </h2>
               <span
-                className={`px-2.5 py-0.5 rounded text-[11px] font-bold border ${
+                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono font-medium border ${
                   isHonestHbhl
-                    ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
-                    : 'bg-[#F59E0B]/15 border-[#F59E0B] text-[#FEF3C7]'
+                    ? 'bg-[var(--color-surface-high)] border-[var(--color-status-emerald)]/50 text-[var(--color-status-healthy)]'
+                    : 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)]/50 text-[var(--color-accent-primary)]'
                 }`}
               >
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isHonestHbhl
+                      ? 'bg-[var(--color-status-emerald)]'
+                      : 'bg-[var(--color-accent-container)]'
+                  }`}
+                />
                 {isHonestHbhl ? 'HBHL Honest Physics ON' : 'Pure Beef Arcade ON'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <ToggleButton
                 pressed={isHonestHbhl}
                 onClick={() => {
                   onChangeRuleFence('hbhl_sim');
                   setPassSnapAssist(0);
                 }}
-                className={`text-left rounded-xl p-3 border-2 transition-colors ${
+                className={`text-left rounded-xl p-4 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                   isHonestHbhl
-                    ? 'bg-[#17171F] border-[#34D399]'
-                    : 'bg-[#0D0D12] border-[#252530]'
+                    ? 'bg-[var(--color-surface-high)] border-[var(--color-status-emerald)]'
+                    : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)]'
                 }`}
               >
-                <strong className="block text-xs font-bold text-[#F4F4F5]">
+                <strong className="block font-display text-xs font-semibold text-[var(--color-ink-primary)]">
                   HBHL Honest Barn Sim
                 </strong>
-                <span className="block text-[11px] text-[#34D399] mt-0.5">
+                <span className="block text-[11px] font-mono text-[var(--color-status-healthy)] mt-0.5">
                   Real Skate Physics · Zero Cheats
                 </span>
-                <p className="text-[11px] text-[#A1A1AA] mt-1">
+                <p className="text-[11px] text-[var(--color-text-muted)] mt-1.5 leading-relaxed">
                   Enforces honest momentum, real ice friction, and blocks arcade rubber-banding or hit-stop.
                 </p>
               </ToggleButton>
@@ -322,19 +350,19 @@ export function GameStudioWorkspace({
               <ToggleButton
                 pressed={room.gameRuleFence === 'pure_beef'}
                 onClick={() => onChangeRuleFence('pure_beef')}
-                className={`text-left rounded-xl p-3 border-2 transition-colors ${
+                className={`text-left rounded-xl p-4 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                   room.gameRuleFence === 'pure_beef'
-                    ? 'bg-[#17171F] border-[#F59E0B]'
-                    : 'bg-[#0D0D12] border-[#252530]'
+                    ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)]'
+                    : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)]'
                 }`}
               >
-                <strong className="block text-xs font-bold text-[#F4F4F5]">
+                <strong className="block font-display text-xs font-semibold text-[var(--color-ink-primary)]">
                   Pure Beef 3D Arcade
                 </strong>
-                <span className="block text-[11px] text-[#F59E0B] mt-0.5">
+                <span className="block text-[11px] font-mono text-[var(--color-accent-primary)] mt-0.5">
                   Universal 3D Action · Kinetic Juice
                 </span>
-                <p className="text-[11px] text-[#A1A1AA] mt-1">
+                <p className="text-[11px] text-[var(--color-text-muted)] mt-1.5 leading-relaxed">
                   Unlocks 3-frame hit-stop, space/mech/platformer ECS cartridges, and exaggerated FX.
                 </p>
               </ToggleButton>
@@ -343,7 +371,7 @@ export function GameStudioWorkspace({
             <div className="space-y-1.5">
               <label
                 htmlFor="game-concept-textarea"
-                className="text-xs font-bold text-[#F4F4F5]"
+                className="text-xs font-medium text-[var(--color-ink-primary)]"
               >
                 Core Gameplay Loop, Rules &amp; Progression Vision
               </label>
@@ -354,7 +382,7 @@ export function GameStudioWorkspace({
                 onChange={(e) =>
                   onUpdateRoom({ storyOrConceptText: e.target.value })
                 }
-                className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] p-3 text-xs text-[#F4F4F5] leading-relaxed"
+                className="w-full rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3.5 text-xs text-[var(--color-ink-primary)] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
             </div>
 
@@ -366,17 +394,17 @@ export function GameStudioWorkspace({
                   'Expand our Game Studio blueprint into a complete front-to-back design covering menus, arena rules, character rigs, and fair-play coaching.'
                 );
               }}
-              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Ask Game Jarvis to Expand Full Game Spec →
             </button>
           </div>
 
           {/* Connected Screen & Menu Flow Map */}
-          <div className="xl:col-span-7 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#F4F4F5]">
-                Connected Menu, HUD &amp; Arena Flow Blueprint
+          <div className="lg:col-span-4 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
+                Connected Menu &amp; Arena Flow
               </h2>
               <button
                 type="button"
@@ -385,27 +413,27 @@ export function GameStudioWorkspace({
                     isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
                   )
                 }
-                className="min-h-[36px] px-3 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold"
+                className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
-                Preview Live 60fps 3D Engine →
+                Live 60fps Engine →
               </button>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="divide-y divide-[var(--border-divider)] border-y border-[var(--border-divider)]">
               {GAME_MENU_ARCHITECTURE.map((node) => (
                 <div
                   key={node.screen}
-                  className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-1"
+                  className="py-3 space-y-1"
                 >
-                  <div className="flex items-center justify-between">
-                    <strong className="text-xs font-bold text-[#FEF3C7]">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-xs font-semibold text-[var(--color-ink-primary)]">
                       {node.screen}
                     </strong>
-                    <span className="text-[11px] text-[#38BDF8]">
-                      Connects → {node.connectsTo}
+                    <span className="text-[11px] font-mono text-[var(--color-accent-primary)]">
+                      → {node.connectsTo}
                     </span>
                   </div>
-                  <p className="text-xs text-[#A1A1AA]">{node.purpose}</p>
+                  <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">{node.purpose}</p>
                 </div>
               ))}
             </div>
@@ -420,15 +448,15 @@ export function GameStudioWorkspace({
           aria-label="Game Stage 2 — Arenas, Rosters and 3D Character Rigs"
           className="grid grid-cols-1 lg:grid-cols-12 gap-4"
         >
-          <div className="lg:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="lg:col-span-6 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
                 Select Club Roster or 3D Game Cartridge
               </h2>
               <button
                 type="button"
                 onClick={onOpen3DSculptor}
-                className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE]"
+                className="min-h-[34px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Sculpt 3D Character / Stick →
               </button>
@@ -445,23 +473,23 @@ export function GameStudioWorkspace({
                       onUpdateRoom({ selectedCartridgeOrClub: item.id });
                       onChangeRuleFence(item.division);
                     }}
-                    className={`w-full text-left rounded-xl p-3 border transition-colors ${
+                    className={`w-full text-left rounded-xl p-3 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                       selected
-                        ? 'bg-[#17171F] border-[#F59E0B]'
-                        : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/50'
+                        ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)]'
+                        : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/50'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <strong className="text-xs font-bold text-[#F4F4F5]">
+                      <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
                         {item.title}
                       </strong>
-                      <span className="text-[10px] font-bold text-[#38BDF8] uppercase">
+                      <span className="text-[10px] font-bold text-[var(--color-accent-sky)] uppercase">
                         {item.division === 'hbhl_sim'
                           ? 'HBHL Sim'
                           : 'Pure Beef'}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#A1A1AA] mt-1">
+                    <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
                       {item.desc}
                     </p>
                   </ToggleButton>
@@ -470,37 +498,48 @@ export function GameStudioWorkspace({
             </div>
           </div>
 
-          <div className="lg:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
-            <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="lg:col-span-6 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
+            <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
               Isolated Game Continuity Vault ({room.vaultEntities.length} Rigs &amp; Arenas)
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {room.vaultEntities.map((ent) => (
                 <div
                   key={ent.id}
-                  className="rounded-xl bg-[#17171F] border border-[#252530] p-2.5 flex gap-2.5"
+                  className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-2.5 flex flex-col justify-between gap-2"
                 >
-                  <div className="h-16 w-16 rounded-lg overflow-hidden border border-[#252530] shrink-0">
-                    <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                  <div className="flex gap-2.5">
+                    <div className="h-16 w-16 rounded-lg overflow-hidden border border-[var(--border-hairline)] shrink-0">
+                      <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                    </div>
+                    <div className="min-w-0">
+                      <strong className="block text-xs text-[var(--color-ink-primary)] truncate">
+                        {ent.name}
+                      </strong>
+                      <span className="text-[10px] text-[var(--color-accent-sky)] font-bold uppercase">
+                        {ent.kind} · {ent.angleLabel}
+                      </span>
+                      <p className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">
+                        {ent.reasonWhy}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <strong className="block text-xs text-[#F4F4F5] truncate">
-                      {ent.name}
-                    </strong>
-                    <span className="text-[10px] text-[#38BDF8] font-bold uppercase">
-                      {ent.kind} · {ent.angleLabel}
-                    </span>
-                    <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
-                      {ent.reasonWhy}
-                    </p>
-                  </div>
+                  {onInspectVaultEntity && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectVaultEntity(ent)}
+                      className="self-start min-h-[32px] px-2.5 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-[11px] font-semibold text-[var(--color-accent-amber-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Inspect
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
 
-            <div className="pt-2 border-t border-[#252530] space-y-2.5">
+            <div className="pt-2 border-t border-[var(--border-divider)] space-y-2.5">
               <div className="flex flex-wrap items-center gap-2.5">
-                <div className="h-12 w-12 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                <div className="h-12 w-12 rounded-lg overflow-hidden border border-[var(--border-hairline)] shrink-0">
                   <VaultImage
                     src={rigImageUrl}
                     alt="New game vault asset preview"
@@ -523,7 +562,7 @@ export function GameStudioWorkspace({
                   type="button"
                   disabled={vaultImageBusy}
                   onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5] disabled:opacity-50"
+                  className="min-h-[34px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
                 </button>
@@ -531,7 +570,7 @@ export function GameStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => setRigImageUrl('')}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#A1A1AA]"
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Clear Image
                   </button>
@@ -542,7 +581,7 @@ export function GameStudioWorkspace({
                 <p
                   role="alert"
                   data-testid="game-vault-image-error"
-                  className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-[11px] text-[#FEE2E2]"
+                  className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
                 >
                   Image not saved: {vaultImageError}
                 </p>
@@ -555,7 +594,7 @@ export function GameStudioWorkspace({
                   onChange={(e) =>
                     setRigKind(e.target.value as VaultEntitySheet['kind'])
                   }
-                  className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   <option value="character">3D Skater / Hero Rig</option>
                   <option value="place">3D Rink / Arena</option>
@@ -567,7 +606,7 @@ export function GameStudioWorkspace({
                   onChange={(e) => setRigName(e.target.value)}
                   placeholder="New rig or arena name..."
                   aria-label="New game rig or arena name"
-                  className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 />
                 <button
                   type="button"
@@ -591,7 +630,7 @@ export function GameStudioWorkspace({
                     setRigConnects('');
                     setRigImageUrl('');
                   }}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   + Lock Game Asset
                 </button>
@@ -606,14 +645,14 @@ export function GameStudioWorkspace({
         <section
           data-stage-panel="3"
           aria-label="Game Stage 3 — Controls, Physics Constants and Fair-Play Guard"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#F4F4F5]">
+              <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
                 Controls, Skate/Motion Math &amp; Anti-Cheat Enforcement
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 WASD / Arrow Keys move skater or ship; Space passes/fires; Shift carves edge; C cycles camera rig.
               </p>
             </div>
@@ -623,10 +662,10 @@ export function GameStudioWorkspace({
                   key={tier}
                   pressed={ageTier === tier}
                   onClick={() => setAgeTier(tier)}
-                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     ageTier === tier
                       ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                      : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                      : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
                   }`}
                 >
                   HBHL {tier} Pace
@@ -636,12 +675,12 @@ export function GameStudioWorkspace({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-3">
+            <div className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3.5 space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <label htmlFor="ice-glide-range" className="font-bold">
+                <label htmlFor="ice-glide-range" className="font-bold text-[var(--color-ink-primary)]">
                   Ice Glide Retention (Honest Momentum)
                 </label>
-                <span className="font-mono text-[#38BDF8] tabular-nums">
+                <span className="font-mono text-[var(--color-accent-sky)] tabular-nums">
                   {iceFriction.toFixed(3)}
                 </span>
               </div>
@@ -657,10 +696,10 @@ export function GameStudioWorkspace({
               />
 
               <div className="flex items-center justify-between text-xs pt-2">
-                <label htmlFor="assist-range" className="font-bold">
+                <label htmlFor="assist-range" className="font-bold text-[var(--color-ink-primary)]">
                   Hidden Aim / Rubber-Band Assist
                 </label>
-                <span className="font-mono text-[#34D399] tabular-nums">
+                <span className="font-mono text-[var(--color-status-healthy)] tabular-nums">
                   {isHonestHbhl ? '0% (Hard-Locked by HBHL Fence)' : `${passSnapAssist}%`}
                 </span>
               </div>
@@ -676,17 +715,17 @@ export function GameStudioWorkspace({
               />
             </div>
 
-            <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-2.5">
+            <div className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <strong className="text-xs font-bold text-[#FEF3C7]">
+                <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">
                   Fair-Play &amp; Anti-Faker Physics Verifier
                 </strong>
                 {sweepReport && (
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
                       sweepReport.passed
-                        ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
-                        : 'bg-[#2A1215] border-[#F87171] text-[#FEE2E2]'
+                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
+                        : 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
                     }`}
                   >
                     {sweepReport.passed ? 'PASS' : 'FLAGGED'}
@@ -700,8 +739,8 @@ export function GameStudioWorkspace({
                     data-testid="game-anticheat-sweep-result"
                     className={`text-xs rounded-lg p-2.5 border space-y-1.5 ${
                       sweepReport.passed
-                        ? 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50'
-                        : 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60'
+                        ? 'text-[var(--color-status-ok-ink)] bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)]/50'
+                        : 'text-[var(--color-status-danger-ink)] bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)]/60'
                     }`}
                   >
                     <p>{sweepReport.summary}</p>
@@ -723,7 +762,7 @@ export function GameStudioWorkspace({
                     )}
                   </div>
                 ) : (
-                  <p className="text-xs text-[#A1A1AA] bg-[#0D0D12] border border-[#252530] rounded-lg p-2.5">
+                  <p className="text-xs text-[var(--color-text-muted)] bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded-lg p-2.5">
                     Not audited yet. Run a deterministic 90-tick rigid-body sweep to verify current glide friction, reaction floor, and zero hidden assist.
                   </p>
                 )}
@@ -742,7 +781,7 @@ export function GameStudioWorkspace({
                     })
                   )
                 }
-                className="min-h-[38px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold"
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Run Deterministic Anti-Cheat Sweep
               </button>
@@ -756,17 +795,17 @@ export function GameStudioWorkspace({
         <section
           data-stage-panel="4"
           aria-label="Game Stage 4 — Live 60fps 3D Playable Vertical Slice"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 max-w-2xl">
-              <span className="text-xs font-bold text-[#F59E0B]">
+              <span className="text-xs font-bold text-[var(--color-accent-primary)]">
                 Loom3D Built-In 60fps Three.js Game Engine
               </span>
-              <h2 className="text-lg font-bold text-[#F4F4F5]">
+              <h2 className="font-display text-lg font-semibold text-[var(--color-ink-primary)]">
                 Playtest {room.selectedCartridgeOrClub} Live &amp; Fork 12 Physics Futures
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Launches your active roster/cartridge directly inside Loom3D&apos;s interactive 3D rink &amp; universal ECS arena with a 1-click return banner back to Stage 4.
               </p>
             </div>
@@ -777,7 +816,7 @@ export function GameStudioWorkspace({
                   isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
                 )
               }
-              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-extrabold"
+              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Launch Live 60fps 3D Playtest →
             </button>
@@ -790,16 +829,16 @@ export function GameStudioWorkspace({
         <section
           data-stage-panel="5"
           aria-label="Game Stage 5 — Reactive Stem Audio and Stage Magic Fence"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3.5"
         >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
               Stage Magic &amp; Tactile Feedback Fence ({isHonestHbhl ? 'HBHL Honest Sim' : 'Pure Beef Arcade'})
             </h2>
             <button
               type="button"
               onClick={() => onOpenSnapTab('tools')}
-              className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#E0F2FE]"
+              className="min-h-[34px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-semibold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Open 4-Stem Audio Mixer
             </button>
@@ -810,7 +849,7 @@ export function GameStudioWorkspace({
             className={!magicAlert ? '!m-0' : undefined}
           >
             {magicAlert && (
-              <div className="rounded-lg bg-[#291015] border border-[#F87171] p-2.5 text-xs text-[#FEE2E2]">
+              <div className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] p-2.5 text-xs text-[var(--color-status-danger-ink)]">
                 {magicAlert}
               </div>
             )}
@@ -824,17 +863,17 @@ export function GameStudioWorkspace({
               return (
                 <div
                   key={trick.id}
-                  className="rounded-xl bg-[#17171F] border border-[#252530] p-3 flex items-start justify-between gap-3"
+                  className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3 flex items-start justify-between gap-3"
                 >
                   <div className="space-y-1">
-                    <strong className="text-xs text-[#F4F4F5]">
+                    <strong className="text-xs text-[var(--color-ink-primary)]">
                       #{trick.number} · {trick.title}
                     </strong>
-                    <p className="text-[11px] text-[#A1A1AA]">
+                    <p className="text-[11px] text-[var(--color-text-muted)]">
                       {trick.magicianSummary}
                     </p>
                     {trick.blocksInHbhlHonestSim && (
-                      <span className="inline-block text-[10px] font-bold text-[#F59E0B]">
+                      <span className="inline-block text-[10px] font-bold text-[var(--color-accent-primary)]">
                         Pure Beef Arcade Only (Blocked in HBHL Honest Sim)
                       </span>
                     )}
@@ -845,10 +884,10 @@ export function GameStudioWorkspace({
                       const err = onToggleStageMagicArm(trick.id);
                       setMagicAlert(err);
                     }}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold shrink-0 border ${
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold shrink-0 border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                       armed
-                        ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
-                        : 'bg-[#09090B] border-[#252530] text-[#F4F4F5]'
+                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
+                        : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
                     }`}
                   >
                     {armed ? 'Armed ✓' : 'Arm'}
@@ -865,9 +904,9 @@ export function GameStudioWorkspace({
         <section
           data-stage-panel="6"
           aria-label="Game Stage 6 — Fair-Play Audit and Build Sign-Off"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4"
         >
-          <h2 className="text-lg font-bold text-[#F4F4F5]">
+          <h2 className="font-display text-lg font-semibold text-[var(--color-ink-primary)]">
             Stage 6 Playtest Gate — {room.projectTitle}
           </h2>
           {(() => {
@@ -892,14 +931,14 @@ export function GameStudioWorkspace({
                   isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
                 )
               }
-              className="min-h-[42px] px-4 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE]"
+              className="min-h-[42px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Launch Final 60fps 3D Playtest →
             </button>
             <button
               type="button"
               onClick={onApproveCurrentStage}
-              className="min-h-[42px] px-5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold"
+              className="min-h-[42px] px-5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Sign Off Game Build ✓
             </button>
@@ -909,20 +948,20 @@ export function GameStudioWorkspace({
 
       {/* Non-Destructive Bounce-Back (Stages 2..6) */}
       {room.activeStage > 1 && (
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[30px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[30px] flex items-center justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
             <span>
               Send Revision Note to an Earlier Game Stage (Preserves All{' '}
               {room.vaultEntities.length} Locked Rigs &amp; Arenas)
             </span>
-            <span className="text-[11px] text-[#38BDF8]">Safe Re-Open</span>
+            <span className="text-[11px] text-[var(--color-accent-sky)]">Safe Re-Open</span>
           </summary>
           <div className="pt-3 flex flex-wrap items-center gap-2">
             <select
               aria-label="Target earlier game stage"
               value={bounceStage}
               onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {STUDIO_STAGE_DEFINITIONS.game
                 .filter((s) => s.stage < room.activeStage)
@@ -938,7 +977,7 @@ export function GameStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="Describe control, physics, or menu adjustment..."
               aria-label="Game revision note"
-              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             <button
               type="button"
@@ -947,7 +986,7 @@ export function GameStudioWorkspace({
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Re-Open Stage ↩
             </button>
