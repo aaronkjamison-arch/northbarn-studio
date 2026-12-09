@@ -22,6 +22,8 @@ import {
   CLOUD_GPU_CARDS,
   CLOUD_PIPELINES,
   estimate48GbJobRun,
+  nextJobPollFailureState,
+  parseRunpodPodsResponse,
   VACE_MOTION_PRESETS,
   validateCloudGpuEndpoint,
   type CloudGpuCardId,
@@ -49,6 +51,8 @@ interface ActiveCloudJob {
   state: 'queued' | 'running' | 'done' | 'error';
   error?: string;
   artifacts: CloudJobArtifact[];
+  pollFailureCount?: number;
+  pollPaused?: boolean;
 }
 
 interface DiscoveredRunpodPod {
@@ -147,6 +151,7 @@ export function CloudGpuDrawer({
   const [telemetry, setTelemetry] = useState<NormalizedGpuTelemetry | null>(null);
   const [probeLatencyMs, setProbeLatencyMs] = useState<number | null>(null);
   const [podError, setPodError] = useState<string | null>(null);
+  const lastProbedOriginRef = useRef<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
@@ -195,41 +200,19 @@ export function CloudGpuDrawer({
     try {
       const res = await fetch('/api/runpod/pods');
       const data = await res.json().catch(() => null);
-      const state = data?.state;
-      if (!res.ok) {
-        setDiscoveredPods([]);
-        if (state === 'not_configured') {
-          setRunpodState('not_configured');
-          setHasRunpodApiKey(false);
-        } else if (state === 'unreachable') {
-          setRunpodState('unreachable');
-          setHasRunpodApiKey(true);
-        } else {
-          setRunpodState('config_error');
-        }
-        setPodsMessage(
-          data?.reason || data?.error || `RunPod status check failed (HTTP ${res.status}).`
-        );
-        return;
+      const parsed = parseRunpodPodsResponse<DiscoveredRunpodPod>(
+        res.ok,
+        res.status,
+        data
+      );
+      setDiscoveredPods(parsed.pods);
+      if (parsed.hasRunpodApiKey !== null) {
+        setHasRunpodApiKey(parsed.hasRunpodApiKey);
       }
-      const list = Array.isArray(data?.pods)
-        ? (data.pods as DiscoveredRunpodPod[])
-        : [];
-      setDiscoveredPods(list);
-      setHasRunpodApiKey(true);
-      setRunpodState('connected');
-      if (list.length === 0) {
-        const balanceLabel =
-          typeof data?.clientBalance === 'number'
-            ? ` ($${data.clientBalance.toFixed(2)} credit)`
-            : '';
-        setPodsMessage(
-          `RunPod connected${balanceLabel} — 0 pods on this account right now.`
-        );
-      } else {
-        setPodsMessage(data?.reason || null);
-      }
+      setRunpodState(parsed.state);
+      setPodsMessage(parsed.message);
     } catch (err) {
+      setDiscoveredPods([]);
       setRunpodState('config_error');
       setPodsMessage(
         `Could not reach the Hub server's RunPod status route: ${
@@ -282,10 +265,96 @@ export function CloudGpuDrawer({
     };
   }, []);
 
+  const pollSingleJobStatus = async (promptId: string, effectiveUrl: string) => {
+    try {
+      const res = await fetch('/api/cloud-gpu/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: effectiveUrl,
+          promptId,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      const validPayload =
+        data && typeof data === 'object' && !Array.isArray(data)
+          ? (data as Record<string, unknown>)
+          : null;
+
+      if (!res.ok || !validPayload) {
+        const errDetail =
+          (typeof validPayload?.error === 'string' && validPayload.error.trim()) ||
+          (!res.ok
+            ? `HTTP ${res.status}`
+            : 'Invalid JSON from /api/cloud-gpu/status');
+        setActiveJobs((prev) =>
+          prev.map((item) => {
+            if (item.promptId !== promptId) return item;
+            const failure = nextJobPollFailureState(
+              item.pollFailureCount ?? 0,
+              errDetail
+            );
+            return {
+              ...item,
+              pollFailureCount: failure.pollFailureCount,
+              pollPaused: failure.pollPaused,
+              error: failure.error ?? item.error,
+            };
+          })
+        );
+        return;
+      }
+
+      setActiveJobs((prev) =>
+        prev.map((item) =>
+          item.promptId === promptId
+            ? {
+                ...item,
+                state:
+                  validPayload.state === 'queued' ||
+                  validPayload.state === 'running' ||
+                  validPayload.state === 'done' ||
+                  validPayload.state === 'error'
+                    ? validPayload.state
+                    : item.state,
+                error:
+                  typeof validPayload.error === 'string'
+                    ? validPayload.error
+                    : undefined,
+                artifacts: Array.isArray(validPayload.artifacts)
+                  ? (validPayload.artifacts as CloudJobArtifact[])
+                  : item.artifacts,
+                pollFailureCount: 0,
+                pollPaused: false,
+              }
+            : item
+        )
+      );
+    } catch (err) {
+      const errDetail =
+        err instanceof Error && err.message ? err.message : 'network error';
+      setActiveJobs((prev) =>
+        prev.map((item) => {
+          if (item.promptId !== promptId) return item;
+          const failure = nextJobPollFailureState(
+            item.pollFailureCount ?? 0,
+            errDetail
+          );
+          return {
+            ...item,
+            pollFailureCount: failure.pollFailureCount,
+            pollPaused: failure.pollPaused,
+            error: failure.error ?? item.error,
+          };
+        })
+      );
+    }
+  };
+
   // Poll running jobs every 2.5 seconds while drawer has in-flight ComfyUI prompts
   useEffect(() => {
     const pendingJobs = activeJobs.filter(
-      (j) => j.state === 'queued' || j.state === 'running'
+      (j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused
     );
     if (pendingJobs.length === 0) return;
 
@@ -294,34 +363,7 @@ export function CloudGpuDrawer({
 
     const timer = window.setInterval(async () => {
       for (const job of pendingJobs) {
-        try {
-          const res = await fetch('/api/cloud-gpu/status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              endpointUrl: effectiveUrl,
-              promptId: job.promptId,
-            }),
-          });
-          if (!res.ok) continue;
-          const data = await res.json();
-          setActiveJobs((prev) =>
-            prev.map((item) =>
-              item.promptId === job.promptId
-                ? {
-                    ...item,
-                    state: data.state ?? item.state,
-                    error: data.error,
-                    artifacts: Array.isArray(data.artifacts)
-                      ? data.artifacts
-                      : item.artifacts,
-                  }
-                : item
-            )
-          );
-        } catch {
-          // keep polling on transient network hiccup
-        }
+        await pollSingleJobStatus(job.promptId, effectiveUrl);
       }
     }, 2500);
 
@@ -352,10 +394,35 @@ export function CloudGpuDrawer({
   const handleSaveEndpointInput = (val: string) => {
     setEndpointUrl(val);
     setPodError(null);
+    const trimmed = val.trim();
+    if (trimmed !== (lastProbedOriginRef.current ?? '')) {
+      setTelemetry(null);
+      setProbeLatencyMs(null);
+      lastProbedOriginRef.current = null;
+    }
     try {
-      localStorage.setItem(ENDPOINT_STORAGE_KEY, val.trim());
+      localStorage.setItem(ENDPOINT_STORAGE_KEY, trimmed);
     } catch {
       // ignore
+    }
+  };
+
+  const handleRetryJobPoll = (promptId: string) => {
+    const effectiveUrl = endpointUrl.trim() || serverDefaultUrl || '';
+    setActiveJobs((prev) =>
+      prev.map((item) =>
+        item.promptId === promptId
+          ? {
+              ...item,
+              pollFailureCount: 0,
+              pollPaused: false,
+              error: undefined,
+            }
+          : item
+      )
+    );
+    if (effectiveUrl) {
+      void pollSingleJobStatus(promptId, effectiveUrl);
     }
   };
 
@@ -378,6 +445,8 @@ export function CloudGpuDrawer({
     if (!check.ok) {
       setPodError(check.error || 'Enter a valid HTTPS RunPod or Vast.ai URL.');
       setTelemetry(null);
+      setProbeLatencyMs(null);
+      lastProbedOriginRef.current = null;
       return;
     }
 
@@ -388,12 +457,19 @@ export function CloudGpuDrawer({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpointUrl: effectiveEndpoint }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || typeof data !== 'object' || !data.telemetry) {
         setPodError(data?.error || 'Could not reach ComfyUI on that pod.');
         setTelemetry(null);
+        setProbeLatencyMs(null);
+        lastProbedOriginRef.current = null;
         return;
       }
+      const probedOrigin =
+        typeof data.normalizedOrigin === 'string' && data.normalizedOrigin.trim()
+          ? data.normalizedOrigin.trim()
+          : effectiveEndpoint;
+      lastProbedOriginRef.current = probedOrigin;
       setTelemetry(data.telemetry);
       setProbeLatencyMs(data.latencyMs ?? null);
       if (typeof data.normalizedOrigin === 'string') {
@@ -402,6 +478,8 @@ export function CloudGpuDrawer({
     } catch {
       setPodError('Network error while probing 48 GB Cloud GPU pod.');
       setTelemetry(null);
+      setProbeLatencyMs(null);
+      lastProbedOriginRef.current = null;
     } finally {
       setProbing(false);
     }
@@ -417,13 +495,20 @@ export function CloudGpuDrawer({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpointUrl: effectiveEndpoint }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || typeof data !== 'object') {
         setPodError(data?.error || 'Failed to release cached models.');
         return;
       }
       if (data.telemetry) {
         setTelemetry(data.telemetry);
+      } else {
+        setTelemetry(null);
+        setProbeLatencyMs(null);
+        lastProbedOriginRef.current = null;
+      }
+      if (typeof data.warning === 'string' && data.warning.trim()) {
+        setPodError(data.warning);
       }
     } catch {
       setPodError('Network error while calling ComfyUI /free.');
@@ -1035,15 +1120,37 @@ export function CloudGpuDrawer({
                         {job.state}
                       </span>
                     </div>
-                    {job.error && (
-                      <p
-                        className={`text-[11px] ${
-                          isDarkTheme ? 'text-rose-400' : 'text-rose-700'
-                        }`}
-                      >
-                        {job.error}
-                      </p>
-                    )}
+                    <StatusRegion
+                      variant="alert"
+                      className={!job.error ? '!m-0' : undefined}
+                    >
+                      {job.error && (
+                        <div
+                          data-testid={`job-poll-error-${job.promptId}`}
+                          className={`p-2.5 rounded-lg border text-[11px] leading-snug space-y-2 ${
+                            isDarkTheme
+                              ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                              : 'border-rose-300 bg-rose-50 text-rose-900'
+                          }`}
+                        >
+                          <p>{job.error}</p>
+                          {job.pollPaused && (
+                            <button
+                              type="button"
+                              onClick={() => handleRetryJobPoll(job.promptId)}
+                              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-2 rounded-md text-xs font-semibold border transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                                isDarkTheme
+                                  ? 'bg-[#1a2233] border-rose-400/50 text-rose-100 hover:bg-slate-800'
+                                  : 'bg-white border-rose-400 text-rose-900 hover:bg-rose-100'
+                              }`}
+                            >
+                              <RefreshCw aria-hidden="true" className="w-3.5 h-3.5" />
+                              Retry Status Check
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </StatusRegion>
                     {job.artifacts.length > 0 && (
                       <div className="space-y-1.5">
                         {job.artifacts.map((art) => (
@@ -1320,18 +1427,23 @@ export function CloudGpuDrawer({
               )}
             </div>
 
-            {podError && (
-              <div
-                role="alert"
-                className={`p-3 rounded-lg border text-xs leading-snug ${
-                  isDarkTheme
-                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                    : 'border-rose-300 bg-rose-50 text-rose-800'
-                }`}
-              >
-                {podError}
-              </div>
-            )}
+            <StatusRegion
+              variant="alert"
+              className={!podError ? '!m-0' : undefined}
+            >
+              {podError && (
+                <div
+                  data-testid="pod-error-banner"
+                  className={`p-3 rounded-lg border text-xs leading-snug ${
+                    isDarkTheme
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                      : 'border-rose-300 bg-rose-50 text-rose-900'
+                  }`}
+                >
+                  {podError}
+                </div>
+              )}
+            </StatusRegion>
 
             {telemetry && (
               <div className={`p-3.5 rounded-lg border space-y-2.5 ${surfaceBg}`}>
@@ -1341,7 +1453,13 @@ export function CloudGpuDrawer({
                   </span>
                   <span
                     className={`font-mono-tabular text-[11px] ${
-                      isDarkTheme ? 'text-emerald-400' : 'text-emerald-700'
+                      telemetry.tierVerdict === 'unverified_vram'
+                        ? isDarkTheme
+                          ? 'text-amber-300'
+                          : 'text-amber-800'
+                        : isDarkTheme
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700'
                     }`}
                   >
                     ComfyUI {telemetry.comfyVersion}
@@ -1373,11 +1491,13 @@ export function CloudGpuDrawer({
                 </div>
 
                 <p
+                  data-testid="vram-tier-summary"
                   className={`text-[11px] leading-snug ${
-                    telemetry.tierVerdict === 'under_48gb_warning'
+                    telemetry.tierVerdict === 'under_48gb_warning' ||
+                    telemetry.tierVerdict === 'unverified_vram'
                       ? isDarkTheme
                         ? 'text-amber-300'
-                        : 'text-amber-700'
+                        : 'text-amber-800'
                       : isDarkTheme
                         ? 'text-emerald-300'
                         : 'text-emerald-700'

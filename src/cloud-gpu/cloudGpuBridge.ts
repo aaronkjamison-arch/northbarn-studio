@@ -701,7 +701,11 @@ export interface NormalizedGpuTelemetry {
   vramFreeMiB: number;
   queueRunning: number;
   queuePending: number;
-  tierVerdict: 'sweet_spot_48gb' | 'ultra_80gb_plus' | 'under_48gb_warning';
+  tierVerdict:
+    | 'sweet_spot_48gb'
+    | 'ultra_80gb_plus'
+    | 'under_48gb_warning'
+    | 'unverified_vram';
   tierSummary: string;
 }
 
@@ -710,27 +714,35 @@ export function parseComfySystemStats(
   queueJson?: unknown
 ): NormalizedGpuTelemetry {
   const root =
-    statsJson && typeof statsJson === 'object'
+    statsJson && typeof statsJson === 'object' && !Array.isArray(statsJson)
       ? (statsJson as Record<string, unknown>)
       : {};
   const sys =
-    root.system && typeof root.system === 'object'
+    root.system && typeof root.system === 'object' && !Array.isArray(root.system)
       ? (root.system as Record<string, unknown>)
       : {};
   const devices = Array.isArray(root.devices) ? root.devices : [];
-  const dev0 =
-    devices[0] && typeof devices[0] === 'object'
-      ? (devices[0] as Record<string, unknown>)
-      : {};
+  const hasValidDevice =
+    devices.length > 0 &&
+    devices[0] !== null &&
+    typeof devices[0] === 'object' &&
+    !Array.isArray(devices[0]);
+  const dev0 = hasValidDevice ? (devices[0] as Record<string, unknown>) : {};
 
   const comfyVersion =
     typeof sys.comfyui_version === 'string' ? sys.comfyui_version : 'unknown';
   const rawName =
-    typeof dev0.name === 'string' ? dev0.name : 'Cloud CUDA Device';
-  const gpuName = rawName.replace(/^cuda:\d+\s*/i, '').split(':')[0].trim() || rawName;
+    typeof dev0.name === 'string' ? dev0.name : 'Unverified GPU';
+  const gpuName = hasValidDevice
+    ? rawName.replace(/^cuda:\d+\s*/i, '').split(':')[0].trim() || rawName
+    : 'Unverified GPU';
 
-  const vramTotalBytes = Number(dev0.vram_total) || 0;
-  const vramFreeBytes = Number(dev0.vram_free) || 0;
+  const rawTotalBytes = Number(dev0.vram_total);
+  const rawFreeBytes = Number(dev0.vram_free);
+  const vramTotalBytes =
+    Number.isFinite(rawTotalBytes) && rawTotalBytes > 0 ? rawTotalBytes : 0;
+  const vramFreeBytes =
+    Number.isFinite(rawFreeBytes) && rawFreeBytes > 0 ? rawFreeBytes : 0;
 
   const vramTotalMiB = Math.round(vramTotalBytes / (1024 * 1024));
   const vramFreeMiB = Math.round(vramFreeBytes / (1024 * 1024));
@@ -739,16 +751,23 @@ export function parseComfySystemStats(
 
   let queueRunning = 0;
   let queuePending = 0;
-  if (queueJson && typeof queueJson === 'object') {
+  if (queueJson && typeof queueJson === 'object' && !Array.isArray(queueJson)) {
     const q = queueJson as Record<string, unknown>;
     if (Array.isArray(q.queue_running)) queueRunning = q.queue_running.length;
     if (Array.isArray(q.queue_pending)) queuePending = q.queue_pending.length;
   }
 
-  let tierVerdict: NormalizedGpuTelemetry['tierVerdict'] = 'sweet_spot_48gb';
-  let tierSummary = '48 GB Creative Sweet Spot verified — ready for Wan 2.2 14B, TRELLIS.2 & SeedVR2 4K.';
+  const isVramVerified = hasValidDevice && vramTotalMiB > 0;
 
-  if (vramTotalMiB > 0 && vramTotalMiB < 43000) {
+  let tierVerdict: NormalizedGpuTelemetry['tierVerdict'] = 'sweet_spot_48gb';
+  let tierSummary =
+    '48 GB Creative Sweet Spot verified — ready for Wan 2.2 14B, TRELLIS.2 & SeedVR2 4K.';
+
+  if (!isVramVerified) {
+    tierVerdict = 'unverified_vram';
+    tierSummary =
+      'Unverified VRAM — ComfyUI /system_stats did not report a CUDA device with valid total VRAM. Re-probe pod before launching heavy renders.';
+  } else if (vramTotalMiB < 43000) {
     tierVerdict = 'under_48gb_warning';
     tierSummary = `Detected ${vramTotalGiB} GiB VRAM (< 44 GiB target). Switch pod to A40, L40S, or RTX 6000 Ada 48 GB.`;
   } else if (vramTotalMiB >= 78000) {
@@ -757,7 +776,7 @@ export function parseComfySystemStats(
   }
 
   return {
-    connected: true,
+    connected: isVramVerified,
     comfyVersion,
     gpuName,
     vramTotalGiB,
@@ -768,6 +787,180 @@ export function parseComfySystemStats(
     queuePending,
     tierVerdict,
     tierSummary,
+  };
+}
+
+export interface ParsedRunpodPodsContract<TPod = unknown> {
+  state: 'not_configured' | 'unreachable' | 'connected' | 'config_error';
+  hasRunpodApiKey: boolean | null;
+  pods: TPod[];
+  message: string | null;
+}
+
+/**
+ * Strictly validates the /api/runpod/pods response contract.
+ * Only transitions to `connected` when HTTP is OK and the body is a plain JSON
+ * object with `state === 'connected'` and an array `pods`.
+ */
+export function parseRunpodPodsResponse<TPod = unknown>(
+  resOk: boolean,
+  status: number,
+  data: unknown
+): ParsedRunpodPodsContract<TPod> {
+  const obj =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  const rawState = obj?.state;
+  const rawReason =
+    (typeof obj?.reason === 'string' && obj.reason.trim()) ||
+    (typeof obj?.error === 'string' && obj.error.trim()) ||
+    null;
+
+  if (!resOk) {
+    if (rawState === 'not_configured') {
+      return {
+        state: 'not_configured',
+        hasRunpodApiKey: false,
+        pods: [],
+        message: rawReason || `RunPod status check failed (HTTP ${status}).`,
+      };
+    }
+    if (rawState === 'unreachable') {
+      return {
+        state: 'unreachable',
+        hasRunpodApiKey: true,
+        pods: [],
+        message: rawReason || `RunPod status check failed (HTTP ${status}).`,
+      };
+    }
+    return {
+      state: 'config_error',
+      hasRunpodApiKey: null,
+      pods: [],
+      message: rawReason || `RunPod status check failed (HTTP ${status}).`,
+    };
+  }
+
+  if (!obj || rawState !== 'connected' || !Array.isArray(obj.pods)) {
+    if (rawState === 'not_configured') {
+      return {
+        state: 'not_configured',
+        hasRunpodApiKey: false,
+        pods: [],
+        message: rawReason,
+      };
+    }
+    if (rawState === 'unreachable') {
+      return {
+        state: 'unreachable',
+        hasRunpodApiKey: true,
+        pods: [],
+        message: rawReason || 'RunPod account could not be reached.',
+      };
+    }
+    return {
+      state: 'config_error',
+      hasRunpodApiKey: null,
+      pods: [],
+      message:
+        rawReason ||
+        'Hub server returned an invalid RunPod pods response (expected JSON with state "connected" and a pods array).',
+    };
+  }
+
+  const pods = obj.pods as TPod[];
+  let message: string | null = rawReason;
+  if (pods.length === 0) {
+    const balanceLabel =
+      typeof obj.clientBalance === 'number' && Number.isFinite(obj.clientBalance)
+        ? ` ($${obj.clientBalance.toFixed(2)} credit)`
+        : '';
+    message = `RunPod connected${balanceLabel} — 0 pods on this account right now.`;
+  }
+
+  return {
+    state: 'connected',
+    hasRunpodApiKey: true,
+    pods,
+    message,
+  };
+}
+
+export type ParsedRunpodDispatchResult =
+  | { outcome: 'queued'; jobId: string }
+  | { outcome: 'error'; error: string }
+  | { outcome: 'local_only'; message: string | null };
+
+/**
+ * Strictly validates POST /api/runpod/dispatch responses for FilmStudioWorkspace.
+ * Requires `resOk`, `dispatched === true`, and a non-empty string `jobId`
+ * before a beat may transition to `queued_runpod`.
+ */
+export function parseRunpodDispatchResponse(
+  resOk: boolean,
+  status: number,
+  data: unknown
+): ParsedRunpodDispatchResult {
+  const obj =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+
+  if (!resOk) {
+    const errMsg =
+      (typeof obj?.error === 'string' && obj.error.trim()) ||
+      `RunPod dispatch failed (HTTP ${status}).`;
+    return { outcome: 'error', error: errMsg };
+  }
+
+  const jobId = typeof obj?.jobId === 'string' ? obj.jobId.trim() : '';
+  if (obj?.dispatched === true && jobId) {
+    return { outcome: 'queued', jobId };
+  }
+
+  if (obj?.dispatched === true && !jobId) {
+    return {
+      outcome: 'error',
+      error: 'RunPod dispatch succeeded without returning a valid jobId.',
+    };
+  }
+
+  const message =
+    typeof obj?.message === 'string' && obj.message.trim()
+      ? obj.message.trim()
+      : null;
+  return { outcome: 'local_only', message };
+}
+
+export const MAX_CONSECUTIVE_JOB_POLL_FAILURES = 3;
+
+export interface JobPollFailureUpdate {
+  pollFailureCount: number;
+  pollPaused: boolean;
+  error?: string;
+}
+
+/**
+ * Tracks consecutive status poll errors for an in-flight ComfyUI job and pauses
+ * automatic retries after `maxFailures` (default 3) consecutive errors.
+ */
+export function nextJobPollFailureState(
+  prevFailureCount: number,
+  errorDetail: string,
+  maxFailures = MAX_CONSECUTIVE_JOB_POLL_FAILURES
+): JobPollFailureUpdate {
+  const nextCount = Math.max(0, prevFailureCount) + 1;
+  if (nextCount >= maxFailures) {
+    return {
+      pollFailureCount: nextCount,
+      pollPaused: true,
+      error: `Status polling paused after ${nextCount} consecutive failures (${errorDetail}).`,
+    };
+  }
+  return {
+    pollFailureCount: nextCount,
+    pollPaused: false,
   };
 }
 
