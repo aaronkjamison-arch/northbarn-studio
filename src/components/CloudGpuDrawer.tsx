@@ -793,10 +793,18 @@ export function CloudGpuDrawer({
           <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
             VRAM
           </p>
-          <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] tabular-nums mt-0.5">
+          <p
+            className={`text-[11px] font-mono font-semibold tabular-nums mt-0.5 ${
+              telemetry?.tierVerdict === 'unverified_vram'
+                ? 'text-[var(--color-accent-primary)]'
+                : 'text-[var(--color-ink-primary)]'
+            }`}
+          >
             {telemetry?.connected
               ? `${telemetry.vramFreeGiB}/${telemetry.vramTotalGiB}G`
-              : 'Offline'}
+              : telemetry?.tierVerdict === 'unverified_vram'
+                ? 'Unverified'
+                : 'Offline'}
           </p>
         </div>
         <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-2.5 py-2">
@@ -1166,8 +1174,8 @@ export function CloudGpuDrawer({
                               onClick={() => handleRetryJobPoll(job.promptId)}
                               className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-2 rounded-md text-xs font-semibold border transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                                 isDarkTheme
-                                  ? 'bg-[#1a2233] border-rose-400/50 text-rose-100 hover:bg-slate-800'
-                                  : 'bg-white border-rose-400 text-rose-900 hover:bg-rose-100'
+                                  ? 'bg-[var(--color-surface-high)] border-rose-400/50 text-rose-100 hover:bg-[var(--color-surface-highest)]'
+                                  : 'bg-[var(--color-surface-low)] border-rose-400 text-rose-900 hover:bg-rose-100'
                               }`}
                             >
                               <RefreshCw aria-hidden="true" className="w-3.5 h-3.5" />
@@ -1480,12 +1488,8 @@ export function CloudGpuDrawer({
                   <span
                     className={`font-mono-tabular text-[11px] ${
                       telemetry.tierVerdict === 'unverified_vram'
-                        ? isDarkTheme
-                          ? 'text-amber-300'
-                          : 'text-amber-800'
-                        : isDarkTheme
-                          ? 'text-emerald-400'
-                          : 'text-emerald-700'
+                        ? 'text-[var(--color-accent-primary)]'
+                        : 'text-[var(--color-status-healthy)]'
                     }`}
                   >
                     ComfyUI {telemetry.comfyVersion}
@@ -1494,21 +1498,13 @@ export function CloudGpuDrawer({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
-                  <div
-                    className={`p-2 rounded ${
-                      isDarkTheme ? 'bg-slate-950/50' : 'bg-white border border-slate-200'
-                    }`}
-                  >
+                  <div className="p-2 rounded bg-[var(--color-surface-low)] border border-[var(--border-hairline)]">
                     <div className={`text-[10px] ${mutedText}`}>Free / Total</div>
                     <div className="font-semibold mt-0.5">
                       {telemetry.vramFreeGiB} / {telemetry.vramTotalGiB} GiB
                     </div>
                   </div>
-                  <div
-                    className={`p-2 rounded ${
-                      isDarkTheme ? 'bg-slate-950/50' : 'bg-white border border-slate-200'
-                    }`}
-                  >
+                  <div className="p-2 rounded bg-[var(--color-surface-low)] border border-[var(--border-hairline)]">
                     <div className={`text-[10px] ${mutedText}`}>Comfy Queue</div>
                     <div className="font-semibold mt-0.5">
                       {telemetry.queueRunning} run · {telemetry.queuePending} wait
@@ -1521,12 +1517,8 @@ export function CloudGpuDrawer({
                   className={`text-[11px] leading-snug ${
                     telemetry.tierVerdict === 'under_48gb_warning' ||
                     telemetry.tierVerdict === 'unverified_vram'
-                      ? isDarkTheme
-                        ? 'text-amber-300'
-                        : 'text-amber-800'
-                      : isDarkTheme
-                        ? 'text-emerald-300'
-                        : 'text-emerald-700'
+                      ? 'text-[var(--color-accent-primary)]'
+                      : 'text-[var(--color-status-healthy)]'
                   }`}
                 >
                   {telemetry.tierSummary}
