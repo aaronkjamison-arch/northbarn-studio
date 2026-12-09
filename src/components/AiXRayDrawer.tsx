@@ -79,7 +79,7 @@ export function AiXRayDrawer({
   const [expandedSpanId, setExpandedSpanId] = useState<string | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
 
-  useDialogA11y({ open, onClose, containerRef: drawerRef });
+  useDialogA11y({ open: open && !docked, onClose, containerRef: drawerRef });
 
   if (!open) return null;
 
@@ -125,9 +125,9 @@ export function AiXRayDrawer({
   return (
     <aside
       ref={drawerRef}
-      tabIndex={-1}
-      role="dialog"
-      aria-modal="true"
+      tabIndex={docked ? undefined : -1}
+      role={docked ? undefined : 'dialog'}
+      aria-modal={docked ? undefined : 'true'}
       aria-labelledby="ai-xray-drawer-title"
       className={
         docked

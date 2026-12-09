@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AiXRayDrawer } from '../components/AiXRayDrawer';
+import { CloudGpuDrawer } from '../components/CloudGpuDrawer';
 import {
   getFocusableElements,
   handleDialogKeyDown,
@@ -226,18 +230,20 @@ test('handleDialogKeyDown traps Tab and Shift+Tab within dialog focusables', () 
   assert.equal(emptyContainer.focusedCount, 1);
 });
 
-test('all *Modal.tsx and *Drawer.tsx components enforce dialog semantics and useDialogA11y', () => {
+test('all *Modal.tsx components enforce unconditional dialog semantics and *Drawer.tsx components enforce !docked conditional dialog semantics', () => {
   const componentsDir = path.resolve(process.cwd(), 'src/components');
-  const modalAndDrawerFiles = walkTsxFiles(componentsDir).filter((file) =>
-    /(Modal|Drawer)\.tsx$/.test(file)
-  );
-  assert.ok(modalAndDrawerFiles.length >= 7, 'expected at least 7 modal/drawer files');
+  const allFiles = walkTsxFiles(componentsDir);
+  const modalFiles = allFiles.filter((file) => /Modal\.tsx$/.test(file));
+  const drawerFiles = allFiles.filter((file) => /Drawer\.tsx$/.test(file));
 
-  for (const file of modalAndDrawerFiles) {
+  assert.ok(modalFiles.length >= 5, 'expected at least 5 *Modal.tsx files');
+  assert.ok(drawerFiles.length >= 2, 'expected at least 2 *Drawer.tsx files');
+
+  for (const file of modalFiles) {
     const source = fs.readFileSync(file, 'utf8');
     const rel = path.relative(process.cwd(), file);
-    assert.match(source, /role="dialog"/, `${rel} must expose role="dialog"`);
-    assert.match(source, /aria-modal="true"/, `${rel} must expose aria-modal="true"`);
+    assert.match(source, /role="dialog"/, `${rel} must unconditionally expose role="dialog"`);
+    assert.match(source, /aria-modal="true"/, `${rel} must unconditionally expose aria-modal="true"`);
     assert.match(
       source,
       /aria-label(?:ledby)?=/,
@@ -249,6 +255,112 @@ test('all *Modal.tsx and *Drawer.tsx components enforce dialog semantics and use
       `${rel} must use useDialogA11y for Escape & focus management`
     );
   }
+
+  for (const file of drawerFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(process.cwd(), file);
+    assert.match(
+      source,
+      /useDialogA11y\(\{\s*open:\s*open\s*&&\s*!docked\b/,
+      `${rel} must only enable useDialogA11y when open && !docked`
+    );
+    assert.match(
+      source,
+      /role=\{docked\s*\?\s*undefined\s*:\s*'dialog'\}/,
+      `${rel} must only expose role="dialog" when !docked`
+    );
+    assert.match(
+      source,
+      /aria-modal=\{docked\s*\?\s*undefined\s*:\s*'true'\}/,
+      `${rel} must only expose aria-modal="true" when !docked`
+    );
+    assert.match(
+      source,
+      /tabIndex=\{docked\s*\?\s*undefined\s*:\s*-1\}/,
+      `${rel} must only set tabIndex={-1} when !docked`
+    );
+    assert.match(
+      source,
+      /aria-labelledby=/,
+      `${rel} must expose aria-labelledby in both docked and overlay modes`
+    );
+  }
+});
+
+test('AiXRayDrawer and CloudGpuDrawer omit dialog semantics when docked and expose them when overlay', () => {
+  const xrayBaseProps = {
+    open: true,
+    onClose: () => {},
+    isDarkTheme: true,
+    paired: false,
+    onTogglePaired: () => {},
+    driving: false,
+    activeStepLabel: null,
+    onStopDriving: () => {},
+    onRunDirectorPrompt: () => {},
+    onRunMissionPreset: () => {},
+    onTestCheaterCatch: () => {},
+    guardHistory: [],
+    turns: [],
+    onClearTurns: () => {},
+    contextBreakdown: {
+      maxWindowTokens: 128000,
+      totalTokens: 1000,
+      cachedTokens: 0,
+      utilizationPct: 1,
+      estimatedCostUsd: 0,
+      buckets: [],
+    },
+    toolStats: [],
+    groundTruthSummary: null,
+  };
+
+  const xrayOverlayHtml = renderToStaticMarkup(
+    React.createElement(AiXRayDrawer, { ...xrayBaseProps, docked: false })
+  );
+  const xrayOverlayTag = xrayOverlayHtml.match(/<aside\b[^>]*>/)?.[0] ?? '';
+  assert.match(xrayOverlayTag, /\brole="dialog"/, 'overlay AiXRayDrawer must have role="dialog"');
+  assert.match(xrayOverlayTag, /\baria-modal="true"/, 'overlay AiXRayDrawer must have aria-modal="true"');
+  assert.match(xrayOverlayTag, /\baria-labelledby="ai-xray-drawer-title"/, 'overlay AiXRayDrawer must keep aria-labelledby');
+  assert.match(xrayOverlayTag, /\btabindex="-1"/i, 'overlay AiXRayDrawer must have tabIndex=-1');
+
+  const xrayDockedHtml = renderToStaticMarkup(
+    React.createElement(AiXRayDrawer, { ...xrayBaseProps, docked: true })
+  );
+  const xrayDockedTag = xrayDockedHtml.match(/<aside\b[^>]*>/)?.[0] ?? '';
+  assert.doesNotMatch(xrayDockedTag, /\brole="dialog"/, 'docked AiXRayDrawer must omit role="dialog"');
+  assert.doesNotMatch(xrayDockedTag, /\baria-modal=/, 'docked AiXRayDrawer must omit aria-modal');
+  assert.doesNotMatch(xrayDockedTag, /\btabindex=/i, 'docked AiXRayDrawer must omit tabIndex=-1');
+  assert.match(xrayDockedTag, /\baria-labelledby="ai-xray-drawer-title"/, 'docked AiXRayDrawer must keep aria-labelledby');
+
+  const cloudBaseProps = {
+    open: true,
+    onClose: () => {},
+    isDarkTheme: true,
+    workspace: 'world' as const,
+    defaultPromptSeed: 'test prompt',
+    defaultSlug: 'test-slug',
+    onCaptureViewportPng: () => null,
+    onMountForgedGlb: async () => {},
+  };
+
+  const cloudOverlayHtml = renderToStaticMarkup(
+    React.createElement(CloudGpuDrawer, { ...cloudBaseProps, docked: false })
+  );
+  const cloudOverlayTag = cloudOverlayHtml.match(/<aside\b[^>]*>/)?.[0] ?? '';
+  assert.match(cloudOverlayTag, /\brole="dialog"/, 'overlay CloudGpuDrawer must have role="dialog"');
+  assert.match(cloudOverlayTag, /\baria-modal="true"/, 'overlay CloudGpuDrawer must have aria-modal="true"');
+  assert.match(cloudOverlayTag, /\baria-labelledby="cloud-gpu-drawer-title"/, 'overlay CloudGpuDrawer must keep aria-labelledby');
+  assert.match(cloudOverlayTag, /\btabindex="-1"/i, 'overlay CloudGpuDrawer must have tabIndex=-1');
+
+  const cloudDockedHtml = renderToStaticMarkup(
+    React.createElement(CloudGpuDrawer, { ...cloudBaseProps, docked: true })
+  );
+  const cloudDockedTag = cloudDockedHtml.match(/<aside\b[^>]*>/)?.[0] ?? '';
+  assert.doesNotMatch(cloudDockedTag, /\brole="dialog"/, 'docked CloudGpuDrawer must omit role="dialog"');
+  assert.doesNotMatch(cloudDockedTag, /\baria-modal=/, 'docked CloudGpuDrawer must omit aria-modal');
+  assert.doesNotMatch(cloudDockedTag, /\btabindex=/i, 'docked CloudGpuDrawer must omit tabIndex=-1');
+  assert.match(cloudDockedTag, /\baria-labelledby="cloud-gpu-drawer-title"/, 'docked CloudGpuDrawer must keep aria-labelledby');
 });
 
 test('interactive controls have no bare outline-none, file inputs and canvases are labeled, and WorldExportModal has no clickable divs', () => {
