@@ -167,6 +167,7 @@ import {
   DEFAULT_ANTI_CHEAT_RULES,
   DEFAULT_TRAINED_POLICY,
   auditAiPolicyInSim,
+  runDeterministicAntiCheatSweep,
   trainFairPlayPolicy,
 } from './aiTrainer';
 
@@ -205,6 +206,51 @@ test('Anti-Cheat AI Trainer blocks adversarial exploit mutants and certifies a h
   assert.ok(result.policy.reactionDelayMs >= DEFAULT_ANTI_CHEAT_RULES.humanReactionFloorMs);
   assert.equal(result.policy.physicsParityLocked, true);
   assert.equal(result.generations.length, 3);
+});
+
+test('runDeterministicAntiCheatSweep runs deterministic rigid-body audit and flags hidden assist cheats', () => {
+  const honestInput = {
+    cartridgeOrClub: 'BSM · Barnstormers U14',
+    ruleFence: 'hbhl_sim' as const,
+    ageTier: 'U14' as const,
+    iceGlideRetention: 0.985,
+    hiddenAssistPct: 0,
+    simTicks: 60,
+  };
+  const first = runDeterministicAntiCheatSweep(honestInput);
+  const second = runDeterministicAntiCheatSweep(honestInput);
+
+  assert.equal(first.passed, true);
+  assert.equal(first.deterministicVerified, true);
+  assert.equal(first.physicsParityLocked, true);
+  assert.equal(first.violations.length, 0);
+  assert.equal(first.fairPlayScore, second.fairPlayScore);
+  assert.equal(first.skillScore, second.skillScore);
+  assert.equal(first.summary, second.summary);
+
+  const u10 = runDeterministicAntiCheatSweep({
+    ...honestInput,
+    ageTier: 'U10',
+    iceGlideRetention: 0.96,
+  });
+  assert.ok(u10.reactionDelayMs > first.reactionDelayMs);
+  assert.ok(u10.effectiveGlideFriction > first.effectiveGlideFriction);
+
+  const cheated = runDeterministicAntiCheatSweep({
+    cartridgeOrClub: 'ECS · Iron Timber Mech Arena',
+    ruleFence: 'pure_beef',
+    ageTier: 'U18',
+    iceGlideRetention: 0.985,
+    hiddenAssistPct: 15,
+    simTicks: 60,
+  });
+  assert.equal(cheated.passed, false);
+  assert.equal(cheated.physicsParityLocked, false);
+  assert.ok(cheated.fairPlayScore < 50);
+  assert.ok(
+    cheated.violations.some((v) => v.kind === 'PHYSICS_PARITY_BREACH'),
+    'Expected hidden assist to trigger PHYSICS_PARITY_BREACH'
+  );
 });
 
 import {

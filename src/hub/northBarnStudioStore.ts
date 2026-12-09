@@ -429,9 +429,9 @@ export const STUDIO_STAGE_DEFINITIONS: Record<
     {
       stage: 5,
       shortLabel: '5 · Video Over 3D',
-      fullTitle: 'Stage 5 — 96 GB Cloud Video Over 3D (Wan 2.2 VACE)',
+      fullTitle: 'Stage 5 — 48 GB RunPod Video Over 3D (Wan 2.2 VACE)',
       coachSummary:
-        'Queue 3D-guided video takes to your 96 GB Google Drive Cloud Foundry (0.62 close-up, 0.72 balanced, 0.82 wide) with 45s auto-sync monitoring.',
+        'Queue 3D-guided video takes to your 48 GB RunPod Headless ComfyUI worker (0.62 close-up, 0.72 balanced, 0.82 wide) with 45s auto-sync monitoring.',
     },
     {
       stage: 6,

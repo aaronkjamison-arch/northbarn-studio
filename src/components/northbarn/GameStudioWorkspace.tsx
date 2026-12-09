@@ -1,7 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   STUDIO_STAGE_DEFINITIONS,
-  STUDIO_VISUAL_ASSETS,
   TEN_STAGE_MAGIC_TRICKS,
   type DirectorMode,
   type GameDivisionRuleFence,
@@ -9,7 +8,54 @@ import {
   type SnapDockTabId,
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import {
+  uploadVaultImageFile,
+  VAULT_SAVE_ERROR_EVENT,
+  type VaultSaveErrorDetail,
+} from '../../hub/studioSqlitePersistence';
+import {
+  runDeterministicAntiCheatSweep,
+  type DeterministicAntiCheatSweepReport,
+} from '../../physics-engine/aiTrainer';
 import { VaultImage } from './VaultImage';
+
+export interface GameStage6AntiCheatBanner {
+  status: 'pass' | 'flagged' | 'unaudited';
+  prefix: string;
+  toneClass: string;
+  antiCheatSummary: string;
+}
+
+export function getGameStage6AntiCheatBanner(
+  sweepReport: DeterministicAntiCheatSweepReport | null
+): GameStage6AntiCheatBanner {
+  if (!sweepReport) {
+    return {
+      status: 'unaudited',
+      prefix: 'Audit Pending',
+      toneClass: 'text-[#FEF3C7] bg-[#261B0A] border-[#F59E0B]/60',
+      antiCheatSummary:
+        'Fair-Play Anti-Cheat not audited yet — run Stage 3 sweep.',
+    };
+  }
+  if (sweepReport.passed) {
+    return {
+      status: 'pass',
+      prefix: 'Verified Front-to-Back',
+      toneClass: 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50',
+      antiCheatSummary: `Fair-Play Anti-Cheat PASS (${sweepReport.fairPlayScore}/100, ${sweepReport.ticksSimulated} ticks).`,
+    };
+  }
+  const violationCount = sweepReport.violations.length;
+  return {
+    status: 'flagged',
+    prefix: 'Anti-Cheat Flagged',
+    toneClass: 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60',
+    antiCheatSummary: `Fair-Play Anti-Cheat FLAGGED (${violationCount} ${
+      violationCount === 1 ? 'violation' : 'violations'
+    } — review Stage 3 sweep).`,
+  };
+}
 
 export interface GameStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
@@ -93,19 +139,54 @@ export function GameStudioWorkspace({
   const [iceFriction, setIceFriction] = useState(0.985);
   const [passSnapAssist, setPassSnapAssist] = useState(0);
   const [ageTier, setAgeTier] = useState<'U10' | 'U14' | 'U18'>('U14');
-  const [antiCheatAuditResult, setAntiCheatAuditResult] = useState<string>(
-    'Fair-Play Guard Verified: 0 hidden rubber-band multipliers, 0 spoofed physics impulses.'
-  );
+  const [sweepReport, setSweepReport] =
+    useState<DeterministicAntiCheatSweepReport | null>(null);
   const [magicAlert, setMagicAlert] = useState<string | null>(null);
 
-  // Stage 2 Game Entity form
+  // Stage 2 Game Entity form + Vault upload
   const [rigName, setRigName] = useState('');
   const [rigKind, setRigKind] = useState<VaultEntitySheet['kind']>('character');
   const [rigConnects, setRigConnects] = useState('');
+  const [rigImageUrl, setRigImageUrl] = useState('');
+  const [vaultImageBusy, setVaultImageBusy] = useState(false);
+  const [vaultImageError, setVaultImageError] = useState<string | null>(null);
+  const [vaultSaveError, setVaultSaveError] = useState<string | null>(null);
+  const vaultFileRef = useRef<HTMLInputElement | null>(null);
 
   // Bounce-back form
   const [bounceStage, setBounceStage] = useState(1);
   const [bounceNote, setBounceNote] = useState('');
+
+  useEffect(() => {
+    const onVaultSaveError = (evt: Event) => {
+      const detail = (evt as CustomEvent<VaultSaveErrorDetail>).detail;
+      if (!detail || detail.studioId !== 'game') return;
+      setVaultSaveError(detail.message);
+    };
+    window.addEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+    return () =>
+      window.removeEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+  }, []);
+
+  const handleVaultImageUpload = async (file: File) => {
+    if (vaultImageBusy) return;
+    setVaultImageBusy(true);
+    setVaultImageError(null);
+    try {
+      const savedUrl = await uploadVaultImageFile('game', file);
+      setRigImageUrl(savedUrl);
+      if (!rigName.trim() && file.name) {
+        setRigName(file.name.replace(/\.[^.]+$/, ''));
+      }
+    } catch (err) {
+      setVaultImageError(
+        err instanceof Error ? err.message : 'Image upload failed.'
+      );
+    } finally {
+      setVaultImageBusy(false);
+      if (vaultFileRef.current) vaultFileRef.current.value = '';
+    }
+  };
 
   const stageDef =
     STUDIO_STAGE_DEFINITIONS.game.find((s) => s.stage === room.activeStage) ??
@@ -163,6 +244,26 @@ export function GameStudioWorkspace({
             </button>
           </div>
         </section>
+      )}
+
+      {vaultSaveError && (
+        <div
+          role="alert"
+          data-testid="game-vault-save-error"
+          className="rounded-xl bg-[#2A1215] border border-[#F87171]/70 px-4 py-2.5 text-xs text-[#FEE2E2] flex items-start justify-between gap-3"
+        >
+          <span>
+            <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
+            {vaultSaveError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setVaultSaveError(null)}
+            className="px-2 py-0.5 rounded bg-[#3B191E] border border-[#F87171]/60 text-[11px] font-semibold text-[#FEE2E2] shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* STAGE 1 — CORE LOOP, DIVISION RULE FENCE & CONNECTED MENU ARCHITECTURE */}
@@ -391,50 +492,104 @@ export function GameStudioWorkspace({
               ))}
             </div>
 
-            <div className="pt-2 border-t border-[#252530] grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <select
-                aria-label="Game asset kind"
-                value={rigKind}
-                onChange={(e) =>
-                  setRigKind(e.target.value as VaultEntitySheet['kind'])
-                }
-                className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
-              >
-                <option value="character">3D Skater / Hero Rig</option>
-                <option value="place">3D Rink / Arena</option>
-                <option value="prop">Equipment / Puck / Prop</option>
-              </select>
-              <input
-                type="text"
-                value={rigName}
-                onChange={(e) => setRigName(e.target.value)}
-                placeholder="New rig or arena name..."
-                aria-label="New game rig or arena name"
-                className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!rigName.trim()) return;
-                  onAddVaultEntity({
-                    kind: rigKind,
-                    name: rigName.trim(),
-                    angleLabel: '6-View Game Rig',
-                    description: 'Locked Game Studio 3D entity.',
-                    reasonWhy:
-                      rigConnects.trim() ||
-                      'Mounted in Stage 4 60fps Game Engine.',
-                    imageUrl: STUDIO_VISUAL_ASSETS.castTwilightRanger,
-                    pinnedToWorldBible: true,
-                    sourceLabel: 'Game Vault',
-                  });
-                  setRigName('');
-                  setRigConnects('');
-                }}
-                className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
-              >
-                + Lock Game Asset
-              </button>
+            <div className="pt-2 border-t border-[#252530] space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="h-12 w-12 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                  <VaultImage
+                    src={rigImageUrl}
+                    alt="New game vault asset preview"
+                    compact
+                  />
+                </div>
+                <input
+                  ref={vaultFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  aria-label="Upload game vault asset image"
+                  hidden
+                  data-testid="game-vault-image-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleVaultImageUpload(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={vaultImageBusy}
+                  onClick={() => vaultFileRef.current?.click()}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5] disabled:opacity-50"
+                >
+                  {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
+                </button>
+                {rigImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setRigImageUrl('')}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#A1A1AA]"
+                  >
+                    Clear Image
+                  </button>
+                )}
+              </div>
+
+              {vaultImageError && (
+                <p
+                  role="alert"
+                  data-testid="game-vault-image-error"
+                  className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-[11px] text-[#FEE2E2]"
+                >
+                  Image not saved: {vaultImageError}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  aria-label="Game asset kind"
+                  value={rigKind}
+                  onChange={(e) =>
+                    setRigKind(e.target.value as VaultEntitySheet['kind'])
+                  }
+                  className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                >
+                  <option value="character">3D Skater / Hero Rig</option>
+                  <option value="place">3D Rink / Arena</option>
+                  <option value="prop">Equipment / Puck / Prop</option>
+                </select>
+                <input
+                  type="text"
+                  value={rigName}
+                  onChange={(e) => setRigName(e.target.value)}
+                  placeholder="New rig or arena name..."
+                  aria-label="New game rig or arena name"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!rigName.trim()) return;
+                    onAddVaultEntity({
+                      kind: rigKind,
+                      name: rigName.trim(),
+                      angleLabel: '6-View Game Rig',
+                      description: 'Locked Game Studio 3D entity.',
+                      reasonWhy:
+                        rigConnects.trim() ||
+                        'Mounted in Stage 4 60fps Game Engine.',
+                      imageUrl: rigImageUrl,
+                      pinnedToWorldBible: true,
+                      sourceLabel: rigImageUrl
+                        ? 'Game Vault Upload'
+                        : 'Game Vault',
+                    });
+                    setRigName('');
+                    setRigConnects('');
+                    setRigImageUrl('');
+                  }}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                >
+                  + Lock Game Asset
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -516,20 +671,68 @@ export function GameStudioWorkspace({
             </div>
 
             <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-2.5">
-              <strong className="text-xs font-bold text-[#FEF3C7]">
-                Fair-Play &amp; Anti-Faker Physics Verifier
-              </strong>
-              <p className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/50 rounded-lg p-2.5">
-                {antiCheatAuditResult}
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-xs font-bold text-[#FEF3C7]">
+                  Fair-Play &amp; Anti-Faker Physics Verifier
+                </strong>
+                {sweepReport && (
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                      sweepReport.passed
+                        ? 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
+                        : 'bg-[#2A1215] border-[#F87171] text-[#FEE2E2]'
+                    }`}
+                  >
+                    {sweepReport.passed ? 'PASS' : 'FLAGGED'}
+                  </span>
+                )}
+              </div>
+
+              {sweepReport ? (
+                <div
+                  role="status"
+                  data-testid="game-anticheat-sweep-result"
+                  className={`text-xs rounded-lg p-2.5 border space-y-1.5 ${
+                    sweepReport.passed
+                      ? 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50'
+                      : 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60'
+                  }`}
+                >
+                  <p>{sweepReport.summary}</p>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono opacity-90 tabular-nums">
+                    <span>Fair-Play: {sweepReport.fairPlayScore}/100</span>
+                    <span>Skill: {sweepReport.skillScore}/100</span>
+                    <span>Ticks: {sweepReport.ticksSimulated}</span>
+                    <span>Reaction: {sweepReport.reactionDelayMs}ms</span>
+                    <span>Damping: {sweepReport.effectiveGlideFriction}</span>
+                  </div>
+                  {sweepReport.violations.length > 0 && (
+                    <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                      {sweepReport.violations.map((v, idx) => (
+                        <li key={`${v.kind}-${idx}`}>
+                          <strong>{v.kind}</strong>: {v.detail}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-[#A1A1AA] bg-[#0D0D12] border border-[#252530] rounded-lg p-2.5">
+                  Not audited yet. Run a deterministic 90-tick rigid-body sweep to verify current glide friction, reaction floor, and zero hidden assist.
+                </p>
+              )}
+
               <button
                 type="button"
                 onClick={() =>
-                  setAntiCheatAuditResult(
-                    `Verified at ${new Date().toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}: ${room.selectedCartridgeOrClub} (${ageTier}) passes deterministic step audit with 0 hidden speed cheats.`
+                  setSweepReport(
+                    runDeterministicAntiCheatSweep({
+                      cartridgeOrClub: room.selectedCartridgeOrClub,
+                      ruleFence: room.gameRuleFence,
+                      ageTier,
+                      iceGlideRetention: iceFriction,
+                      hiddenAssistPct: isHonestHbhl ? 0 : passSnapAssist,
+                    })
                   )
                 }
                 className="min-h-[38px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold"
@@ -658,10 +861,20 @@ export function GameStudioWorkspace({
           <h2 className="text-lg font-bold text-[#F4F4F5]">
             Stage 6 Playtest Gate — {room.projectTitle}
           </h2>
-          <p className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/50 rounded-lg p-3">
-            Verified Front-to-Back: Division Fence ({room.gameRuleFence}),{' '}
-            {room.vaultEntities.length} 3D Rigs/Arenas locked, ?autostart=1 instant playtest ready, and Fair-Play Anti-Cheat passing.
-          </p>
+          {(() => {
+            const banner = getGameStage6AntiCheatBanner(sweepReport);
+            return (
+              <p
+                data-testid="game-stage6-anticheat-banner"
+                data-anticheat-status={banner.status}
+                className={`text-xs border rounded-lg p-3 ${banner.toneClass}`}
+              >
+                {banner.prefix}: Division Fence ({room.gameRuleFence}),{' '}
+                {room.vaultEntities.length} 3D Rigs/Arenas locked, ?autostart=1 instant playtest ready —{' '}
+                {banner.antiCheatSummary}
+              </p>
+            );
+          })()}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"

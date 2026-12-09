@@ -13,6 +13,7 @@ import {
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
   selectStudioProjectPreset,
+  STUDIO_STAGE_DEFINITIONS,
   STUDIO_VISUAL_ASSETS,
   TEN_STAGE_MAGIC_TRICKS,
   toggleArmedStageMagicTrick,
@@ -200,4 +201,19 @@ test('Multi-Angle Suite generator and RunPod/Antigravity Shot Pack builder produ
   assert.equal(pack.lockedStyle.ruskinLuminanceCap, 0.84);
   assert.equal(pack.dualMasterCameras.masterA_16x9.resolution, '3840x2160');
   assert.equal(pack.dualMasterCameras.masterB_9x16.resolution, '1080x1920');
+});
+
+test('Film Stage 5 definition uses 48 GB RunPod label and never references stale 96 GB wording', () => {
+  const filmStage5 = STUDIO_STAGE_DEFINITIONS.film.find((s) => s.stage === 5);
+  assert.ok(filmStage5, 'Expected Film Stage 5 definition');
+  assert.ok(
+    filmStage5.fullTitle.includes('48 GB RunPod'),
+    `Expected fullTitle to mention 48 GB RunPod, got: ${filmStage5.fullTitle}`
+  );
+  assert.ok(
+    filmStage5.coachSummary.includes('48 GB RunPod'),
+    `Expected coachSummary to mention 48 GB RunPod, got: ${filmStage5.coachSummary}`
+  );
+  assert.ok(!filmStage5.fullTitle.includes('96 GB'));
+  assert.ok(!filmStage5.coachSummary.includes('96 GB'));
 });
