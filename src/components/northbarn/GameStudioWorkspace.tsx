@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  computeGameAuditFingerprint,
+  buildGameAntiCheatReceipt,
   evaluateGameAuditReceipt,
   getEffectiveGameAssistPct,
   normalizeGameAgeTier,
@@ -18,10 +18,7 @@ import {
   VAULT_SAVE_ERROR_EVENT,
   type VaultSaveErrorDetail,
 } from '../../hub/studioSqlitePersistence';
-import {
-  runDeterministicAntiCheatSweep,
-  type DeterministicAntiCheatSweepReport,
-} from '../../physics-engine/aiTrainer';
+import type { DeterministicAntiCheatSweepReport } from '../../physics-engine/aiTrainer';
 import { VaultImage } from './VaultImage';
 import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
@@ -170,7 +167,8 @@ export function GameStudioWorkspace({
   const ageTier = normalizeGameAgeTier(room.ageTier);
   const effectiveAssistPct = getEffectiveGameAssistPct(
     room.gameRuleFence,
-    room.passSnapAssist
+    room.passSnapAssist,
+    room.armedMagicTrickIds
   );
   const auditState = evaluateGameAuditReceipt(room);
   const sweepReport = auditState.receipt?.report ?? null;
@@ -225,6 +223,13 @@ export function GameStudioWorkspace({
     STUDIO_STAGE_DEFINITIONS.game[0];
 
   const isHonestHbhl = room.gameRuleFence === 'hbhl_sim';
+  const launchDivision: 'hbhl_sim' | 'pure_beef' = isHonestHbhl
+    ? 'hbhl_sim'
+    : room.gameRuleFence === 'pure_beef'
+      ? 'pure_beef'
+      : room.selectedCartridgeOrClub.trim().toLowerCase().startsWith('ecs')
+        ? 'pure_beef'
+        : 'hbhl_sim';
 
   return (
     <StudioPageShell
@@ -258,11 +263,7 @@ export function GameStudioWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                onLaunchLive60fpsEngine(
-                  isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
-                )
-              }
+              onClick={() => onLaunchLive60fpsEngine(launchDivision)}
               className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Test Arena (60 FPS)
@@ -309,7 +310,7 @@ export function GameStudioWorkspace({
           <button
             type="button"
             onClick={() => setVaultSaveError(null)}
-            className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-xs font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             Dismiss
           </button>
@@ -350,10 +351,7 @@ export function GameStudioWorkspace({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <ToggleButton
                 pressed={isHonestHbhl}
-                onClick={() => {
-                  onUpdateRoom({ passSnapAssist: 0 });
-                  onChangeRuleFence('hbhl_sim');
-                }}
+                onClick={() => onChangeRuleFence('hbhl_sim')}
                 className={`text-left rounded-xl p-4 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                   isHonestHbhl
                     ? 'bg-[var(--color-surface-high)] border-[var(--color-status-emerald)]'
@@ -432,11 +430,7 @@ export function GameStudioWorkspace({
               </h2>
               <button
                 type="button"
-                onClick={() =>
-                  onLaunchLive60fpsEngine(
-                    isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
-                  )
-                }
+                onClick={() => onLaunchLive60fpsEngine(launchDivision)}
                 className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Live 60fps Engine →
@@ -480,7 +474,7 @@ export function GameStudioWorkspace({
               <button
                 type="button"
                 onClick={onOpen3DSculptor}
-                className="min-h-[34px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Sculpt 3D Character / Stick →
               </button>
@@ -565,12 +559,9 @@ export function GameStudioWorkspace({
                       </button>
                     )}
                     {onTogglePinVaultEntity && (
-                      <button
-                        type="button"
-                        aria-pressed={ent.pinnedToWorldBible}
-                        aria-label={`${
-                          ent.pinnedToWorldBible ? 'Unpin' : 'Pin'
-                        } ${ent.name}`}
+                      <ToggleButton
+                        pressed={ent.pinnedToWorldBible}
+                        aria-label={`Pin ${ent.name}`}
                         onClick={() => onTogglePinVaultEntity(ent.id)}
                         className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                           ent.pinnedToWorldBible
@@ -578,8 +569,8 @@ export function GameStudioWorkspace({
                             : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[#F59E0B] text-[var(--color-ink-primary)]'
                         }`}
                       >
-                        {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
-                      </button>
+                        {ent.pinnedToWorldBible ? 'Pin ✓' : 'Pin'}
+                      </ToggleButton>
                     )}
                     {onRemoveVaultEntity && (
                       <button
@@ -621,7 +612,7 @@ export function GameStudioWorkspace({
                   type="button"
                   disabled={vaultImageBusy}
                   onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[34px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
                 </button>
@@ -629,7 +620,7 @@ export function GameStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => setRigImageUrl('')}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Clear Image
                   </button>
@@ -770,7 +761,7 @@ export function GameStudioWorkspace({
                 onChange={(e) =>
                   onUpdateRoom({ iceFriction: Number(e.target.value) })
                 }
-                className="w-full accent-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="studio-slider w-full min-h-[44px] accent-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
 
               <div className="flex items-center justify-between text-xs pt-2">
@@ -795,7 +786,7 @@ export function GameStudioWorkspace({
                     passSnapAssist: isHonestHbhl ? 0 : Number(e.target.value),
                   })
                 }
-                className="w-full accent-[#F59E0B] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="studio-slider w-full min-h-[44px] accent-[#F59E0B] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
             </div>
 
@@ -874,20 +865,8 @@ export function GameStudioWorkspace({
               <button
                 type="button"
                 onClick={() => {
-                  const fingerprint = computeGameAuditFingerprint(room);
-                  const report = runDeterministicAntiCheatSweep({
-                    cartridgeOrClub: room.selectedCartridgeOrClub,
-                    ruleFence: room.gameRuleFence,
-                    ageTier,
-                    iceGlideRetention: iceFriction,
-                    hiddenAssistPct: effectiveAssistPct,
-                  });
                   onUpdateRoom({
-                    gameAuditReceipt: {
-                      fingerprint,
-                      auditedAtIso: new Date().toISOString(),
-                      report,
-                    },
+                    gameAuditReceipt: buildGameAntiCheatReceipt(room),
                   });
                 }}
                 className="min-h-[44px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
@@ -920,11 +899,7 @@ export function GameStudioWorkspace({
             </div>
             <button
               type="button"
-              onClick={() =>
-                onLaunchLive60fpsEngine(
-                  isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
-                )
-              }
+              onClick={() => onLaunchLive60fpsEngine(launchDivision)}
               className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Launch Live 60fps 3D Playtest →
@@ -947,7 +922,7 @@ export function GameStudioWorkspace({
             <button
               type="button"
               onClick={() => onOpenSnapTab('tools')}
-              className="min-h-[34px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-semibold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-semibold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Open 4-Stem Audio Mixer
             </button>
@@ -993,7 +968,7 @@ export function GameStudioWorkspace({
                       const err = onToggleStageMagicArm(trick.id);
                       setMagicAlert(err);
                     }}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold shrink-0 border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                    className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold shrink-0 border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                       armed
                         ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
                         : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -1049,11 +1024,7 @@ export function GameStudioWorkspace({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      onLaunchLive60fpsEngine(
-                        isHonestHbhl ? 'hbhl_sim' : 'pure_beef'
-                      )
-                    }
+                    onClick={() => onLaunchLive60fpsEngine(launchDivision)}
                     className="min-h-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Launch Final 60fps 3D Playtest →
@@ -1081,7 +1052,7 @@ export function GameStudioWorkspace({
       {/* Non-Destructive Bounce-Back (Stages 2..6) */}
       {room.activeStage > 1 && (
         <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[30px] flex items-center justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
             <span>
               Send Revision Note to an Earlier Game Stage (Preserves All{' '}
               {room.vaultEntities.length} Locked Rigs &amp; Arenas)
@@ -1093,7 +1064,7 @@ export function GameStudioWorkspace({
               aria-label="Target earlier game stage"
               value={bounceStage}
               onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {STUDIO_STAGE_DEFINITIONS.game
                 .filter((s) => s.stage < room.activeStage)
@@ -1109,7 +1080,7 @@ export function GameStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="Describe control, physics, or menu adjustment..."
               aria-label="Game revision note"
-              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             <button
               type="button"
@@ -1118,7 +1089,7 @@ export function GameStudioWorkspace({
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Re-Open Stage ↩
             </button>

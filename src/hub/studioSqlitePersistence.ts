@@ -2,6 +2,8 @@ import {
   getEffectiveGameAssistPct,
   normalizeGameAgeTier,
   normalizeGameIceFriction,
+  reconcileGameStudioRoomState,
+  sanitizeGameArmedMagicTricks,
   type FilmSceneBlockCard,
   type GameDivisionRuleFence,
   type GameStudioAgeTier,
@@ -156,6 +158,35 @@ function hydrateGameAuditReceipt(
   ) {
     return null;
   }
+  const validatedViolations: PersistedGameAntiCheatReceipt['report']['violations'] =
+    [];
+  for (const item of rep.violations) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return null;
+    }
+    const v = item as Partial<
+      PersistedGameAntiCheatReceipt['report']['violations'][number]
+    >;
+    if (
+      typeof v.kind !== 'string' ||
+      !v.kind.trim() ||
+      typeof v.detail !== 'string' ||
+      (v.severity !== 'rejected' && v.severity !== 'penalized')
+    ) {
+      return null;
+    }
+    validatedViolations.push({
+      kind: v.kind,
+      severity: v.severity,
+      detail: v.detail,
+    });
+  }
+  if (
+    rep.passed &&
+    (!rep.deterministicVerified || validatedViolations.length > 0)
+  ) {
+    return null;
+  }
   return {
     fingerprint: candidate.fingerprint,
     auditedAtIso: candidate.auditedAtIso,
@@ -168,7 +199,7 @@ function hydrateGameAuditReceipt(
       effectiveGlideFriction: rep.effectiveGlideFriction,
       reactionDelayMs: rep.reactionDelayMs,
       physicsParityLocked: rep.physicsParityLocked,
-      violations: rep.violations,
+      violations: validatedViolations,
       summary: rep.summary,
     },
   };
@@ -310,20 +341,32 @@ export async function saveStudioRoomBlueprintToSqlite(
     return readOnlyResult();
   }
 
+  const isGameRoom = room.studioId === 'game';
+  const sanitizedMagicIds = isGameRoom
+    ? sanitizeGameArmedMagicTricks(room.gameRuleFence, room.armedMagicTrickIds)
+    : room.armedMagicTrickIds;
+
   const roomExtra: PersistedRoomExtra = {
     guideVisible: room.guideVisible,
-    armedMagicTrickIds: room.armedMagicTrickIds,
+    armedMagicTrickIds: sanitizedMagicIds,
     teaMix: room.teaMix,
     filmScenes: room.filmScenes,
     historyLog: room.historyLog,
-    selectedCartridgeOrClub: room.selectedCartridgeOrClub,
-    iceFriction: normalizeGameIceFriction(room.iceFriction),
-    passSnapAssist: getEffectiveGameAssistPct(
-      room.gameRuleFence,
-      room.passSnapAssist
-    ),
-    ageTier: normalizeGameAgeTier(room.ageTier),
-    gameAuditReceipt: room.gameAuditReceipt ?? null,
+    ...(isGameRoom
+      ? {
+          selectedCartridgeOrClub: room.selectedCartridgeOrClub,
+          iceFriction: normalizeGameIceFriction(room.iceFriction),
+          passSnapAssist:
+            room.gameRuleFence === 'hbhl_sim'
+              ? 0
+              : getEffectiveGameAssistPct(
+                  room.gameRuleFence,
+                  room.passSnapAssist
+                ),
+          ageTier: normalizeGameAgeTier(room.ageTier),
+          gameAuditReceipt: room.gameAuditReceipt ?? null,
+        }
+      : {}),
     appAccentHex: room.appAccentHex,
     appSvgBadgeText: room.appSvgBadgeText,
   };
@@ -837,7 +880,7 @@ export async function loadAllPersistedStudioStateFromSqlite(
         ? r.gameRuleFence
         : 'standard';
 
-    nextStudios[sId] = {
+    const rawHydratedRoom: IsolatedStudioRoomState = {
       ...nextStudios[sId],
       projectTitle: r.projectTitle || nextStudios[sId].projectTitle,
       kindTag: r.kindTag || nextStudios[sId].kindTag,
@@ -855,7 +898,12 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? extra.guideVisible
           : nextStudios[sId].guideVisible,
       armedMagicTrickIds: Array.isArray(extra.armedMagicTrickIds)
-        ? extra.armedMagicTrickIds
+        ? sId === 'game'
+          ? sanitizeGameArmedMagicTricks(
+              hydratedRuleFence,
+              extra.armedMagicTrickIds
+            )
+          : extra.armedMagicTrickIds
         : nextStudios[sId].armedMagicTrickIds,
       teaMix:
         extra.teaMix && typeof extra.teaMix === 'object'
@@ -879,13 +927,15 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? normalizeGameIceFriction(extra.iceFriction)
           : nextStudios[sId].iceFriction,
       passSnapAssist:
-        typeof extra.passSnapAssist === 'number' &&
-        Number.isFinite(extra.passSnapAssist)
-          ? getEffectiveGameAssistPct(hydratedRuleFence, extra.passSnapAssist)
-          : getEffectiveGameAssistPct(
-              hydratedRuleFence,
-              nextStudios[sId].passSnapAssist
-            ),
+        hydratedRuleFence === 'hbhl_sim'
+          ? 0
+          : typeof extra.passSnapAssist === 'number' &&
+              Number.isFinite(extra.passSnapAssist)
+            ? getEffectiveGameAssistPct(hydratedRuleFence, extra.passSnapAssist)
+            : getEffectiveGameAssistPct(
+                hydratedRuleFence,
+                nextStudios[sId].passSnapAssist
+              ),
       ageTier:
         extra.ageTier === 'U10' ||
         extra.ageTier === 'U14' ||
@@ -893,9 +943,11 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? extra.ageTier
           : nextStudios[sId].ageTier,
       gameAuditReceipt:
-        extra.gameAuditReceipt !== undefined
-          ? hydrateGameAuditReceipt(extra.gameAuditReceipt)
-          : nextStudios[sId].gameAuditReceipt,
+        sId === 'game'
+          ? extra.gameAuditReceipt !== undefined
+            ? hydrateGameAuditReceipt(extra.gameAuditReceipt)
+            : nextStudios[sId].gameAuditReceipt
+          : null,
       appAccentHex:
         typeof extra.appAccentHex === 'string' && extra.appAccentHex.trim()
           ? extra.appAccentHex
@@ -905,6 +957,10 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? extra.appSvgBadgeText
           : nextStudios[sId].appSvgBadgeText,
     };
+    nextStudios[sId] =
+      sId === 'game'
+        ? reconcileGameStudioRoomState(rawHydratedRoom)
+        : rawHydratedRoom;
   }
 
   // Merge continuity entities per studio

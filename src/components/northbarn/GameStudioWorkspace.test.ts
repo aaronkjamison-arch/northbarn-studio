@@ -6,6 +6,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   approveStudioStage,
+  autoFinishStudioStages,
+  buildGameAntiCheatReceipt,
   canApproveGameStage6,
   computeGameAuditFingerprint,
   createInitialNorthBarnMultiStudioState,
@@ -14,7 +16,11 @@ import {
   DEFAULT_GAME_PASS_SNAP_ASSIST,
   evaluateGameAuditReceipt,
   getEffectiveGameAssistPct,
+  isStudioStageUnlocked,
+  reconcileGameStudioRoomState,
   resolveGameStudioEngineLaunchPayload,
+  sanitizeGameArmedMagicTricks,
+  selectStudioProjectPreset,
   toggleArmedStageMagicTrick,
   type IsolatedStudioRoomState,
   type PersistedGameAntiCheatReceipt,
@@ -25,7 +31,6 @@ import {
   setSqliteReadOnlyMode,
   type ClientSqliteHubStatus,
 } from '../../hub/studioSqlitePersistence';
-import { runDeterministicAntiCheatSweep } from '../../physics-engine/aiTrainer';
 import {
   GameStudioWorkspace,
   getGameStage6AntiCheatBanner,
@@ -44,21 +49,7 @@ const MOCK_SQLITE_STATUS: ClientSqliteHubStatus = {
 function makeReceiptForRoom(
   room: IsolatedStudioRoomState
 ): PersistedGameAntiCheatReceipt {
-  const report = runDeterministicAntiCheatSweep({
-    cartridgeOrClub: room.selectedCartridgeOrClub,
-    ruleFence: room.gameRuleFence,
-    ageTier: room.ageTier,
-    iceGlideRetention: room.iceFriction,
-    hiddenAssistPct: getEffectiveGameAssistPct(
-      room.gameRuleFence,
-      room.passSnapAssist
-    ),
-  });
-  return {
-    fingerprint: computeGameAuditFingerprint(room),
-    auditedAtIso: '2026-12-09T12:00:00.000Z',
-    report,
-  };
+  return buildGameAntiCheatReceipt(room, '2026-12-09T12:00:00.000Z');
 }
 
 function renderGameWorkspace(
@@ -236,15 +227,19 @@ test('Stage 6 sign-off is gated in store and UI until a fresh passing sweep exis
     /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
   );
 
-  // Editing iceFriction after passing sweep makes Stage 6 stale and blocks approval again
+  // Editing iceFriction AFTER Stage 6 sign-off revokes highestApprovedStage 6 -> 5 while keeping Stage 6 unlocked
+  const postSignOffEditedRoom = reconcileGameStudioRoomState({
+    ...approved.studios.game,
+    iceFriction: 0.965,
+  });
+  assert.equal(postSignOffEditedRoom.highestApprovedStage, 5);
+  assert.equal(isStudioStageUnlocked(postSignOffEditedRoom, 6), true);
+
   const staleState = {
-    ...passingState,
+    ...approved,
     studios: {
-      ...passingState.studios,
-      game: {
-        ...passingState.studios.game,
-        iceFriction: 0.965,
-      },
+      ...approved.studios,
+      game: postSignOffEditedRoom,
     },
   };
   assert.equal(canApproveGameStage6(staleState.studios.game), false);
@@ -265,6 +260,39 @@ test('Stage 6 sign-off is gated in store and UI until a fresh passing sweep exis
   assert.match(
     stage6StaleHtml,
     /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
+  );
+
+  // Auto-Finish runs a real deterministic sweep and blocks Stage 6 sign-off when flagged
+  const honestAutoFinished = autoFinishStudioStages(
+    createInitialNorthBarnMultiStudioState(),
+    'game'
+  );
+  assert.equal(honestAutoFinished.studios.game.highestApprovedStage, 6);
+  assert.equal(
+    evaluateGameAuditReceipt(honestAutoFinished.studios.game).isFreshPass,
+    true
+  );
+
+  const flaggedAutoFinished = autoFinishStudioStages(
+    {
+      ...state,
+      studios: {
+        ...state.studios,
+        game: {
+          ...state.studios.game,
+          gameRuleFence: 'pure_beef',
+          passSnapAssist: 20,
+          gameAuditReceipt: null,
+        },
+      },
+    },
+    'game'
+  );
+  assert.equal(flaggedAutoFinished.studios.game.activeStage, 6);
+  assert.equal(flaggedAutoFinished.studios.game.highestApprovedStage, 5);
+  assert.equal(
+    evaluateGameAuditReceipt(flaggedAutoFinished.studios.game).status,
+    'flagged'
   );
 });
 
@@ -290,6 +318,10 @@ test('Deterministic 60fps engine launch mapper resolves HBHL clubs, ECS cartridg
   assert.equal(hbhlBarnstormers.engineTimeScale, 1.0);
   assert.equal(hbhlBarnstormers.effectiveAssistPct, 0);
   assert.equal(hbhlBarnstormers.activePolicyPatch.physicsParityLocked, true);
+  assert.ok(
+    hbhlBarnstormers.activePolicyPatch.reactionDelayMs >= 180,
+    'U18 launch reaction delay must respect >=180ms human floor'
+  );
   assert.equal(hbhlBarnstormers.gameGenome.homeTeam.abbr, 'TOR');
   assert.equal(
     hbhlBarnstormers.gameGenome.physics.glideFriction,
@@ -345,6 +377,21 @@ test('Deterministic 60fps engine launch mapper resolves HBHL clubs, ECS cartridg
   assert.equal(ecsMech.engineMode, 'ecs');
   assert.equal(ecsMech.ecsGenome.id, 'iron_crypt_tactics');
   assert.equal(ecsMech.ageTierId, 'u18');
+
+  // Under standard fence with omitted requestedDivision, club selection infers hbhl and ECS selection infers ecs
+  const standardClubLaunch = resolveGameStudioEngineLaunchPayload({
+    ...base,
+    gameRuleFence: 'standard',
+    selectedCartridgeOrClub: 'BSM · Barnstormers U14',
+  });
+  assert.equal(standardClubLaunch.engineMode, 'hbhl');
+
+  const standardEcsLaunch = resolveGameStudioEngineLaunchPayload({
+    ...base,
+    gameRuleFence: 'standard',
+    selectedCartridgeOrClub: 'ECS · Starfighter Canyon Run',
+  });
+  assert.equal(standardEcsLaunch.engineMode, 'ecs');
 });
 
 test('Synchronous Stage Magic conflict reporting blocks HBHL arcade tricks without mutating state and App.tsx wires sync persistence', () => {
@@ -396,6 +443,39 @@ test('Synchronous Stage Magic conflict reporting blocks HBHL arcade tricks witho
     appSource.includes("handleToggleStageMagicArm('game', trickId)"),
     'GameStudioWorkspace must use synchronous handleToggleStageMagicArm'
   );
+  assert.ok(
+    appSource.includes('onOpen3DGameEngine={() => handleLaunchGameStudioEngine()}'),
+    'TopBar and UnifiedHubLanding must route 60fps Game Engine launches through handleLaunchGameStudioEngine'
+  );
+
+  // Arming arcade tricks in pure_beef and switching back to hbhl_sim strips forbidden tricks
+  const pureBeefWithCheats: IsolatedStudioRoomState = {
+    ...initial.studios.game,
+    gameRuleFence: 'pure_beef',
+    armedMagicTrickIds: [
+      'magic_peppers_ghost',
+      'magic_hit_stop_freeze',
+      'magic_rubber_band_magnet',
+    ],
+  };
+  assert.deepEqual(
+    sanitizeGameArmedMagicTricks(
+      'hbhl_sim',
+      pureBeefWithCheats.armedMagicTrickIds
+    ),
+    ['magic_peppers_ghost']
+  );
+  const switchedToHbhl = selectStudioProjectPreset(
+    {
+      ...initial,
+      studios: { ...initial.studios, game: pureBeefWithCheats },
+    },
+    'game',
+    'prj_hbhl_hockey'
+  );
+  assert.deepEqual(switchedToHbhl.studios.game.armedMagicTrickIds, [
+    'magic_peppers_ghost',
+  ]);
 });
 
 test('Stage 2 renders accessible Pin and Remove vault controls and labeled rigConnects input', () => {
@@ -410,8 +490,9 @@ test('Stage 2 renders accessible Pin and Remove vault controls and labeled rigCo
   assert.ok(stage2Html.includes('id="game-rig-connects-input"'));
   assert.ok(stage2Html.includes('Gameplay Connection Note'));
 
-  // Accessible Pin & Remove controls with 44x44px tap targets, focus-visible, and motion-reduce
-  assert.ok(stage2Html.includes('aria-label="Unpin North Barn Timber Arena'));
+  // Accessible Pin & Remove controls with state-invariant aria-label + aria-pressed, 44x44px tap targets, focus-visible, and motion-reduce
+  assert.ok(stage2Html.includes('aria-label="Pin North Barn Timber Arena'));
+  assert.ok(stage2Html.includes('aria-pressed="true"'));
   assert.ok(stage2Html.includes('aria-label="Remove North Barn Timber Arena'));
   assert.ok(stage2Html.includes('min-h-[44px] min-w-[44px]'));
   assert.ok(stage2Html.includes('motion-reduce:transition-none'));
@@ -536,4 +617,61 @@ test('SQLite round-trip persists Game Studio physics, cartridge, armed tricks, a
   assert.equal(legacyGame.gameAuditReceipt, null);
   assert.equal(legacyGame.selectedCartridgeOrClub, 'BSM · Barnstormers U14');
   assert.equal(evaluateGameAuditReceipt(legacyGame).status, 'unaudited');
+
+  // 3. Legacy/corrupted row with highestApprovedStage=6 and malformed violations=[null] demotes approval to 5 and drops bad receipt
+  storedRooms.set('game', {
+    studioId: 'game',
+    projectTitle: 'Corrupted Receipt Project',
+    kindTag: 'HBHL',
+    activeStage: 6,
+    highestApprovedStage: 6,
+    directorMode: 'co_direct',
+    storyOrConceptText: 'Corrupted receipt test',
+    lockedStyleId: 'game_timber_barn_pbr',
+    gameRuleFence: 'hbhl_sim',
+    appHeadline: '',
+    appPrimaryCta: '',
+    roomExtraJson: JSON.stringify({
+      armedMagicTrickIds: [
+        'magic_anticipation_windup',
+        'magic_rubber_band_magnet',
+      ],
+      gameAuditReceipt: {
+        fingerprint: 'v1|corrupt',
+        auditedAtIso: '2026-12-09T00:00:00.000Z',
+        report: {
+          passed: false,
+          deterministicVerified: true,
+          fairPlayScore: 40,
+          skillScore: 50,
+          ticksSimulated: 90,
+          effectiveGlideFriction: 0.18,
+          reactionDelayMs: 205,
+          physicsParityLocked: false,
+          violations: [null],
+          summary: 'Malformed violation item',
+        },
+      },
+    }),
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  const corruptedHydrated = await loadAllPersistedStudioStateFromSqlite(
+    createInitialNorthBarnMultiStudioState()
+  );
+  assert.equal(corruptedHydrated.ok, true);
+  if (corruptedHydrated.ok) {
+    const cleanedGame = corruptedHydrated.hydratedState.studios.game;
+    assert.equal(cleanedGame.gameAuditReceipt, null);
+    assert.equal(cleanedGame.highestApprovedStage, 5);
+    assert.deepEqual(cleanedGame.armedMagicTrickIds, [
+      'magic_anticipation_windup',
+    ]);
+    // Stage 3 SSR renders cleanly without throwing on malformed violations
+    const stage3CleanedHtml = renderGameWorkspace({
+      ...cleanedGame,
+      activeStage: 3,
+    });
+    assert.ok(stage3CleanedHtml.includes('Audit Pending'));
+  }
 });
