@@ -6,7 +6,6 @@ import {
   encodeEcsWire,
   type EcsGameGenome,
 } from '../ecs-engine/ecsWire';
-import { buildStandalonePlayable3DGameHtml } from '../ecs-engine/standaloneGameExporter';
 import type { TrainedAiPolicy } from '../physics-engine/aiTrainer';
 import {
   AGE_COACHING_TIERS,
@@ -63,6 +62,7 @@ export function EngineExportModal({
   onExportGLB,
 }: EngineExportModalProps) {
   const [busy, setBusy] = useState(false);
+  const [busyHtml, setBusyHtml] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useDialogA11y({ open, onClose, containerRef: dialogRef });
@@ -132,15 +132,24 @@ export function EngineExportModal({
     });
   };
 
-  const handleDownloadStandaloneHtmlGame = () => {
-    const html = buildStandalonePlayable3DGameHtml(ecsGenome);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${slug}_playable_3d_game.html`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const handleDownloadStandaloneHtmlGame = async () => {
+    if (busyHtml) return;
+    setBusyHtml(true);
+    try {
+      const { buildStandalonePlayable3DGameHtml } = await import(
+        '../ecs-engine/standaloneGameExporter'
+      );
+      const html = buildStandalonePlayable3DGameHtml(ecsGenome);
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}_playable_3d_game.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally {
+      setBusyHtml(false);
+    }
   };
 
   const handleGlb = async () => {
@@ -186,8 +195,9 @@ export function EngineExportModal({
         <div className="mt-5 flex flex-col gap-2.5">
           <button
             type="button"
+            disabled={busyHtml}
             onClick={handleDownloadStandaloneHtmlGame}
-            className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 text-slate-950 text-sm font-bold hover:bg-emerald-400 cursor-pointer text-left flex items-center justify-between"
+            className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 text-slate-950 text-sm font-bold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between"
           >
             <span>
               Download Standalone Playable 3D Web Game (.HTML)
