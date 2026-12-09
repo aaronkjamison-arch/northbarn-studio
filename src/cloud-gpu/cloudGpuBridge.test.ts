@@ -13,6 +13,7 @@ import {
   build48GbPodBootstrapScript,
   buildAutoStyleSwitchWorkflow,
   clampVaceStrength,
+  compileShotPackTo48GbWorkflows,
   estimate48GbJobRun,
   isPrivateOrReservedIp,
   nextJobPollFailureState,
@@ -105,6 +106,86 @@ test('build48GbComfyWorkflow enforces VACE [0.55..0.85] clamp, 3D TorchCompile g
   assert.equal(master4k.promptGraph['7'].class_type, 'SeedVR2TemporalChunk');
   assert.equal(master4k.promptGraph['7'].inputs.chunk_size, 17);
   assert.equal(master4k.promptGraph['5'].inputs.target_width, 3840);
+
+  // controlVideoName wires LoadVideo -> WanVaceToVideo.inputs.control_video
+  const withControl = build48GbComfyWorkflow({
+    pipelineId: 'wan22_vace_48gb',
+    prompt: 'Starlight clearing crane push',
+    controlVideoName: 'beat01_aov_control.webm',
+  });
+  assert.equal(withControl.promptGraph['15'].class_type, 'LoadVideo');
+  assert.equal(withControl.promptGraph['15'].inputs.file, 'beat01_aov_control.webm');
+  assert.deepEqual(withControl.promptGraph['8'].inputs.control_video, ['15', 0]);
+});
+
+test('compileShotPackTo48GbWorkflows wires controlVideoName and splits 360-frame scenes into deterministic overlapping <= 121-frame segments', async () => {
+  const {
+    buildRunPodAntigravityShotPack,
+    createInitialNorthBarnMultiStudioState,
+  } = await import('../hub/northBarnStudioStore');
+  const { normalizeShotPackToV3 } = await import('../hub/shotPackV3');
+
+  const state = createInitialNorthBarnMultiStudioState();
+  const beat1V2 = buildRunPodAntigravityShotPack(state.studios.film, {
+    ...state.studios.film.filmScenes[0],
+    startSec: 0,
+    endSec: 15, // 15s @ 24fps = 360 frames
+    controlVideoFilename: 'beat01_360f_aov.webm',
+  });
+  const beat1V3 = normalizeShotPackToV3(beat1V2).shotPack!;
+  assert.equal(beat1V3.timing.frameCount, 360);
+
+  const plan = compileShotPackTo48GbWorkflows(beat1V3, {
+    inputImageName: 'beat01_start.png',
+    vramTotalMiB: 48000,
+    seed: 1000,
+  });
+
+  assert.equal(plan.schemaVersion, 'northbarn.shotpack.v3');
+  assert.equal(plan.totalFrames, 360);
+  assert.equal(plan.minVramFloorMiB, 44000);
+  assert.equal(plan.allowHighVramFlag, false);
+  assert.ok(plan.estimatedPeakVramGb <= 36.4);
+  assert.equal(plan.vramProfile, 'northbarn-48gb-smart-swap');
+  assert.equal(plan.controlVideoName, 'beat01_360f_aov.webm');
+  assert.ok(plan.segments.length >= 3 && plan.segments.length <= 4);
+
+  // Verify complete deterministic coverage [0 .. 359] with overlap and <= 121 frames per segment
+  assert.equal(plan.segments[0].startFrame, 0);
+  assert.equal(plan.segments[plan.segments.length - 1].endFrame, 359);
+  for (let i = 0; i < plan.segments.length; i += 1) {
+    const seg = plan.segments[i];
+    assert.ok(seg.frameCount >= 33 && seg.frameCount <= 121);
+    assert.equal(seg.workflow.promptGraph['15'].class_type, 'LoadVideo');
+    assert.equal(seg.workflow.promptGraph['15'].inputs.file, 'beat01_360f_aov.webm');
+    assert.deepEqual(seg.workflow.promptGraph['8'].inputs.control_video, ['15', 0]);
+    assert.equal(seg.workflow.promptGraph['8'].inputs.length, seg.frameCount);
+    if (i > 0) {
+      const prev = plan.segments[i - 1];
+      assert.ok(seg.startFrame <= prev.endFrame, 'Consecutive segments must overlap');
+      assert.ok(seg.overlapWithPreviousFrames >= 9);
+      assert.equal(prev.overlapWithNextFrames, seg.overlapWithPreviousFrames);
+    }
+  }
+
+  // Deterministic across repeated runs
+  const plan2 = compileShotPackTo48GbWorkflows(beat1V3, {
+    inputImageName: 'beat01_start.png',
+    vramTotalMiB: 48000,
+    seed: 1000,
+  });
+  assert.deepEqual(plan2, plan);
+
+  // Fail-closed VRAM floor enforcement (< 44,000 MiB)
+  assert.throws(
+    () => compileShotPackTo48GbWorkflows(beat1V3, { vramTotalMiB: 24576 }),
+    /44000 MiB/
+  );
+
+  // Fail-closed on invalid shot pack
+  assert.throws(() =>
+    compileShotPackTo48GbWorkflows({ schemaVersion: 'unknown.v0' })
+  );
 });
 
 test('parseComfySystemStats and estimate48GbJobRun classify T4 vs 48 GB Sweet Spot accurately', () => {

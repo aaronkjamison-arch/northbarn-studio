@@ -18,6 +18,7 @@ import {
   clampShotPackBpm,
   clampVaceStrength,
 } from '../hub/shotPackGuardrails';
+import { normalizeShotPackToV3 } from '../hub/shotPackV3';
 import {
   VALID_LIVE_TOOLS,
   type LiveToolName,
@@ -510,36 +511,137 @@ export function enforceTaskGuardOnPlan(
   };
 }
 
+function isValidPngDataUrl(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    url.startsWith('data:image/png;base64,') &&
+    url.length >= 120
+  );
+}
+
+function isValidWebmDataUrl(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    /^data:video\/webm(?:;[a-zA-Z0-9.=_-]+)*;base64,/.test(url) &&
+    url.length >= 64
+  );
+}
+
 /**
- * Post-execution receipt check: verifies a captured Shot Pack actually contains 4 real
- * rendered data:image/png frames (not empty strings or stub placeholders).
+ * Post-execution receipt check: normalizes supported shot-pack schemas
+ * (`northbarn.shotpack.v3`, `northbarn.shotpack.v2`, `loom3d.wan22_shot_pack.v2`,
+ * `nbs.runpod-cloud48.v2`, and flat `Wan22ShotPack` objects) and verifies real
+ * rendered PNG frame receipts, optional WebM control-video receipts, and VACE
+ * strength bounds `[0.55, 0.85]`.
  */
-export function verifyShotPackArtifactReceipt(pack: {
-  startFrameDataUrl?: string;
-  midFrameDataUrl?: string;
-  endFrameDataUrl?: string;
-  aovDepthNormalDataUrl?: string;
-  recommendedVaceStrength?: number;
-} | null): { valid: boolean; reason: string } {
-  if (!pack) {
+export function verifyShotPackArtifactReceipt(
+  pack: unknown
+): { valid: boolean; reason: string } {
+  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) {
     return {
       valid: false,
       reason: 'No Shot Pack object produced by Cinema viewport.',
     };
   }
+  const record = pack as Record<string, unknown>;
+
+  const hasSchemaDiscriminator =
+    typeof record.schemaVersion === 'string' || typeof record.schema === 'string';
+
+  if (hasSchemaDiscriminator) {
+    const norm = normalizeShotPackToV3(record);
+    if (!norm.valid || !norm.shotPack) {
+      return {
+        valid: false,
+        reason: `Shot Pack schema validation failed (${norm.sourceSchema}): ${norm.violations
+          .map((v) => `${v.field}: ${v.message}`)
+          .join('; ')}`,
+      };
+    }
+
+    const canonical = norm.shotPack;
+    const anchors = canonical.vace3DAnchors;
+    const requiredFrames: Array<[string, string | null]> = [
+      ['Start 0%', anchors.start_image],
+      ['End 100%', anchors.end_image],
+      ['Depth+Normal AOV', anchors.aov_depth_normal],
+    ];
+    if (
+      norm.sourceSchema === 'loom3d.wan22_shot_pack.v2' ||
+      anchors.mid_image !== null
+    ) {
+      requiredFrames.splice(1, 0, ['Mid 50%', anchors.mid_image]);
+    }
+
+    for (const [label, url] of requiredFrames) {
+      if (!isValidPngDataUrl(url)) {
+        return {
+          valid: false,
+          reason: `Missing or synthetic ${label} PNG frame receipt.`,
+        };
+      }
+    }
+
+    if (
+      anchors.control_video_webm !== null &&
+      !isValidWebmDataUrl(anchors.control_video_webm)
+    ) {
+      return {
+        valid: false,
+        reason: 'Malformed or synthetic WebM control-video receipt.',
+      };
+    }
+
+    const vace = canonical.spatial3DGuide.vaceControlStrength;
+    if (
+      !Number.isFinite(vace) ||
+      vace < VACE_STRENGTH_MIN ||
+      vace > VACE_STRENGTH_MAX
+    ) {
+      return {
+        valid: false,
+        reason: `VACE strength ${String(vace)} violated [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}] hard restriction.`,
+      };
+    }
+
+    const webmSuffix = anchors.control_video_webm ? ' + WebM control video' : '';
+    return {
+      valid: true,
+      reason: `Verified ${requiredFrames.length} real PNG anchors${webmSuffix} + VACE ${vace.toFixed(2)} receipt (${canonical.schemaVersion}).`,
+    };
+  }
+
+  // Flat Wan22ShotPack object path (Cinema Stage viewport capture)
+  if (typeof record.manifestJson === 'string' && record.manifestJson.trim().length > 0) {
+    let parsedManifest: unknown;
+    try {
+      parsedManifest = JSON.parse(record.manifestJson);
+    } catch {
+      return {
+        valid: false,
+        reason: 'Malformed manifestJson in Shot Pack.',
+      };
+    }
+    const norm = normalizeShotPackToV3(parsedManifest);
+    if (!norm.valid) {
+      return {
+        valid: false,
+        reason: `Embedded manifestJson failed validation: ${norm.violations
+          .map((v) => `${v.field}: ${v.message}`)
+          .join('; ')}`,
+      };
+    }
+  }
+
   const frames = [
-    ['Start 0%', pack.startFrameDataUrl],
-    ['Mid 50%', pack.midFrameDataUrl],
-    ['End 100%', pack.endFrameDataUrl],
-    ['Depth+Normal AOV', pack.aovDepthNormalDataUrl],
+    ['Start 0%', record.startFrameDataUrl],
+    ['Mid 50%', record.midFrameDataUrl],
+    ['End 100%', record.endFrameDataUrl],
+    ['Depth+Normal AOV', record.aovDepthNormalDataUrl],
   ] as const;
 
   for (const [label, url] of frames) {
-    if (
-      typeof url !== 'string' ||
-      !url.startsWith('data:image/png;base64,') ||
-      url.length < 120
-    ) {
+    if (!isValidPngDataUrl(url)) {
       return {
         valid: false,
         reason: `Missing or synthetic ${label} PNG frame receipt.`,
@@ -547,7 +649,19 @@ export function verifyShotPackArtifactReceipt(pack: {
     }
   }
 
-  const vace = Number(pack.recommendedVaceStrength ?? Number.NaN);
+  if (
+    record.controlVideoDataUrl !== undefined &&
+    record.controlVideoDataUrl !== null &&
+    record.controlVideoDataUrl !== '' &&
+    !isValidWebmDataUrl(record.controlVideoDataUrl)
+  ) {
+    return {
+      valid: false,
+      reason: 'Malformed or synthetic WebM control-video receipt.',
+    };
+  }
+
+  const vace = Number(record.recommendedVaceStrength ?? Number.NaN);
   if (
     !Number.isFinite(vace) ||
     vace < VACE_STRENGTH_MIN ||
@@ -555,13 +669,14 @@ export function verifyShotPackArtifactReceipt(pack: {
   ) {
     return {
       valid: false,
-      reason: `VACE strength ${String(pack.recommendedVaceStrength)} violated [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}] hard restriction.`,
+      reason: `VACE strength ${String(record.recommendedVaceStrength)} violated [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}] hard restriction.`,
     };
   }
 
+  const webmSuffix = record.controlVideoDataUrl ? ' + WebM control video' : '';
   return {
     valid: true,
-    reason: `Verified 4 real PNG anchors + VACE ${vace.toFixed(2)} receipt.`,
+    reason: `Verified 4 real PNG anchors${webmSuffix} + VACE ${vace.toFixed(2)} receipt.`,
   };
 }
 

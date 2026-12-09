@@ -179,3 +179,97 @@ test('enforceTaskGuardOnPlan aligns VACE, Ruskin intensity, and BPM bounds with 
   assert.ok(nanPack);
   assert.equal(nanPack.args.vaceStrength, clampVaceStrength(Number.NaN));
 });
+
+test('verifyShotPackArtifactReceipt normalizes v3, v2, and loom3d.wan22_shot_pack.v2 manifests and validates PNG/WebM receipts', async () => {
+  const {
+    buildRunPodAntigravityShotPack,
+    createInitialNorthBarnMultiStudioState,
+  } = await import('../hub/northBarnStudioStore');
+  const { normalizeShotPackToV3 } = await import('../hub/shotPackV3');
+
+  const validPng = 'data:image/png;base64,' + 'A'.repeat(160);
+  const validWebm = 'data:video/webm;base64,' + 'B'.repeat(96);
+  const state = createInitialNorthBarnMultiStudioState();
+  const v2Pack = buildRunPodAntigravityShotPack(state.studios.film, {
+    ...state.studios.film.filmScenes[0],
+    start3DSnapUrl: validPng,
+    end3DSnapUrl: validPng,
+    aov3DSnapUrl: validPng,
+    controlVideoDataUrl: validWebm,
+    controlVideoFilename: 'beat01_control.webm',
+    controlVideoDurationSec: 15,
+    controlVideoFrameCount: 360,
+  });
+
+  // Valid northbarn.shotpack.v2 passes
+  const v2Receipt = verifyShotPackArtifactReceipt(v2Pack);
+  assert.equal(v2Receipt.valid, true, v2Receipt.reason);
+  assert.ok(v2Receipt.reason.includes('WebM'));
+
+  // Valid northbarn.shotpack.v3 passes
+  const v3Norm = normalizeShotPackToV3(v2Pack);
+  assert.equal(v3Norm.valid, true);
+  const v3Receipt = verifyShotPackArtifactReceipt(v3Norm.shotPack);
+  assert.equal(v3Receipt.valid, true, v3Receipt.reason);
+
+  // Synthetic/missing PNG on v3 fails
+  const badV3 = {
+    ...v3Norm.shotPack!,
+    vace3DAnchors: {
+      ...v3Norm.shotPack!.vace3DAnchors,
+      start_image: 'data:image/png;base64,stub',
+    },
+  };
+  assert.equal(verifyShotPackArtifactReceipt(badV3).valid, false);
+
+  // Synthetic WebM on v3 fails
+  const badWebmV3 = {
+    ...v3Norm.shotPack!,
+    vace3DAnchors: {
+      ...v3Norm.shotPack!.vace3DAnchors,
+      control_video_webm: 'data:video/webm;base64,tiny',
+    },
+  };
+  assert.equal(verifyShotPackArtifactReceipt(badWebmV3).valid, false);
+
+  // Valid loom3d.wan22_shot_pack.v2 passes
+  const loomManifest = {
+    schema: 'loom3d.wan22_shot_pack.v2',
+    id: 'shotpack_test',
+    createdAtIso: new Date().toISOString(),
+    venue: { stageMode: 'indoor_room', roomId: 'recording_loft', venueLabel: 'Recording Loft' },
+    camera: { rigMode: 'crane', focalLengthMm: 35, recommendedVaceStrength: 0.72 },
+    vaceControlInputs: {
+      start_image: validPng,
+      mid_reference_image: validPng,
+      end_image: validPng,
+      static_aov_depth_normal: validPng,
+      control_video: {
+        filename: 'loft_aov.webm',
+        mimeType: 'video/webm',
+        durationSec: 4,
+        fps: 24,
+        frameCount: 96,
+        byteLength: 42000,
+        vaceControlStrength: 0.72,
+        dataUrl: validWebm,
+      },
+    },
+    beatFx: {
+      preset: 'starlight_motes',
+      bpm: 124,
+      intensity: 0.64,
+      ruskinMaxLuminance: 0.84,
+      maxFlashHz: 3.0,
+    },
+    prompt: 'Warm lantern stage',
+  };
+  const loomReceipt = verifyShotPackArtifactReceipt(loomManifest);
+  assert.equal(loomReceipt.valid, true, loomReceipt.reason);
+
+  // Unknown schema fails closed
+  assert.equal(
+    verifyShotPackArtifactReceipt({ schemaVersion: 'unknown.v99' }).valid,
+    false
+  );
+});

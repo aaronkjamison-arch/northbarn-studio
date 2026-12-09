@@ -5,6 +5,19 @@ import {
   type IndoorRoomPresetId,
 } from '../world/cinemaStageStudio';
 import type { CinemaRigMode } from '../world/worldGenome';
+import {
+  FOCAL_LENGTH_MM_DEFAULT,
+  MAX_SAFE_FLASH_HZ,
+  SHOT_PACK_BPM_DEFAULT,
+  normalizeShotPackTiming,
+  resolveSilentActingAllowSinging,
+} from './shotPackGuardrails';
+import {
+  SHOT_PACK_V3_SCHEMA,
+  normalizeShotPackToV3,
+  type CanonicalShotPackPipelineId,
+  type NorthBarnShotPackV3,
+} from './shotPackV3';
 
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive'] as const;
 
@@ -722,38 +735,166 @@ export function buildNorthBarnDriveJobPayload(params: {
 }): {
   jobId: string;
   filename: string;
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> & {
+    schema: 'nbs.runpod-cloud48.v2';
+    kind: CanonicalShotPackPipelineId;
+    shotPack: NorthBarnShotPackV3;
+    shotPackManifest: NorthBarnShotPackV3;
+  };
 } {
   const safeSlug = params.projectId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
   const jobId = `job_${safeSlug}_b${params.beat.beatNumber}_${Date.now()}`;
+  const isS2V = params.beat.toolMix.includes('vocal_lipsync_s2v');
+  const pipelineId: CanonicalShotPackPipelineId = isS2V
+    ? 'wan22_s2v_48gb'
+    : 'wan22_vace_48gb';
+  const createdAt = new Date().toISOString();
+  const clampedVace = clampSafeVace(params.beat.vaceStrength);
+  const clampedRuskin = clampSafeRuskin(params.beat.fxIntensity);
+  const timing = normalizeShotPackTiming(params.beat.inSec, params.beat.outSec);
+  const silentActingLocked = !isS2V;
+  const allowSinging = resolveSilentActingAllowSinging(
+    silentActingLocked,
+    isS2V ? 1 : 0
+  );
+
+  let canonicalShotPack: NorthBarnShotPackV3 | null = null;
+  if (
+    params.shotPackManifestJson !== undefined &&
+    params.shotPackManifestJson !== null
+  ) {
+    let parsed: unknown = params.shotPackManifestJson;
+    if (typeof parsed === 'string') {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        throw new Error(
+          'shotPackManifestJson string is not valid JSON for Drive job payload.'
+        );
+      }
+    }
+    const norm = normalizeShotPackToV3(parsed);
+    if (!norm.valid || !norm.shotPack) {
+      throw new Error(
+        `Invalid shotPackManifestJson: ${norm.violations
+          .map((v) => `${v.field}: ${v.message}`)
+          .join('; ')}`
+      );
+    }
+    canonicalShotPack = {
+      ...norm.shotPack,
+      pipelineId,
+      projectId: params.projectId || norm.shotPack.projectId,
+      projectTitle: params.projectTitle || norm.shotPack.projectTitle,
+      beatNumber:
+        typeof params.beat.beatNumber === 'number' &&
+        Number.isFinite(params.beat.beatNumber) &&
+        params.beat.beatNumber >= 1
+          ? Math.round(params.beat.beatNumber)
+          : norm.shotPack.beatNumber,
+    };
+  }
+
+  if (!canonicalShotPack) {
+    const safeBeatNumber =
+      typeof params.beat.beatNumber === 'number' &&
+      Number.isFinite(params.beat.beatNumber) &&
+      params.beat.beatNumber >= 1
+        ? Math.round(params.beat.beatNumber)
+        : 1;
+    canonicalShotPack = {
+      schemaVersion: SHOT_PACK_V3_SCHEMA,
+      sourceSchema: 'nbs.runpod-cloud48.v2',
+      pipelineId,
+      projectId: params.projectId,
+      projectTitle: params.projectTitle,
+      songLabel: '',
+      bpm: SHOT_PACK_BPM_DEFAULT,
+      maxFlashHz: MAX_SAFE_FLASH_HZ,
+      runnerTargets: [
+        'runpod_serverless',
+        'antigravity_local',
+        'google_drive_bridge',
+      ],
+      beatNumber: safeBeatNumber,
+      actLabel: params.beat.sectionLabel,
+      sceneTitle: params.beat.sectionLabel,
+      timing,
+      lockedStyle: {
+        id: 'style_northbarn_cloud48',
+        title: 'NorthBarn 48GB Cloud Style',
+        mediumPrompt:
+          params.beat.plainAction ||
+          'Grounded painted cinema (<= 84% Ruskin ceiling).',
+        ruskinLuminanceCap: clampedRuskin,
+      },
+      performanceRules: {
+        silentActingLocked,
+        allowSinging,
+        continuityLock: 'northbarn_cloud48_drive_lock',
+      },
+      spatial3DGuide: {
+        sceneKey: 'clearing',
+        shotScale: 'Medium Wide',
+        cameraMove: 'crane',
+        focalLengthMm: FOCAL_LENGTH_MM_DEFAULT,
+        vaceControlStrength: clampedVace,
+        startCameraTransform: { fovDeg: 35, zMeters: 6.8, yawDeg: 0 },
+        endCameraTransform: { fovDeg: 34, zMeters: 5.4, yawDeg: 8 },
+      },
+      dualMasterCameras: {
+        masterA_16x9: { resolution: '3840x2160', fovDeg: 34 },
+        masterB_9x16: {
+          resolution: '1080x1920',
+          fovDeg: 40,
+          mobileSafeBox: true,
+        },
+      },
+      vace3DAnchors: {
+        rendererEngine: 'threejs_stage_v2',
+        start_image: null,
+        mid_image: null,
+        end_image: null,
+        aov_depth_normal: null,
+        control_video_webm: null,
+        control_video_filename: null,
+        control_video_duration_sec: null,
+        control_video_frames: null,
+        control_video_byte_length: null,
+      },
+      pinnedWorldBibleRefs: [],
+      directorPrompt: params.beat.plainAction,
+      exportedAtIso: createdAt,
+    };
+  }
+
   return {
     jobId,
     filename: `${jobId}.json`,
     payload: {
       schema: 'nbs.runpod-cloud48.v2',
       jobId,
-      kind: params.beat.toolMix.includes('vocal_lipsync_s2v')
-        ? 'film_ultra96_v2v_s2v'
-        : 'film_ultra96_v2v',
-      createdAt: new Date().toISOString(),
+      kind: pipelineId,
+      createdAt,
       sourceEngine: 'loom3d_blender_free_stage_v2',
       projectId: params.projectId,
       projectTitle: params.projectTitle,
       beat: {
         beatNumber: params.beat.beatNumber,
         sectionLabel: params.beat.sectionLabel,
-        inSec: params.beat.inSec,
-        outSec: params.beat.outSec,
+        inSec: timing.startSec,
+        outSec: timing.endSec,
         plainAction: params.beat.plainAction,
-        vaceStrength: clampSafeVace(params.beat.vaceStrength),
-        ruskinCap: clampSafeRuskin(params.beat.fxIntensity),
+        vaceStrength: clampedVace,
+        ruskinCap: clampedRuskin,
         lock4PrerollSec: 1.0,
         lock4TailTrimSec: 0.25,
         master4k: params.beat.toolMix.includes('master_4k_finish'),
         toolMix: params.beat.toolMix,
       },
       temporalAovFused: true,
-      shotPackManifest: params.shotPackManifestJson ?? null,
+      shotPack: canonicalShotPack,
+      shotPackManifest: canonicalShotPack,
     },
   };
 }

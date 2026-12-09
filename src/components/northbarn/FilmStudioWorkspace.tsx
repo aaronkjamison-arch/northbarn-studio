@@ -28,6 +28,10 @@ import {
   type VideoBeatCard,
   type VideoProjectPlan,
 } from '../../hub/studioHubPlanner';
+import {
+  buildNorthBarnShotPackBundleV3,
+  normalizeShotPackToV3,
+} from '../../hub/shotPackV3';
 import type { ProjectAudioManifest } from '../../hub/projectMediaStore';
 import {
   StudioAudioPlayer,
@@ -805,7 +809,16 @@ export function FilmStudioWorkspace({
     scene: FilmSceneBlockCard,
     mode: 'download_and_runpod' | 'drive_queue'
   ): Promise<string> => {
-    const shotPack = buildRunPodAntigravityShotPack(room, scene);
+    const legacyShotPack = buildRunPodAntigravityShotPack(room, scene);
+    const normalized = normalizeShotPackToV3(legacyShotPack);
+    if (!normalized.valid || !normalized.shotPack) {
+      throw new Error(
+        `Shot pack normalization failed: ${normalized.violations
+          .map((v) => `${v.field}: ${v.message}`)
+          .join('; ')}`
+      );
+    }
+    const shotPack = normalized.shotPack;
     const fileName = `where-starlight-falls-beat-${String(
       scene.beatNumber
     ).padStart(2, '0')}-shotpack.json`;
@@ -848,7 +861,7 @@ export function FilmStudioWorkspace({
       setStage5NoticeIsError(false);
       return (
         parsed.message ||
-        `Exported ${fileName} locally (northbarn.shotpack.v2) — not queued on RunPod Serverless.`
+        `Exported ${fileName} locally (northbarn.shotpack.v3) — not queued on RunPod Serverless.`
       );
     } catch (err) {
       downloadJsonFile(fileName, shotPack);
@@ -3169,17 +3182,17 @@ export function FilmStudioWorkspace({
                   const allPacks = room.filmScenes.map((sc) =>
                     buildRunPodAntigravityShotPack(room, sc)
                   );
+                  const bundle = buildNorthBarnShotPackBundleV3({
+                    projectId: room.activeProjectId,
+                    projectTitle: room.projectTitle,
+                    shotPacks: allPacks,
+                  });
                   downloadJsonFile(
                     'where-starlight-falls-all-12-shotpacks.json',
-                    {
-                      projectId: room.activeProjectId,
-                      projectTitle: room.projectTitle,
-                      totalScenes: allPacks.length,
-                      shotPacks: allPacks,
-                    }
+                    bundle
                   );
                   setStage5Notice(
-                    'Downloaded complete 12-Scene Shot Pack bundle (where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.'
+                    'Downloaded complete 12-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.'
                   );
                 }}
                 className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
@@ -3510,15 +3523,16 @@ export function FilmStudioWorkspace({
                   const allPacks = room.filmScenes.map((sc) =>
                     buildRunPodAntigravityShotPack(room, sc)
                   );
+                  const bundle = buildNorthBarnShotPackBundleV3({
+                    projectId: room.activeProjectId,
+                    projectTitle: room.projectTitle,
+                    colorGrade: selectedColorLook,
+                    dualMasters: ['16:9_3840x2160_fov34', '9:16_1080x1920_fov40'],
+                    shotPacks: allPacks,
+                  });
                   downloadJsonFile(
                     'where-starlight-falls-dual-master-bundle.json',
-                    {
-                      projectId: room.activeProjectId,
-                      projectTitle: room.projectTitle,
-                      colorGrade: selectedColorLook,
-                      dualMasters: ['16:9_3840x2160_fov34', '9:16_1080x1920_fov40'],
-                      scenes: allPacks,
-                    }
+                    bundle
                   );
                 }}
                 className="min-h-[42px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)]"
