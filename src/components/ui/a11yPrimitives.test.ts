@@ -370,8 +370,99 @@ test('migrated drawers, modals, and studios emit connected Tabs, ToggleButton, a
   assert.match(appStage2Html, /aria-pressed="true"/);
   assert.match(appStage2Html, /aria-pressed="false"/);
 
-  // Static guardrail: all 8 migrated tablist files use shared Tabs primitives
+  const appStage7Html = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 7 },
+      onUpdateRoom: () => {},
+      onSelectDirectorMode: () => {},
+      onOpenSnapTab: () => {},
+      onAskJarvisQuickPrompt: () => {},
+      onAutoFinishAllStages: () => {},
+      onApproveCurrentStage: () => {},
+      onBounceBackStage: () => {},
+      onAddVaultEntity: () => {},
+    })
+  );
+  const stage7Tablists = appStage7Html.match(/role="tablist"/g) ?? [];
+  assert.equal(stage7Tablists.length, 2, 'Stage 7 must render two tablists');
+  assert.match(appStage7Html, /aria-label="Desktop Dark Preview Navigation"/);
+  assert.match(appStage7Html, /aria-label="Mobile Sunlight Preview Navigation"/);
+
+  const stage7Tabpanels = appStage7Html.match(/role="tabpanel"/g) ?? [];
+  assert.equal(stage7Tabpanels.length, 2, 'Stage 7 must render two active tabpanels');
+
+  // Roving tabIndex: 2 selected tabs (tabIndex=0) and 4 unselected tabs (tabIndex=-1)
+  const selectedTabs = [
+    ...appStage7Html.matchAll(
+      /<button[^>]*role="tab"[^>]*id="([^"]+)"[^>]*aria-selected="true"[^>]*aria-controls="([^"]+)"[^>]*tabindex="0"[^>]*>/g
+    ),
+  ];
+  assert.equal(selectedTabs.length, 2, 'Stage 7 must have 2 selected tabs with tabIndex=0 and aria-controls');
+  const unselectedTabs = [
+    ...appStage7Html.matchAll(
+      /<button[^>]*role="tab"[^>]*id="([^"]+)"[^>]*aria-selected="false"[^>]*tabindex="-1"[^>]*>/g
+    ),
+  ];
+  assert.equal(unselectedTabs.length, 4, 'Stage 7 must have 4 unselected tabs with tabIndex=-1');
+
+  const panelTags = [
+    ...appStage7Html.matchAll(
+      /<div[^>]*role="tabpanel"[^>]*id="([^"]+)"[^>]*aria-labelledby="([^"]+)"[^>]*>/g
+    ),
+  ];
+  assert.equal(panelTags.length, 2, 'Stage 7 must have 2 tabpanels with id and aria-labelledby');
+
+  const tabIds = selectedTabs.map((m) => m[1]);
+  const controlledPanelIds = selectedTabs.map((m) => m[2]);
+  const panelIds = panelTags.map((m) => m[1]);
+  const panelLabelledByIds = panelTags.map((m) => m[2]);
+
+  assert.equal(new Set(tabIds).size, 2, 'Desktop and Mobile active tabs must have distinct IDs');
+  assert.equal(new Set(panelIds).size, 2, 'Desktop and Mobile active panels must have distinct IDs');
+  assert.deepEqual(
+    controlledPanelIds,
+    panelIds,
+    'Each active tab aria-controls must match its corresponding tabpanel id'
+  );
+  assert.deepEqual(
+    panelLabelledByIds,
+    tabIds,
+    'Each tabpanel aria-labelledby must match its corresponding active tab id'
+  );
+
+  // DESIGN.md + WCAG 2.2 AA Stage 7 tablist checks: >=44x44px hit targets, theme-specific focus-visible rings, >=3:1 active indicator, 320px reflow
+  assert.match(
+    appStage7Html,
+    /aria-label="Desktop Dark Preview Navigation"[^>]*class="[^"]*flex-wrap/,
+    'Desktop Stage 7 TabList must wrap cleanly on 320px viewports'
+  );
+  const allStage7Tabs = [...appStage7Html.matchAll(/<button[^>]*role="tab"[^>]*>/g)].map(
+    (m) => m[0]
+  );
+  assert.equal(allStage7Tabs.length, 6);
+  for (const [idx, tabTag] of allStage7Tabs.entries()) {
+    assert.match(tabTag, /min-h-\[44px\]/, `Stage 7 tab #${idx + 1} must meet 44px min-height`);
+    assert.match(tabTag, /min-w-\[44px\]/, `Stage 7 tab #${idx + 1} must meet 44px min-width`);
+    assert.doesNotMatch(
+      tabTag,
+      /\btruncate\b/,
+      `Stage 7 tab #${idx + 1} must not clip labels via truncate at 320px`
+    );
+  }
+  assert.match(
+    allStage7Tabs[0],
+    /border-\[#38BDF8\].*focus-visible:outline-\[#F59E0B\]|focus-visible:outline-\[#F59E0B\].*border-\[#38BDF8\]/,
+    'Desktop Dark active tab must expose >=3:1 sky border indicator and #F59E0B focus-visible ring'
+  );
+  assert.match(
+    allStage7Tabs[3],
+    /focus-visible:outline-\[#111827\]/,
+    'Mobile Sunlight tabs must use high-contrast dark #111827 focus-visible ring on #F4F5F7'
+  );
+
+  // Static guardrail: all 9 migrated tablist files use shared Tabs primitives
   const migratedTablistFiles = [
+    'src/components/northbarn/AppWebStudioWorkspace.tsx',
     'src/components/northbarn/FilmStudioWorkspace.tsx',
     'src/components/northbarn/JarvisSideSnapDock.tsx',
     'src/components/northbarn/AgentManualModal.tsx',

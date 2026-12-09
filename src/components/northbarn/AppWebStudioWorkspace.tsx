@@ -14,6 +14,7 @@ import {
 import { VaultImage } from './VaultImage';
 import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
+import { Tabs, TabList, Tab, TabPanel } from '../ui/Tabs';
 
 export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
 const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -356,6 +357,15 @@ export function AppWebStudioWorkspace({
   const [previewActiveMenu, setPreviewActiveMenu] = useState<
     'nav_workspace' | 'nav_inventory' | 'nav_settings'
   >('nav_workspace');
+  const handlePreviewMenuChange = (value: string) => {
+    if (
+      value === 'nav_workspace' ||
+      value === 'nav_inventory' ||
+      value === 'nav_settings'
+    ) {
+      setPreviewActiveMenu(value);
+    }
+  };
   const [prototypeTasks, setPrototypeTasks] = useState([
     { id: 't1', title: 'Inspect North Barn solar battery bank', done: true },
     { id: 't2', title: 'Verify offline field manifest cache', done: false },
@@ -1227,18 +1237,18 @@ export function AppWebStudioWorkspace({
                 Live interactive verification: Desktop 16:9 Obsidian Dark (`#0B0E14`) side-by-side with Mobile 9:16 Sunlight Paper (`#F4F5F7`).
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleDownloadBundle}
-                className="min-h-[40px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Export Dual-Theme HTML + SVG Bundle
               </button>
               <button
                 type="button"
                 onClick={onApproveCurrentStage}
-                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Sign Off App Build ✓
               </button>
@@ -1255,7 +1265,7 @@ export function AppWebStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setPreviewCtaFeedback(null)}
-                className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Clear
               </button>
@@ -1264,56 +1274,56 @@ export function AppWebStudioWorkspace({
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* 16:9 DESKTOP OBSIDIAN DARK (#0B0E14) */}
-            <div className="xl:col-span-8 rounded-2xl bg-[#0B0E14] border border-[#252530] p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252530] pb-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={svgDataUrl}
-                    alt="App Brand Emblem Dark"
-                    className="h-9 w-9"
-                  />
-                  <strong className="text-xs font-bold text-[#F4F5F7]">
-                    16:9 Desktop · Obsidian Dark (#0B0E14)
-                  </strong>
+            <Tabs
+              value={previewActiveMenu}
+              onValueChange={handlePreviewMenuChange}
+            >
+              <div className="xl:col-span-8 rounded-2xl bg-[#0B0E14] border border-[#252530] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252530] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={svgDataUrl}
+                      alt="App Brand Emblem Dark"
+                      className="h-9 w-9"
+                    />
+                    <strong className="text-xs font-bold text-[#F4F5F7]">
+                      16:9 Desktop · Obsidian Dark (#0B0E14)
+                    </strong>
+                  </div>
+                  <TabList
+                    aria-label="Desktop Dark Preview Navigation"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {CONNECTED_APP_SCREENS.map((m) => (
+                      <Tab
+                        key={m.id}
+                        value={m.id}
+                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                          previewActiveMenu === m.id
+                            ? 'bg-[#1E2636] text-[#F4F5F7] border-[#38BDF8]'
+                            : 'bg-[#0B0E14] text-[#9CA3AF] border-[#64748B] hover:text-[#F4F5F7]'
+                        }`}
+                      >
+                        {m.menuLabel}
+                      </Tab>
+                    ))}
+                  </TabList>
                 </div>
-                <div
-                  role="tablist"
-                  aria-label="Desktop Dark Preview Navigation"
-                  className="flex items-center gap-1"
-                >
-                  {CONNECTED_APP_SCREENS.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={previewActiveMenu === m.id}
-                      onClick={() => setPreviewActiveMenu(m.id)}
-                      className={`px-2.5 py-1 rounded text-xs font-semibold ${
-                        previewActiveMenu === m.id
-                          ? 'bg-[#1E2636] text-[#F4F5F7]'
-                          : 'text-[#9CA3AF]'
-                      }`}
-                    >
-                      {m.menuLabel}
-                    </button>
-                  ))}
+
+                <div className="space-y-2">
+                  <span className="text-[11px] font-bold uppercase text-[#38BDF8]">
+                    {activePreviewScreen.title}
+                  </span>
+                  <h3 className="text-xl font-bold text-[#F4F5F7]">
+                    {room.appHeadline}
+                  </h3>
+                  <p className="text-xs text-[#9CA3AF]">
+                    {room.storyOrConceptText}
+                  </p>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <span className="text-[11px] font-bold uppercase text-[#38BDF8]">
-                  {activePreviewScreen.title}
-                </span>
-                <h3 className="text-xl font-bold text-[#F4F5F7]">
-                  {room.appHeadline}
-                </h3>
-                <p className="text-xs text-[#9CA3AF]">
-                  {room.storyOrConceptText}
-                </p>
-              </div>
-
-              {previewActiveMenu === 'nav_workspace' && (
-                <div
+                <TabPanel
+                  value="nav_workspace"
                   data-testid="desktop-preview-panel-workspace"
                   className="space-y-1.5"
                 >
@@ -1328,21 +1338,20 @@ export function AppWebStudioWorkspace({
                           )
                         )
                       }
-                      className="w-full text-left p-2.5 rounded-lg bg-[#141923] border border-[#252530] hover:border-[#38BDF8]/60 text-xs text-[#F4F5F7] flex items-center justify-between"
+                      className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-[#141923] border border-[#64748B] hover:border-[#38BDF8] text-xs text-[#F4F5F7] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                     >
                       <span className={t.done ? 'line-through text-[#9CA3AF]' : ''}>
                         {t.title}
                       </span>
-                      <span className="text-[11px] text-[#34D399]">
+                      <span className="text-[11px] text-[#34D399] shrink-0">
                         {t.done ? 'Synced ✓' : 'Queued'}
                       </span>
                     </ToggleButton>
                   ))}
-                </div>
-              )}
+                </TabPanel>
 
-              {previewActiveMenu === 'nav_inventory' && (
-                <div
+                <TabPanel
+                  value="nav_inventory"
                   data-testid="desktop-preview-panel-inventory"
                   className="space-y-2"
                 >
@@ -1370,11 +1379,10 @@ export function AppWebStudioWorkspace({
                       </div>
                     ))
                   )}
-                </div>
-              )}
+                </TabPanel>
 
-              {previewActiveMenu === 'nav_settings' && (
-                <div
+                <TabPanel
+                  value="nav_settings"
                   data-testid="desktop-preview-panel-settings"
                   className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"
                 >
@@ -1396,67 +1404,66 @@ export function AppWebStudioWorkspace({
                       {completedTasksCount}/{prototypeTasks.length} Records Synced
                     </strong>
                   </div>
-                </div>
-              )}
+                </TabPanel>
 
-              <button
-                type="button"
-                data-testid="stage7-desktop-cta"
-                onClick={() => handlePreviewCtaClick('desktop_dark')}
-                style={{ backgroundColor: safeAccentHex }}
-                className="min-h-[40px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold"
-              >
-                {room.appPrimaryCta}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="stage7-desktop-cta"
+                  onClick={() => handlePreviewCtaClick('desktop_dark')}
+                  style={{ backgroundColor: safeAccentHex }}
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                >
+                  {room.appPrimaryCta}
+                </button>
+              </div>
+            </Tabs>
 
             {/* 9:16 MOBILE SUNLIGHT PAPER (#F4F5F7) */}
-            <div className="xl:col-span-4 mx-auto w-full max-w-[320px] rounded-[24px] bg-[#F4F5F7] border-2 border-[#D1D5DB] p-4 text-[#111827] space-y-3.5 shadow-xl">
-              <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <img
-                    src={svgDataUrl}
-                    alt="App Brand Emblem Sunlight"
-                    className="h-8 w-8"
-                  />
-                  <strong className="text-xs font-extrabold text-[#111827]">
-                    9:16 Sunlight (#F4F5F7)
-                  </strong>
+            <Tabs
+              value={previewActiveMenu}
+              onValueChange={handlePreviewMenuChange}
+            >
+              <div className="xl:col-span-4 mx-auto w-full max-w-[320px] rounded-[24px] bg-[#F4F5F7] border-2 border-[#D1D5DB] p-4 text-[#111827] space-y-3.5 shadow-xl">
+                <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <img
+                      src={svgDataUrl}
+                      alt="App Brand Emblem Sunlight"
+                      className="h-8 w-8"
+                    />
+                    <strong className="text-xs font-extrabold text-[#111827]">
+                      9:16 Sunlight (#F4F5F7)
+                    </strong>
+                  </div>
+                  <span className="text-[10px] font-bold text-[#047857]">
+                    Offline Ready
+                  </span>
                 </div>
-                <span className="text-[10px] font-bold text-[#047857]">
-                  Offline Ready
-                </span>
-              </div>
 
-              <div
-                role="tablist"
-                aria-label="Mobile Sunlight Preview Navigation"
-                className="grid grid-cols-3 gap-1"
-              >
-                {CONNECTED_APP_SCREENS.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={previewActiveMenu === m.id}
-                    onClick={() => setPreviewActiveMenu(m.id)}
-                    className={`px-1.5 py-1 rounded text-[10px] font-bold truncate ${
-                      previewActiveMenu === m.id
-                        ? 'bg-[#111827] text-[#F4F5F7]'
-                        : 'bg-white text-[#374151] border border-[#D1D5DB]'
-                    }`}
-                  >
-                    {m.menuLabel}
-                  </button>
-                ))}
-              </div>
+                <TabList
+                  aria-label="Mobile Sunlight Preview Navigation"
+                  className="grid grid-cols-3 gap-1.5"
+                >
+                  {CONNECTED_APP_SCREENS.map((m) => (
+                    <Tab
+                      key={m.id}
+                      value={m.id}
+                      className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-1.5 py-1.5 rounded-lg text-[10px] font-bold leading-tight text-center border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
+                        previewActiveMenu === m.id
+                          ? 'bg-[#111827] text-[#F4F5F7] border-[#111827]'
+                          : 'bg-white text-[#374151] border-[#64748B] hover:bg-[#F9FAFB]'
+                      }`}
+                    >
+                      {m.menuLabel}
+                    </Tab>
+                  ))}
+                </TabList>
 
-              <h3 className="text-base font-extrabold text-[#111827] leading-snug">
-                {room.appHeadline}
-              </h3>
+                <h3 className="text-base font-extrabold text-[#111827] leading-snug">
+                  {room.appHeadline}
+                </h3>
 
-              {previewActiveMenu === 'nav_workspace' && (
-                <div className="space-y-1.5">
+                <TabPanel value="nav_workspace" className="space-y-1.5">
                   {prototypeTasks.map((t) => (
                     <ToggleButton
                       key={t.id}
@@ -1468,7 +1475,7 @@ export function AppWebStudioWorkspace({
                           )
                         )
                       }
-                      className="w-full text-left p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] flex items-center justify-between"
+                      className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-white border border-[#64748B] text-xs text-[#111827] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
                     >
                       <span
                         className={`truncate pr-2 ${
@@ -1482,11 +1489,9 @@ export function AppWebStudioWorkspace({
                       </span>
                     </ToggleButton>
                   ))}
-                </div>
-              )}
+                </TabPanel>
 
-              {previewActiveMenu === 'nav_inventory' && (
-                <div className="space-y-1.5">
+                <TabPanel value="nav_inventory" className="space-y-1.5">
                   {room.vaultEntities.length === 0 ? (
                     <p className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-[11px] text-[#4B5563]">
                       No assets locked in App Vault yet.
@@ -1504,11 +1509,12 @@ export function AppWebStudioWorkspace({
                       </div>
                     ))
                   )}
-                </div>
-              )}
+                </TabPanel>
 
-              {previewActiveMenu === 'nav_settings' && (
-                <div className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-[11px] space-y-1 tabular-nums">
+                <TabPanel
+                  value="nav_settings"
+                  className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-[11px] space-y-1 tabular-nums"
+                >
                   <div>
                     Sunlight Text:{' '}
                     <strong>
@@ -1529,19 +1535,19 @@ export function AppWebStudioWorkspace({
                       {completedTasksCount}/{prototypeTasks.length} Done
                     </strong>
                   </div>
-                </div>
-              )}
+                </TabPanel>
 
-              <button
-                type="button"
-                data-testid="stage7-mobile-cta"
-                onClick={() => handlePreviewCtaClick('mobile_sunlight')}
-                style={{ backgroundColor: safeAccentHex }}
-                className="w-full min-h-[42px] rounded-xl text-[#09090B] text-xs font-extrabold"
-              >
-                {room.appPrimaryCta}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="stage7-mobile-cta"
+                  onClick={() => handlePreviewCtaClick('mobile_sunlight')}
+                  style={{ backgroundColor: safeAccentHex }}
+                  className="w-full min-h-[44px] min-w-[44px] px-4 rounded-xl border border-[#111827]/40 text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
+                >
+                  {room.appPrimaryCta}
+                </button>
+              </div>
+            </Tabs>
           </div>
         </section>
       )}
