@@ -285,41 +285,252 @@ const ALLOWED_CLOUD_GPU_HOST_SUFFIXES = [
   '.lambdalabs.com',
 ] as const;
 
-export function isPrivateOrReservedIp(ip: string): boolean {
-  const cleaned = ip.trim().toLowerCase();
-  if (!cleaned) return true;
+function stripIpv6Brackets(value: string): string {
+  if (value.startsWith('[') && value.endsWith(']')) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
 
-  // Unwrap IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
-  const v4Mapped = cleaned.startsWith('::ffff:') ? cleaned.slice(7) : cleaned;
+function parseIpv4Octets(ip: string): [number, number, number, number] | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^(0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    octets.push(n);
+  }
+  return [octets[0], octets[1], octets[2], octets[3]];
+}
 
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v4Mapped)) {
-    const parts = v4Mapped.split('.').map((n) => Number(n));
-    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // Cloud metadata 169.254.169.254
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a >= 224) return true; // Multicast / reserved
-    return false;
+function isPrivateOrReservedIpv4Octets(
+  a: number,
+  b: number,
+  c: number,
+  _d: number
+): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local & cloud metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918 172.16.0.0/12
+  if (a === 192 && b === 0 && c === 0) return true; // IETF Protocol Assignments 192.0.0.0/24
+  if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1 192.0.2.0/24
+  if (a === 192 && b === 168) return true; // RFC 1918 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2 198.51.100.0/24
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3 203.0.113.0/24
+  if (a >= 224) return true; // Multicast (224.0.0.0/4) & reserved/broadcast (240.0.0.0/4)
+  return false;
+}
+
+function isPrivateOrReservedIpv4FromHextets(hi: number, lo: number): boolean {
+  return isPrivateOrReservedIpv4Octets(
+    (hi >> 8) & 0xff,
+    hi & 0xff,
+    (lo >> 8) & 0xff,
+    lo & 0xff
+  );
+}
+
+function parseIpv6GroupList(tokens: string[], allowTrailingIpv4: boolean): number[] | null {
+  const hextets: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) return null;
+    if (token.includes('.')) {
+      if (!allowTrailingIpv4 || i !== tokens.length - 1) return null;
+      const v4 = parseIpv4Octets(token);
+      if (!v4) return null;
+      hextets.push(((v4[0] << 8) | v4[1]) >>> 0);
+      hextets.push(((v4[2] << 8) | v4[3]) >>> 0);
+    } else {
+      if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+      hextets.push(parseInt(token, 16));
+    }
+  }
+  return hextets;
+}
+
+function parseIpv6Hextets(ip: string): number[] | null {
+  if (!ip.includes(':')) return null;
+  // Reject zone IDs or any unexpected characters
+  if (!/^[0-9a-f:.]+$/.test(ip)) return null;
+  // Reject leading or trailing single colon (e.g. ":1" or "1:")
+  if (
+    (ip.startsWith(':') && !ip.startsWith('::')) ||
+    (ip.endsWith(':') && !ip.endsWith('::'))
+  ) {
+    return null;
   }
 
-  // IPv6 loopback, unspecified, unique-local (fc00::/7), link-local (fe80::/10)
+  const doubleColonParts = ip.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  if (doubleColonParts.length === 1) {
+    const tokens = doubleColonParts[0].split(':');
+    const parsed = parseIpv6GroupList(tokens, true);
+    if (!parsed || parsed.length !== 8) return null;
+    return parsed;
+  }
+
+  const [leftRaw, rightRaw] = doubleColonParts;
+  const leftTokens = leftRaw ? leftRaw.split(':') : [];
+  const rightTokens = rightRaw ? rightRaw.split(':') : [];
+
+  // Trailing dotted-decimal IPv4 is only valid at the very end of the address
+  const leftHextets = parseIpv6GroupList(leftTokens, rightTokens.length === 0);
+  if (!leftHextets) return null;
+  const rightHextets = parseIpv6GroupList(rightTokens, true);
+  if (!rightHextets) return null;
+
+  const missingGroups = 8 - (leftHextets.length + rightHextets.length);
+  if (missingGroups < 1) return null;
+
+  return [
+    ...leftHextets,
+    ...new Array<number>(missingGroups).fill(0),
+    ...rightHextets,
+  ];
+}
+
+function isPrivateOrReservedIpv6Hextets(h: number[]): boolean {
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = h;
+
+  // Unspecified (::/128) and Loopback (::1/128)
   if (
-    cleaned === '::1' ||
-    cleaned === '::' ||
-    cleaned.startsWith('fc') ||
-    cleaned.startsWith('fd') ||
-    cleaned.startsWith('fe8') ||
-    cleaned.startsWith('fe9') ||
-    cleaned.startsWith('fea') ||
-    cleaned.startsWith('feb')
+    g0 === 0 &&
+    g1 === 0 &&
+    g2 === 0 &&
+    g3 === 0 &&
+    g4 === 0 &&
+    g5 === 0 &&
+    g6 === 0 &&
+    (g7 === 0 || g7 === 1)
   ) {
     return true;
   }
 
+  // IPv4-compatible (::/96, excluding :: and ::1 handled above)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return isPrivateOrReservedIpv4FromHextets(g6, g7);
+  }
+
+  // IPv4-mapped (::ffff:0:0/96)
+  if (
+    g0 === 0 &&
+    g1 === 0 &&
+    g2 === 0 &&
+    g3 === 0 &&
+    g4 === 0 &&
+    g5 === 0xffff
+  ) {
+    return isPrivateOrReservedIpv4FromHextets(g6, g7);
+  }
+
+  // IPv4-translated (::ffff:0:0:0/96)
+  if (
+    g0 === 0 &&
+    g1 === 0 &&
+    g2 === 0 &&
+    g3 === 0 &&
+    g4 === 0xffff &&
+    g5 === 0
+  ) {
+    return isPrivateOrReservedIpv4FromHextets(g6, g7);
+  }
+
+  // NAT64 well-known prefix (64:ff9b::/96)
+  if (
+    g0 === 0x0064 &&
+    g1 === 0xff9b &&
+    g2 === 0 &&
+    g3 === 0 &&
+    g4 === 0 &&
+    g5 === 0
+  ) {
+    return isPrivateOrReservedIpv4FromHextets(g6, g7);
+  }
+
+  // NAT64 local-use prefix (64:ff9b:1::/48, RFC 8215 — non-globally-routable)
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) {
+    return true;
+  }
+
+  // Discard-only (100::/64, RFC 6666)
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) {
+    return true;
+  }
+
+  // Documentation (2001:db8::/32, RFC 3849)
+  if (g0 === 0x2001 && g1 === 0x0db8) {
+    return true;
+  }
+
+  // 6to4 (2002::/16) — unwrap embedded IPv4 in bits 16..47
+  if (g0 === 0x2002) {
+    return isPrivateOrReservedIpv4FromHextets(g1, g2);
+  }
+
+  // Unique-local (fc00::/7)
+  if ((g0 & 0xfe00) === 0xfc00) {
+    return true;
+  }
+
+  // Link-local (fe80::/10)
+  if ((g0 & 0xffc0) === 0xfe80) {
+    return true;
+  }
+
+  // Deprecated site-local (fec0::/10)
+  if ((g0 & 0xffc0) === 0xfec0) {
+    return true;
+  }
+
+  // Multicast (ff00::/8)
+  if ((g0 & 0xff00) === 0xff00) {
+    return true;
+  }
+
   return false;
+}
+
+function isIpLiteralHostname(rawHostname: string): boolean {
+  const lower = rawHostname.trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.startsWith('[') || lower.endsWith(']') || lower.includes(':')) {
+    return true;
+  }
+  if (parseIpv4Octets(lower) !== null) return true;
+  if (/^[\d.]+$/.test(lower)) return true;
+  return false;
+}
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const cleaned = ip.trim().toLowerCase();
+  if (!cleaned) return true;
+
+  const unbracketed = stripIpv6Brackets(cleaned);
+  if (!unbracketed) return true;
+
+  const v4Octets = parseIpv4Octets(unbracketed);
+  if (v4Octets !== null) {
+    return isPrivateOrReservedIpv4Octets(
+      v4Octets[0],
+      v4Octets[1],
+      v4Octets[2],
+      v4Octets[3]
+    );
+  }
+
+  const v6Hextets = parseIpv6Hextets(unbracketed);
+  if (v6Hextets !== null) {
+    return isPrivateOrReservedIpv6Hextets(v6Hextets);
+  }
+
+  // Fail closed on any unparseable or malformed IP input
+  return true;
 }
 
 export interface EndpointValidationResult {
@@ -403,17 +614,31 @@ export function validateCloudGpuEndpoint(
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = stripIpv6Brackets(rawHost).replace(/\.+$/, '');
   if (
+    !host ||
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    isPrivateOrReservedIp(host.replace(/^\[|\]$/g, ''))
+    host.endsWith('.internal')
   ) {
     return {
       ok: false,
       error: 'Loopback, local network, and private metadata addresses are blocked.',
+    };
+  }
+
+  if (isIpLiteralHostname(rawHost)) {
+    if (isPrivateOrReservedIp(host)) {
+      return {
+        ok: false,
+        error: 'Loopback, local network, and private metadata addresses are blocked.',
+      };
+    }
+    return {
+      ok: false,
+      error: 'Raw IP addresses are not allowed for Cloud GPU endpoints. Use an approved HTTPS hostname.',
     };
   }
 
@@ -428,11 +653,16 @@ export function validateCloudGpuEndpoint(
   if (configuredEnvUrl && configuredEnvUrl.trim()) {
     try {
       const envParsed = new URL(configuredEnvUrl.trim());
-      const envH = envParsed.hostname.toLowerCase();
+      const envRawHost = envParsed.hostname.toLowerCase();
+      const envH = stripIpv6Brackets(envRawHost).replace(/\.+$/, '');
       if (
         envParsed.protocol === 'https:' &&
-        !isPrivateOrReservedIp(envH.replace(/^\[|\]$/g, '')) &&
-        envH !== 'localhost'
+        envH &&
+        !isIpLiteralHostname(envRawHost) &&
+        envH !== 'localhost' &&
+        !envH.endsWith('.localhost') &&
+        !envH.endsWith('.local') &&
+        !envH.endsWith('.internal')
       ) {
         envAllowedHost = envH;
       }
