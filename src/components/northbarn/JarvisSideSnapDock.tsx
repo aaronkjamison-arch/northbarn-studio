@@ -11,6 +11,11 @@ import {
   type TeaStemMixLevels,
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import { VaultImage } from './VaultImage';
+import {
+  VAULT_SAVE_ERROR_EVENT,
+  type VaultSaveErrorDetail,
+} from '../../hub/studioSqlitePersistence';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
 
 export interface JarvisPendingProposalSummary {
@@ -137,6 +142,11 @@ export function JarvisSideSnapDock({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  // Tracks the most recent Apply so a failed vault save can be pinned to that card.
+  const lastAppliedRef = useRef<{ msgId: string; at: number } | null>(null);
+  const [proposalSaveErrors, setProposalSaveErrors] = useState<
+    Record<string, string>
+  >({});
 
   const scopedNotes = getScopedPermanentNotes(permanentNotes, room.studioId);
   const persona = STUDIO_PERSONA_LABELS[room.studioId];
@@ -166,6 +176,20 @@ export function JarvisSideSnapDock({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [jarvisBusy, onStopJarvis]);
+
+  // A vault save that fails right after Apply must not be shown as saved.
+  useEffect(() => {
+    const onVaultSaveError = (evt: Event) => {
+      const detail = (evt as CustomEvent<VaultSaveErrorDetail>).detail;
+      const last = lastAppliedRef.current;
+      if (!detail || !last || detail.studioId !== room.studioId) return;
+      if (Date.now() - last.at > 60000) return;
+      setProposalSaveErrors((prev) => ({ ...prev, [last.msgId]: detail.message }));
+    };
+    window.addEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+    return () =>
+      window.removeEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+  }, [room.studioId]);
 
   if (!open) return null;
 
@@ -508,7 +532,13 @@ export function JarvisSideSnapDock({
                           <button
                             type="button"
                             data-testid="apply-jarvis-proposal"
-                            onClick={() => onApplyProposal?.(msg.id)}
+                            onClick={() => {
+                              lastAppliedRef.current = {
+                                msgId: msg.id,
+                                at: Date.now(),
+                              };
+                              onApplyProposal?.(msg.id);
+                            }}
                             className="min-h-[30px] px-3 rounded-md bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-[11px] font-extrabold"
                           >
                             Apply Proposal
@@ -525,14 +555,24 @@ export function JarvisSideSnapDock({
                       </div>
                     )}
                   {msg.role === 'jarvis' &&
-                    pendingProposals?.[msg.id]?.applied && (
+                    pendingProposals?.[msg.id]?.applied &&
+                    (proposalSaveErrors[msg.id] ? (
+                      <div
+                        role="alert"
+                        data-testid="jarvis-applied-proposal-error"
+                        className="mt-2 rounded-md bg-[#2A1215] border border-[#F87171]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[#FEE2E2]"
+                      >
+                        Applied to board, but vault sheet NOT saved to SQLite:{' '}
+                        {proposalSaveErrors[msg.id]}
+                      </div>
+                    ) : (
                       <div
                         data-testid="jarvis-applied-proposal"
                         className="mt-2 rounded-md bg-[#0E221B] border border-[#34D399]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[#D1FAE5]"
                       >
                         Proposal Applied to Board &amp; SQLite ✓
                       </div>
-                    )}
+                    ))}
                   {msg.role === 'jarvis' && onPlaceReplyInStoryBox && (
                     <div className="mt-2 pt-1.5 border-t border-[#252530]/70 flex items-center justify-between gap-2">
                       <button
@@ -789,12 +829,9 @@ export function JarvisSideSnapDock({
                   key={ent.id}
                   className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 flex gap-2.5"
                 >
-                  <img
-                    src={ent.imageUrl}
-                    alt={ent.name}
-                    referrerPolicy="no-referrer"
-                    className="h-14 w-14 object-cover rounded-lg border border-[#252530] shrink-0"
-                  />
+                  <div className="h-14 w-14 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                    <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                  </div>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between gap-1">
                       <strong className="text-xs text-[#F4F4F5] truncate">

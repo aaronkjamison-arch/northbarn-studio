@@ -1378,7 +1378,8 @@ export function importDriveFileToStudioVault(
     angleLabel: 'Google Drive Asset',
     description: `Imported from Google Drive (${file.category.replace('_', ' ')})`,
     reasonWhy: 'Keep consistent with Google Drive source file across stages.',
-    imageUrl: previewUrl || STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
+    // No stock-image substitution: without a real preview the sheet shows "No image yet".
+    imageUrl: previewUrl || '',
     pinnedToWorldBible: true,
     sourceLabel: 'Google Drive',
   };

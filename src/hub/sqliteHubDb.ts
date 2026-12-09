@@ -106,23 +106,61 @@ function clampStr(val: unknown, maxLen: number, fallback = ''): string {
   return val.trim().slice(0, maxLen) || fallback;
 }
 
-function clampImageUrl(val: unknown): string {
-  const fallback = '/src/assets/images/starlight_clearing_hero_1796693436652.jpg';
-  if (typeof val !== 'string' || !val.trim()) return fallback;
+export const MAX_INLINE_IMAGE_URL_CHARS = 262144;
+
+/**
+ * Thrown when a continuity sheet's imageUrl can't be stored as-is.
+ * Never swap in a stock picture: the caller must surface this error.
+ */
+export class ContinuityImageRejectedError extends Error {
+  public readonly entityId: string;
+
+  constructor(entityId: string, reason: string) {
+    super(`Image rejected for vault sheet "${entityId}": ${reason}`);
+    this.name = 'ContinuityImageRejectedError';
+    this.entityId = entityId;
+  }
+}
+
+/**
+ * Validates a continuity sheet imageUrl with zero substitution.
+ * - Empty / missing -> '' (the UI shows an honest "No image yet" state).
+ * - Site paths (/...), http(s) URLs, and small PNG/JPEG/WEBP data URLs are kept unchanged.
+ * - Anything else throws ContinuityImageRejectedError naming the entity.
+ */
+export function validateContinuityImageUrl(val: unknown, entityId: string): string {
+  if (val === undefined || val === null) return '';
+  if (typeof val !== 'string') {
+    throw new ContinuityImageRejectedError(entityId, 'imageUrl must be a string.');
+  }
   const trimmed = val.trim();
-  // Guard against multi-megabyte raw data URLs bloating SQLite rows; allow compact thumbnails <= 256 KB
-  if (trimmed.startsWith('data:image/') && trimmed.length > 262144) {
-    return fallback;
+  if (!trimmed) return '';
+  if (trimmed.length > MAX_INLINE_IMAGE_URL_CHARS) {
+    throw new ContinuityImageRejectedError(
+      entityId,
+      `imageUrl is ${trimmed.length} characters (max ${MAX_INLINE_IMAGE_URL_CHARS}). Upload the picture as a file instead of pasting it inline.`
+    );
+  }
+  if (trimmed.startsWith('data:')) {
+    if (!/^data:image\/(png|jpeg|webp)[;,]/i.test(trimmed)) {
+      throw new ContinuityImageRejectedError(
+        entityId,
+        'Inline image type not allowed. Use PNG, JPEG, or WEBP.'
+      );
+    }
+    return trimmed;
   }
   if (
-    trimmed.startsWith('/') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//')) ||
     trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('data:image/')
+    trimmed.startsWith('http://')
   ) {
-    return trimmed.slice(0, 262144);
+    return trimmed;
   }
-  return fallback;
+  throw new ContinuityImageRejectedError(
+    entityId,
+    'imageUrl must be a site path (/...), an http(s) URL, or a PNG/JPEG/WEBP data URL.'
+  );
 }
 
 function sanitizeId(raw: unknown, prefix: string): string {
@@ -374,6 +412,7 @@ export class NorthBarnSqliteHubStore {
     const studioId = studioIdRaw as PersistedStudioId;
     const id = sanitizeId(input.id, `vault_${studioId}`);
     const updatedAt = new Date().toISOString();
+    const imageUrl = validateContinuityImageUrl(input.imageUrl, id);
 
     const record: SqliteContinuityEntityRecord = {
       id,
@@ -383,7 +422,7 @@ export class NorthBarnSqliteHubStore {
       angleLabel: clampStr(input.angleLabel, 80, 'Front'),
       description: clampStr(input.description, 4000, ''),
       reasonWhy: clampStr(input.reasonWhy, 2000, ''),
-      imageUrl: clampImageUrl(input.imageUrl),
+      imageUrl,
       pinnedToWorldBible: Boolean(input.pinnedToWorldBible),
       sourceLabel: clampStr(input.sourceLabel, 80, 'SQLite Vault'),
       updatedAt,
@@ -431,6 +470,24 @@ export class NorthBarnSqliteHubStore {
     );
 
     return record;
+  }
+
+  /**
+   * All-or-nothing batch save: if any sheet is rejected (bad image, bad studioId),
+   * nothing in the batch is written and the error names the failing entity.
+   */
+  public upsertContinuityEntitiesBatch(
+    inputs: Array<Parameters<NorthBarnSqliteHubStore['upsertContinuityEntity']>[0]>
+  ): SqliteContinuityEntityRecord[] {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const saved = inputs.map((input) => this.upsertContinuityEntity(input));
+      this.db.exec('COMMIT');
+      return saved;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   public deleteContinuityEntity(id: string): boolean {

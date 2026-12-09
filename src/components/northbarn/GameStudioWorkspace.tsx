@@ -9,6 +9,7 @@ import {
   type SnapDockTabId,
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import { VaultImage } from './VaultImage';
 
 export interface GameStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
@@ -372,12 +373,9 @@ export function GameStudioWorkspace({
                   key={ent.id}
                   className="rounded-xl bg-[#17171F] border border-[#252530] p-2.5 flex gap-2.5"
                 >
-                  <img
-                    src={ent.imageUrl}
-                    alt={ent.name}
-                    referrerPolicy="no-referrer"
-                    className="h-16 w-16 rounded-lg object-cover border border-[#252530] shrink-0"
-                  />
+                  <div className="h-16 w-16 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                    <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                  </div>
                   <div className="min-w-0">
                     <strong className="block text-xs text-[#F4F4F5] truncate">
                       {ent.name}

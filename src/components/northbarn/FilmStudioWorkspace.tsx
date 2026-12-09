@@ -41,6 +41,12 @@ import {
   type ZeroApiStyleEngineId,
 } from '../../cloud-gpu/cloudGpuBridge';
 import { TeaRide3DStageCards } from './TeaRide3DStageCards';
+import { VaultImage } from './VaultImage';
+import {
+  uploadVaultImageFile,
+  VAULT_SAVE_ERROR_EVENT,
+  type VaultSaveErrorDetail,
+} from '../../hub/studioSqlitePersistence';
 
 export interface FilmStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
@@ -278,9 +284,11 @@ export function FilmStudioWorkspace({
   const [entityDesc, setEntityDesc] = useState('');
   const [entityConnection, setEntityConnection] = useState('');
   const [entitySourceCredit, setEntitySourceCredit] = useState('');
-  const [entityPreviewUrl, setEntityPreviewUrl] = useState<string>(
-    STUDIO_VISUAL_ASSETS.castAiylaSinger
-  );
+  // '' = no image chosen yet (honest "No image yet"); otherwise a real saved vault upload URL.
+  const [entityPreviewUrl, setEntityPreviewUrl] = useState<string>('');
+  const [vaultImageBusy, setVaultImageBusy] = useState(false);
+  const [vaultImageError, setVaultImageError] = useState<string | null>(null);
+  const [vaultSaveError, setVaultSaveError] = useState<string | null>(null);
   const [vaultSearch, setVaultSearch] = useState('');
   const [vaultCategoryFilter, setVaultCategoryFilter] = useState<
     'all' | 'character' | 'place' | 'prop'
@@ -593,17 +601,36 @@ export function FilmStudioWorkspace({
     });
   }, [room.activeStage, room.frameAnnotations]);
 
-  const handleStage2PasteOrFile = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setEntityPreviewUrl(reader.result);
-        if (!entityName.trim()) {
-          setEntityName(file.name.replace(/\.[^.]+$/, ''));
-        }
-      }
+  // Surface failed Film vault saves (e.g. rejected image) instead of swallowing them.
+  useEffect(() => {
+    const onVaultSaveError = (evt: Event) => {
+      const detail = (evt as CustomEvent<VaultSaveErrorDetail>).detail;
+      if (!detail || detail.studioId !== 'film') return;
+      setVaultSaveError(detail.message);
     };
-    reader.readAsDataURL(file);
+    window.addEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+    return () =>
+      window.removeEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+  }, []);
+
+  const handleStage2PasteOrFile = async (file: File) => {
+    if (vaultImageBusy) return;
+    setVaultImageBusy(true);
+    setVaultImageError(null);
+    try {
+      const savedUrl = await uploadVaultImageFile('film', file);
+      setEntityPreviewUrl(savedUrl);
+      if (!entityName.trim() && file.name) {
+        setEntityName(file.name.replace(/\.[^.]+$/, ''));
+      }
+    } catch (err) {
+      setVaultImageError(
+        err instanceof Error ? err.message : 'Image upload failed.'
+      );
+    } finally {
+      setVaultImageBusy(false);
+      if (vaultFileRef.current) vaultFileRef.current.value = '';
+    }
   };
 
   const displayDurationSec =
@@ -2046,10 +2073,10 @@ export function FilmStudioWorkspace({
                           onClick={() => onOpenSnapTab('references')}
                           className="group relative aspect-square rounded-xl overflow-hidden border border-[#252530] hover:border-[#38BDF8] text-left"
                         >
-                          <img
+                          <VaultImage
                             src={item.imageUrl}
                             alt={item.name}
-                            referrerPolicy="no-referrer"
+                            compact
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent" />
@@ -2228,7 +2255,8 @@ export function FilmStudioWorkspace({
             for (let i = 0; i < items.length; i += 1) {
               if (items[i].type.startsWith('image/')) {
                 const f = items[i].getAsFile();
-                if (f) handleStage2PasteOrFile(f);
+                if (f) void handleStage2PasteOrFile(f);
+                break;
               }
             }
           }}
@@ -2283,6 +2311,26 @@ export function FilmStudioWorkspace({
               className="rounded-xl bg-[#0E221B] border border-[#34D399]/60 px-4 py-2.5 text-xs text-[#D1FAE5]"
             >
               {stage2StatusMsg}
+            </div>
+          )}
+
+          {vaultSaveError && (
+            <div
+              role="alert"
+              data-testid="film-vault-save-error"
+              className="rounded-xl bg-[#2A1215] border border-[#F87171]/70 px-4 py-2.5 text-xs text-[#FEE2E2] flex items-start justify-between gap-3"
+            >
+              <span>
+                <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
+                {vaultSaveError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setVaultSaveError(null)}
+                className="shrink-0 text-[11px] font-bold underline"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 
@@ -2383,32 +2431,69 @@ export function FilmStudioWorkspace({
                 />
               </div>
 
-              {/* Paste (Ctrl+V) or Drag & Drop Picture Box */}
-              <div className="rounded-xl border border-dashed border-[#38BDF8]/50 bg-[#0D0D12] p-3 space-y-2">
+              {/* Paste (Ctrl+V) or Drag & Drop Picture Box -> real upload to the vault on disk */}
+              <div
+                className="rounded-xl border border-dashed border-[#38BDF8]/50 bg-[#0D0D12] p-3 space-y-2"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer?.files?.[0];
+                  if (f) void handleStage2PasteOrFile(f);
+                }}
+              >
                 <strong className="block text-xs font-bold text-[#F4F4F5]">
                   Paste Image (Ctrl+V) or Drag &amp; Drop Picture Here
                 </strong>
                 <p className="text-[11px] text-[#A1A1AA]">
                   Copy any image from your browser and press Ctrl+V, or choose a
-                  PNG, JPEG, or WEBP file from disk.
+                  PNG, JPEG, or WEBP file from disk (max 10 MB). It is saved to
+                  the vault on disk.
                 </p>
+                <div className="aspect-video w-full max-w-[220px] rounded-lg overflow-hidden border border-[#252530]">
+                  <VaultImage
+                    src={entityPreviewUrl}
+                    alt="New reference sheet image"
+                  />
+                </div>
                 <input
                   ref={vaultFileRef}
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   hidden
+                  data-testid="film-vault-image-input"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleStage2PasteOrFile(f);
+                    if (f) void handleStage2PasteOrFile(f);
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5]"
-                >
-                  Choose Image File
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={vaultImageBusy}
+                    onClick={() => vaultFileRef.current?.click()}
+                    className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5] disabled:opacity-50"
+                  >
+                    {vaultImageBusy ? 'Uploading…' : 'Choose Image File'}
+                  </button>
+                  {entityPreviewUrl && !vaultImageBusy && (
+                    <button
+                      type="button"
+                      onClick={() => setEntityPreviewUrl('')}
+                      className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F87171] text-xs font-semibold text-[#A1A1AA]"
+                    >
+                      Clear Image
+                    </button>
+                  )}
+                </div>
+                {vaultImageError && (
+                  <p
+                    role="alert"
+                    data-testid="film-vault-image-error"
+                    className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-[11px] text-[#FEE2E2]"
+                  >
+                    Image not saved: {vaultImageError}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -2494,12 +2579,15 @@ export function FilmStudioWorkspace({
                           `Jarvis Studio Generator (${lockedStylePack?.title})`,
                       });
                       setStage2StatusMsg(
-                        `Saved "${entityName.trim()}" (${entityAngle}) to Film Reference Vault.`
+                        `Saved "${entityName.trim()}" (${entityAngle}) to Film Reference Vault${
+                          entityPreviewUrl ? '' : ' (no image yet)'
+                        }.`
                       );
                       setEntityName('');
                       setEntityDesc('');
                       setEntityConnection('');
                       setEntitySourceCredit('');
+                      setEntityPreviewUrl('');
                     }}
                     className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-extrabold"
                   >
@@ -2580,11 +2668,9 @@ export function FilmStudioWorkspace({
                   >
                     <div className="space-y-2">
                       <div className="relative aspect-video rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
-                        <img
+                        <VaultImage
                           src={ent.imageUrl}
                           alt={`${ent.name} ${ent.angleLabel}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
                         />
                         <button
                           type="button"

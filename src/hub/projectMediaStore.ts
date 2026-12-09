@@ -355,3 +355,159 @@ export function saveUploadedProjectAudio(params: {
 
   return inspectProjectAudioManifest(safeProj, params.mediaRootDir);
 }
+
+// ===========================================================================
+// CONTINUITY VAULT IMAGES (real uploaded files only, zero stock fallbacks)
+// ===========================================================================
+
+export type VaultStudioId = 'film' | 'game' | 'app';
+
+export const VAULT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+export const VAULT_IMAGE_TYPES: Record<string, { ext: string; mime: string }> = {
+  png: { ext: '.png', mime: 'image/png' },
+  jpeg: { ext: '.jpg', mime: 'image/jpeg' },
+  webp: { ext: '.webp', mime: 'image/webp' },
+};
+
+const VAULT_IMAGE_EXT_TO_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
+/**
+ * Vault images live next to the active SQLite DB: <dirname(dbPath)>/media/vault.
+ * Default DB data/northbarn-hub.db -> data/media/vault. A scratch NORTHBARN_DB_PATH
+ * keeps test uploads out of Aaron's real data folder.
+ */
+export function resolveVaultImageRootDir(dbPath: string): string {
+  return path.join(path.dirname(path.resolve(dbPath)), 'media', 'vault');
+}
+
+export function assertVaultStudioId(studioId: unknown): VaultStudioId {
+  if (studioId === 'film' || studioId === 'game' || studioId === 'app') {
+    return studioId;
+  }
+  throw new MediaValidationError(
+    `Invalid studioId "${String(studioId)}" for vault image. Must be film, game, or app.`,
+    400
+  );
+}
+
+/** Detects PNG / JPEG / WEBP from magic bytes. Returns null for anything else. */
+export function detectVaultImageType(
+  bytes: Uint8Array
+): { ext: string; mime: string } | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return VAULT_IMAGE_TYPES.png!;
+  }
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return VAULT_IMAGE_TYPES.jpeg!;
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x45 && // E
+    bytes[10] === 0x42 && // B
+    bytes[11] === 0x50 // P
+  ) {
+    return VAULT_IMAGE_TYPES.webp!;
+  }
+  return null;
+}
+
+export function assertSafeVaultImageFileName(fileName: unknown): string {
+  if (
+    typeof fileName !== 'string' ||
+    fileName.includes('..') ||
+    fileName.includes('/') ||
+    fileName.includes('\\') ||
+    !/^vimg_[a-f0-9]{24}\.(png|jpg|webp)$/.test(fileName)
+  ) {
+    throw new MediaValidationError('Invalid vault image filename.', 400);
+  }
+  return fileName;
+}
+
+export function saveUploadedVaultImage(params: {
+  studioId: unknown;
+  bytes: Uint8Array;
+  vaultRootDir: string;
+  randomHex24: string;
+}): { studioId: VaultStudioId; fileName: string; url: string; mimeType: string; sizeBytes: number } {
+  const studioId = assertVaultStudioId(params.studioId);
+  if (!params.bytes || params.bytes.byteLength <= 0) {
+    throw new MediaValidationError('Uploaded image is empty (0 bytes).', 400);
+  }
+  if (params.bytes.byteLength > VAULT_IMAGE_MAX_BYTES) {
+    throw new MediaValidationError(
+      `Image is too big (${(params.bytes.byteLength / (1024 * 1024)).toFixed(1)} MB). Max is 10 MB.`,
+      413
+    );
+  }
+  const detected = detectVaultImageType(params.bytes);
+  if (!detected) {
+    throw new MediaValidationError(
+      'Image type not allowed. Only PNG, JPEG, or WEBP files can be saved to the vault.',
+      415
+    );
+  }
+  if (!/^[a-f0-9]{24}$/.test(params.randomHex24)) {
+    throw new MediaValidationError('Server failed to generate a safe image id.', 500);
+  }
+  // Filename is server-generated: never derived from the client's filename.
+  const fileName = assertSafeVaultImageFileName(
+    `vimg_${params.randomHex24}${detected.ext}`
+  );
+  const studioDir = path.join(path.resolve(params.vaultRootDir), studioId);
+  fs.mkdirSync(studioDir, { recursive: true });
+  const destPath = assertInsideProjectDir(studioDir, fileName);
+  const tmpPath = assertInsideProjectDir(studioDir, `${fileName}.${Date.now()}.tmp`);
+  fs.writeFileSync(tmpPath, params.bytes);
+  fs.renameSync(tmpPath, destPath);
+
+  return {
+    studioId,
+    fileName,
+    url: `/api/vault/images/${studioId}/${fileName}`,
+    mimeType: detected.mime,
+    sizeBytes: params.bytes.byteLength,
+  };
+}
+
+export function resolveVaultImageFilePath(
+  studioId: unknown,
+  fileName: unknown,
+  vaultRootDir: string
+): { absPath: string; mimeType: string; sizeBytes: number } | null {
+  const safeStudio = assertVaultStudioId(studioId);
+  const safeFile = assertSafeVaultImageFileName(fileName);
+  const studioDir = path.join(path.resolve(vaultRootDir), safeStudio);
+  const absPath = assertInsideProjectDir(studioDir, safeFile);
+  if (!fs.existsSync(absPath)) return null;
+  const stat = fs.statSync(absPath);
+  if (!stat.isFile() || stat.size <= 0) return null;
+  const mimeType = VAULT_IMAGE_EXT_TO_MIME[path.extname(safeFile).toLowerCase()];
+  if (!mimeType) return null;
+  return { absPath, mimeType, sizeBytes: stat.size };
+}

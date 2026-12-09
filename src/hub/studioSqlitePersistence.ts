@@ -127,12 +127,82 @@ export async function saveStudioRoomBlueprintToSqlite(
   }
 }
 
+export const VAULT_SAVE_ERROR_EVENT = 'northbarn:vault-save-error';
+
+export interface VaultSaveErrorDetail {
+  studioId: IsolatedStudioId;
+  entityId: string | null;
+  message: string;
+}
+
+/**
+ * Reports a failed vault sheet save loudly: console + a window event that the
+ * Film workspace and Jarvis dock render as a visible error (never swallowed).
+ */
+async function reportVaultSaveFailure(
+  studioId: IsolatedStudioId,
+  res: Response | null,
+  fallbackEntityId: string | null,
+  networkError?: unknown
+): Promise<void> {
+  let message: string;
+  let entityId: string | null = fallbackEntityId;
+  if (res) {
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      entityId?: string;
+    };
+    message = data.error || `Vault save failed (HTTP ${res.status}).`;
+    if (typeof data.entityId === 'string') entityId = data.entityId;
+  } else {
+    message =
+      networkError instanceof Error
+        ? `Vault save failed: ${networkError.message}`
+        : 'Vault save failed: server unreachable.';
+  }
+  console.error('[NorthBarn vault save error]', { studioId, entityId, message });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<VaultSaveErrorDetail>(VAULT_SAVE_ERROR_EVENT, {
+        detail: { studioId, entityId, message },
+      })
+    );
+  }
+}
+
+/**
+ * Uploads a real image file to the vault on disk. Resolves with the saved URL
+ * or throws an Error carrying the server's honest reason (too big, bad type, ...).
+ */
+export async function uploadVaultImageFile(
+  studioId: IsolatedStudioId,
+  file: Blob
+): Promise<string> {
+  const res = await fetch(
+    `/api/vault/images/upload?studioId=${encodeURIComponent(studioId)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    image?: { url?: string };
+    error?: string;
+  };
+  if (!res.ok || !data.image?.url) {
+    throw new Error(data.error || `Image upload failed (HTTP ${res.status}).`);
+  }
+  return data.image.url;
+}
+
 export async function saveContinuityEntityToSqlite(
   studioId: IsolatedStudioId,
   entity: VaultEntitySheet
 ): Promise<ClientSqliteHubStatus | null> {
+  let res: Response;
   try {
-    const res = await fetch(
+    res = await fetch(
       `/api/hub/entities/${encodeURIComponent(entity.id)}`,
       {
         method: 'PUT',
@@ -150,12 +220,18 @@ export async function saveContinuityEntityToSqlite(
         }),
       }
     );
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
-    return json.status ?? null;
-  } catch {
+  } catch (err) {
+    await reportVaultSaveFailure(studioId, null, entity.id, err);
     return null;
   }
+  if (!res.ok) {
+    await reportVaultSaveFailure(studioId, res, entity.id);
+    return null;
+  }
+  const json = (await res.json().catch(() => ({}))) as {
+    status?: ClientSqliteHubStatus;
+  };
+  return json.status ?? null;
 }
 
 export async function saveContinuityEntitiesBatchToSqlite(
@@ -163,8 +239,9 @@ export async function saveContinuityEntitiesBatchToSqlite(
   entities: VaultEntitySheet[]
 ): Promise<ClientSqliteHubStatus | null> {
   if (entities.length === 0) return null;
+  let res: Response;
   try {
-    const res = await fetch('/api/hub/entities/batch', {
+    res = await fetch('/api/hub/entities/batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -183,12 +260,18 @@ export async function saveContinuityEntitiesBatchToSqlite(
         })),
       }),
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
-    return json.status ?? null;
-  } catch {
+  } catch (err) {
+    await reportVaultSaveFailure(studioId, null, null, err);
     return null;
   }
+  if (!res.ok) {
+    await reportVaultSaveFailure(studioId, res, null);
+    return null;
+  }
+  const json = (await res.json().catch(() => ({}))) as {
+    status?: ClientSqliteHubStatus;
+  };
+  return json.status ?? null;
 }
 
 export async function saveAgentMemoryToSqlite(params: {
@@ -338,9 +421,8 @@ export async function loadAllPersistedStudioStateFromSqlite(
         angleLabel: e.angleLabel || 'Front',
         description: e.description || '',
         reasonWhy: e.reasonWhy || '',
-        imageUrl:
-          e.imageUrl ||
-          '/src/assets/images/starlight_clearing_hero_1796693436652.jpg',
+        // No stock-image substitution: an empty imageUrl renders "No image yet".
+        imageUrl: typeof e.imageUrl === 'string' ? e.imageUrl : '',
         pinnedToWorldBible: Boolean(e.pinnedToWorldBible),
         sourceLabel: e.sourceLabel || 'SQLite Vault',
       }));

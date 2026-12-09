@@ -13,6 +13,7 @@ import {
   type StageMagicTrick,
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import { VaultImage } from './VaultImage';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
 
@@ -1222,12 +1223,9 @@ export function UnifiedHubLanding({
                   key={asset.id}
                   className="rounded-lg bg-[#17171F] border border-[#252530] overflow-hidden flex flex-col"
                 >
-                  <img
-                    src={asset.imageUrl}
-                    alt={asset.name}
-                    referrerPolicy="no-referrer"
-                    className="h-32 w-full object-cover"
-                  />
+                  <div className="h-32 w-full">
+                    <VaultImage src={asset.imageUrl} alt={asset.name} />
+                  </div>
                   <div className="p-3 flex-1 flex flex-col justify-between gap-2">
                     <div>
                       <p className="text-[10px] font-bold text-[#38BDF8] uppercase">

@@ -6,10 +6,15 @@ import test from 'node:test';
 import {
   assertSafeAudioFileName,
   assertSafeProjectId,
+  assertSafeVaultImageFileName,
+  detectVaultImageType,
   inspectProjectAudioManifest,
   MediaValidationError,
   resolveProjectAudioFilePath,
+  resolveVaultImageFilePath,
   saveUploadedProjectAudio,
+  saveUploadedVaultImage,
+  VAULT_IMAGE_MAX_BYTES,
 } from './projectMediaStore';
 
 function withTempMediaRoot(fn: (rootDir: string) => void): void {
@@ -160,5 +165,102 @@ test('uploading a single master wav/mp3 sets hasPlayableAudio=true and hasAllFou
     );
     assert.equal(manifest.masterTrack?.mimeType, 'audio/wav');
     assert.equal(manifest.stems.drums, null);
+  });
+});
+
+const PNG_BYTES = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+const WEBP_BYTES = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 ', 'latin1');
+const GIF_BYTES = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
+const HEX24 = '0123456789abcdef01234567';
+
+test('detectVaultImageType accepts PNG/JPEG/WEBP magic bytes only', () => {
+  assert.equal(detectVaultImageType(PNG_BYTES)?.mime, 'image/png');
+  assert.equal(detectVaultImageType(JPEG_BYTES)?.mime, 'image/jpeg');
+  assert.equal(detectVaultImageType(WEBP_BYTES)?.mime, 'image/webp');
+  assert.equal(detectVaultImageType(GIF_BYTES), null);
+  assert.equal(detectVaultImageType(Buffer.from('<svg></svg>')), null);
+});
+
+test('saveUploadedVaultImage writes a server-named file and it resolves back from disk', () => {
+  withTempMediaRoot((rootDir) => {
+    const saved = saveUploadedVaultImage({
+      studioId: 'film',
+      bytes: PNG_BYTES,
+      vaultRootDir: rootDir,
+      randomHex24: HEX24,
+    });
+    assert.equal(saved.fileName, `vimg_${HEX24}.png`);
+    assert.equal(saved.url, `/api/vault/images/film/vimg_${HEX24}.png`);
+    assert.equal(saved.mimeType, 'image/png');
+    const onDisk = path.join(rootDir, 'film', saved.fileName);
+    assert.deepEqual(fs.readFileSync(onDisk), PNG_BYTES);
+
+    const resolved = resolveVaultImageFilePath('film', saved.fileName, rootDir);
+    assert.equal(resolved?.absPath, onDisk);
+    assert.equal(resolved?.mimeType, 'image/png');
+    // Same file is not visible under another studio
+    assert.equal(resolveVaultImageFilePath('game', saved.fileName, rootDir), null);
+  });
+});
+
+test('vault image upload rejects bad studio, empty, too-big, wrong type, and traversal names', () => {
+  withTempMediaRoot((rootDir) => {
+    const base = { vaultRootDir: rootDir, randomHex24: HEX24 };
+    const expectStatus = (fn: () => unknown, status: number) =>
+      assert.throws(
+        fn,
+        (err: unknown) =>
+          err instanceof MediaValidationError && err.statusCode === status
+      );
+
+    expectStatus(
+      () => saveUploadedVaultImage({ ...base, studioId: 'hub', bytes: PNG_BYTES }),
+      400
+    );
+    expectStatus(
+      () => saveUploadedVaultImage({ ...base, studioId: '../film', bytes: PNG_BYTES }),
+      400
+    );
+    expectStatus(
+      () => saveUploadedVaultImage({ ...base, studioId: 'film', bytes: Buffer.alloc(0) }),
+      400
+    );
+    const tooBig = Buffer.alloc(VAULT_IMAGE_MAX_BYTES + 1);
+    PNG_BYTES.copy(tooBig);
+    expectStatus(
+      () => saveUploadedVaultImage({ ...base, studioId: 'film', bytes: tooBig }),
+      413
+    );
+    expectStatus(
+      () => saveUploadedVaultImage({ ...base, studioId: 'film', bytes: GIF_BYTES }),
+      415
+    );
+    expectStatus(
+      () =>
+        saveUploadedVaultImage({
+          ...base,
+          studioId: 'film',
+          bytes: PNG_BYTES,
+          randomHex24: '../../escape',
+        }),
+      500
+    );
+    assert.throws(
+      () => assertSafeVaultImageFileName('../vimg_0123456789abcdef01234567.png'),
+      MediaValidationError
+    );
+    assert.throws(
+      () => resolveVaultImageFilePath('film', '..\\..\\northbarn-hub.db', rootDir),
+      MediaValidationError
+    );
+    assert.throws(
+      () => resolveVaultImageFilePath('film', 'evil.gif', rootDir),
+      MediaValidationError
+    );
+    // Nothing was written by any rejected upload
+    assert.equal(fs.existsSync(path.join(rootDir, 'film')), false);
   });
 });

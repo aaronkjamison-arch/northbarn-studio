@@ -7,6 +7,7 @@ import {
   type SnapDockTabId,
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import { VaultImage } from './VaultImage';
 
 export interface AppWebStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
@@ -435,12 +436,9 @@ export function AppWebStudioWorkspace({
                   key={ent.id}
                   className="rounded-xl bg-[#17171F] border border-[#252530] p-3 flex items-center gap-3"
                 >
-                  <img
-                    src={ent.imageUrl}
-                    alt={ent.name}
-                    referrerPolicy="no-referrer"
-                    className="h-14 w-14 rounded-lg object-cover border border-[#252530]"
-                  />
+                  <div className="h-14 w-14 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                    <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                  </div>
                   <div>
                     <strong className="block text-xs text-[#F4F4F5]">
                       {ent.name}

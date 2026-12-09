@@ -1715,9 +1715,7 @@ export default function App() {
             next.studios[scope].stylePacks.find(
               (s) => s.id === next.studios[scope].lockedStyleId
             )?.title ?? 'Mythic Oil & Chiaroscuro';
-          const imgUrl =
-            proposal.attachmentDataUrl ||
-            STUDIO_VISUAL_ASSETS.starlightClearingHero;
+          const imgUrl = proposal.attachmentDataUrl || '';
           const addedSheets: VaultEntitySheet[] = ent.createMultiAngleSuite
             ? generateMultiAngleVaultSuite(scope, {
                 name: ent.name,

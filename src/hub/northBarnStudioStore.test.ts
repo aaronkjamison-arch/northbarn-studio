@@ -142,6 +142,8 @@ test('scoped permanent rules, project presets, and Drive imports stay isolated p
   });
   assert.equal(imported.studios.app.vaultEntities.length, 2);
   assert.equal(imported.studios.film.vaultEntities.length, 15);
+  // No preview -> honest empty imageUrl (UI shows "No image yet"), never a stock picture
+  assert.equal(imported.studios.app.vaultEntities[0]?.imageUrl, '');
 
   const switchedGame = selectStudioProjectPreset(
     imported,

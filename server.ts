@@ -40,7 +40,11 @@ import {
   type VideoBeatCard,
 } from './src/hub/studioHubPlanner';
 import { evaluateFilmSceneContinuity } from './src/hub/northBarnStudioStore';
-import { getSharedNorthBarnSqliteStore } from './src/hub/sqliteHubDb';
+import {
+  ContinuityImageRejectedError,
+  getSharedNorthBarnSqliteStore,
+} from './src/hub/sqliteHubDb';
+import { randomBytes } from 'node:crypto';
 import {
   LocalAiError,
   assertValidEcsWireOutput,
@@ -56,7 +60,10 @@ import {
   inspectProjectAudioManifest,
   MediaValidationError,
   resolveProjectAudioFilePath,
+  resolveVaultImageFilePath,
+  resolveVaultImageRootDir,
   saveUploadedProjectAudio,
+  saveUploadedVaultImage,
 } from './src/hub/projectMediaStore';
 import {
   AgyCliError,
@@ -2046,7 +2053,12 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         err instanceof Error
           ? err.message
           : 'Failed to save continuity entity.';
-      res.status(400).json({ error: msg });
+      res.status(400).json({
+        error: msg,
+        ...(err instanceof ContinuityImageRejectedError
+          ? { entityId: err.entityId }
+          : {}),
+      });
     }
   });
 
@@ -2062,28 +2074,36 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         });
         return;
       }
-      const saved = entities.map((item) => {
-        const obj = (item ?? {}) as Record<string, unknown>;
-        return sqliteStore.upsertContinuityEntity({
-          id: obj.id,
-          studioId: obj.studioId ?? studioId,
-          kind: obj.kind,
-          name: obj.name,
-          angleLabel: obj.angleLabel,
-          description: obj.description,
-          reasonWhy: obj.reasonWhy,
-          imageUrl: obj.imageUrl,
-          pinnedToWorldBible: obj.pinnedToWorldBible,
-          sourceLabel: obj.sourceLabel,
-        });
-      });
+      // All-or-nothing: one rejected sheet rolls back the whole batch.
+      const saved = sqliteStore.upsertContinuityEntitiesBatch(
+        entities.map((item) => {
+          const obj = (item ?? {}) as Record<string, unknown>;
+          return {
+            id: obj.id,
+            studioId: obj.studioId ?? studioId,
+            kind: obj.kind,
+            name: obj.name,
+            angleLabel: obj.angleLabel,
+            description: obj.description,
+            reasonWhy: obj.reasonWhy,
+            imageUrl: obj.imageUrl,
+            pinnedToWorldBible: obj.pinnedToWorldBible,
+            sourceLabel: obj.sourceLabel,
+          };
+        })
+      );
       res.json({ ok: true, entities: saved, status: sqliteStore.getStatus() });
     } catch (err: unknown) {
       const msg =
         err instanceof Error
           ? err.message
           : 'Failed to save continuity entity batch.';
-      res.status(400).json({ error: msg });
+      res.status(400).json({
+        error: `${msg} Nothing in this batch was saved.`,
+        ...(err instanceof ContinuityImageRejectedError
+          ? { entityId: err.entityId }
+          : {}),
+      });
     }
   });
 
@@ -2212,6 +2232,77 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
     }
   );
+
+  // =========================================================================
+  // CONTINUITY VAULT IMAGES (real uploads on disk, PNG/JPEG/WEBP, max 10 MB)
+  // Stored at <dirname(active DB)>/media/vault/<studioId>/ with server-generated names.
+  // =========================================================================
+  const vaultImageRootDir = resolveVaultImageRootDir(sqliteStore.dbPath);
+  const vaultImageRawParser = express.raw({ type: () => true, limit: '25mb' });
+
+  app.post(
+    '/api/vault/images/upload',
+    (req, res, next) => {
+      vaultImageRawParser(req, res, (err?: unknown) => {
+        if (err) {
+          const tooLarge =
+            typeof err === 'object' &&
+            err !== null &&
+            (err as { type?: string }).type === 'entity.too.large';
+          res.status(tooLarge ? 413 : 400).json({
+            error: tooLarge
+              ? 'Image is too big. Max is 10 MB.'
+              : 'Could not read the uploaded image body.',
+          });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      try {
+        if (!Buffer.isBuffer(req.body)) {
+          throw new MediaValidationError(
+            'Binary image upload body is required.',
+            400
+          );
+        }
+        const saved = saveUploadedVaultImage({
+          studioId: req.query.studioId,
+          bytes: req.body,
+          vaultRootDir: vaultImageRootDir,
+          randomHex24: randomBytes(12).toString('hex'),
+        });
+        res.json({ ok: true, image: saved });
+      } catch (err: unknown) {
+        const status = err instanceof MediaValidationError ? err.statusCode : 500;
+        const msg = err instanceof Error ? err.message : 'Image upload failed.';
+        res.status(status).json({ error: msg });
+      }
+    }
+  );
+
+  app.get('/api/vault/images/:studioId/:fileName', (req, res) => {
+    try {
+      const resolved = resolveVaultImageFilePath(
+        req.params.studioId,
+        req.params.fileName,
+        vaultImageRootDir
+      );
+      if (!resolved) {
+        res.status(404).json({ error: 'Vault image not found on disk.' });
+        return;
+      }
+      res.setHeader('Content-Type', resolved.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(resolved.absPath);
+    } catch (err: unknown) {
+      const status = err instanceof MediaValidationError ? err.statusCode : 500;
+      const msg =
+        err instanceof Error ? err.message : 'Failed to serve vault image.';
+      res.status(status).json({ error: msg });
+    }
+  });
 
   const distPath = path.resolve(__dirname, 'dist');
   const isProdStatic =
