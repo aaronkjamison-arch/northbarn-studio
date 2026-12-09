@@ -22,7 +22,44 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const TSX_BIN = path.join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
+const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+function buildIsolatedServerEnv(
+  tmpDir: string,
+  overrides: Record<string, string>
+): NodeJS.ProcessEnv {
+  const emptyDotenvPath = path.join(tmpDir, '.env.empty');
+  fs.writeFileSync(emptyDotenvPath, '', 'utf8');
+
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      key.startsWith('NORTHBARN_') ||
+      key.startsWith('RUNPOD_') ||
+      key === 'HOST' ||
+      key === 'K_SERVICE' ||
+      key === 'DOTENV_CONFIG_PATH'
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+
+  return {
+    ...env,
+    DOTENV_CONFIG_PATH: emptyDotenvPath,
+    ...overrides,
+  };
+}
+
+function spawnTsxServer(env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
+  return spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env,
+    shell: false,
+  });
+}
 
 async function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -194,17 +231,14 @@ test('server.ts fails closed on startup when RUNPOD_POD_ID is set without NORTHB
   const dbPath = path.join(tmpDir, 'hub.db');
 
   try {
-    const child = spawn(TSX_BIN, ['server.ts'], {
-      cwd: REPO_ROOT,
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
+    const child = spawnTsxServer(
+      buildIsolatedServerEnv(tmpDir, {
         NODE_ENV: 'production',
         PORT: String(port),
         RUNPOD_POD_ID: 'testpod123',
         NORTHBARN_DB_PATH: dbPath,
-      },
-    });
+      })
+    );
 
     let stderr = '';
     child.stderr.on('data', (chunk) => {
@@ -236,18 +270,15 @@ test('server.ts enforces 401 on /api/* when auth is enabled and accepts valid Be
   const dbPath = path.join(tmpDir, 'hub.db');
   const secretToken = 'nb-test-secret-token-9f8e7d6c5b4a';
 
-  const child = spawn(TSX_BIN, ['server.ts'], {
-    cwd: REPO_ROOT,
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
+  const child = spawnTsxServer(
+    buildIsolatedServerEnv(tmpDir, {
       NODE_ENV: 'production',
       PORT: String(port),
       RUNPOD_POD_ID: 'testpod123',
       NORTHBARN_API_TOKEN: secretToken,
       NORTHBARN_DB_PATH: dbPath,
-    },
-  });
+    })
+  );
 
   let stdout = '';
   let stderr = '';
@@ -390,17 +421,14 @@ test('server.ts preserves zero-friction local 127.0.0.1 development when no NORT
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-auth-local-'));
   const dbPath = path.join(tmpDir, 'hub.db');
 
-  const child = spawn(TSX_BIN, ['server.ts'], {
-    cwd: REPO_ROOT,
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
+  const child = spawnTsxServer(
+    buildIsolatedServerEnv(tmpDir, {
       NODE_ENV: 'production',
       HOST: '127.0.0.1',
       PORT: String(port),
       NORTHBARN_DB_PATH: dbPath,
-    },
-  });
+    })
+  );
 
   try {
     await waitForServerReady(port, child);
@@ -421,15 +449,35 @@ test('server.ts preserves zero-friction local 127.0.0.1 development when no NORT
   }
 });
 
-test('start-pod.sh binds ComfyUI strictly to 127.0.0.1:8188 and sets loopback CLOUD_GPU_COMFY_URL', () => {
+test('start-pod.sh validates NORTHBARN_API_TOKEN fail-fast, binds ComfyUI to 127.0.0.1:8189, and launches the :8188 Bearer proxy', () => {
   const scriptPath = path.join(REPO_ROOT, 'start-pod.sh');
   const script = fs.readFileSync(scriptPath, 'utf8');
 
+  // Preserve LF line endings
+  assert.equal(script.includes('\r\n'), false);
+
+  // Fail-fast NORTHBARN_API_TOKEN validation right after VRAM check and before cloning/installing/launching
+  const vramCheckIdx = script.indexOf('nvidia-smi');
+  const tokenCheckIdx = script.indexOf('NORTHBARN_API_TOKEN');
+  const gitCloneIdx = script.indexOf('git clone');
+  const comfyLaunchIdx = script.indexOf('main.py');
+  const npmInstallIdx = script.indexOf('npm install');
+  assert.ok(vramCheckIdx >= 0);
+  assert.ok(tokenCheckIdx > vramCheckIdx);
+  assert.ok(tokenCheckIdx < gitCloneIdx);
+  assert.ok(tokenCheckIdx < comfyLaunchIdx);
+  assert.ok(tokenCheckIdx < npmInstallIdx);
+
+  // ComfyUI bound strictly to 127.0.0.1:8189
   assert.equal(script.includes('--listen 127.0.0.1'), true);
-  assert.equal(script.includes('--port 8188'), true);
+  assert.equal(script.includes('--port 8189'), true);
   assert.equal(script.includes('--listen 0.0.0.0'), false);
   assert.equal(
-    script.includes('export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8188"'),
+    script.includes('export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8189"'),
     true
   );
+
+  // Starts the :8188 -> :8189 Bearer-token reverse proxy
+  assert.equal(script.includes('src/cloud-gpu/comfyAuthProxy.ts'), true);
+  assert.equal(script.includes('0.0.0.0:8188 -> 127.0.0.1:8189'), true);
 });

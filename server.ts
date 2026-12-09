@@ -284,7 +284,12 @@ function buildCloudGpuHeaders(
   extra?: Record<string, string>
 ): Record<string, string> {
   const headers: Record<string, string> = { ...(extra ?? {}) };
-  const token = process.env.CLOUD_GPU_AUTH_TOKEN?.trim();
+  const explicitCloudToken = process.env.CLOUD_GPU_AUTH_TOKEN?.trim();
+  const samePodProxyFallbackToken =
+    targetOrigin === 'http://127.0.0.1:8188'
+      ? process.env.NORTHBARN_API_TOKEN?.trim()
+      : '';
+  const token = explicitCloudToken || samePodProxyFallbackToken;
   const rawConfiguredUrl = getConfiguredComfyUrl();
   if (token && rawConfiguredUrl) {
     const configured = validateCloudGpuEndpoint(rawConfiguredUrl, rawConfiguredUrl);

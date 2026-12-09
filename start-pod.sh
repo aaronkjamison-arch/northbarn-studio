@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # North Barn Studio Hub v1.0.0 — RunPod 48 GB Boot Script
-# Starts Headless ComfyUI (:8188) in 48 GB Smart-Swap Mode + North Barn Studio Hub (:3000)
+# Starts Headless ComfyUI (127.0.0.1:8189) + Bearer Auth Proxy (0.0.0.0:8188) + North Barn Studio Hub (:3000)
 set -euo pipefail
 
 export WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
@@ -22,6 +22,12 @@ if command -v nvidia-smi >/dev/null 2>&1; then
   fi
 else
   echo "WARNING: nvidia-smi not found; continuing without GPU VRAM verification."
+fi
+
+if [ -z "${NORTHBARN_API_TOKEN:-}" ]; then
+  echo "ERROR: NORTHBARN_API_TOKEN must be set before launching North Barn Studio Hub on RunPod." >&2
+  echo "Set NORTHBARN_API_TOKEN in your RunPod Pod Environment Variables and restart the pod." >&2
+  exit 1
 fi
 
 export HF_USER="${HF_USER:-AJ83}"
@@ -91,18 +97,18 @@ fi
 
 # NOTE: --highvram is intentionally OMITTED on 48 GB cards so ComfyUI smart-swaps
 # Wan 2.2 VACE High-Noise 14B -> Low-Noise 14B -> SeedVR2 7B cleanly in system RAM.
-echo "==> Launching Headless ComfyUI (127.0.0.1:8188) in background..."
+echo "==> Launching Headless ComfyUI (127.0.0.1:8189) in background..."
 nohup python3 "${COMFY_DIR}/main.py" \
   --listen 127.0.0.1 \
-  --port 8188 \
+  --port 8189 \
   --disable-auto-launch \
   --fast \
   ${SAGE_FLAG} \
   > "${WORKSPACE_DIR}/comfyui.log" 2>&1 &
 
-# Configure same-pod loopback ComfyUI URL automatically so only the authenticated backend reaches ComfyUI
+# Configure same-pod loopback ComfyUI URL automatically so the authenticated backend reaches ComfyUI directly on 127.0.0.1:8189
 if [ -z "${CLOUD_GPU_COMFY_URL:-}" ]; then
-  export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8188"
+  export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8189"
   echo "==> Auto-linked ComfyUI URL: ${CLOUD_GPU_COMFY_URL}"
 fi
 
@@ -114,6 +120,10 @@ if [ ! -d "node_modules" ] || [ "package.json" -nt "node_modules" ]; then
 fi
 
 npm run build
+
+echo "==> Launching ComfyUI Bearer-token reverse proxy (0.0.0.0:8188 -> 127.0.0.1:8189)..."
+nohup node "${HUB_DIR}/node_modules/tsx/dist/cli.mjs" "${HUB_DIR}/src/cloud-gpu/comfyAuthProxy.ts" \
+  > "${WORKSPACE_DIR}/comfyui-proxy.log" 2>&1 &
 
 export NODE_ENV=production
 export HOST=0.0.0.0

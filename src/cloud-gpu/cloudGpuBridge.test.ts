@@ -170,6 +170,22 @@ test('validateCloudGpuEndpoint allows trusted same-pod loopback ComfyUI only whe
   assert.equal(trustedExplicitMatch.normalizedOrigin, 'http://127.0.0.1:8188');
   assert.equal(trustedExplicitMatch.isTrustedLoopbackComfy, true);
 
+  const trusted8189FromEnv = validateCloudGpuEndpoint('', 'http://127.0.0.1:8189');
+  assert.equal(trusted8189FromEnv.ok, true);
+  assert.equal(trusted8189FromEnv.normalizedOrigin, 'http://127.0.0.1:8189');
+  assert.equal(trusted8189FromEnv.isTrustedLoopbackComfy, true);
+
+  // Cross-port mismatch between :8188 and :8189 must stay blocked
+  assert.equal(
+    validateCloudGpuEndpoint('http://127.0.0.1:8188', 'http://127.0.0.1:8189').ok,
+    false
+  );
+  assert.equal(
+    validateCloudGpuEndpoint('http://127.0.0.1:8189', 'http://127.0.0.1:8188').ok,
+    false
+  );
+  assert.equal(validateCloudGpuEndpoint('http://127.0.0.1:8189').ok, false);
+
   // Without CLOUD_GPU_COMFY_URL=http://127.0.0.1:8188, loopback HTTP must remain blocked
   assert.equal(validateCloudGpuEndpoint('http://127.0.0.1:8188').ok, false);
   assert.equal(

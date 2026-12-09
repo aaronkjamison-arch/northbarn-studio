@@ -330,16 +330,19 @@ export interface EndpointValidationResult {
   error?: string;
 }
 
-const TRUSTED_SAME_POD_COMFY_ORIGIN = 'http://127.0.0.1:8188';
+const TRUSTED_SAME_POD_COMFY_ORIGINS = new Set([
+  'http://127.0.0.1:8188',
+  'http://127.0.0.1:8189',
+]);
 
 function isExactTrustedLoopbackComfyUrl(url: URL): boolean {
   return (
     url.protocol === 'http:' &&
     url.hostname === '127.0.0.1' &&
-    url.port === '8188' &&
+    (url.port === '8188' || url.port === '8189') &&
     !url.username &&
     !url.password &&
-    url.origin === TRUSTED_SAME_POD_COMFY_ORIGIN
+    TRUSTED_SAME_POD_COMFY_ORIGINS.has(url.origin)
   );
 }
 
@@ -371,11 +374,12 @@ export function validateCloudGpuEndpoint(
       const envParsed = new URL(configuredEnvUrl.trim());
       if (
         isExactTrustedLoopbackComfyUrl(envParsed) &&
-        isExactTrustedLoopbackComfyUrl(parsed)
+        isExactTrustedLoopbackComfyUrl(parsed) &&
+        envParsed.origin === parsed.origin
       ) {
         return {
           ok: true,
-          normalizedOrigin: TRUSTED_SAME_POD_COMFY_ORIGIN,
+          normalizedOrigin: parsed.origin,
           hostname: '127.0.0.1',
           isTrustedLoopbackComfy: true,
         };
