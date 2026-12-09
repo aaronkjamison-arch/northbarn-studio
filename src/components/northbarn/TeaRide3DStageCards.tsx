@@ -2,11 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ImportedGlbAsset } from '../../engine/importedGlbStore';
 import type { SemanticGenome } from '../../engine/semanticGenome';
 import {
-  buildRunPodAntigravityShotPack,
   evaluateFilmSceneContinuity,
+  type ArtStylePackCard,
   type FilmSceneBlockCard,
   type IsolatedStudioRoomState,
+  type TeaStemMixLevels,
 } from '../../hub/northBarnStudioStore';
+import {
+  getPlayheadSec,
+  setPlayheadSec,
+  subscribe as subscribeFilmPlayhead,
+  useFilmPlayheadSec,
+} from '../../hub/filmPlayheadStore';
 import type { StemLaneId } from '../../hub/projectMediaStore';
 import { computeEffectiveStemGains } from '../../hub/studioAudioPlayer';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
@@ -42,6 +49,191 @@ export interface TeaRide3DStageCardsProps {
     scene: FilmSceneBlockCard,
     mode: 'download_and_runpod' | 'drive_queue'
   ) => Promise<string>;
+}
+
+const DEFAULT_LOCKED_STYLE_TITLE = 'Mythic Oil & Chiaroscuro';
+
+/**
+ * Resolves the locked Art Style Pack title matching the Shot Pack builder
+ * lookup in src/hub/northBarnStudioStore.ts without allocating full Shot Pack manifests.
+ */
+export function resolveLockedStyleTitle(
+  room: Pick<IsolatedStudioRoomState, 'stylePacks' | 'lockedStyleId'>
+): string {
+  const safeStylePacks = Array.isArray(room?.stylePacks)
+    ? room.stylePacks.filter((s): s is ArtStylePackCard =>
+        Boolean(s && typeof s === 'object')
+      )
+    : [];
+  const activeStyle =
+    safeStylePacks.find((s) => s.id === room?.lockedStyleId) ??
+    safeStylePacks[0];
+  return activeStyle?.title ?? DEFAULT_LOCKED_STYLE_TITLE;
+}
+
+function findActiveSceneForPlayhead(
+  filmScenes: FilmSceneBlockCard[],
+  playheadSec: number
+): FilmSceneBlockCard | undefined {
+  return (
+    filmScenes.find(
+      (sc) => playheadSec >= sc.startSec && playheadSec < sc.endSec
+    ) ?? filmScenes[0]
+  );
+}
+
+function TeaRideActiveBeatOverlay({
+  filmScenes,
+}: {
+  filmScenes: FilmSceneBlockCard[];
+}) {
+  const playheadSec = useFilmPlayheadSec();
+  const activeSceneCard = findActiveSceneForPlayhead(filmScenes, playheadSec);
+  if (!activeSceneCard) return null;
+  return (
+    <div className="pointer-events-none absolute top-3 left-3 rounded-lg bg-[#09090B]/90 border border-[#252530] px-3 py-1.5">
+      <div className="text-[10px] font-mono font-bold text-[#F59E0B] tabular-nums">
+        THREE.JS 3D STAGE · BEAT {activeSceneCard.beatNumber}/12 (
+        {activeSceneCard.startSec.toFixed(1)}s–
+        {activeSceneCard.endSec.toFixed(1)}s)
+      </div>
+      <div className="text-xs font-semibold text-[#F4F4F5]">
+        {activeSceneCard.title} · {activeSceneCard.cameraMove}
+      </div>
+    </div>
+  );
+}
+
+function TeaRideStemMetersOverlay({
+  durationSec,
+  teaMix,
+  hasAllFourStems,
+  stemEnvelopes44,
+}: {
+  durationSec: number;
+  teaMix: TeaStemMixLevels;
+  hasAllFourStems: boolean;
+  stemEnvelopes44: Record<StemLaneId, number[]> | null;
+}) {
+  const playheadSec = useFilmPlayheadSec();
+  const envRatio = Math.max(
+    0,
+    Math.min(0.9999, playheadSec / Math.max(1, durationSec))
+  );
+  const envIdx = Math.min(43, Math.floor(envRatio * 44));
+  const activeGains = computeEffectiveStemGains(teaMix);
+  const stemBars = [
+    {
+      name: hasAllFourStems ? 'DRUMS' : 'DRUMS (NO STEMS)',
+      color: '#F59E0B',
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.drums[envIdx] ?? 0) *
+            Math.min(1.4, activeGains.drums)
+          : 0,
+    },
+    {
+      name: hasAllFourStems ? 'BASS' : 'BASS (NO STEMS)',
+      color: '#38BDF8',
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.bass[envIdx] ?? 0) *
+            Math.min(1.4, activeGains.bass)
+          : 0,
+    },
+    {
+      name: hasAllFourStems ? 'MELODICS' : 'MELODICS (NO STEMS)',
+      color: '#34D399',
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.melodics[envIdx] ?? 0) *
+            Math.min(1.4, activeGains.melodics)
+          : 0,
+    },
+    {
+      name: hasAllFourStems ? 'VOCALS (SILENT ACTING)' : 'VOCALS (NO STEMS)',
+      color: '#E8C988',
+      level:
+        hasAllFourStems && stemEnvelopes44
+          ? (stemEnvelopes44.vocals[envIdx] ?? 0) *
+            Math.min(1.4, activeGains.vocals)
+          : 0,
+    },
+  ];
+
+  return (
+    <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 rounded-lg bg-[#09090B]/90 border border-[#252530] px-3 py-1.5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {stemBars.map((st) => {
+        const pct = Math.round(Math.max(0, Math.min(100, st.level * 100)));
+        return (
+          <div key={st.name} className="space-y-1">
+            <div className="text-[9px] font-mono font-bold text-[#A1A1AA] truncate">
+              {st.name}
+            </div>
+            <div className="h-1.5 w-full rounded-sm bg-[#1F1F29] overflow-hidden">
+              <div
+                className="h-full"
+                style={{ width: `${pct}%`, backgroundColor: st.color }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TeaRidePlayheadReadout({
+  durationSec,
+  silentActingLocked,
+}: {
+  durationSec: number;
+  silentActingLocked: boolean;
+}) {
+  const playheadSec = useFilmPlayheadSec();
+  return (
+    <span className="px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-[#252530] font-mono text-xs text-[#F4F4F5] tabular-nums">
+      {playheadSec.toFixed(1)}s / {durationSec.toFixed(1)}s · Silent Acting{' '}
+      {silentActingLocked ? 'ON' : 'OFF'}
+    </span>
+  );
+}
+
+function TeaRideBeatJumpStrip({
+  filmScenes,
+  onSeekPlayhead,
+}: {
+  filmScenes: FilmSceneBlockCard[];
+  onSeekPlayhead: (sec: number) => void;
+}) {
+  const playheadSec = useFilmPlayheadSec();
+  const activeSceneCard = findActiveSceneForPlayhead(filmScenes, playheadSec);
+  return (
+    <div
+      role="group"
+      aria-label="Jump 3D Stage to Beat 1 through 12"
+      className="flex flex-wrap items-center gap-1"
+    >
+      {filmScenes.map((sc) => {
+        const isCurrent = activeSceneCard?.beatNumber === sc.beatNumber;
+        return (
+          <button
+            key={sc.id}
+            type="button"
+            onClick={() => onSeekPlayhead(sc.startSec + 0.5)}
+            aria-label={`Jump 3D Stage to Beat ${sc.beatNumber} ${sc.title}`}
+            className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold border tabular-nums ${
+              isCurrent
+                ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+            }`}
+          >
+            B{sc.beatNumber}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function Live3DStageSnapTile({
@@ -113,6 +305,12 @@ export function TeaRide3DStageCards({
   const controllerRef = useRef<TeaRide3DStageController | null>(null);
   const scenesRef = useRef<FilmSceneBlockCard[]>(room.filmScenes);
   scenesRef.current = room.filmScenes;
+  const bpmRef = useRef<number>(room.bpm);
+  bpmRef.current = room.bpm;
+  const durationSecRef = useRef<number>(room.durationSec);
+  durationSecRef.current = room.durationSec;
+  const onSeekPlayheadRef = useRef(onSeekPlayhead);
+  onSeekPlayheadRef.current = onSeekPlayhead;
 
   const [stagePlaying, setStagePlaying] = useState(false);
   const [recordingWebm, setRecordingWebm] = useState(false);
@@ -131,11 +329,7 @@ export function TeaRide3DStageCards({
     Record<number, RecordedBeatControlVideo>
   >({});
 
-  const activeSceneCard =
-    room.filmScenes.find(
-      (sc) => room.playheadSec >= sc.startSec && room.playheadSec < sc.endSec
-    ) ?? room.filmScenes[0];
-
+  const lockedStyleTitle = resolveLockedStyleTitle(room);
   const mountedGlbCount = Object.keys(markGlbSlots ?? {}).length;
 
   const bakeAllTwelveBeats = useCallback(() => {
@@ -174,8 +368,13 @@ export function TeaRide3DStageCards({
     });
     controllerRef.current = ctrl;
 
-    if (scenesRef.current[0]) {
-      ctrl.setLiveFrame(scenesRef.current[0], room.playheadSec, room.bpm);
+    const initialPlayhead = getPlayheadSec();
+    const initialScene = findActiveSceneForPlayhead(
+      scenesRef.current,
+      initialPlayhead
+    );
+    if (initialScene) {
+      ctrl.setLiveFrame(initialScene, initialPlayhead, bpmRef.current);
     }
     const timer = window.setTimeout(() => {
       bakeAllTwelveBeats();
@@ -208,30 +407,37 @@ export function TeaRide3DStageCards({
     bakeAllTwelveBeats,
   ]);
 
-  // On-demand Three.js 3D frame update whenever playheadSec or activeSceneCard updates
+  // On-demand Three.js 3D frame update directly from filmPlayheadStore without re-rendering parent cards
   useEffect(() => {
-    const ctrl = controllerRef.current;
-    if (!ctrl || !activeSceneCard) return;
-    ctrl.setLiveFrame(activeSceneCard, room.playheadSec, room.bpm);
-  }, [room.playheadSec, room.bpm, activeSceneCard]);
-
-  // Advance playhead while user actively plays or records Video #1 Tea-Ride 3D Music Video
-  useEffect(() => {
-    if (!stagePlaying && !recordingWebm) return;
-    const timer = window.setInterval(() => {
-      const next = Number(
-        ((room.playheadSec + 0.25) % room.durationSec).toFixed(2)
+    const syncLiveFrame = () => {
+      const ctrl = controllerRef.current;
+      if (!ctrl) return;
+      const playheadSec = getPlayheadSec();
+      const activeScene = findActiveSceneForPlayhead(
+        scenesRef.current,
+        playheadSec
       );
-      onSeekPlayhead(next);
+      if (!activeScene) return;
+      ctrl.setLiveFrame(activeScene, playheadSec, bpmRef.current);
+    };
+    syncLiveFrame();
+    return subscribeFilmPlayhead(syncLiveFrame);
+  }, [room.bpm, room.filmScenes]);
+
+  // Advance playhead directly in filmPlayheadStore while user actively plays or records Video #1 Tea-Ride 3D Music Video
+  const isStageAdvancing = stagePlaying || recordingWebm;
+  useEffect(() => {
+    if (!isStageAdvancing) return;
+    const timer = window.setInterval(() => {
+      const durationSec = Math.max(1, durationSecRef.current);
+      const next = Number(((getPlayheadSec() + 0.25) % durationSec).toFixed(2));
+      setPlayheadSec(next);
     }, 125);
-    return () => window.clearInterval(timer);
-  }, [
-    stagePlaying,
-    recordingWebm,
-    room.playheadSec,
-    room.durationSec,
-    onSeekPlayhead,
-  ]);
+    return () => {
+      window.clearInterval(timer);
+      onSeekPlayheadRef.current(getPlayheadSec());
+    };
+  }, [isStageAdvancing]);
 
   const handleResnapSingleBeat = (scene: FilmSceneBlockCard) => {
     const ctrl = controllerRef.current;
@@ -317,18 +523,21 @@ export function TeaRide3DStageCards({
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
       recorder.onstop = () => {
+        const activeBeat =
+          findActiveSceneForPlayhead(scenesRef.current, getPlayheadSec())
+            ?.beatNumber ?? 1;
         const blob = new Blob(chunks, { type: 'video/webm' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `where-starlight-falls-tea-ride-3d-beat-${activeSceneCard?.beatNumber ?? 1}.webm`;
+        a.download = `where-starlight-falls-tea-ride-3d-beat-${activeBeat}.webm`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1500);
         setRecordingWebm(false);
         setStatusBanner(
-          `Downloaded Video #1 Tea-Ride 3D Music Video clip (.WebM) for Beat ${activeSceneCard?.beatNumber ?? 1}.`
+          `Downloaded Video #1 Tea-Ride 3D Music Video clip (.WebM) for Beat ${activeBeat}.`
         );
       };
 
@@ -467,49 +676,6 @@ export function TeaRide3DStageCards({
     }
   };
 
-  const envRatio = Math.max(
-    0,
-    Math.min(0.9999, room.playheadSec / Math.max(1, room.durationSec))
-  );
-  const envIdx = Math.min(43, Math.floor(envRatio * 44));
-  const activeGains = computeEffectiveStemGains(room.teaMix);
-  const stemBars = [
-    {
-      name: hasAllFourStems ? 'DRUMS' : 'DRUMS (NO STEMS)',
-      color: '#F59E0B',
-      level:
-        hasAllFourStems && stemEnvelopes44
-          ? (stemEnvelopes44.drums[envIdx] ?? 0) * Math.min(1.4, activeGains.drums)
-          : 0,
-    },
-    {
-      name: hasAllFourStems ? 'BASS' : 'BASS (NO STEMS)',
-      color: '#38BDF8',
-      level:
-        hasAllFourStems && stemEnvelopes44
-          ? (stemEnvelopes44.bass[envIdx] ?? 0) * Math.min(1.4, activeGains.bass)
-          : 0,
-    },
-    {
-      name: hasAllFourStems ? 'MELODICS' : 'MELODICS (NO STEMS)',
-      color: '#34D399',
-      level:
-        hasAllFourStems && stemEnvelopes44
-          ? (stemEnvelopes44.melodics[envIdx] ?? 0) *
-            Math.min(1.4, activeGains.melodics)
-          : 0,
-    },
-    {
-      name: hasAllFourStems ? 'VOCALS (SILENT ACTING)' : 'VOCALS (NO STEMS)',
-      color: '#E8C988',
-      level:
-        hasAllFourStems && stemEnvelopes44
-          ? (stemEnvelopes44.vocals[envIdx] ?? 0) *
-            Math.min(1.4, activeGains.vocals)
-          : 0,
-    },
-  ];
-
   return (
     <div className="space-y-4">
       {/* TOP MASTER PLAYER: VIDEO #1 · REAL THREE.JS 3D STAGE */}
@@ -596,39 +762,14 @@ export function TeaRide3DStageCards({
             />
           </div>
 
-          {activeSceneCard && (
-            <div className="pointer-events-none absolute top-3 left-3 rounded-lg bg-[#09090B]/90 border border-[#252530] px-3 py-1.5">
-              <div className="text-[10px] font-mono font-bold text-[#F59E0B] tabular-nums">
-                THREE.JS 3D STAGE · BEAT {activeSceneCard.beatNumber}/12 (
-                {activeSceneCard.startSec.toFixed(1)}s–
-                {activeSceneCard.endSec.toFixed(1)}s)
-              </div>
-              <div className="text-xs font-semibold text-[#F4F4F5]">
-                {activeSceneCard.title} · {activeSceneCard.cameraMove}
-              </div>
-            </div>
-          )}
+          <TeaRideActiveBeatOverlay filmScenes={room.filmScenes} />
 
-          <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 rounded-lg bg-[#09090B]/90 border border-[#252530] px-3 py-1.5 grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {stemBars.map((st) => {
-              const pct = Math.round(
-                Math.max(0, Math.min(100, st.level * 100))
-              );
-              return (
-                <div key={st.name} className="space-y-1">
-                  <div className="text-[9px] font-mono font-bold text-[#A1A1AA] truncate">
-                    {st.name}
-                  </div>
-                  <div className="h-1.5 w-full rounded-sm bg-[#1F1F29] overflow-hidden">
-                    <div
-                      className="h-full"
-                      style={{ width: `${pct}%`, backgroundColor: st.color }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <TeaRideStemMetersOverlay
+            durationSec={room.durationSec}
+            teaMix={room.teaMix}
+            hasAllFourStems={hasAllFourStems}
+            stemEnvelopes44={stemEnvelopes44}
+          />
         </div>
 
         {/* Master 3D Transport + 12-Beat Scene Strip */}
@@ -641,36 +782,16 @@ export function TeaRide3DStageCards({
             >
               {stagePlaying ? '❚❚ Pause 3D Stage' : '▶ Play 3D Stage'}
             </button>
-            <span className="px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-[#252530] font-mono text-xs text-[#F4F4F5] tabular-nums">
-              {room.playheadSec.toFixed(1)}s / {room.durationSec.toFixed(1)}s ·
-              Silent Acting {room.teaMix.silentActingLocked ? 'ON' : 'OFF'}
-            </span>
+            <TeaRidePlayheadReadout
+              durationSec={room.durationSec}
+              silentActingLocked={room.teaMix.silentActingLocked}
+            />
           </div>
 
-          <div
-            role="group"
-            aria-label="Jump 3D Stage to Beat 1 through 12"
-            className="flex flex-wrap items-center gap-1"
-          >
-            {room.filmScenes.map((sc) => {
-              const isCurrent = activeSceneCard?.beatNumber === sc.beatNumber;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => onSeekPlayhead(sc.startSec + 0.5)}
-                  aria-label={`Jump 3D Stage to Beat ${sc.beatNumber} ${sc.title}`}
-                  className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold border tabular-nums ${
-                    isCurrent
-                      ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
-                  }`}
-                >
-                  B{sc.beatNumber}
-                </button>
-              );
-            })}
-          </div>
+          <TeaRideBeatJumpStrip
+            filmScenes={room.filmScenes}
+            onSeekPlayhead={onSeekPlayhead}
+          />
         </div>
 
         {statusBanner && (
@@ -689,7 +810,6 @@ export function TeaRide3DStageCards({
           const isCriticBusy = busyCriticBeat === scene.beatNumber;
           const isDispatchBusy = busyDispatchBeat === scene.beatNumber;
           const isVideoBusy = busyControlVideoBeat === scene.beatNumber;
-          const shotPackPreview = buildRunPodAntigravityShotPack(room, scene);
           const snapBundle = snapsByBeat[scene.beatNumber];
           const recordedVideo = videosByBeat[scene.beatNumber];
 
@@ -742,7 +862,7 @@ export function TeaRide3DStageCards({
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent" />
                 <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#09090B]/90 border border-[#252530] text-[10px] font-bold text-[#FEF3C7] tabular-nums">
-                  Painted Target · {shotPackPreview.lockedStyle.title}
+                  Painted Target · {lockedStyleTitle}
                 </span>
                 <button
                   type="button"
