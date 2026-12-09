@@ -26,17 +26,19 @@ import {
 } from './src/agent/pairRuntime';
 import {
   build48GbComfyWorkflow,
-  isPrivateOrReservedIp,
   parseComfySystemStats,
   validateCloudGpuEndpoint,
   type CloudPipelineId,
   type VaceMotionPresetId,
 } from './src/cloud-gpu/cloudGpuBridge';
+import { MAX_CLOUD_GPU_ARTIFACT_BYTES } from './src/cloud-gpu/artifactDownload';
 import {
-  MAX_CLOUD_GPU_ARTIFACT_BYTES,
-  parseStrictContentLength,
-  readBoundedResponseBody,
-} from './src/cloud-gpu/artifactDownload';
+  PinnedCloudGpuResponseTooLargeError,
+  fetchPinnedCloudGpu,
+  resolveSafeCloudGpuOriginWithLookup,
+  type PinnedCloudGpuResponse,
+  type ResolvedCloudGpuTarget,
+} from './src/cloud-gpu/pinnedCloudGpuClient';
 import {
   RUNPOD_NOT_CONFIGURED_REASON,
   buildRunpodStatusReport,
@@ -265,27 +267,14 @@ const VALID_CLOUD_PIPELINES = new Set<CloudPipelineId>([
   'flux_kontext_style_48gb',
 ]);
 
-async function resolveSafeCloudGpuOrigin(rawUrl?: unknown): Promise<string> {
-  const input = typeof rawUrl === 'string' ? rawUrl : '';
-  const check = validateCloudGpuEndpoint(input, getConfiguredComfyUrl());
-  if (!check.ok || !check.normalizedOrigin || !check.hostname) {
-    throw new Error(check.error || 'Invalid Cloud GPU endpoint URL.');
-  }
-
-  if (check.isTrustedLoopbackComfy) {
-    return check.normalizedOrigin;
-  }
-
-  const records = await dns.lookup(check.hostname, { all: true });
-  if (!records.length) {
-    throw new Error(`Could not resolve Cloud GPU host ${check.hostname}.`);
-  }
-  for (const rec of records) {
-    if (isPrivateOrReservedIp(rec.address)) {
-      throw new Error('Resolved Cloud GPU address is in a blocked private or local network.');
-    }
-  }
-  return check.normalizedOrigin;
+async function resolveSafeCloudGpuOrigin(
+  rawUrl?: unknown
+): Promise<ResolvedCloudGpuTarget> {
+  return resolveSafeCloudGpuOriginWithLookup(
+    rawUrl,
+    getConfiguredComfyUrl(),
+    (hostname, options) => dns.lookup(hostname, options)
+  );
 }
 
 function buildCloudGpuHeaders(
@@ -762,21 +751,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
   app.post('/api/cloud-gpu/probe', async (req, res) => {
     try {
-      const origin = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
+      const origin = target.normalizedOrigin;
       const t0 = Date.now();
 
       const [statsRes, queueRes] = await Promise.all([
-        fetch(`${origin}/system_stats`, {
+        fetchPinnedCloudGpu(target, '/system_stats', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }),
-        fetch(`${origin}/queue`, {
+        fetchPinnedCloudGpu(target, '/queue', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }).catch(() => null),
       ]);
 
@@ -805,13 +793,13 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
   app.post('/api/cloud-gpu/free-vram', async (req, res) => {
     try {
-      const origin = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
-      const freeRes = await fetch(`${origin}/free`, {
+      const target = await resolveSafeCloudGpuOrigin(req.body?.endpointUrl);
+      const origin = target.normalizedOrigin;
+      const freeRes = await fetchPinnedCloudGpu(target, '/free', {
         method: 'POST',
         headers: buildCloudGpuHeaders(origin, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ unload_models: true, free_memory: true }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
 
       if (!freeRes.ok) {
@@ -821,11 +809,10 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const statsRes = await fetch(`${origin}/system_stats`, {
+      const statsRes = await fetchPinnedCloudGpu(target, '/system_stats', {
         method: 'GET',
         headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
       const statsJson = statsRes.ok ? await statsRes.json() : {};
       res.json({
@@ -860,7 +847,8 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const origin = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
       let uploadedImageName = 'loom3d_stage_capture.png';
 
       if (
@@ -878,12 +866,11 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         form.append('image', new Blob([buf], { type: 'image/png' }), safeName);
         form.append('overwrite', 'true');
 
-        const upRes = await fetch(`${origin}/upload/image`, {
+        const upRes = await fetchPinnedCloudGpu(target, '/upload/image', {
           method: 'POST',
           headers: buildCloudGpuHeaders(origin),
           body: form,
-          redirect: 'error',
-          signal: AbortSignal.timeout(15000),
+          timeoutMs: 15000,
         });
         if (!upRes.ok) {
           res.status(502).json({
@@ -908,15 +895,14 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         seed: Math.floor(100000 + Math.random() * 899999),
       });
 
-      const promptRes = await fetch(`${origin}/prompt`, {
+      const promptRes = await fetchPinnedCloudGpu(target, '/prompt', {
         method: 'POST',
         headers: buildCloudGpuHeaders(origin, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           prompt: bundle.promptGraph,
           client_id: bundle.clientId,
         }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(15000),
+        timeoutMs: 15000,
       });
 
       if (!promptRes.ok) {
@@ -959,19 +945,18 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const origin = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
       const [histRes, queueRes] = await Promise.all([
-        fetch(`${origin}/history/${encodeURIComponent(promptId)}`, {
+        fetchPinnedCloudGpu(target, `/history/${encodeURIComponent(promptId)}`, {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }),
-        fetch(`${origin}/queue`, {
+        fetchPinnedCloudGpu(target, '/queue', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
         }).catch(() => null),
       ]);
 
@@ -1057,59 +1042,45 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           : '';
       const cleanType = folderType === 'temp' ? 'temp' : 'output';
 
-      const origin = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
       const params = new URLSearchParams({
         filename,
         subfolder: cleanSub,
         type: cleanType,
       });
 
-      const controller = new AbortController();
-      const viewRes = await fetch(`${origin}/view?${params.toString()}`, {
-        method: 'GET',
-        headers: buildCloudGpuHeaders(origin),
-        redirect: 'error',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
-      });
+      const MAX_ARTIFACT_BYTES = MAX_CLOUD_GPU_ARTIFACT_BYTES;
+      let viewRes: PinnedCloudGpuResponse;
+      try {
+        viewRes = await fetchPinnedCloudGpu(
+          target,
+          `/view?${params.toString()}`,
+          {
+            method: 'GET',
+            headers: buildCloudGpuHeaders(origin),
+            timeoutMs: 30000,
+            maxResponseBytes: MAX_ARTIFACT_BYTES,
+          }
+        );
+      } catch (err: unknown) {
+        if (err instanceof PinnedCloudGpuResponseTooLargeError) {
+          res.status(413).json({
+            error: 'Output artifact exceeds 120 MB proxy limit.',
+          });
+          return;
+        }
+        throw err;
+      }
 
       if (!viewRes.ok) {
-        await viewRes.body?.cancel().catch(() => {});
         res.status(502).json({
           error: `ComfyUI /view returned HTTP ${viewRes.status}.`,
         });
         return;
       }
 
-      const MAX_ARTIFACT_BYTES = MAX_CLOUD_GPU_ARTIFACT_BYTES;
-      const contentLen = parseStrictContentLength(
-        viewRes.headers.get('content-length')
-      );
-      if (contentLen !== null && contentLen > MAX_ARTIFACT_BYTES) {
-        await viewRes.body?.cancel().catch(() => {});
-        controller.abort();
-        res.status(413).json({
-          error: 'Output artifact exceeds 120 MB proxy limit.',
-        });
-        return;
-      }
-
-      const bodyResult = await readBoundedResponseBody(
-        viewRes.body,
-        MAX_ARTIFACT_BYTES,
-        controller
-      );
-      if (!bodyResult.ok) {
-        if (bodyResult.reason === 'empty_body') {
-          res.status(502).json({
-            error: 'ComfyUI /view returned an empty response body.',
-          });
-          return;
-        }
-        res.status(413).json({
-          error: 'Output artifact exceeds 120 MB proxy limit.',
-        });
-        return;
-      }
+      const buf = await viewRes.buffer();
 
       const lower = filename.toLowerCase();
       const contentType = lower.endsWith('.glb')
@@ -1128,7 +1099,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         'Content-Disposition',
         `attachment; filename="${filename.replace(/"/g, '')}"`
       );
-      res.send(bodyResult.buffer);
+      res.send(buf);
     } catch (err: unknown) {
       if (res.headersSent) return;
       const msg =
@@ -1501,12 +1472,14 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
       const aiRes = await runAgyJsonTurn<Record<string, unknown>>({
         model: 'gemini-4-carbon-high',
         systemInstruction,
-        userText: `Active Studio Scope: ${cleanScope} (Stage ${Number(activeStage) || 1})
-Isolated Studio Continuity & Persistent Memory Snapshot:
-${JSON.stringify(studioSnapshot).slice(0, 6500)}
-
-Director Aaron says:
-${trimmedMessage || 'Inspect the attached reference frame and tell me how to lock its style and continuity into this stage.'}`,
+        studioSnapshot: {
+          activeStudioScope: cleanScope,
+          activeStage: Number(activeStage) || 1,
+          snapshot: studioSnapshot,
+        },
+        userText:
+          trimmedMessage ||
+          'Inspect the attached reference frame and tell me how to lock its style and continuity into this stage.',
         images: parsedImages.length > 0 ? parsedImages : undefined,
         jsonSchema: studioChatSchema,
         timeoutMs: 95000,
