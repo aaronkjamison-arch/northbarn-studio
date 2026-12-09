@@ -1,6 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import {
+  DomainValidationError,
+  parseContinuityEntityKind,
+  parseDirectorMode,
+  parseGameRuleFence,
+  parseMemoryKind,
+  parseMemoryRole,
+  parseStudioId,
+  parseStudioScope,
+  type ValidContinuityEntityKind,
+} from './studioValidators';
+
+export { DomainValidationError };
 
 export type PersistedStudioId = 'film' | 'game' | 'app';
 export type PersistedScopeId = 'hub' | PersistedStudioId;
@@ -71,12 +84,6 @@ export interface SqliteHubSnapshot {
   entities: SqliteContinuityEntityRecord[];
   memories: SqliteAgentMemoryRecord[];
 }
-
-const VALID_STUDIOS = new Set<string>(['film', 'game', 'app']);
-const VALID_SCOPES = new Set<string>(['hub', 'film', 'game', 'app']);
-const VALID_MEMORY_KINDS = new Set<string>(['rule', 'note', 'chat_turn']);
-const VALID_ROLES = new Set<string>(['user', 'jarvis']);
-const VALID_RULE_FENCES = new Set<string>(['standard', 'hbhl_sim', 'pure_beef']);
 
 export const RUNPOD_DEFAULT_DB_PATH = '/workspace/data/northbarn-hub.db';
 
@@ -501,22 +508,20 @@ export class NorthBarnSqliteHubStore {
     appPrimaryCta?: unknown;
     roomExtra?: unknown;
   }): SqliteStudioRoomRecord {
-    const studioIdRaw = typeof input.studioId === 'string' ? input.studioId.trim() : '';
-    if (!VALID_STUDIOS.has(studioIdRaw)) {
-      throw new Error(`Invalid studioId "${studioIdRaw}". Must be film, game, or app.`);
-    }
-    const studioId = studioIdRaw as PersistedStudioId;
+    const studioId = parseStudioId(input.studioId, 'studioId');
     const activeStage = Math.max(1, Math.min(10, Math.trunc(Number(input.activeStage) || 1)));
     const highestApprovedStage = Math.max(
       0,
       Math.min(10, Math.trunc(Number(input.highestApprovedStage) || 0))
     );
-    const directorMode: 'co_direct' | 'one_shot' =
-      input.directorMode === 'one_shot' ? 'one_shot' : 'co_direct';
-    const fenceRaw = typeof input.gameRuleFence === 'string' ? input.gameRuleFence : 'standard';
-    const gameRuleFence = (
-      VALID_RULE_FENCES.has(fenceRaw) ? fenceRaw : 'standard'
-    ) as SqliteStudioRoomRecord['gameRuleFence'];
+    const directorMode = parseDirectorMode(input.directorMode, 'directorMode', {
+      defaultValue: 'co_direct',
+    });
+    const gameRuleFence = parseGameRuleFence(
+      input.gameRuleFence,
+      'gameRuleFence',
+      { defaultValue: 'standard' }
+    );
 
     const roomExtraJson = serializeAndValidateRoomExtra(input.roomExtra);
 
@@ -568,11 +573,12 @@ export class NorthBarnSqliteHubStore {
     pinnedToWorldBible?: unknown;
     sourceLabel?: unknown;
   }): SqliteContinuityEntityRecord {
-    const studioIdRaw = typeof input.studioId === 'string' ? input.studioId.trim() : '';
-    if (!VALID_STUDIOS.has(studioIdRaw)) {
-      throw new Error(`Invalid studioId "${studioIdRaw}" for continuity entity.`);
-    }
-    const studioId = studioIdRaw as PersistedStudioId;
+    const studioId = parseStudioId(input.studioId, 'studioId');
+    const kind: ValidContinuityEntityKind = parseContinuityEntityKind(
+      input.kind,
+      'kind',
+      { defaultValue: 'character' }
+    );
     const id = sanitizeId(input.id, `vault_${studioId}`);
     const updatedAt = new Date().toISOString();
     const imageUrl = validateContinuityImageUrl(input.imageUrl, id);
@@ -580,7 +586,7 @@ export class NorthBarnSqliteHubStore {
     const record: SqliteContinuityEntityRecord = {
       id,
       studioId,
-      kind: clampStr(input.kind, 48, 'character'),
+      kind,
       name: clampStr(input.name, 160, 'Saved Continuity Sheet'),
       angleLabel: clampStr(input.angleLabel, 80, 'Front'),
       description: clampStr(input.description, 4000, ''),
@@ -643,18 +649,17 @@ export class NorthBarnSqliteHubStore {
     pinned?: unknown;
     createdAt?: unknown;
   }): SqliteAgentMemoryRecord {
-    const scopeRaw = typeof input.targetScope === 'string' ? input.targetScope.trim() : 'hub';
-    const targetScope = (
-      VALID_SCOPES.has(scopeRaw) ? scopeRaw : 'hub'
-    ) as PersistedScopeId;
+    const targetScope = parseStudioScope(input.targetScope, 'targetScope', {
+      defaultValue: 'hub',
+    });
 
-    const kindRaw = typeof input.kind === 'string' ? input.kind.trim() : 'note';
-    const kind = (
-      VALID_MEMORY_KINDS.has(kindRaw) ? kindRaw : 'note'
-    ) as PersistedMemoryKind;
+    const kind = parseMemoryKind(input.kind, 'kind', {
+      defaultValue: 'note',
+    });
 
-    const roleRaw = typeof input.role === 'string' ? input.role.trim() : 'user';
-    const role = (VALID_ROLES.has(roleRaw) ? roleRaw : 'user') as PersistedMemoryRole;
+    const role = parseMemoryRole(input.role, 'role', {
+      defaultValue: 'user',
+    });
 
     const id = sanitizeId(input.id, `mem_${targetScope}`);
     const nowIso = new Date().toISOString();

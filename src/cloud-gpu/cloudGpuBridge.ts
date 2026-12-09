@@ -17,6 +17,12 @@ import {
   type CanonicalShotPackPipelineId,
   type NorthBarnShotPackV3,
 } from '../hub/shotPackV3';
+import {
+  DomainValidationError,
+  parseCloudGpuCardId,
+  parseCloudPipelineId,
+  parseVaceMotionPresetId,
+} from '../hub/studioValidators';
 export { clampVaceStrength };
 
 export type CloudGpuCardId = 'a40_48gb' | 'l40s_48gb' | 'rtx6000_ada_48gb';
@@ -252,10 +258,24 @@ export function estimate48GbJobRun(
   cardId: CloudGpuCardId,
   pipelineId: CloudPipelineId
 ): CloudPipelineEstimate {
-  const card =
-    CLOUD_GPU_CARDS.find((c) => c.id === cardId) ?? CLOUD_GPU_CARDS[0];
-  const pipeline =
-    CLOUD_PIPELINES.find((p) => p.id === pipelineId) ?? CLOUD_PIPELINES[0];
+  const validCardId = parseCloudGpuCardId(cardId, 'cardId');
+  const validPipelineId = parseCloudPipelineId(pipelineId, 'pipelineId');
+  const card = CLOUD_GPU_CARDS.find((c) => c.id === validCardId);
+  if (!card) {
+    throw new DomainValidationError(
+      'cardId',
+      `Unknown 48 GB Cloud GPU cardId "${String(cardId)}".`,
+      { received: cardId, allowedValues: CLOUD_GPU_CARDS.map((c) => c.id) }
+    );
+  }
+  const pipeline = CLOUD_PIPELINES.find((p) => p.id === validPipelineId);
+  if (!pipeline) {
+    throw new DomainValidationError(
+      'pipelineId',
+      `Unknown 48 GB Cloud GPU pipelineId "${String(pipelineId)}".`,
+      { received: pipelineId, allowedValues: CLOUD_PIPELINES.map((p) => p.id) }
+    );
+  }
 
   const estimatedSeconds = Math.max(
     18,
@@ -1002,6 +1022,11 @@ export interface CompiledComfyWorkflowBundle {
 export function build48GbComfyWorkflow(
   opts: Build48GbWorkflowOptions
 ): CompiledComfyWorkflowBundle {
+  const pipelineId = parseCloudPipelineId(opts.pipelineId, 'pipelineId');
+  const validatedVacePresetId =
+    opts.vacePresetId !== undefined
+      ? parseVaceMotionPresetId(opts.vacePresetId, 'vacePresetId')
+      : undefined;
   const seed =
     typeof opts.seed === 'number' && Number.isFinite(opts.seed)
       ? Math.max(1, Math.floor(opts.seed))
@@ -1019,7 +1044,7 @@ export function build48GbComfyWorkflow(
       .replace(/[^a-z0-9_-]+/g, '_')
       .slice(0, 48) || 'northbarn_take';
 
-  if (opts.pipelineId === 'trellis2_glb_48gb') {
+  if (pipelineId === 'trellis2_glb_48gb') {
     // Safety Guard: NEVER inject TorchCompileModel into TRELLIS.2 / Pixal3D sparse-voxel 3D graphs
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
       '1': {
@@ -1095,7 +1120,7 @@ export function build48GbComfyWorkflow(
     };
   }
 
-  if (opts.pipelineId === 'wan22_s2v_48gb') {
+  if (pipelineId === 'wan22_s2v_48gb') {
     const vocalFile = (opts.vocalAudioName || 'lead_vocal_16k.wav').trim();
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
       '1': {
@@ -1196,7 +1221,7 @@ export function build48GbComfyWorkflow(
     };
   }
 
-  if (opts.pipelineId === 'seedvr2_4k_48gb') {
+  if (pipelineId === 'seedvr2_4k_48gb') {
     const srcVideo = (opts.controlVideoName || `${slug}_720p_take.mp4`).trim();
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
       '1': {
@@ -1293,7 +1318,7 @@ export function build48GbComfyWorkflow(
     };
   }
 
-  if (opts.pipelineId === 'qwen_image_edit_style_48gb') {
+  if (pipelineId === 'qwen_image_edit_style_48gb') {
     const ref2 = (opts.referenceImageNames?.[0] || inputImage).trim();
     const ref3 = (opts.referenceImageNames?.[1] || ref2).trim();
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
@@ -1393,7 +1418,7 @@ export function build48GbComfyWorkflow(
     };
   }
 
-  if (opts.pipelineId === 'flux_kontext_style_48gb') {
+  if (pipelineId === 'flux_kontext_style_48gb') {
     const styleRef = (opts.referenceImageNames?.[0] || inputImage).trim();
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
       '1': {
@@ -1494,10 +1519,27 @@ export function build48GbComfyWorkflow(
     };
   }
 
-  // Default: Stage 5 Cinema Video — Wan 2.2 VACE 14B BF16 (48 GB Smart Swap Dual High/Low Noise)
-  const preset =
-    VACE_MOTION_PRESETS.find((p) => p.id === opts.vacePresetId) ??
-    VACE_MOTION_PRESETS[1];
+  if (pipelineId !== 'wan22_vace_48gb') {
+    throw new DomainValidationError(
+      'pipelineId',
+      `Unsupported 48 GB Cloud GPU pipelineId "${String(opts.pipelineId)}".`,
+      { received: opts.pipelineId, allowedValues: CLOUD_PIPELINES.map((p) => p.id) }
+    );
+  }
+
+  // Stage 5 Cinema Video — Wan 2.2 VACE 14B BF16 (48 GB Smart Swap Dual High/Low Noise)
+  const resolvedPresetId = validatedVacePresetId ?? 'balanced_stage';
+  const preset = VACE_MOTION_PRESETS.find((p) => p.id === resolvedPresetId);
+  if (!preset) {
+    throw new DomainValidationError(
+      'vacePresetId',
+      `Unknown VACE motion preset "${String(opts.vacePresetId)}".`,
+      {
+        received: opts.vacePresetId,
+        allowedValues: VACE_MOTION_PRESETS.map((p) => p.id),
+      }
+    );
+  }
   const vaceStrength = clampVaceStrength(
     typeof opts.vaceStrengthOverride === 'number'
       ? opts.vaceStrengthOverride
