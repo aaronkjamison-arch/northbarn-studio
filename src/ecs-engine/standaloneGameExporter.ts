@@ -1,4 +1,9 @@
 import { encodeEcsWire, sanitizeEcsGenome, type EcsGameGenome } from './ecsWire';
+import {
+  STANDALONE_ROOM_ENVIRONMENT_SHIM_BASE64,
+  STANDALONE_THREE_RUNTIME_BASE64,
+  STANDALONE_THREE_VERSION,
+} from './generated/standaloneThreeRuntime';
 
 function escapeHtml(text: string): string {
   return text
@@ -9,18 +14,18 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function escapeHtmlComment(text: string): string {
+export function escapeHtmlComment(text: string): string {
   return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/-(?=-)/g, '- ')
+    .replace(/^(?=-?>)/, ' ')
+    .replace(/<!-$/, '<!- ')
+    .replace(/-$/, '- ');
 }
 
-function escapeJsonForScript(value: unknown): string {
+export function serializeJsonForScript(value: unknown): string {
   return JSON.stringify(value)
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
 }
@@ -33,7 +38,8 @@ function escapeJsonForScript(value: unknown): string {
 export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): string {
   const genome = sanitizeEcsGenome(rawGenome);
   const ecsWireComment = escapeHtmlComment(encodeEcsWire(genome));
-  const serializedGenome = escapeJsonForScript(genome);
+  const serializedGenome = serializeJsonForScript(genome);
+  const safeThreeVersion = escapeHtmlComment(STANDALONE_THREE_VERSION);
   const safeTitle = escapeHtml(genome.name);
   const safeGenre = escapeHtml(genome.genre);
   const safePitch = escapeHtml(genome.pitch);
@@ -46,7 +52,7 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle} — Loom3D Standalone 3D Game</title>
   <!--
-  Compiled by Loom3D Universal 3D ECS Engine
+  Compiled by Loom3D Universal 3D ECS Engine (Three.js ${safeThreeVersion} offline bundle)
   ECS-Wire v1 Source:
   ${ecsWireComment}
   -->
@@ -74,8 +80,8 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
   <script type="importmap">
   {
     "imports": {
-      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      "three": "data:text/javascript;base64,${STANDALONE_THREE_RUNTIME_BASE64}",
+      "three/addons/environments/RoomEnvironment.js": "data:text/javascript;base64,${STANDALONE_ROOM_ENVIRONMENT_SHIM_BASE64}"
     }
   }
   </script>
@@ -115,7 +121,27 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
     const GENOME = ${serializedGenome};
+
+    function boot() {
     const mount = document.getElementById('canvas-mount');
+
+    const showWebgl2Error = (err) => {
+      const overlayEl = document.getElementById('modal-overlay');
+      const kickerEl = document.getElementById('modal-kicker');
+      const titleEl = document.getElementById('modal-title');
+      const descEl = document.getElementById('modal-desc');
+      const btnEl = document.getElementById('start-btn');
+      if (overlayEl) overlayEl.classList.remove('hidden');
+      if (kickerEl) kickerEl.textContent = 'WEBGL2 REQUIRED';
+      if (titleEl) titleEl.textContent = 'WebGL2 Unavailable';
+      if (descEl) {
+        descEl.textContent =
+          'Unable to create a WebGL2 graphics context. Enable hardware acceleration or open this game in a WebGL2-capable browser.';
+      }
+      if (btnEl) btnEl.style.display = 'none';
+      document.body.dataset.state = 'error';
+      console.error('[Loom3D] WebGL2 context creation failed:', err);
+    };
 
     const isSoftwareGl = (() => {
       const gl = document.createElement('canvas').getContext('webgl2');
@@ -127,7 +153,13 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
-    const renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
+    } catch (err) {
+      showWebgl2Error(err);
+      return;
+    }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
@@ -1627,6 +1659,9 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       setPhase('playing');
     }
     requestAnimationFrame(tick);
+    }
+
+    boot();
   </script>
 </body>
 </html>`;

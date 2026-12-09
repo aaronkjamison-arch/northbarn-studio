@@ -1,9 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ECS_GAME_CARTRIDGES } from './ecsWire';
-import { buildStandalonePlayable3DGameHtml } from './standaloneGameExporter';
+import {
+  buildStandalonePlayable3DGameHtml,
+  escapeHtmlComment,
+  serializeJsonForScript,
+} from './standaloneGameExporter';
+import {
+  STANDALONE_ROOM_ENVIRONMENT_SHIM_BASE64,
+  STANDALONE_THREE_RUNTIME_BASE64,
+  STANDALONE_THREE_VERSION,
+} from './generated/standaloneThreeRuntime';
 
-test('buildStandalonePlayable3DGameHtml emits self-contained HTML5 3D WebGL game with ECS-Wire & Three.js importmap', () => {
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(TEST_DIR, '..', '..');
+
+test('buildStandalonePlayable3DGameHtml emits offline HTML5 3D WebGL game with embedded Three.js data-URL importmap and zero unpkg.com URLs', () => {
   const cartridge = structuredClone(ECS_GAME_CARTRIDGES[0]);
   const html = buildStandalonePlayable3DGameHtml(cartridge);
 
@@ -13,6 +28,49 @@ test('buildStandalonePlayable3DGameHtml emits self-contained HTML5 3D WebGL game
   assert.ok(html.includes('data-start="true"'));
   assert.ok(html.includes(cartridge.name));
   assert.ok(html.includes('const GENOME ='));
+  assert.ok(!html.includes('unpkg.com'), 'Exported HTML must not reference unpkg.com');
+
+  const importMapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  assert.ok(importMapMatch, 'Expected <script type="importmap"> block');
+  const importMap = JSON.parse(importMapMatch[1]) as { imports: Record<string, string> };
+  assert.ok(
+    importMap.imports['three']?.startsWith('data:text/javascript;base64,'),
+    'Expected "three" import map entry to be an embedded base64 data URL'
+  );
+  assert.ok(
+    importMap.imports['three/addons/environments/RoomEnvironment.js']?.startsWith(
+      'data:text/javascript;base64,'
+    ),
+    'Expected RoomEnvironment import map entry to be an embedded base64 data URL'
+  );
+  for (const [specifier, target] of Object.entries(importMap.imports)) {
+    assert.ok(
+      !target.includes('unpkg.com') && !/^https?:\/\//i.test(target),
+      `Import map entry "${specifier}" must be offline (no external HTTP/HTTPS URL)`
+    );
+  }
+});
+
+test('Generated standalone Three.js runtime matches installed node_modules/three version and decodes to valid ESM', () => {
+  const threePkgPath = path.join(REPO_ROOT, 'node_modules', 'three', 'package.json');
+  const threePkg = JSON.parse(fs.readFileSync(threePkgPath, 'utf8')) as { version: string };
+
+  assert.equal(
+    STANDALONE_THREE_VERSION,
+    threePkg.version,
+    'Generated standalone Three.js runtime version must match node_modules/three/package.json'
+  );
+  assert.ok(
+    STANDALONE_THREE_RUNTIME_BASE64.length > 100_000,
+    'Expected non-empty base64-encoded Three.js runtime bundle'
+  );
+
+  const decodedRuntime = Buffer.from(STANDALONE_THREE_RUNTIME_BASE64, 'base64').toString('utf8');
+  assert.ok(decodedRuntime.includes('WebGLRenderer'), 'Decoded bundle must include WebGLRenderer');
+  assert.ok(decodedRuntime.includes('RoomEnvironment'), 'Decoded bundle must include RoomEnvironment');
+
+  const decodedShim = Buffer.from(STANDALONE_ROOM_ENVIRONMENT_SHIM_BASE64, 'base64').toString('utf8');
+  assert.equal(decodedShim.trim(), "export { RoomEnvironment } from 'three';");
 });
 
 test('buildStandalonePlayable3DGameHtml escapes unsafe HTML characters in titles and pitches', () => {
@@ -37,7 +95,8 @@ test('buildStandalonePlayable3DGameHtml prevents HTML comment breakout via --!> 
 
   assert.ok(headContent.length > 0);
   assert.ok(!headContent.includes('--!><meta name="nb-comment-breakout" content="1">'));
-  assert.ok(!headContent.includes('<meta name="nb-comment-breakout"'));
+  const headWithoutComment = headContent.replace(/<!--[\s\S]*?-->/, '');
+  assert.ok(!headWithoutComment.includes('<meta name="nb-comment-breakout"'));
   assert.equal((headContent.match(/<!--/g) ?? []).length, 1);
   assert.equal((headContent.match(/-->/g) ?? []).length, 1);
   assert.equal((headContent.match(/--!>/g) ?? []).length, 0);
@@ -62,9 +121,9 @@ test('buildStandalonePlayable3DGameHtml escapes comment sequences and raw HTML t
 
   const genome = {
     ...base,
-    name: 'Nova --!><b>X</b> <!-- -->',
+    name: 'Nova R&D --!><b>X</b> <!-- -->',
     genre: 'Sim ---><i>Y</i> ---!>',
-    pitch: 'Pitch --!> --> <!-- ---!> ----> <img src=x onerror=alert(1)> end',
+    pitch: 'Pitch R&D --!> --> <!-- ---!> ----> <img src=x onerror=alert(1)> end',
     controlsHint: 'WASD ---!> ----> <!-- --!> <span>Go</span>',
     archetypes: mutatedArchetypes,
   };
@@ -81,23 +140,17 @@ test('buildStandalonePlayable3DGameHtml escapes comment sequences and raw HTML t
   assert.equal((headContent.match(/-->/g) ?? []).length, 1);
   assert.equal((headContent.match(/--!>/g) ?? []).length, 0);
 
-  // Comment body itself must not contain any unescaped angle brackets or comment sequences
-  assert.ok(!commentBody.includes('<'));
-  assert.ok(!commentBody.includes('>'));
-  assert.ok(!commentBody.includes('--!>'));
-  assert.ok(!commentBody.includes('-->'));
-  assert.ok(!commentBody.includes('<!--'));
-  assert.ok(!commentBody.includes('---!>'));
-  assert.ok(!commentBody.includes('---->'));
+  // Comment body itself must not contain any raw --, <!--, -->, or --!> sequences
+  assert.ok(!commentBody.includes('--'), 'HTML comment body must not contain raw --');
+  assert.ok(!commentBody.includes('--!>'), 'HTML comment body must not contain raw --!>');
+  assert.ok(!commentBody.includes('-->'), 'HTML comment body must not contain raw -->');
+  assert.ok(!commentBody.includes('<!--'), 'HTML comment body must not contain raw <!--');
+  assert.ok(!commentBody.includes('---!>'), 'HTML comment body must not contain raw ---!>');
+  assert.ok(!commentBody.includes('---->'), 'HTML comment body must not contain raw ---->');
 
-  // Escaped forms should appear in the comment body
-  assert.ok(commentBody.includes('--!&gt;'));
-  assert.ok(commentBody.includes('--&gt;'));
-  assert.ok(commentBody.includes('&lt;!--'));
-  assert.ok(commentBody.includes('---!&gt;'));
-  assert.ok(commentBody.includes('----&gt;'));
-  assert.ok(commentBody.includes('&lt;img src=x onerror=alert(1)&gt;'));
-  assert.ok(commentBody.includes('&lt;svg&gt;'));
+  // Strings with & (like R&D) must remain unmangled in HTML comments
+  assert.ok(commentBody.includes('R&D'), 'Expected R&D to remain unmangled in HTML comment');
+  assert.ok(!commentBody.includes('R&amp;D'), 'HTML comment must not entity-mangle R&D into R&amp;D');
 
   // Live GENOME JSON payload must remain unaltered
   const genomeMatch = html.match(/const GENOME = (\{[\s\S]*?\});/);
@@ -823,13 +876,143 @@ test('buildStandalonePlayable3DGameHtml escapes </script>, <!--, -->, --!>, U+20
   const rawJson = genomeLineMatch[1];
 
   assert.ok(!rawJson.includes('</script>'), 'Raw </script> must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('<'), 'Raw < must not appear in GENOME JSON');
+  assert.ok(!rawJson.includes('>'), 'Raw > must not appear in GENOME JSON');
   assert.ok(!rawJson.includes('<!--'), 'Raw <!-- must not appear in GENOME JSON');
   assert.ok(!rawJson.includes('-->'), 'Raw --> must not appear in GENOME JSON');
   assert.ok(!rawJson.includes('--!>'), 'Raw --!> must not appear in GENOME JSON');
   assert.ok(!rawJson.includes('\u2028'), 'Raw U+2028 must not appear in GENOME JSON');
   assert.ok(!rawJson.includes('\u2029'), 'Raw U+2029 must not appear in GENOME JSON');
+  assert.ok(rawJson.includes('\\u003c'), 'Expected < to be escaped as \\u003c');
+  assert.ok(rawJson.includes('\\u003e'), 'Expected > to be escaped as \\u003e');
+  assert.ok(rawJson.includes('\\u2028'), 'Expected U+2028 to be escaped as \\u2028');
+  assert.ok(rawJson.includes('\\u2029'), 'Expected U+2029 to be escaped as \\u2029');
 
   const parsed = JSON.parse(rawJson);
   assert.equal(parsed.pitch, payload, 'Escaped GENOME JSON must round-trip payload identically');
 });
+
+test('escapeHtmlComment guards leading > / ->, trailing <!-, breaks every -- run, and preserves R&D', () => {
+  assert.equal(escapeHtmlComment('R&D'), 'R&D');
+  assert.ok(!escapeHtmlComment('>hello').startsWith('>'));
+  assert.ok(!escapeHtmlComment('->hello').startsWith('->'));
+  assert.ok(!escapeHtmlComment('hello<!-').endsWith('<!-'));
+  assert.ok(!escapeHtmlComment('hello-').endsWith('-'));
+
+  for (const sample of ['--', '---', '----', '<!--', '-->', '--!>', '--->---!>']) {
+    const escaped = escapeHtmlComment(sample);
+    assert.ok(!escaped.includes('--'), `Expected no "--" in escaped "${sample}", got "${escaped}"`);
+    assert.ok(!escaped.includes('<!--'));
+    assert.ok(!escaped.includes('-->'));
+    assert.ok(!escaped.includes('--!>'));
+  }
+
+  const serialized = serializeJsonForScript({ text: 'a<b>c\u2028d\u2029e' });
+  assert.equal(serialized, '{"text":"a\\u003cb\\u003ec\\u2028d\\u2029e"}');
+  assert.deepEqual(JSON.parse(serialized), { text: 'a<b>c\u2028d\u2029e' });
+});
+
+test('Exported standalone HTML displays a clear WebGL2 failure message in overlay when WebGL2 context creation fails', () => {
+  const html = buildStandalonePlayable3DGameHtml(structuredClone(ECS_GAME_CARTRIDGES[0]));
+  const scriptMatch = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Expected inline <script type="module">');
+
+  const executableScript = scriptMatch[1]
+    .replace(/^\s*import\s+\*\s+as\s+THREE\s+from\s+'three';\s*$/m, '')
+    .replace(
+      /^\s*import\s+\{\s*RoomEnvironment\s*\}\s+from\s+'three\/addons\/environments\/RoomEnvironment\.js';\s*$/m,
+      ''
+    );
+
+  const elements: Record<string, { textContent: string; style: { display: string }; classList: { hidden: boolean; add: (c: string) => void; remove: (c: string) => void } }> = {};
+  for (const id of ['canvas-mount', 'modal-overlay', 'modal-kicker', 'modal-title', 'modal-desc', 'start-btn']) {
+    elements[id] = {
+      textContent: '',
+      style: { display: '' },
+      classList: {
+        hidden: id === 'modal-overlay',
+        add(c: string) {
+          if (c === 'hidden') this.hidden = true;
+        },
+        remove(c: string) {
+          if (c === 'hidden') this.hidden = false;
+        },
+      },
+    };
+  }
+
+  const body = { dataset: { state: 'title' } };
+  const consoleErrors: unknown[] = [];
+
+  const context = vm.createContext({
+    THREE: {
+      WebGLRenderer: class {
+        constructor() {
+          throw new Error('Error creating WebGL2 context.');
+        }
+      },
+    },
+    RoomEnvironment: class {},
+    window: { location: { search: '' }, addEventListener: () => {} },
+    document: {
+      body,
+      getElementById: (id: string) => elements[id] ?? null,
+      createElement: () => ({ getContext: () => null }),
+      addEventListener: () => {},
+    },
+    URLSearchParams,
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 1,
+    console: { ...console, error: (...args: unknown[]) => consoleErrors.push(args) },
+    Math,
+    Number,
+    String,
+    Set,
+    Map,
+    Array,
+    Object,
+  });
+
+  vm.runInContext(executableScript, context, { filename: 'exported-webgl2-error.js' });
+
+  assert.equal(body.dataset.state, 'error');
+  assert.equal(elements['modal-overlay'].classList.hidden, false);
+  assert.match(elements['modal-kicker'].textContent, /WEBGL2/i);
+  assert.match(elements['modal-title'].textContent, /WebGL2/i);
+  assert.match(elements['modal-desc'].textContent, /WebGL2/i);
+  assert.equal(elements['start-btn'].style.display, 'none');
+  assert.equal(consoleErrors.length, 1);
+});
+
+test('EngineExportModal lazy-loads standaloneGameExporter, guards async export errors with role="alert", and enforces >=44px hit targets + focus-visible rings', () => {
+  const modalPath = path.join(REPO_ROOT, 'src', 'components', 'EngineExportModal.tsx');
+  const src = fs.readFileSync(modalPath, 'utf8');
+
+  assert.doesNotMatch(
+    src,
+    /^\s*import\s+.*from\s+['"]\.\.\/ecs-engine\/standaloneGameExporter['"]/m,
+    'EngineExportModal must not statically import standaloneGameExporter at top level'
+  );
+  assert.match(
+    src,
+    /await\s+import\(\s*['"]\.\.\/ecs-engine\/standaloneGameExporter['"]\s*\)/,
+    'EngineExportModal must lazy-load standaloneGameExporter via dynamic import()'
+  );
+  assert.match(src, /useDialogA11y\(\{\s*open,\s*onClose,\s*containerRef:\s*dialogRef,\s*canClose\s*\}\)/);
+  assert.match(src, /role="alert"/);
+  assert.match(src, /aria-busy=\{busyHtml\}/);
+
+  const buttonTags = [...src.matchAll(/<button\b(?:=>|[^>])*>/gs)].map((m) => m[0]);
+  assert.equal(buttonTags.length, 9, 'Expected 9 interactive buttons in EngineExportModal');
+  for (const [idx, tag] of buttonTags.entries()) {
+    assert.match(tag, /min-h-\[44px\]/, `EngineExportModal button #${idx + 1} must have min-h-[44px]`);
+    assert.match(tag, /min-w-\[44px\]/, `EngineExportModal button #${idx + 1} must have min-w-[44px]`);
+    assert.match(
+      tag,
+      /focus-visible:outline-\[#F59E0B\]/,
+      `EngineExportModal button #${idx + 1} must have high-contrast focus-visible ring`
+    );
+  }
+});
+
 
