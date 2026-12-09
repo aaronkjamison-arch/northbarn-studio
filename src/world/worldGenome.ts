@@ -132,6 +132,36 @@ const VALID_FLORA = new Set<FloraStyle>([
   'ash_pine',
 ]);
 
+export const ACTOR_ARCHETYPE_ALIASES: Record<string, string> = {
+  kestrel_mech: 'kestrel_walker',
+  monolith_sentinel: 'monolith_vessel',
+};
+
+export const CANONICAL_ACTOR_ARCHETYPES: ReadonlySet<string> = new Set([
+  'mantis_automaton',
+  'valkyrie_vtol',
+  'alpine_stag',
+  'kestrel_walker',
+  'abyssal_manta',
+  'monolith_vessel',
+]);
+
+/**
+ * Resolves both canonical SEED_ARCHETYPES IDs and legacy actor archetype aliases
+ * (e.g. kestrel_mech -> kestrel_walker, monolith_sentinel -> monolith_vessel)
+ * to a valid renderable archetype ID.
+ */
+export function resolveActorArchetypeId(
+  rawId: string | undefined,
+  fallback = 'valkyrie_vtol'
+): string {
+  if (typeof rawId !== 'string') return fallback;
+  const trimmed = rawId.trim();
+  if (!trimmed) return fallback;
+  const canonical = ACTOR_ARCHETYPE_ALIASES[trimmed] ?? trimmed;
+  return CANONICAL_ACTOR_ARCHETYPES.has(canonical) ? canonical : fallback;
+}
+
 const VALID_WATER = new Set<WaterStyle>([
   'ocean',
   'lava',
@@ -191,21 +221,10 @@ export function sanitizeWorldGenome(
         },
       ];
 
-  const validArchetypes = new Set([
-    'mantis_automaton',
-    'valkyrie_vtol',
-    'alpine_stag',
-    'kestrel_mech',
-    'abyssal_manta',
-    'monolith_sentinel',
-  ]);
-
   const actors: WorldActorSpec[] = Array.isArray(raw.actors) && raw.actors.length > 0
     ? raw.actors.slice(0, 3).map((ac, i) => ({
         id: typeof ac?.id === 'string' && ac.id ? ac.id : `act_${i}`,
-        archetypeId: validArchetypes.has(ac?.archetypeId ?? '')
-          ? ac.archetypeId
-          : 'valkyrie_vtol',
+        archetypeId: resolveActorArchetypeId(ac?.archetypeId, 'valkyrie_vtol'),
         motionMode:
           ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
             ? ac.motionMode

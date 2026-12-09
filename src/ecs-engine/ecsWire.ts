@@ -1,3 +1,12 @@
+import {
+  escapeWireField,
+  fmtWireNumber,
+  parseStrictFiniteNumber,
+  parseWireBoolean,
+  splitWireLines,
+  unescapeWireField,
+} from '../wire/wireCodecCore';
+
 export type EcsSpaceType =
   | 'void_space'
   | 'ground_plane'
@@ -176,8 +185,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function fmt(n: number, d = 2): string {
-  const fixed = Number.isFinite(n) ? n.toFixed(d) : '0';
-  return fixed.replace(/\.?0+$/, '') || '0';
+  return fmtWireNumber(n, d);
 }
 
 function sanitizeHex(hex: string | undefined, fallback: string): string {
@@ -1159,10 +1167,7 @@ export function sanitizeEcsGenome(
     });
   }
 
-  const rawRules =
-    Array.isArray(input?.rules) && input.rules.length > 0
-      ? input.rules
-      : base.rules;
+  const rawRules = Array.isArray(input?.rules) ? input.rules : base.rules;
 
   const rules: EcsBehaviorRule[] = rawRules.slice(0, 14).map((r, idx) => ({
     id:
@@ -1240,26 +1245,26 @@ export function sanitizeEcsGenome(
 export function encodeEcsWire(genome: EcsGameGenome): string {
   const g = sanitizeEcsGenome(genome);
   const lines: string[] = [
-    `#${g.name}|${g.genre}|${g.pitch}|${g.controlsHint}`,
+    `#${escapeWireField(g.name)}|${escapeWireField(g.genre)}|${escapeWireField(g.pitch)}|${escapeWireField(g.controlsHint)}`,
     `W:${g.world.spaceType}|${fmt(g.world.gravity, 1)}|${fmt(g.world.boundX, 0)},${fmt(g.world.boundY, 0)},${fmt(g.world.boundZ, 0)}|${g.world.cameraRig}|${g.world.winRule}|${g.world.winTarget}|${g.world.timeLimitSec}|${g.world.skyColor},${g.world.groundColor},${g.world.accentColor}`,
   ];
 
   for (const a of g.archetypes) {
     lines.push(
-      `A:${a.id}|${a.name}|${a.team}|${a.silhouette}|${a.body}|${fmt(a.radius, 2)},${fmt(a.height, 2)},${fmt(a.mass, 2)},${fmt(a.drag, 2)},${fmt(a.restitution, 2)},${a.useGravity ? 1 : 0}|${a.controller},${fmt(a.speed, 1)},${fmt(a.jumpOrBoost, 2)}|${a.aiBrain}|${a.weapon},${a.projectileId},${fmt(a.fireCooldown, 2)}|${a.hp}|${a.primaryColor},${a.accentColor}`
+      `A:${escapeWireField(a.id)}|${escapeWireField(a.name)}|${a.team}|${a.silhouette}|${a.body}|${fmt(a.radius, 2)},${fmt(a.height, 2)},${fmt(a.mass, 2)},${fmt(a.drag, 2)},${fmt(a.restitution, 2)},${a.useGravity ? 1 : 0}|${a.controller},${fmt(a.speed, 1)},${fmt(a.jumpOrBoost, 2)}|${a.aiBrain}|${a.weapon},${escapeWireField(a.projectileId)},${fmt(a.fireCooldown, 2)}|${a.hp}|${a.primaryColor},${a.accentColor}`
     );
   }
 
   for (const s of g.spawners) {
     lines.push(
-      `S:${s.id}|${s.archetypeId}|${s.pattern}|${s.count}|${fmt(s.spreadRadius, 1)}|${fmt(s.baseY, 1)}|${fmt(s.respawnSec, 1)}`
+      `S:${escapeWireField(s.id)}|${escapeWireField(s.archetypeId)}|${s.pattern}|${s.count}|${fmt(s.spreadRadius, 1)}|${fmt(s.baseY, 1)}|${fmt(s.respawnSec, 1)}`
     );
   }
 
   for (const r of g.rules) {
-    if (!r.enabled) continue;
+    const enabledSuffix = r.enabled ? '' : '|0';
     lines.push(
-      `G:${r.id}|${r.trigger}|${r.subjectTag}|${r.targetTag}|${r.effect}|${fmt(r.amount, 1)}|${r.spawnArchetypeId}`
+      `G:${escapeWireField(r.id)}|${r.trigger}|${escapeWireField(r.subjectTag)}|${escapeWireField(r.targetTag)}|${r.effect}|${fmt(r.amount, 1)}|${escapeWireField(r.spawnArchetypeId)}${enabledSuffix}`
     );
   }
 
@@ -1270,11 +1275,6 @@ export function parseEcsWire(
   rawWire: string,
   fallbackName = 'Synthesized ECS Game'
 ): EcsGameGenome {
-  const cleaned = rawWire
-    .replace(/```[a-zA-Z]*\n?/g, '')
-    .replace(/```/g, '')
-    .trim();
-
   const draft: Partial<EcsGameGenome> = {
     id: `ecs_${Date.now().toString(36)}`,
     name: fallbackName,
@@ -1283,33 +1283,30 @@ export function parseEcsWire(
     rules: [],
   };
 
-  const lines = cleaned
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = splitWireLines(rawWire);
 
   for (const line of lines) {
     if (line.startsWith('#')) {
       const [name, genre, pitch, controlsHint] = line.slice(1).split('|');
-      if (name?.trim()) draft.name = name.trim();
-      if (genre?.trim()) draft.genre = genre.trim();
-      if (pitch?.trim()) draft.pitch = pitch.trim();
-      if (controlsHint?.trim()) draft.controlsHint = controlsHint.trim();
+      if (name?.trim()) draft.name = unescapeWireField(name.trim());
+      if (genre?.trim()) draft.genre = unescapeWireField(genre.trim());
+      if (pitch?.trim()) draft.pitch = unescapeWireField(pitch.trim());
+      if (controlsHint?.trim()) draft.controlsHint = unescapeWireField(controlsHint.trim());
     } else if (line.startsWith('W:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 8) {
-        const [bx, by, bz] = f[2].split(',').map(Number);
+        const [bx, by, bz] = f[2].split(',').map(parseStrictFiniteNumber);
         const [sky, ground, acc] = f[7].split(',');
         draft.world = {
           spaceType: f[0].trim() as EcsSpaceType,
-          gravity: Number(f[1]),
-          boundX: bx || 54,
-          boundY: by || 32,
-          boundZ: bz || 64,
+          gravity: parseStrictFiniteNumber(f[1]) ?? Number.NaN,
+          boundX: bx ?? 54,
+          boundY: by ?? 32,
+          boundZ: bz ?? 64,
           cameraRig: f[3].trim() as EcsCameraRig,
           winRule: f[4].trim() as EcsWinRule,
-          winTarget: Number(f[5]),
-          timeLimitSec: Number(f[6]),
+          winTarget: parseStrictFiniteNumber(f[5]) ?? Number.NaN,
+          timeLimitSec: parseStrictFiniteNumber(f[6]) ?? Number.NaN,
           skyColor: sky?.trim() || '#0b1020',
           groundColor: ground?.trim() || '#1e293b',
           accentColor: acc?.trim() || '#38bdf8',
@@ -1323,25 +1320,25 @@ export function parseEcsWire(
         const [wpn, projId, cd] = f[8].split(',');
         const [prim, acc] = f[10].split(',');
         draft.archetypes!.push({
-          id: f[0].trim(),
-          name: f[1].trim(),
+          id: unescapeWireField(f[0].trim()),
+          name: unescapeWireField(f[1].trim()),
           team: f[2].trim() as EcsTeamTag,
           silhouette: f[3].trim() as EcsSilhouetteKind,
           body: f[4].trim() as EcsBodyKind,
-          radius: Number(rad),
-          height: Number(h),
-          mass: Number(mass),
-          drag: Number(drag),
-          restitution: Number(rest),
-          useGravity: grav?.trim() !== '0',
+          radius: parseStrictFiniteNumber(rad) ?? Number.NaN,
+          height: parseStrictFiniteNumber(h) ?? Number.NaN,
+          mass: parseStrictFiniteNumber(mass) ?? Number.NaN,
+          drag: parseStrictFiniteNumber(drag) ?? Number.NaN,
+          restitution: parseStrictFiniteNumber(rest) ?? Number.NaN,
+          useGravity: parseWireBoolean(grav, true),
           controller: (ctrl?.trim() || 'none') as EcsControllerKind,
-          speed: Number(spd),
-          jumpOrBoost: Number(jb),
+          speed: parseStrictFiniteNumber(spd) ?? Number.NaN,
+          jumpOrBoost: parseStrictFiniteNumber(jb) ?? Number.NaN,
           aiBrain: f[7].trim() as EcsAiBrainKind,
           weapon: (wpn?.trim() || 'none') as EcsWeaponKind,
-          projectileId: projId?.trim() || 'none',
-          fireCooldown: Number(cd),
-          hp: Number(f[9]),
+          projectileId: (projId?.trim() ? unescapeWireField(projId.trim()) : '') || 'none',
+          fireCooldown: parseStrictFiniteNumber(cd) ?? Number.NaN,
+          hp: parseStrictFiniteNumber(f[9]) ?? Number.NaN,
           primaryColor: prim?.trim() || '#38bdf8',
           accentColor: acc?.trim() || '#e0f2fe',
         });
@@ -1350,27 +1347,27 @@ export function parseEcsWire(
       const f = line.slice(2).split('|');
       if (f.length >= 7) {
         draft.spawners!.push({
-          id: f[0].trim(),
-          archetypeId: f[1].trim(),
+          id: unescapeWireField(f[0].trim()),
+          archetypeId: unescapeWireField(f[1].trim()),
           pattern: f[2].trim() as EcsSpawnPattern,
-          count: Number(f[3]),
-          spreadRadius: Number(f[4]),
-          baseY: Number(f[5]),
-          respawnSec: Number(f[6]),
+          count: parseStrictFiniteNumber(f[3]) ?? Number.NaN,
+          spreadRadius: parseStrictFiniteNumber(f[4]) ?? Number.NaN,
+          baseY: parseStrictFiniteNumber(f[5]) ?? Number.NaN,
+          respawnSec: parseStrictFiniteNumber(f[6]) ?? Number.NaN,
         });
       }
     } else if (line.startsWith('G:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 7) {
         draft.rules!.push({
-          id: f[0].trim(),
-          enabled: true,
+          id: unescapeWireField(f[0].trim()),
+          enabled: parseWireBoolean(f[7], true),
           trigger: f[1].trim() as EcsTriggerKind,
-          subjectTag: f[2].trim(),
-          targetTag: f[3].trim(),
+          subjectTag: unescapeWireField(f[2].trim()),
+          targetTag: unescapeWireField(f[3].trim()),
           effect: f[4].trim() as EcsEffectKind,
-          amount: Number(f[5]),
-          spawnArchetypeId: f[6].trim(),
+          amount: parseStrictFiniteNumber(f[5]) ?? Number.NaN,
+          spawnArchetypeId: unescapeWireField(f[6].trim()),
         });
       }
     }

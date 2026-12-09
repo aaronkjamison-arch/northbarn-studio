@@ -1,3 +1,12 @@
+import {
+  escapeWireField,
+  fmtWireNumber,
+  parseStrictFiniteNumber,
+  parseWireBoolean,
+  splitWireLines,
+  unescapeWireField,
+} from '../wire/wireCodecCore';
+
 export type ArenaShape =
   | 'stadium_rink'
   | 'walled_court'
@@ -529,8 +538,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function fmt(n: number, d = 2): string {
-  const fixed = Number.isFinite(n) ? n.toFixed(d) : '0';
-  return fixed.replace(/\.?0+$/, '') || '0';
+  return fmtWireNumber(n, d);
 }
 
 function sanitizeHex(hex: string | undefined, fallback: string): string {
@@ -822,18 +830,18 @@ export function sanitizeGameGenome(
 export function encodeSpgWire(genome: PhysicsGameGenome): string {
   const g = sanitizeGameGenome(genome);
   const lines: string[] = [
-    `#${g.name}|${g.genre}|${g.pitch}`,
+    `#${escapeWireField(g.name)}|${escapeWireField(g.genre)}|${escapeWireField(g.pitch)}`,
     `A:${g.arena.shape}|${g.arena.surface}|${fmt(g.arena.length, 1)}|${fmt(g.arena.width, 1)}|${fmt(g.arena.cornerRadius, 1)}|${fmt(g.arena.wallHeight, 2)}|${fmt(g.arena.goalLineOffset, 1)}|${fmt(g.arena.goalWidth, 2)}|${fmt(g.arena.goalDepth, 2)}|${fmt(g.arena.goalHeight, 2)}|${g.arena.skyColor}|${g.arena.accentColor}`,
     `W:${fmt(g.physics.gravity, 2)}|${fmt(g.physics.glideFriction, 2)}|${fmt(g.physics.lateralGrip, 2)}|${fmt(g.physics.objectDrag, 2)}|${fmt(g.physics.wallRestitution, 2)}|${fmt(g.physics.objectRestitution, 2)}`,
     `C:${g.actor.chassis}|${fmt(g.actor.mass, 2)}|${fmt(g.actor.maxSpeed, 1)}|${fmt(g.actor.acceleration, 1)}|${fmt(g.actor.boostMultiplier, 2)}|${fmt(g.actor.turnRate, 1)}|${fmt(g.actor.actionImpulse, 1)}|${fmt(g.actor.quickImpulse, 1)}|${fmt(g.actor.ramImpulse, 1)}`,
     `B:${g.ball.kind}|${fmt(g.ball.radius, 2)}|${fmt(g.ball.mass, 2)}|${fmt(g.ball.magneticCarry, 2)}|${fmt(g.ball.liftFactor, 2)}`,
     `R:${g.rules.mode}|${g.rules.teamSize}|${g.rules.includeKeepers ? 1 : 0}|${g.rules.matchSeconds}|${g.rules.scoreTarget}|${fmt(g.rules.aiSkill, 2)}|${fmt(g.rules.aiAggression, 2)}|${g.rules.tactic}`,
-    `H:${g.homeTeam.abbr}|${g.homeTeam.name}|${g.homeTeam.primary}|${g.homeTeam.secondary}|${g.homeTeam.accent}`,
-    `V:${g.awayTeam.abbr}|${g.awayTeam.name}|${g.awayTeam.primary}|${g.awayTeam.secondary}|${g.awayTeam.accent}`,
+    `H:${escapeWireField(g.homeTeam.abbr)}|${escapeWireField(g.homeTeam.name)}|${g.homeTeam.primary}|${g.homeTeam.secondary}|${g.homeTeam.accent}`,
+    `V:${escapeWireField(g.awayTeam.abbr)}|${escapeWireField(g.awayTeam.name)}|${g.awayTeam.primary}|${g.awayTeam.secondary}|${g.awayTeam.accent}`,
   ];
   for (const pr of g.props) {
     lines.push(
-      `P:${pr.id}|${pr.kind}|${fmt(pr.x, 1)}|${fmt(pr.z, 1)}|${fmt(pr.radius, 2)}|${fmt(pr.height, 2)}|${fmt(pr.angle, 2)}|${fmt(pr.strength, 2)}`
+      `P:${escapeWireField(pr.id)}|${pr.kind}|${fmt(pr.x, 1)}|${fmt(pr.z, 1)}|${fmt(pr.radius, 2)}|${fmt(pr.height, 2)}|${fmt(pr.angle, 2)}|${fmt(pr.strength, 2)}`
     );
   }
   return lines.join('\n');
@@ -843,91 +851,84 @@ export function parseSpgWire(
   rawWire: string,
   fallbackName = 'Synthesized Physics Game'
 ): PhysicsGameGenome {
-  const cleaned = rawWire
-    .replace(/```[a-zA-Z]*\n?/g, '')
-    .replace(/```/g, '')
-    .trim();
-
   const base = structuredClone(GAME_TEMPLATES[0]);
+  base.id = '';
   base.name = fallbackName;
   base.props = [];
 
-  const lines = cleaned
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = splitWireLines(rawWire);
 
   for (const line of lines) {
     if (line.startsWith('#')) {
       const [name, genre, pitch] = line.slice(1).split('|');
-      if (name?.trim()) base.name = name.trim();
-      if (genre?.trim()) base.genre = genre.trim();
-      if (pitch?.trim()) base.pitch = pitch.trim();
+      if (name?.trim()) base.name = unescapeWireField(name.trim());
+      if (genre?.trim()) base.genre = unescapeWireField(genre.trim());
+      if (pitch?.trim()) base.pitch = unescapeWireField(pitch.trim());
     } else if (line.startsWith('A:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 10) {
         base.arena.shape = f[0].trim() as ArenaShape;
         base.arena.surface = f[1].trim() as SurfaceMaterial;
-        base.arena.length = Number(f[2]);
-        base.arena.width = Number(f[3]);
-        base.arena.cornerRadius = Number(f[4]);
-        base.arena.wallHeight = Number(f[5]);
-        base.arena.goalLineOffset = Number(f[6]);
-        base.arena.goalWidth = Number(f[7]);
-        base.arena.goalDepth = Number(f[8]);
-        base.arena.goalHeight = Number(f[9]);
+        base.arena.length = parseStrictFiniteNumber(f[2]) ?? Number.NaN;
+        base.arena.width = parseStrictFiniteNumber(f[3]) ?? Number.NaN;
+        base.arena.cornerRadius = parseStrictFiniteNumber(f[4]) ?? Number.NaN;
+        base.arena.wallHeight = parseStrictFiniteNumber(f[5]) ?? Number.NaN;
+        base.arena.goalLineOffset = parseStrictFiniteNumber(f[6]) ?? Number.NaN;
+        base.arena.goalWidth = parseStrictFiniteNumber(f[7]) ?? Number.NaN;
+        base.arena.goalDepth = parseStrictFiniteNumber(f[8]) ?? Number.NaN;
+        base.arena.goalHeight = parseStrictFiniteNumber(f[9]) ?? Number.NaN;
         if (f[10]) base.arena.skyColor = f[10].trim();
         if (f[11]) base.arena.accentColor = f[11].trim();
       }
     } else if (line.startsWith('W:')) {
-      const f = line.slice(2).split('|').map(Number);
+      const f = line.slice(2).split('|').map(parseStrictFiniteNumber);
       if (f.length >= 6) {
-        base.physics.gravity = f[0];
-        base.physics.glideFriction = f[1];
-        base.physics.lateralGrip = f[2];
-        base.physics.objectDrag = f[3];
-        base.physics.wallRestitution = f[4];
-        base.physics.objectRestitution = f[5];
+        base.physics.gravity = f[0] ?? Number.NaN;
+        base.physics.glideFriction = f[1] ?? Number.NaN;
+        base.physics.lateralGrip = f[2] ?? Number.NaN;
+        base.physics.objectDrag = f[3] ?? Number.NaN;
+        base.physics.wallRestitution = f[4] ?? Number.NaN;
+        base.physics.objectRestitution = f[5] ?? Number.NaN;
       }
     } else if (line.startsWith('C:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 9) {
         base.actor.chassis = f[0].trim() as ActorChassis;
-        base.actor.mass = Number(f[1]);
-        base.actor.maxSpeed = Number(f[2]);
-        base.actor.acceleration = Number(f[3]);
-        base.actor.boostMultiplier = Number(f[4]);
-        base.actor.turnRate = Number(f[5]);
-        base.actor.actionImpulse = Number(f[6]);
-        base.actor.quickImpulse = Number(f[7]);
-        base.actor.ramImpulse = Number(f[8]);
+        base.actor.mass = parseStrictFiniteNumber(f[1]) ?? Number.NaN;
+        base.actor.maxSpeed = parseStrictFiniteNumber(f[2]) ?? Number.NaN;
+        base.actor.acceleration = parseStrictFiniteNumber(f[3]) ?? Number.NaN;
+        base.actor.boostMultiplier = parseStrictFiniteNumber(f[4]) ?? Number.NaN;
+        base.actor.turnRate = parseStrictFiniteNumber(f[5]) ?? Number.NaN;
+        base.actor.actionImpulse = parseStrictFiniteNumber(f[6]) ?? Number.NaN;
+        base.actor.quickImpulse = parseStrictFiniteNumber(f[7]) ?? Number.NaN;
+        base.actor.ramImpulse = parseStrictFiniteNumber(f[8]) ?? Number.NaN;
       }
     } else if (line.startsWith('B:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 5) {
         base.ball.kind = f[0].trim() as BallKind;
-        base.ball.radius = Number(f[1]);
-        base.ball.mass = Number(f[2]);
-        base.ball.magneticCarry = Number(f[3]);
-        base.ball.liftFactor = Number(f[4]);
+        base.ball.radius = parseStrictFiniteNumber(f[1]) ?? Number.NaN;
+        base.ball.mass = parseStrictFiniteNumber(f[2]) ?? Number.NaN;
+        base.ball.magneticCarry = parseStrictFiniteNumber(f[3]) ?? Number.NaN;
+        base.ball.liftFactor = parseStrictFiniteNumber(f[4]) ?? Number.NaN;
       }
     } else if (line.startsWith('R:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 8) {
         base.rules.mode = f[0].trim() as GameRuleMode;
-        base.rules.teamSize = Number(f[1]);
-        base.rules.includeKeepers = f[2].trim() !== '0';
-        base.rules.matchSeconds = Number(f[3]);
-        base.rules.scoreTarget = Number(f[4]);
-        base.rules.aiSkill = Number(f[5]);
-        base.rules.aiAggression = Number(f[6]);
+        base.rules.teamSize = parseStrictFiniteNumber(f[1]) ?? Number.NaN;
+        base.rules.includeKeepers = parseWireBoolean(f[2], true);
+        base.rules.matchSeconds = parseStrictFiniteNumber(f[3]) ?? Number.NaN;
+        base.rules.scoreTarget = parseStrictFiniteNumber(f[4]) ?? Number.NaN;
+        base.rules.aiSkill = parseStrictFiniteNumber(f[5]) ?? Number.NaN;
+        base.rules.aiAggression = parseStrictFiniteNumber(f[6]) ?? Number.NaN;
         base.rules.tactic = f[7].trim() as TacticalPolicyId;
       }
     } else if (line.startsWith('H:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 5) {
-        base.homeTeam.abbr = f[0].trim();
-        base.homeTeam.name = f[1].trim();
+        base.homeTeam.abbr = unescapeWireField(f[0].trim());
+        base.homeTeam.name = unescapeWireField(f[1].trim());
         base.homeTeam.primary = f[2].trim();
         base.homeTeam.secondary = f[3].trim();
         base.homeTeam.accent = f[4].trim();
@@ -935,8 +936,8 @@ export function parseSpgWire(
     } else if (line.startsWith('V:')) {
       const f = line.slice(2).split('|');
       if (f.length >= 5) {
-        base.awayTeam.abbr = f[0].trim();
-        base.awayTeam.name = f[1].trim();
+        base.awayTeam.abbr = unescapeWireField(f[0].trim());
+        base.awayTeam.name = unescapeWireField(f[1].trim());
         base.awayTeam.primary = f[2].trim();
         base.awayTeam.secondary = f[3].trim();
         base.awayTeam.accent = f[4].trim();
@@ -945,14 +946,14 @@ export function parseSpgWire(
       const f = line.slice(2).split('|');
       if (f.length >= 8) {
         base.props.push({
-          id: f[0].trim(),
+          id: unescapeWireField(f[0].trim()),
           kind: f[1].trim() as ArenaPropKind,
-          x: Number(f[2]),
-          z: Number(f[3]),
-          radius: Number(f[4]),
-          height: Number(f[5]),
-          angle: Number(f[6]),
-          strength: Number(f[7]),
+          x: parseStrictFiniteNumber(f[2]) ?? Number.NaN,
+          z: parseStrictFiniteNumber(f[3]) ?? Number.NaN,
+          radius: parseStrictFiniteNumber(f[4]) ?? Number.NaN,
+          height: parseStrictFiniteNumber(f[5]) ?? Number.NaN,
+          angle: parseStrictFiniteNumber(f[6]) ?? Number.NaN,
+          strength: parseStrictFiniteNumber(f[7]) ?? Number.NaN,
         });
       }
     }

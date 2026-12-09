@@ -1,3 +1,11 @@
+import {
+  parseStrictFiniteNumber,
+  splitWireLines,
+  stripWireCodeFences,
+} from '../wire/wireCodecCore';
+
+export { stripWireCodeFences };
+
 export const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 export const DEFAULT_OLLAMA_TEXT_MODEL = 'qwen3:14b';
 export const DEFAULT_OLLAMA_VISION_MODEL = 'qwen3-vl:8b';
@@ -503,21 +511,11 @@ export async function runLocalOllamaJson<T>(
   };
 }
 
-/**
- * Strips optional markdown code fences around emitted Wire DSL text.
- */
-export function stripWireCodeFences(raw: string): string {
-  return raw
-    .replace(/```[a-zA-Z]*\r?\n?/g, '')
-    .replace(/```/g, '')
-    .trim();
-}
-
-function splitCleanLines(raw: string): string[] {
-  return stripWireCodeFences(raw)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+function hasFiniteNumericFields(
+  values: string[],
+  indices: number[]
+): boolean {
+  return indices.every((idx) => parseStrictFiniteNumber(values[idx]) !== null);
 }
 
 /**
@@ -525,7 +523,7 @@ function splitCleanLines(raw: string): string[] {
  */
 export function assertValidSmgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitCleanLines(cleaned);
+  const lines = splitWireLines(cleaned);
   let validParts = 0;
 
   for (const line of lines) {
@@ -534,21 +532,49 @@ export function assertValidSmgWireOutput(raw: string): string {
     const cols = line.slice(isNeg ? 3 : 2).split('|');
     if (cols.length < 8) continue;
 
+    if (
+      !cols[0].trim() ||
+      !cols[1].trim() ||
+      !cols[2].trim() ||
+      !cols[3].trim() ||
+      !cols[4].trim() ||
+      parseStrictFiniteNumber(cols[5]) === null
+    ) {
+      continue;
+    }
+
+    const matTokens = cols[6].split(',');
+    if (
+      matTokens.length < 3 ||
+      !matTokens[0].trim() ||
+      parseStrictFiniteNumber(matTokens[1]) === null ||
+      parseStrictFiniteNumber(matTokens[2]) === null ||
+      (matTokens.length >= 4 &&
+        matTokens[3].trim().length > 0 &&
+        parseStrictFiniteNumber(matTokens[3]) === null)
+    ) {
+      continue;
+    }
+
     const nodeTokens = cols[7]
       .split(';')
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
     const validNodes = nodeTokens.filter((token) => {
-      const vals = token.split(',').map((v) => Number(v.trim()));
-      return (
-        vals.length >= 4 &&
-        Number.isFinite(vals[0]) &&
-        Number.isFinite(vals[1]) &&
-        Number.isFinite(vals[2]) &&
-        Number.isFinite(vals[3]) &&
-        vals[3] > 0
-      );
+      const f = token.split(',');
+      if (f.length < 4) return false;
+      const x = parseStrictFiniteNumber(f[0]);
+      const y = parseStrictFiniteNumber(f[1]);
+      const z = parseStrictFiniteNumber(f[2]);
+      const r = parseStrictFiniteNumber(f[3]);
+      if (x === null || y === null || z === null || r === null || r <= 0) {
+        return false;
+      }
+      if (f.length >= 5 && parseStrictFiniteNumber(f[4]) === null) return false;
+      if (f.length >= 7 && parseStrictFiniteNumber(f[6]) === null) return false;
+      if (f.length >= 8 && parseStrictFiniteNumber(f[7]) === null) return false;
+      return true;
     });
 
     if (validNodes.length >= 2) {
@@ -570,30 +596,46 @@ export function assertValidSmgWireOutput(raw: string): string {
  */
 export function assertValidSwgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitCleanLines(cleaned);
+  const lines = splitWireLines(cleaned);
 
   const hasHeader = lines.some(
     (line) => line.startsWith('#') && line.slice(1).trim().length > 0
   );
   const hasTerrain = lines.some((line) => {
     if (!line.startsWith('T:')) return false;
-    const nums = line.slice(2).split(',').map((v) => Number(v.trim()));
-    return nums.length >= 8 && nums.slice(0, 8).every(Number.isFinite);
+    const fields = line.slice(2).split(',');
+    if (fields.length < 8) return false;
+    return fields
+      .slice(0, Math.min(fields.length, 10))
+      .every((v) => parseStrictFiniteNumber(v) !== null);
   });
   const hasAtmosphere = lines.some((line) => {
     if (!line.startsWith('A:')) return false;
     const fields = line.slice(2).split(',').map((v) => v.trim());
-    return fields.length >= 9 && fields.slice(0, 9).every(Boolean);
+    return (
+      fields.length >= 9 &&
+      fields.slice(0, 9).every(Boolean) &&
+      hasFiniteNumericFields(fields, [0, 1, 2])
+    );
   });
   const hasBiome = lines.some((line) => {
     if (!line.startsWith('B:')) return false;
     const fields = line.slice(2).split(',').map((v) => v.trim());
-    return fields.length >= 9 && fields.slice(0, 9).every(Boolean);
+    return (
+      fields.length >= 9 &&
+      fields.slice(0, 9).every(Boolean) &&
+      parseStrictFiniteNumber(fields[7]) !== null
+    );
   });
   const hasLandmark = lines.some((line) => {
     if (!line.startsWith('L:')) return false;
     const cols = line.slice(2).split('|').map((v) => v.trim());
-    return cols.length === 4 && cols.every(Boolean);
+    if (cols.length !== 4 || !cols.every(Boolean)) return false;
+    const coords = cols[3].split(',');
+    return (
+      coords.length >= 4 &&
+      coords.slice(0, 4).every((v) => parseStrictFiniteNumber(v) !== null)
+    );
   });
 
   if (
@@ -616,37 +658,52 @@ export function assertValidSwgWireOutput(raw: string): string {
  */
 export function assertValidSpgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitCleanLines(cleaned);
+  const lines = splitWireLines(cleaned);
 
-  const hasArena = lines.some(
-    (line) =>
-      line.startsWith('A:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 10
-  );
-  const hasPhysics = lines.some(
-    (line) =>
-      line.startsWith('W:') &&
-      line
-        .slice(2)
-        .split('|')
-        .map((v) => Number(v.trim()))
-        .filter(Number.isFinite).length >= 6
-  );
-  const hasChassis = lines.some(
-    (line) =>
-      line.startsWith('C:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 9
-  );
-  const hasBall = lines.some(
-    (line) =>
-      line.startsWith('B:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 5
-  );
-  const hasRules = lines.some(
-    (line) =>
-      line.startsWith('R:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 8
-  );
+  const hasArena = lines.some((line) => {
+    if (!line.startsWith('A:')) return false;
+    const cols = line.slice(2).split('|');
+    return (
+      cols.length >= 10 &&
+      cols[0].trim().length > 0 &&
+      cols[1].trim().length > 0 &&
+      hasFiniteNumericFields(cols, [2, 3, 4, 5, 6, 7, 8, 9])
+    );
+  });
+  const hasPhysics = lines.some((line) => {
+    if (!line.startsWith('W:')) return false;
+    const cols = line.slice(2).split('|');
+    return cols.length >= 6 && hasFiniteNumericFields(cols, [0, 1, 2, 3, 4, 5]);
+  });
+  const hasChassis = lines.some((line) => {
+    if (!line.startsWith('C:')) return false;
+    const cols = line.slice(2).split('|');
+    return (
+      cols.length >= 9 &&
+      cols[0].trim().length > 0 &&
+      hasFiniteNumericFields(cols, [1, 2, 3, 4, 5, 6, 7, 8])
+    );
+  });
+  const hasBall = lines.some((line) => {
+    if (!line.startsWith('B:')) return false;
+    const cols = line.slice(2).split('|');
+    return (
+      cols.length >= 5 &&
+      cols[0].trim().length > 0 &&
+      hasFiniteNumericFields(cols, [1, 2, 3, 4])
+    );
+  });
+  const hasRules = lines.some((line) => {
+    if (!line.startsWith('R:')) return false;
+    const cols = line.slice(2).split('|');
+    return (
+      cols.length >= 8 &&
+      cols[0].trim().length > 0 &&
+      cols[2].trim().length > 0 &&
+      cols[7].trim().length > 0 &&
+      hasFiniteNumericFields(cols, [1, 3, 4, 5, 6])
+    );
+  });
 
   if (!hasArena || !hasPhysics || !hasChassis || !hasBall || !hasRules) {
     throw new LocalAiError(
@@ -662,31 +719,83 @@ export function assertValidSpgWireOutput(raw: string): string {
  */
 export function assertValidEcsWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitCleanLines(cleaned);
+  const lines = splitWireLines(cleaned);
 
-  const hasWorld = lines.some(
-    (line) =>
-      line.startsWith('W:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 8
-  );
+  const hasWorld = lines.some((line) => {
+    if (!line.startsWith('W:')) return false;
+    const cols = line.slice(2).split('|');
+    if (cols.length < 8) return false;
+    if (
+      !cols[0].trim() ||
+      !cols[3].trim() ||
+      !cols[4].trim() ||
+      !hasFiniteNumericFields(cols, [1, 5, 6])
+    ) {
+      return false;
+    }
+    const bounds = cols[2].split(',');
+    const colors = cols[7].split(',').map((v) => v.trim());
+    return (
+      bounds.length === 3 &&
+      bounds.every((v) => parseStrictFiniteNumber(v) !== null) &&
+      colors.length >= 3 &&
+      colors.slice(0, 3).every(Boolean)
+    );
+  });
 
   const archetypeCols = lines
     .filter((line) => line.startsWith('A:'))
     .map((line) => line.slice(2).split('|').map((v) => v.trim()))
-    .filter((cols) => cols.length >= 11 && cols.every(Boolean));
+    .filter((cols) => {
+      if (cols.length < 11 || !cols.slice(0, 11).every(Boolean)) return false;
+      const phys = cols[5].split(',');
+      const ctrl = cols[6].split(',');
+      const wpn = cols[8].split(',');
+      const colors = cols[10].split(',').map((v) => v.trim());
+      return (
+        phys.length >= 6 &&
+        hasFiniteNumericFields(phys, [0, 1, 2, 3, 4]) &&
+        phys[5].trim().length > 0 &&
+        ctrl.length >= 3 &&
+        ctrl[0].trim().length > 0 &&
+        hasFiniteNumericFields(ctrl, [1, 2]) &&
+        wpn.length >= 3 &&
+        wpn[0].trim().length > 0 &&
+        wpn[1].trim().length > 0 &&
+        parseStrictFiniteNumber(wpn[2]) !== null &&
+        parseStrictFiniteNumber(cols[9]) !== null &&
+        colors.length >= 2 &&
+        colors.slice(0, 2).every(Boolean)
+      );
+    });
 
   const hasPlayerArchetype = archetypeCols.some((cols) => cols[2] === 'player');
 
-  const hasSpawner = lines.some(
-    (line) =>
-      line.startsWith('S:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 7
-  );
-  const hasRule = lines.some(
-    (line) =>
-      line.startsWith('G:') &&
-      line.slice(2).split('|').filter((v) => v.trim().length > 0).length >= 7
-  );
+  const hasSpawner = lines.some((line) => {
+    if (!line.startsWith('S:')) return false;
+    const cols = line.slice(2).split('|');
+    return (
+      cols.length >= 7 &&
+      cols[0].trim().length > 0 &&
+      cols[1].trim().length > 0 &&
+      cols[2].trim().length > 0 &&
+      hasFiniteNumericFields(cols, [3, 4, 5, 6])
+    );
+  });
+  const hasRule = lines.some((line) => {
+    if (!line.startsWith('G:')) return false;
+    const cols = line.slice(2).split('|');
+    return (
+      cols.length >= 7 &&
+      cols[0].trim().length > 0 &&
+      cols[1].trim().length > 0 &&
+      cols[2].trim().length > 0 &&
+      cols[3].trim().length > 0 &&
+      cols[4].trim().length > 0 &&
+      parseStrictFiniteNumber(cols[5]) !== null &&
+      cols[6].trim().length > 0
+    );
+  });
 
   if (!hasWorld || archetypeCols.length === 0 || !hasPlayerArchetype || !hasSpawner || !hasRule) {
     throw new LocalAiError(
