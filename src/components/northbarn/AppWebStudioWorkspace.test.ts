@@ -6,6 +6,11 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
 import {
+  ContinuityImageRejectedError,
+  validateContinuityImageUrl,
+} from '../../hub/sqliteHubDb';
+import { runDeterministicAntiCheatSweep } from '../../physics-engine/aiTrainer';
+import {
   AppWebStudioWorkspace,
   buildAppBrandSvgMarkup,
   buildDualThemeBundleHtml,
@@ -15,10 +20,15 @@ import {
   computeWcagContrastRatio,
   DEFAULT_APP_ACCENT_HEX,
   escapeHtmlSvg,
+  getWcagGradeTextColorClass,
+  rasterizeSvgDataUrlToPng,
   sanitizeAccentHex,
   type SvgBadgeShape,
 } from './AppWebStudioWorkspace';
-import { GameStudioWorkspace } from './GameStudioWorkspace';
+import {
+  GameStudioWorkspace,
+  getGameStage6AntiCheatBanner,
+} from './GameStudioWorkspace';
 
 test('escapeHtmlSvg escapes <, >, &, double quotes, and single quotes', () => {
   const payload = `<script>alert("xss" & 'boom')</script>`;
@@ -314,4 +324,236 @@ test('Game and App Studios render PNG/JPEG/WEBP vault upload inputs and contain 
   );
   assert.ok(!appSource.includes('propAmberLantern'), 'AppWebStudioWorkspace must not use propAmberLantern fallback');
   assert.ok(!gameSource.includes('castTwilightRanger'), 'GameStudioWorkspace must not use castTwilightRanger fallback');
+});
+
+test('Stage 2 SVG Vector Forge rasterizes to a 120x120 PNG accepted by validateContinuityImageUrl while SVG remains rejected', async () => {
+  const svgMarkup = buildAppBrandSvgMarkup({
+    appAccentHex: '#F59E0B',
+    appSvgBadgeText: 'NORTH BARN',
+    svgShape: 'hex',
+  });
+  const svgDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(svgMarkup)}`;
+
+  // sqliteHubDb.ts must remain strict and reject inline SVG data URLs for XSS safety
+  assert.throws(
+    () => validateContinuityImageUrl(svgDataUrl, 'app_svg_raw'),
+    ContinuityImageRejectedError
+  );
+
+  // 1x1 transparent PNG
+  const validPngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  let drawnArgs: { w: number; h: number; src: string } | null = null;
+  const pngUrl = await rasterizeSvgDataUrlToPng(svgDataUrl, {
+    createImage: () => {
+      const img = {
+        onload: null as (() => void) | null,
+        onerror: null as ((err?: unknown) => void) | null,
+        _src: '',
+        get src() {
+          return this._src;
+        },
+        set src(val: string) {
+          this._src = val;
+          queueMicrotask(() => this.onload?.());
+        },
+      };
+      return img;
+    },
+    createCanvas: () => {
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          clearRect: () => {},
+          drawImage: (image: unknown, _dx: number, _dy: number, dw: number, dh: number) => {
+            drawnArgs = {
+              w: dw,
+              h: dh,
+              src: (image as { src: string }).src,
+            };
+          },
+        }),
+        toDataURL: (type: 'image/png') => {
+          assert.equal(type, 'image/png');
+          assert.equal(canvas.width, 120);
+          assert.equal(canvas.height, 120);
+          return validPngDataUrl;
+        },
+      };
+      return canvas;
+    },
+  });
+
+  assert.deepEqual(drawnArgs, { w: 120, h: 120, src: svgDataUrl });
+  assert.equal(
+    validateContinuityImageUrl(pngUrl, 'app_svg_rasterized'),
+    validPngDataUrl
+  );
+
+  // Honest failure: image decode error rejects instead of returning an invalid URL
+  await assert.rejects(
+    () =>
+      rasterizeSvgDataUrlToPng(svgDataUrl, {
+        createImage: () => {
+          const img = {
+            onload: null as (() => void) | null,
+            onerror: null as ((err?: unknown) => void) | null,
+            _src: '',
+            get src() {
+              return this._src;
+            },
+            set src(val: string) {
+              this._src = val;
+              queueMicrotask(() => this.onerror?.(new Error('decode failed')));
+            },
+          };
+          return img;
+        },
+      }),
+    /Failed to decode SVG vector/
+  );
+
+  // Honest failure: non-PNG canvas output rejects
+  await assert.rejects(
+    () =>
+      rasterizeSvgDataUrlToPng(svgDataUrl, {
+        createImage: () => {
+          const img = {
+            onload: null as (() => void) | null,
+            onerror: null as ((err?: unknown) => void) | null,
+            _src: '',
+            get src() {
+              return this._src;
+            },
+            set src(val: string) {
+              this._src = val;
+              queueMicrotask(() => this.onload?.());
+            },
+          };
+          return img;
+        },
+        createCanvas: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            clearRect: () => {},
+            drawImage: () => {},
+          }),
+          toDataURL: () => 'data:,',
+        }),
+      }),
+    /valid PNG data URL/
+  );
+});
+
+test('App Stage 1 CTA contrast badge color matches WCAG grade (green AAA/AA, amber AA Large, red Fail)', () => {
+  assert.equal(getWcagGradeTextColorClass('AAA'), 'text-[#34D399]');
+  assert.equal(getWcagGradeTextColorClass('AA'), 'text-[#34D399]');
+  assert.equal(getWcagGradeTextColorClass('AA Large'), 'text-[#F59E0B]');
+  assert.equal(getWcagGradeTextColorClass('Fail'), 'text-[#F87171]');
+
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  const renderStage1Badge = (accentHex: string) => {
+    const markup = renderToStaticMarkup(
+      React.createElement(AppWebStudioWorkspace, {
+        room: { ...initialState.studios.app, activeStage: 1, appAccentHex: accentHex },
+        ...baseHandlers,
+      })
+    );
+    const match = markup.match(
+      /<span[^>]*data-testid="app-stage1-cta-contrast-badge"[^>]*>[\s\S]*?<\/span>/
+    );
+    assert.ok(match, `expected Stage 1 CTA contrast badge for ${accentHex}`);
+    return match[0];
+  };
+
+  const aaaBadge = renderStage1Badge('#F59E0B');
+  assert.ok(aaaBadge.includes('text-[#34D399]'));
+  assert.ok(aaaBadge.includes('AAA'));
+
+  // #666666 on #09090B is 3.45:1 -> AA Large
+  assert.equal(computeAppThemeContrastAudit('#666666').accentCtaButton.grade, 'AA Large');
+  const aaLargeBadge = renderStage1Badge('#666666');
+  assert.ok(aaLargeBadge.includes('text-[#F59E0B]'));
+  assert.ok(!aaLargeBadge.includes('text-[#34D399]'));
+  assert.ok(aaLargeBadge.includes('AA Large'));
+
+  // #1E1B4B on #09090B -> Fail
+  assert.equal(computeAppThemeContrastAudit('#1E1B4B').accentCtaButton.grade, 'Fail');
+  const failBadge = renderStage1Badge('#1E1B4B');
+  assert.ok(failBadge.includes('text-[#F87171]'));
+  assert.ok(!failBadge.includes('text-[#34D399]'));
+  assert.ok(failBadge.includes('Fail'));
+});
+
+test('Game Stage 6 anti-cheat banner honestly reflects unaudited, PASS, and FLAGGED sweep states', () => {
+  const unaudited = getGameStage6AntiCheatBanner(null);
+  assert.equal(unaudited.status, 'unaudited');
+  assert.ok(unaudited.toneClass.includes('border-[#F59E0B]'));
+  assert.ok(unaudited.antiCheatSummary.includes('not audited yet'));
+
+  const passingSweep = runDeterministicAntiCheatSweep({
+    cartridgeOrClub: 'BSM · Barnstormers U14',
+    ruleFence: 'hbhl_sim',
+    ageTier: 'U14',
+    iceGlideRetention: 0.985,
+    hiddenAssistPct: 0,
+  });
+  assert.equal(passingSweep.passed, true);
+  const passBanner = getGameStage6AntiCheatBanner(passingSweep);
+  assert.equal(passBanner.status, 'pass');
+  assert.ok(passBanner.toneClass.includes('border-[#34D399]'));
+  assert.ok(passBanner.antiCheatSummary.includes('PASS'));
+
+  const flaggedSweep = runDeterministicAntiCheatSweep({
+    cartridgeOrClub: 'ECS · Starfighter Canyon Run',
+    ruleFence: 'pure_beef',
+    ageTier: 'U14',
+    iceGlideRetention: 0.985,
+    hiddenAssistPct: 15,
+  });
+  assert.equal(flaggedSweep.passed, false);
+  const flaggedBanner = getGameStage6AntiCheatBanner(flaggedSweep);
+  assert.equal(flaggedBanner.status, 'flagged');
+  assert.ok(flaggedBanner.toneClass.includes('border-[#F87171]'));
+  assert.ok(flaggedBanner.antiCheatSummary.includes('FLAGGED'));
+  assert.ok(
+    flaggedBanner.antiCheatSummary.includes(String(flaggedSweep.violations.length))
+  );
+
+  // SSR Stage 6 with initial null sweepReport must NOT falsely claim anti-cheat passing
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const stage6Markup = renderToStaticMarkup(
+    React.createElement(GameStudioWorkspace, {
+      room: { ...initialState.studios.game, activeStage: 6 },
+      onUpdateRoom: () => {},
+      onSelectDirectorMode: () => {},
+      onChangeRuleFence: () => {},
+      onOpenSnapTab: () => {},
+      onAskJarvisQuickPrompt: () => {},
+      onAutoFinishAllStages: () => {},
+      onApproveCurrentStage: () => {},
+      onBounceBackStage: () => {},
+      onAddVaultEntity: () => {},
+      onToggleStageMagicArm: () => null,
+      onLaunchLive60fpsEngine: () => {},
+      onOpen3DSculptor: () => {},
+    })
+  );
+  assert.ok(stage6Markup.includes('data-anticheat-status="unaudited"'));
+  assert.ok(stage6Markup.includes('Fair-Play Anti-Cheat not audited yet'));
+  assert.ok(!stage6Markup.includes('Fair-Play Anti-Cheat passing'));
 });

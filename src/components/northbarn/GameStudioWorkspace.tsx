@@ -19,6 +19,44 @@ import {
 } from '../../physics-engine/aiTrainer';
 import { VaultImage } from './VaultImage';
 
+export interface GameStage6AntiCheatBanner {
+  status: 'pass' | 'flagged' | 'unaudited';
+  prefix: string;
+  toneClass: string;
+  antiCheatSummary: string;
+}
+
+export function getGameStage6AntiCheatBanner(
+  sweepReport: DeterministicAntiCheatSweepReport | null
+): GameStage6AntiCheatBanner {
+  if (!sweepReport) {
+    return {
+      status: 'unaudited',
+      prefix: 'Audit Pending',
+      toneClass: 'text-[#FEF3C7] bg-[#261B0A] border-[#F59E0B]/60',
+      antiCheatSummary:
+        'Fair-Play Anti-Cheat not audited yet — run Stage 3 sweep.',
+    };
+  }
+  if (sweepReport.passed) {
+    return {
+      status: 'pass',
+      prefix: 'Verified Front-to-Back',
+      toneClass: 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50',
+      antiCheatSummary: `Fair-Play Anti-Cheat PASS (${sweepReport.fairPlayScore}/100, ${sweepReport.ticksSimulated} ticks).`,
+    };
+  }
+  const violationCount = sweepReport.violations.length;
+  return {
+    status: 'flagged',
+    prefix: 'Anti-Cheat Flagged',
+    toneClass: 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60',
+    antiCheatSummary: `Fair-Play Anti-Cheat FLAGGED (${violationCount} ${
+      violationCount === 1 ? 'violation' : 'violations'
+    } — review Stage 3 sweep).`,
+  };
+}
+
 export interface GameStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
   onUpdateRoom: (patch: Partial<IsolatedStudioRoomState>) => void;
@@ -823,10 +861,20 @@ export function GameStudioWorkspace({
           <h2 className="text-lg font-bold text-[#F4F4F5]">
             Stage 6 Playtest Gate — {room.projectTitle}
           </h2>
-          <p className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/50 rounded-lg p-3">
-            Verified Front-to-Back: Division Fence ({room.gameRuleFence}),{' '}
-            {room.vaultEntities.length} 3D Rigs/Arenas locked, ?autostart=1 instant playtest ready, and Fair-Play Anti-Cheat passing.
-          </p>
+          {(() => {
+            const banner = getGameStage6AntiCheatBanner(sweepReport);
+            return (
+              <p
+                data-testid="game-stage6-anticheat-banner"
+                data-anticheat-status={banner.status}
+                className={`text-xs border rounded-lg p-3 ${banner.toneClass}`}
+              >
+                {banner.prefix}: Division Fence ({room.gameRuleFence}),{' '}
+                {room.vaultEntities.length} 3D Rigs/Arenas locked, ?autostart=1 instant playtest ready —{' '}
+                {banner.antiCheatSummary}
+              </p>
+            );
+          })()}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"

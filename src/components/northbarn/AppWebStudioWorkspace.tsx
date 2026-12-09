@@ -90,6 +90,12 @@ export function classifyWcagContrast(ratio: number): WcagContrastGrade {
   return 'Fail';
 }
 
+export function getWcagGradeTextColorClass(grade: WcagContrastGrade): string {
+  if (grade === 'AAA' || grade === 'AA') return 'text-[#34D399]';
+  if (grade === 'AA Large') return 'text-[#F59E0B]';
+  return 'text-[#F87171]';
+}
+
 function buildContrastCheck(
   foreground: string,
   background: string
@@ -143,6 +149,109 @@ export function buildAppBrandSvgMarkup(options: {
           '" stroke-width="4"/>';
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">${outerPath}<path d="M36 74 L60 34 L84 74 Z" fill="none" stroke="${accent}" stroke-width="3.5"/><circle cx="60" cy="62" r="7" fill="${accent}"/><text x="60" y="96" text-anchor="middle" fill="#F4F4F5" font-family="sans-serif" font-size="8" font-weight="700">${badge}</text></svg>`;
+}
+
+export interface SvgRasterizeImage {
+  onload: ((...args: never[]) => unknown) | null;
+  onerror: ((...args: never[]) => unknown) | null;
+  src: string;
+}
+
+export interface SvgRasterizeCanvasContext {
+  clearRect: (x: number, y: number, w: number, h: number) => void;
+  drawImage: (
+    image: CanvasImageSource,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number
+  ) => void;
+}
+
+export interface SvgRasterizeCanvas {
+  width: number;
+  height: number;
+  getContext: (contextId: '2d') => SvgRasterizeCanvasContext | null;
+  toDataURL: (type: 'image/png') => string;
+}
+
+export interface SvgRasterizeDeps {
+  width?: number;
+  height?: number;
+  createImage?: () => SvgRasterizeImage;
+  createCanvas?: () => SvgRasterizeCanvas;
+}
+
+const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+
+/**
+ * Rasterizes an inline `data:image/svg+xml` URL onto a 120×120 offscreen HTML canvas into
+ * a `data:image/png;base64,...` URL accepted by `validateContinuityImageUrl`
+ * (keeping `sqliteHubDb.ts` strict PNG/JPEG/WEBP-only for XSS safety).
+ */
+export async function rasterizeSvgDataUrlToPng(
+  svgDataUrl: string,
+  deps: SvgRasterizeDeps = {}
+): Promise<string> {
+  if (
+    typeof svgDataUrl !== 'string' ||
+    !svgDataUrl.startsWith('data:image/svg+xml')
+  ) {
+    throw new Error('Expected an inline SVG data URL to rasterize.');
+  }
+
+  const width = deps.width ?? 120;
+  const height = deps.height ?? 120;
+
+  const createImage: () => SvgRasterizeImage =
+    deps.createImage ??
+    (() => {
+      if (typeof Image === 'undefined') {
+        throw new Error(
+          'Browser Image API is unavailable to rasterize SVG vector into PNG.'
+        );
+      }
+      return new Image();
+    });
+
+  const createCanvas: () => SvgRasterizeCanvas =
+    deps.createCanvas ??
+    (() => {
+      if (typeof document === 'undefined') {
+        throw new Error(
+          'Browser Canvas API is unavailable to rasterize SVG vector into PNG.'
+        );
+      }
+      return document.createElement('canvas');
+    });
+
+  const img = await new Promise<SvgRasterizeImage>((resolve, reject) => {
+    const image = createImage();
+    image.onload = () => resolve(image);
+    image.onerror = () =>
+      reject(new Error('Failed to decode SVG vector for PNG rasterization.'));
+    image.src = svgDataUrl;
+  });
+
+  const canvas = createCanvas();
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error(
+      'Canvas 2D context is unavailable to rasterize SVG vector into PNG.'
+    );
+  }
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(img as unknown as CanvasImageSource, 0, 0, width, height);
+
+  const pngDataUrl = canvas.toDataURL('image/png');
+  if (!PNG_DATA_URL_RE.test(pngDataUrl)) {
+    throw new Error(
+      'Canvas rasterization did not produce a valid PNG data URL.'
+    );
+  }
+  return pngDataUrl;
 }
 
 export function buildDualThemeBundleHtml(options: {
@@ -256,11 +365,13 @@ export function AppWebStudioWorkspace({
     message: string;
   } | null>(null);
 
-  // Stage 2 App Vault upload form
+  // Stage 2 App Vault upload form & SVG-to-PNG rasterize lock
   const [vaultAssetName, setVaultAssetName] = useState('');
   const [vaultAssetImageUrl, setVaultAssetImageUrl] = useState('');
   const [vaultImageBusy, setVaultImageBusy] = useState(false);
   const [vaultImageError, setVaultImageError] = useState<string | null>(null);
+  const [svgLockBusy, setSvgLockBusy] = useState(false);
+  const [svgLockError, setSvgLockError] = useState<string | null>(null);
   const [vaultSaveError, setVaultSaveError] = useState<string | null>(null);
   const vaultFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -354,6 +465,35 @@ export function AppWebStudioWorkspace({
       `data:image/svg+xml;utf8,${encodeURIComponent(generatedSvgMarkup)}`,
     [generatedSvgMarkup]
   );
+
+  const handleLockSvgVector = async () => {
+    if (svgLockBusy) return;
+    setSvgLockBusy(true);
+    setSvgLockError(null);
+    try {
+      const pngImageUrl = await rasterizeSvgDataUrlToPng(svgDataUrl);
+      onAddVaultEntity({
+        kind: 'vector',
+        name: `${room.appSvgBadgeText || 'Brand'} (${svgShape.toUpperCase()} SVG)`,
+        angleLabel: 'Rasterized PNG (120×120)',
+        description:
+          'Dual-theme tested brand vector rasterized to PNG from Stage 2 Vector Forge.',
+        reasonWhy:
+          'Mounted in App Header & PWA Manifest across Dark and Sunlight exports.',
+        imageUrl: pngImageUrl,
+        pinnedToWorldBible: true,
+        sourceLabel: 'SVG Forge',
+      });
+    } catch (err) {
+      setSvgLockError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to rasterize SVG vector into PNG.'
+      );
+    } finally {
+      setSvgLockBusy(false);
+    }
+  };
 
   const handleDownloadBundle = () => {
     const htmlSpec = buildDualThemeBundleHtml({
@@ -555,7 +695,12 @@ export function AppWebStudioWorkspace({
               <h2 className="text-sm font-bold text-[#F4F4F5]">
                 Dual-Theme Export Token Contract
               </h2>
-              <span className="text-xs text-[#34D399] font-semibold tabular-nums">
+              <span
+                data-testid="app-stage1-cta-contrast-badge"
+                className={`text-xs font-semibold tabular-nums ${getWcagGradeTextColorClass(
+                  contrastAudit.accentCtaButton.grade
+                )}`}
+              >
                 CTA Contrast {contrastAudit.accentCtaButton.ratio.toFixed(2)}:1{' '}
                 {contrastAudit.accentCtaButton.grade}
               </span>
@@ -666,25 +811,26 @@ export function AppWebStudioWorkspace({
               />
             </div>
 
+            {svgLockError && (
+              <div
+                role="alert"
+                data-testid="app-svg-lock-error"
+                className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-xs text-[#FEE2E2]"
+              >
+                <strong className="font-bold">SVG vector NOT saved:</strong>{' '}
+                {svgLockError}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() =>
-                onAddVaultEntity({
-                  kind: 'vector',
-                  name: `${room.appSvgBadgeText || 'Brand'} (${svgShape.toUpperCase()} SVG)`,
-                  angleLabel: 'Clean Layered SVG',
-                  description:
-                    'Dual-theme tested brand vector saved from Stage 2 Vector Forge.',
-                  reasonWhy:
-                    'Mounted in App Header & PWA Manifest across Dark and Sunlight exports.',
-                  imageUrl: svgDataUrl,
-                  pinnedToWorldBible: true,
-                  sourceLabel: 'SVG Forge',
-                })
-              }
-              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              disabled={svgLockBusy}
+              onClick={() => void handleLockSvgVector()}
+              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50"
             >
-              Lock SVG Vector Into App Continuity Vault →
+              {svgLockBusy
+                ? 'Rasterizing SVG to PNG…'
+                : 'Lock SVG Vector Into App Continuity Vault →'}
             </button>
           </div>
 
