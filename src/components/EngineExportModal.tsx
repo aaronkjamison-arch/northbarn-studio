@@ -63,9 +63,11 @@ export function EngineExportModal({
 }: EngineExportModalProps) {
   const [busy, setBusy] = useState(false);
   const [busyHtml, setBusyHtml] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const canClose = !busy && !busyHtml;
 
-  useDialogA11y({ open, onClose, containerRef: dialogRef });
+  useDialogA11y({ open, onClose, containerRef: dialogRef, canClose });
 
   if (!open) return null;
 
@@ -134,6 +136,7 @@ export function EngineExportModal({
 
   const handleDownloadStandaloneHtmlGame = async () => {
     if (busyHtml) return;
+    setExportError(null);
     setBusyHtml(true);
     try {
       const { buildStandalonePlayable3DGameHtml } = await import(
@@ -147,15 +150,29 @@ export function EngineExportModal({
       a.download = `${slug}_playable_3d_game.html`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: unknown) {
+      setExportError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to bundle standalone 3D HTML5 game.'
+      );
     } finally {
       setBusyHtml(false);
     }
   };
 
   const handleGlb = async () => {
+    if (busy) return;
+    setExportError(null);
     setBusy(true);
     try {
       await onExportGLB(`${slug}_world.glb`);
+    } catch (err: unknown) {
+      setExportError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to pack 3D World GLB.'
+      );
     } finally {
       setBusy(false);
     }
@@ -184,40 +201,54 @@ export function EngineExportModal({
           </div>
           <button
             type="button"
+            disabled={!canClose}
             onClick={onClose}
             aria-label="Close export modal"
-            className="text-slate-400 hover:text-white text-sm px-2 py-1 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 disabled:opacity-50 disabled:cursor-not-allowed text-sm px-3 py-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             ✕
           </button>
         </div>
 
+        {exportError && (
+          <div
+            role="alert"
+            className="mt-4 rounded-lg bg-rose-950/80 border border-rose-500/70 px-3.5 py-2.5 text-xs text-rose-200"
+          >
+            {exportError}
+          </div>
+        )}
+
         <div className="mt-5 flex flex-col gap-2.5">
           <button
             type="button"
             disabled={busyHtml}
+            aria-busy={busyHtml}
             onClick={handleDownloadStandaloneHtmlGame}
-            className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 text-slate-950 text-sm font-bold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-emerald-500 text-slate-950 text-sm font-bold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             <span>
-              Download Standalone Playable 3D Web Game (.HTML)
+              {busyHtml
+                ? 'Bundling Offline 3D Web Game (.HTML)...'
+                : 'Download Standalone Playable 3D Web Game (.HTML)'}
             </span>
-            <span className="text-xs font-mono-tabular text-slate-900">
+            <span className="text-xs font-mono-tabular text-slate-900 shrink-0">
               1-File Three.js
             </span>
           </button>
           <button
             type="button"
             disabled={busy}
+            aria-busy={busy}
             onClick={handleGlb}
-            className="w-full py-2.5 px-4 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             <span>
               {busy
                 ? 'Packing 3D World GLB...'
                 : `Download Active 3D ${engineMode === 'ecs' ? 'ECS World' : 'Arena'} & Actors (.GLB)`}
             </span>
-            <span className="text-xs font-mono-tabular text-slate-600">
+            <span className="text-xs font-mono-tabular text-slate-600 shrink-0">
               glTF 2.0
             </span>
           </button>
@@ -225,12 +256,12 @@ export function EngineExportModal({
           <button
             type="button"
             onClick={handleDownloadEcsBlueprint}
-            className="w-full py-2.5 px-4 rounded-lg bg-sky-500/20 border border-sky-400/60 text-sky-100 text-sm font-medium hover:bg-sky-500/30 cursor-pointer text-left flex items-center justify-between"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-sky-500/20 border border-sky-400/60 text-sky-100 text-sm font-medium hover:bg-sky-500/30 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             <span>
               Download Universal ECS-Wire + Godot 4 Graph (.ecs.json)
             </span>
-            <span className="text-xs font-mono-tabular text-sky-300">
+            <span className="text-xs font-mono-tabular text-sky-300 shrink-0">
               {ecsEconomy.wireTokens} tok
             </span>
           </button>
@@ -238,10 +269,10 @@ export function EngineExportModal({
           <button
             type="button"
             onClick={handleDownloadSpgBlueprint}
-            className="w-full py-2 px-4 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 cursor-pointer text-left flex items-center justify-between"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             <span>Download HBHL / SPG-Wire + Fair-Play Policy (.spg.json)</span>
-            <span className="text-xs font-mono-tabular text-slate-400">
+            <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
               {spgEconomy.wireTokens} tok
             </span>
           </button>
@@ -258,7 +289,7 @@ export function EngineExportModal({
               onClick={() =>
                 downloadJsonFile('aaron-plays.json', euhExports.aaronPlaysJson)
               }
-              className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 aaron-plays.json
@@ -273,7 +304,7 @@ export function EngineExportModal({
               onClick={() =>
                 downloadJsonFile('lab-play.json', euhExports.labPlayJson)
               }
-              className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 lab-play.json
@@ -288,7 +319,7 @@ export function EngineExportModal({
               onClick={() =>
                 downloadJsonFile('coach-plan.json', euhExports.coachPlanJson)
               }
-              className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 coach-plan.json
@@ -306,7 +337,7 @@ export function EngineExportModal({
                   euhExports.physicsDialsJson
                 )
               }
-              className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 physics-dials.json

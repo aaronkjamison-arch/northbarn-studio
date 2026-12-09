@@ -984,3 +984,35 @@ test('Exported standalone HTML displays a clear WebGL2 failure message in overla
   assert.equal(consoleErrors.length, 1);
 });
 
+test('EngineExportModal lazy-loads standaloneGameExporter, guards async export errors with role="alert", and enforces >=44px hit targets + focus-visible rings', () => {
+  const modalPath = path.join(REPO_ROOT, 'src', 'components', 'EngineExportModal.tsx');
+  const src = fs.readFileSync(modalPath, 'utf8');
+
+  assert.doesNotMatch(
+    src,
+    /^\s*import\s+.*from\s+['"]\.\.\/ecs-engine\/standaloneGameExporter['"]/m,
+    'EngineExportModal must not statically import standaloneGameExporter at top level'
+  );
+  assert.match(
+    src,
+    /await\s+import\(\s*['"]\.\.\/ecs-engine\/standaloneGameExporter['"]\s*\)/,
+    'EngineExportModal must lazy-load standaloneGameExporter via dynamic import()'
+  );
+  assert.match(src, /useDialogA11y\(\{\s*open,\s*onClose,\s*containerRef:\s*dialogRef,\s*canClose\s*\}\)/);
+  assert.match(src, /role="alert"/);
+  assert.match(src, /aria-busy=\{busyHtml\}/);
+
+  const buttonTags = [...src.matchAll(/<button\b(?:=>|[^>])*>/gs)].map((m) => m[0]);
+  assert.equal(buttonTags.length, 9, 'Expected 9 interactive buttons in EngineExportModal');
+  for (const [idx, tag] of buttonTags.entries()) {
+    assert.match(tag, /min-h-\[44px\]/, `EngineExportModal button #${idx + 1} must have min-h-[44px]`);
+    assert.match(tag, /min-w-\[44px\]/, `EngineExportModal button #${idx + 1} must have min-w-[44px]`);
+    assert.match(
+      tag,
+      /focus-visible:outline-\[#F59E0B\]/,
+      `EngineExportModal button #${idx + 1} must have high-contrast focus-visible ring`
+    );
+  }
+});
+
+
