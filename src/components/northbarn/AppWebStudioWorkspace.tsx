@@ -313,6 +313,7 @@ export interface AppWebStudioWorkspaceProps {
   onApproveCurrentStage: () => void;
   onBounceBackStage: (targetStage: number, revisionNote: string) => void;
   onAddVaultEntity: (entity: Omit<VaultEntitySheet, 'id' | 'studioId'>) => void;
+  onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
 }
 
 const CONNECTED_APP_SCREENS = [
@@ -346,6 +347,7 @@ export function AppWebStudioWorkspace({
   onApproveCurrentStage,
   onBounceBackStage,
   onAddVaultEntity,
+  onInspectVaultEntity,
 }: AppWebStudioWorkspaceProps) {
   const [svgShape, setSvgShape] = useState<SvgBadgeShape>('hex');
   const [uiStateMode, setUiStateMode] = useState<
@@ -581,7 +583,7 @@ export function AppWebStudioWorkspace({
         <div
           role="alert"
           data-testid="app-vault-save-error"
-          className="rounded-xl bg-[#2A1215] border border-[#F87171]/70 px-4 py-2.5 text-xs text-[#FEE2E2] flex items-start justify-between gap-3"
+          className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
         >
           <span>
             <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
@@ -590,7 +592,7 @@ export function AppWebStudioWorkspace({
           <button
             type="button"
             onClick={() => setVaultSaveError(null)}
-            className="px-2 py-0.5 rounded bg-[#3B191E] border border-[#F87171]/60 text-[11px] font-semibold text-[#FEE2E2] shrink-0"
+            className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             Dismiss
           </button>
@@ -669,7 +671,7 @@ export function AppWebStudioWorkspace({
             <div className="space-y-1">
               <label
                 htmlFor="app-concept-box"
-                className="text-xs text-[#A1A1AA]"
+                className="text-xs text-[var(--color-text-muted)]"
               >
                 End-to-End Screens, Data Model &amp; Offline Rules
               </label>
@@ -680,7 +682,7 @@ export function AppWebStudioWorkspace({
                 onChange={(e) =>
                   onUpdateRoom({ storyOrConceptText: e.target.value })
                 }
-                className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] p-3 text-xs text-[#F4F4F5]"
+                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3 text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
             </div>
 
@@ -692,16 +694,16 @@ export function AppWebStudioWorkspace({
                   'Expand our App & Web blueprint into a complete multi-screen architecture showing how navigation menus, forms, and offline persistence connect.'
                 );
               }}
-              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Ask App Jarvis to Map All Screens &amp; Menus →
             </button>
           </div>
 
           {/* Dual-Theme Contract Preview Swatches */}
-          <div className="xl:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+          <div className="xl:col-span-6 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#F4F4F5]">
+              <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
                 Dual-Theme Export Token Contract
               </h2>
               <span
@@ -714,8 +716,8 @@ export function AppWebStudioWorkspace({
                 {contrastAudit.accentCtaButton.grade}
               </span>
             </div>
-            <p className="text-xs text-[#A1A1AA]">
-              Creator workspaces stay dark (`#09090B`) for zero eye strain, while your exported app is engineered and tested in both Obsidian Dark and Sunlight Paper.
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Both Obsidian Dark (`#0B0E14`) and Sunlight Paper (`#F4F5F7`) are engineered and verified side-by-side for WCAG 2.2 AA contrast.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -766,11 +768,11 @@ export function AppWebStudioWorkspace({
           aria-label="App Stage 2 — Editable SVG Brand Vectors and Reference Vault"
           className="grid grid-cols-1 lg:grid-cols-12 gap-4"
         >
-          <div className="lg:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
-            <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="lg:col-span-6 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
+            <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
               Editable Layered SVG Brand Vector Forge
             </h2>
-            <div className="grid grid-cols-2 gap-3 items-center bg-[#09090B] border border-[#252530] rounded-xl p-4">
+            <div className="grid grid-cols-2 gap-3 items-center bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded-xl p-4">
               <div className="flex flex-col items-center justify-center p-3 rounded-lg bg-[#0B0E14] border border-[#252530]">
                 <img
                   src={svgDataUrl}
@@ -799,10 +801,10 @@ export function AppWebStudioWorkspace({
                   key={shape}
                   pressed={svgShape === shape}
                   onClick={() => setSvgShape(shape)}
-                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border ${
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     svgShape === shape
                       ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                      : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                      : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
                   }`}
                 >
                   {shape} Frame
@@ -816,7 +818,7 @@ export function AppWebStudioWorkspace({
                 }
                 aria-label="SVG Vector Emblem Text"
                 placeholder="SVG Emblem Label"
-                className="flex-1 min-h-[36px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                className="flex-1 min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
             </div>
 
@@ -824,7 +826,7 @@ export function AppWebStudioWorkspace({
               <div
                 role="alert"
                 data-testid="app-svg-lock-error"
-                className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-xs text-[#FEE2E2]"
+                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
               >
                 <strong className="font-bold">SVG vector NOT saved:</strong>{' '}
                 {svgLockError}
@@ -835,7 +837,7 @@ export function AppWebStudioWorkspace({
               type="button"
               disabled={svgLockBusy}
               onClick={() => void handleLockSvgVector()}
-              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50"
+              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {svgLockBusy
                 ? 'Rasterizing SVG to PNG…'
@@ -843,8 +845,8 @@ export function AppWebStudioWorkspace({
             </button>
           </div>
 
-          <div className="lg:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
-            <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="lg:col-span-6 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
+            <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
               Isolated App Brand &amp; UI Vault ({room.vaultEntities.length}{' '}
               Assets)
             </h2>
@@ -852,29 +854,40 @@ export function AppWebStudioWorkspace({
               {room.vaultEntities.map((ent) => (
                 <div
                   key={ent.id}
-                  className="rounded-xl bg-[#17171F] border border-[#252530] p-3 flex items-center gap-3"
+                  className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3 flex items-center justify-between gap-3"
                 >
-                  <div className="h-14 w-14 rounded-lg overflow-hidden border border-[#252530] shrink-0">
-                    <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-14 w-14 rounded-lg overflow-hidden border border-[var(--border-hairline)] shrink-0">
+                      <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                    </div>
+                    <div className="min-w-0">
+                      <strong className="block text-xs text-[var(--color-ink-primary)] truncate">
+                        {ent.name}
+                      </strong>
+                      <span className="text-[11px] text-[var(--color-accent-sky)]">
+                        {ent.kind.toUpperCase()} · {ent.angleLabel}
+                      </span>
+                      <p className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">
+                        {ent.reasonWhy}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <strong className="block text-xs text-[#F4F4F5]">
-                      {ent.name}
-                    </strong>
-                    <span className="text-[11px] text-[#38BDF8]">
-                      {ent.kind.toUpperCase()} · {ent.angleLabel}
-                    </span>
-                    <p className="text-[11px] text-[#A1A1AA]">
-                      {ent.reasonWhy}
-                    </p>
-                  </div>
+                  {onInspectVaultEntity && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectVaultEntity(ent)}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Inspect
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
 
-            <div className="pt-2 border-t border-[#252530] space-y-2.5">
+            <div className="pt-2 border-t border-[var(--border-divider)] space-y-2.5">
               <div className="flex flex-wrap items-center gap-2.5">
-                <div className="h-12 w-12 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                <div className="h-12 w-12 rounded-lg overflow-hidden border border-[var(--border-hairline)] shrink-0">
                   <VaultImage
                     src={vaultAssetImageUrl}
                     alt="New app vault asset preview"
@@ -897,7 +910,7 @@ export function AppWebStudioWorkspace({
                   type="button"
                   disabled={vaultImageBusy}
                   onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5] disabled:opacity-50"
+                  className="min-h-[34px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
                 </button>
@@ -905,7 +918,7 @@ export function AppWebStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => setVaultAssetImageUrl('')}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#A1A1AA]"
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Clear Image
                   </button>
@@ -916,7 +929,7 @@ export function AppWebStudioWorkspace({
                 <p
                   role="alert"
                   data-testid="app-vault-image-error"
-                  className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-[11px] text-[#FEE2E2]"
+                  className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
                 >
                   Image not saved: {vaultImageError}
                 </p>
@@ -929,7 +942,7 @@ export function AppWebStudioWorkspace({
                   onChange={(e) => setVaultAssetName(e.target.value)}
                   placeholder="New brand screenshot or UI reference..."
                   aria-label="New app vault asset name"
-                  className="flex-1 min-w-[180px] min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="flex-1 min-w-[180px] min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 />
                 <button
                   type="button"
@@ -953,7 +966,7 @@ export function AppWebStudioWorkspace({
                     setVaultAssetName('');
                     setVaultAssetImageUrl('');
                   }}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   + Lock App Asset
                 </button>
@@ -968,24 +981,24 @@ export function AppWebStudioWorkspace({
         <section
           data-stage-panel="3"
           aria-label="App Stage 3 — Connected Multi-Screen Wireframes"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3.5"
         >
-          <h2 className="text-base font-bold text-[#F4F4F5]">
+          <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
             Connected Screen &amp; Navigation Wireframes (40px+ Touch Targets)
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {CONNECTED_APP_SCREENS.map((scr) => (
               <div
                 key={scr.id}
-                className="rounded-xl bg-[#17171F] border border-[#252530] p-4 space-y-2"
+                className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-4 space-y-2"
               >
-                <span className="text-[11px] font-bold text-[#F59E0B] uppercase">
+                <span className="text-[11px] font-bold text-[var(--color-accent-primary)] uppercase">
                   Menu Tab: {scr.menuLabel}
                 </span>
-                <h3 className="text-sm font-bold text-[#F4F4F5]">
+                <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
                   {scr.title}
                 </h3>
-                <p className="text-xs text-[#D1FAE5]">{scr.connectsTo}</p>
+                <p className="text-xs text-[var(--color-status-healthy)]">{scr.connectsTo}</p>
               </div>
             ))}
           </div>
@@ -997,10 +1010,10 @@ export function AppWebStudioWorkspace({
         <section
           data-stage-panel="4"
           aria-label="App Stage 4 — Component States and Validation Matrix"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[#F4F4F5]">
+            <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
               Interactive Component State Verifier
             </h2>
             <div className="flex items-center gap-1.5">
@@ -1010,10 +1023,10 @@ export function AppWebStudioWorkspace({
                     key={mode}
                     pressed={uiStateMode === mode}
                     onClick={() => setUiStateMode(mode)}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border ${
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                       uiStateMode === mode
                         ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                        : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                        : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
                     }`}
                   >
                     {mode}
@@ -1023,24 +1036,24 @@ export function AppWebStudioWorkspace({
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#0B0E14] border border-[#252530] p-4">
+          <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4">
             {uiStateMode === 'populated' && (
-              <p className="text-xs text-[#D1FAE5]">
+              <p className="text-xs text-[var(--color-status-ok-ink)]">
                 Populated State: {prototypeTasks.length} synced field records rendered with clear primary CTA hierarchy.
               </p>
             )}
             {uiStateMode === 'empty' && (
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Empty State: Calm zero-data onboarding prompt with single &ldquo;+ Add First Field Record&rdquo; CTA.
               </p>
             )}
             {uiStateMode === 'loading' && (
-              <p className="text-xs text-[#38BDF8]">
+              <p className="text-xs text-[var(--color-accent-sky)]">
                 Loading State: Zero-layout-shift skeleton shimmer with optimistic pre-frame curtain.
               </p>
             )}
             {uiStateMode === 'error' && (
-              <p className="text-xs text-[#FEE2E2]">
+              <p className="text-xs text-[var(--color-status-danger-ink)]">
                 Validation / Offline Alert State: Plain-English recovery banner with local offline queue fallback.
               </p>
             )}
@@ -1053,9 +1066,9 @@ export function AppWebStudioWorkspace({
         <section
           data-stage-panel="5"
           aria-label="App Stage 5 — Live Functional Prototype Take"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3.5"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3.5"
         >
-          <h2 className="text-base font-bold text-[#F4F4F5]">
+          <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
             Live Interactive Prototype Take — Test Connected Menus &amp; Records
           </h2>
           <form
@@ -1080,11 +1093,11 @@ export function AppWebStudioWorkspace({
               onChange={(e) => setNewTaskText(e.target.value)}
               placeholder="Add live record to test prototype state..."
               aria-label="New prototype checklist item"
-              className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             <button
               type="submit"
-              className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               + Add Record
             </button>
@@ -1094,7 +1107,7 @@ export function AppWebStudioWorkspace({
             {prototypeTasks.map((item) => (
               <label
                 key={item.id}
-                className="flex items-center gap-3 p-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs cursor-pointer"
+                className="flex items-center gap-3 p-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs cursor-pointer"
               >
                 <input
                   type="checkbox"
@@ -1109,7 +1122,9 @@ export function AppWebStudioWorkspace({
                 />
                 <span
                   className={
-                    item.done ? 'line-through text-[#A1A1AA]' : 'text-[#F4F4F5]'
+                    item.done
+                      ? 'line-through text-[var(--color-text-muted)]'
+                      : 'text-[var(--color-ink-primary)]'
                   }
                 >
                   {item.title}
@@ -1125,13 +1140,13 @@ export function AppWebStudioWorkspace({
         <section
           data-stage-panel="6"
           aria-label="App Stage 6 — Accessibility, Contrast and Offline Readiness"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[#F4F4F5]">
+            <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
               Accessibility, Computed WCAG Contrast (&ge; 4.5:1 AA) &amp; Offline Audit
             </h2>
-            <span className="text-xs font-mono text-[#A1A1AA]">
+            <span className="text-xs font-mono text-[var(--color-text-muted)]">
               Active Accent: {contrastAudit.accentHex}
             </span>
           </div>
@@ -1167,10 +1182,10 @@ export function AppWebStudioWorkspace({
             ).map(({ id, label, check }) => {
               const tone =
                 check.grade === 'AAA' || check.grade === 'AA'
-                  ? 'bg-[#0E221B] border-[#34D399]/50 text-[#D1FAE5]'
+                  ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)]/50 text-[var(--color-status-ok-ink)]'
                   : check.grade === 'AA Large'
-                    ? 'bg-[#261B0A] border-[#F59E0B]/60 text-[#FEF3C7]'
-                    : 'bg-[#2A1215] border-[#F87171]/60 text-[#FEE2E2]';
+                    ? 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/60 text-[var(--color-accent-amber-ink)]'
+                    : 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)]/60 text-[var(--color-status-danger-ink)]';
               return (
                 <div
                   key={id}
@@ -1184,7 +1199,7 @@ export function AppWebStudioWorkspace({
                 </div>
               );
             })}
-            <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5] tabular-nums">
+            <div className="rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/50 p-3 text-[var(--color-status-ok-ink)] tabular-nums">
               <div className="text-[11px] opacity-90">
                 Offline Queue &amp; Keyboard Focus Rings
               </div>
@@ -1201,14 +1216,14 @@ export function AppWebStudioWorkspace({
         <section
           data-stage-panel="7"
           aria-label="App Stage 7 — Dual-Theme Side-by-Side Master Screening"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold text-[#F4F4F5]">
+              <h2 className="font-display text-lg font-semibold text-[var(--color-ink-primary)]">
                 Stage 7 Dual-Theme Master Screening — {room.projectTitle}
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Live interactive verification: Desktop 16:9 Obsidian Dark (`#0B0E14`) side-by-side with Mobile 9:16 Sunlight Paper (`#F4F5F7`).
               </p>
             </div>
@@ -1216,14 +1231,14 @@ export function AppWebStudioWorkspace({
               <button
                 type="button"
                 onClick={handleDownloadBundle}
-                className="min-h-[40px] px-4 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE]"
+                className="min-h-[40px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Export Dual-Theme HTML + SVG Bundle
               </button>
               <button
                 type="button"
                 onClick={onApproveCurrentStage}
-                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold"
+                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Sign Off App Build ✓
               </button>
@@ -1234,13 +1249,13 @@ export function AppWebStudioWorkspace({
             <div
               role="status"
               data-testid="app-stage7-cta-feedback"
-              className="rounded-xl bg-[#0E221B] border border-[#34D399]/60 px-4 py-2.5 text-xs text-[#D1FAE5] flex items-center justify-between gap-3"
+              className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)] flex items-center justify-between gap-3"
             >
               <span>{previewCtaFeedback.message}</span>
               <button
                 type="button"
                 onClick={() => setPreviewCtaFeedback(null)}
-                className="px-2 py-0.5 rounded bg-[#143329] border border-[#34D399]/50 text-[11px] font-semibold text-[#D1FAE5] shrink-0"
+                className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Clear
               </button>
@@ -1533,20 +1548,20 @@ export function AppWebStudioWorkspace({
 
       {/* Non-Destructive Bounce-Back (Stages 2..7) */}
       {room.activeStage > 1 && (
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[30px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[30px] flex items-center justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
             <span>
               Send Revision Note to an Earlier App Stage (Preserves All{' '}
               {room.vaultEntities.length} Brand Vectors &amp; Screens)
             </span>
-            <span className="text-[11px] text-[#38BDF8]">Safe Re-Open</span>
+            <span className="text-[11px] text-[var(--color-accent-sky)]">Safe Re-Open</span>
           </summary>
           <div className="pt-3 flex flex-wrap items-center gap-2">
             <select
               aria-label="Target earlier app stage"
               value={bounceStage}
               onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {STUDIO_STAGE_DEFINITIONS.app
                 .filter((s) => s.stage < room.activeStage)
@@ -1562,7 +1577,7 @@ export function AppWebStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="Describe screen, contrast, or SVG revision..."
               aria-label="App revision note"
-              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             <button
               type="button"
@@ -1571,7 +1586,7 @@ export function AppWebStudioWorkspace({
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Re-Open Stage ↩
             </button>

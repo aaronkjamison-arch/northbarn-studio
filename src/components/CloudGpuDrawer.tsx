@@ -777,7 +777,10 @@ export function CloudGpuDrawer({
           <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
             Cluster
           </p>
-          <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] truncate mt-0.5">
+          <p
+            title={RUNPOD_STATE_LABELS[runpodState]}
+            className="text-[10px] leading-tight font-mono font-semibold text-[var(--color-ink-primary)] break-words mt-0.5"
+          >
             {RUNPOD_STATE_LABELS[runpodState]}
           </p>
         </div>

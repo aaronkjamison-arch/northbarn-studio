@@ -179,11 +179,11 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
 
   if (checking) {
     return (
-      <div className="min-h-screen w-full bg-[#0B0E14] text-[#F4F4F5] flex items-center justify-center p-6">
-        <div className="flex items-center gap-3 text-xs text-[#A1A1AA]">
+      <div className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6">
+        <div className="flex items-center gap-3 text-xs text-[var(--color-text-muted)]">
           <span
             aria-hidden="true"
-            className="inline-block h-2.5 w-2.5 rounded-full bg-[#F59E0B] animate-pulse motion-reduce:animate-none"
+            className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--color-accent-container)] animate-pulse motion-reduce:animate-none"
           />
           <span>Connecting to North Barn Studio Hub…</span>
         </div>
@@ -193,19 +193,19 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
 
   if (statusError) {
     return (
-      <div className="min-h-screen w-full bg-[#0B0E14] text-[#F4F4F5] flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-2xl bg-[#111116] border border-[#252530] p-6 shadow-2xl space-y-4">
-          <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[#FEF3C7] text-xs font-extrabold tracking-wide">
+      <div className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-4">
+          <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
             NB · North Barn Studio
           </div>
-          <h1 className="text-lg font-bold text-[#F4F4F5]">
+          <h1 className="text-lg font-bold text-[var(--color-ink-primary)]">
             Studio Server Unreachable
           </h1>
-          <p className="text-sm text-[#A1A1AA]">{statusError}</p>
+          <p className="text-sm text-[var(--color-text-muted)]">{statusError}</p>
           <button
             type="button"
             onClick={() => void checkStatus()}
-            className="w-full h-10 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] text-sm font-bold transition-colors"
+            className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             Retry Connection
           </button>
@@ -216,18 +216,18 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
 
   if (authEnabled && !authenticated) {
     return (
-      <div className="min-h-screen w-full bg-[#0B0E14] text-[#F4F4F5] flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-2xl bg-[#111116] border border-[#252530] p-6 shadow-2xl space-y-5">
+      <div className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-5">
           <div className="space-y-2">
-            <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[#FEF3C7] text-xs font-extrabold tracking-wide">
+            <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
               NB · North Barn Studio
             </div>
-            <h1 className="text-xl font-bold text-[#F4F4F5]">
+            <h1 className="text-xl font-bold text-[var(--color-ink-primary)]">
               Studio Access Required
             </h1>
-            <p className="text-sm text-[#A1A1AA]">
+            <p className="text-sm text-[var(--color-text-muted)]">
               This studio hub is protected. Enter your{' '}
-              <code className="px-1.5 py-0.5 rounded bg-[#17171F] border border-[#252530] text-[#FEF3C7] text-xs">
+              <code className="px-1.5 py-0.5 rounded bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-accent-amber-ink)] text-xs">
                 NORTHBARN_API_TOKEN
               </code>{' '}
               to start an authenticated browser session.
@@ -238,7 +238,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor="northbarn-access-token"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#A1A1AA]"
+                className="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
               >
                 Access Token
               </label>
@@ -252,12 +252,12 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="Paste NORTHBARN_API_TOKEN"
                   disabled={submitting}
-                  className="w-full h-11 rounded-lg bg-[#09090B] border border-[#252530] focus:border-[#F59E0B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] px-3 pr-16 text-sm text-[#F4F4F5] placeholder:text-[#52525B]"
+                  className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] px-3 pr-16 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowToken((prev) => !prev)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
                 >
                   {showToken ? 'Hide' : 'Show'}
                 </button>
@@ -267,7 +267,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
             {loginError && (
               <div
                 role="alert"
-                className="rounded-lg bg-red-500/10 border border-red-500/40 px-3 py-2 text-xs text-red-200"
+                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/50 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
               >
                 {loginError}
               </div>
@@ -276,16 +276,16 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full h-11 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-60 text-[#09090B] text-sm font-bold transition-colors"
+              className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {submitting ? 'Signing In…' : 'Sign In to Studio'}
             </button>
           </form>
 
-          <p className="text-[11px] text-[#71717A]">
+          <p className="text-[11px] text-[var(--color-text-muted)]">
             Session credentials are stored exclusively in an{' '}
-            <code className="text-[#A1A1AA]">HttpOnly</code>,{' '}
-            <code className="text-[#A1A1AA]">SameSite=Strict</code> cookie.
+            <code className="text-[var(--color-ink-soft)]">HttpOnly</code>,{' '}
+            <code className="text-[var(--color-ink-soft)]">SameSite=Strict</code> cookie.
           </p>
         </div>
       </div>

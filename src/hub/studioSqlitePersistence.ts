@@ -77,6 +77,16 @@ interface PersistedRoomExtra {
   historyLog?: RevisionHistoryEntry[];
 }
 
+let sqliteReadOnlyMode = false;
+
+export function setSqliteReadOnlyMode(enabled: boolean): void {
+  sqliteReadOnlyMode = Boolean(enabled);
+}
+
+export function isSqliteReadOnlyMode(): boolean {
+  return sqliteReadOnlyMode;
+}
+
 export async function fetchSqliteHubStatus(): Promise<ClientSqliteHubStatus | null> {
   try {
     const res = await fetch('/api/hub/sqlite-status');
@@ -90,6 +100,9 @@ export async function fetchSqliteHubStatus(): Promise<ClientSqliteHubStatus | nu
 export async function saveStudioRoomBlueprintToSqlite(
   room: IsolatedStudioRoomState
 ): Promise<ClientSqliteHubStatus | null> {
+  if (isSqliteReadOnlyMode()) {
+    return null;
+  }
   try {
     const roomExtra: PersistedRoomExtra = {
       guideVisible: room.guideVisible,
@@ -178,6 +191,11 @@ export async function uploadVaultImageFile(
   studioId: IsolatedStudioId,
   file: Blob
 ): Promise<string> {
+  if (isSqliteReadOnlyMode()) {
+    throw new Error(
+      'Read-Only Recovery Mode is active — exit Read-Only Recovery before uploading to the Continuity Vault.'
+    );
+  }
   const res = await fetch(
     `/api/vault/images/upload?studioId=${encodeURIComponent(studioId)}`,
     {
@@ -200,6 +218,9 @@ export async function saveContinuityEntityToSqlite(
   studioId: IsolatedStudioId,
   entity: VaultEntitySheet
 ): Promise<ClientSqliteHubStatus | null> {
+  if (isSqliteReadOnlyMode()) {
+    return null;
+  }
   let res: Response;
   try {
     res = await fetch(
@@ -238,6 +259,9 @@ export async function saveContinuityEntitiesBatchToSqlite(
   studioId: IsolatedStudioId,
   entities: VaultEntitySheet[]
 ): Promise<ClientSqliteHubStatus | null> {
+  if (isSqliteReadOnlyMode()) {
+    return null;
+  }
   if (entities.length === 0) return null;
   let res: Response;
   try {
@@ -284,6 +308,9 @@ export async function saveAgentMemoryToSqlite(params: {
   stageContext: number;
   pinned: boolean;
 }): Promise<ClientSqliteHubStatus | null> {
+  if (isSqliteReadOnlyMode()) {
+    return null;
+  }
   try {
     const res = await fetch(
       `/api/hub/memories/${encodeURIComponent(params.id)}`,
@@ -304,6 +331,9 @@ export async function saveAgentMemoryToSqlite(params: {
 export async function deleteContinuityEntityFromSqlite(
   id: string
 ): Promise<ClientSqliteHubStatus | null> {
+  if (isSqliteReadOnlyMode()) {
+    return null;
+  }
   try {
     const res = await fetch(`/api/hub/entities/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -319,6 +349,9 @@ export async function deleteContinuityEntityFromSqlite(
 export async function deleteAgentMemoryFromSqlite(
   id: string
 ): Promise<ClientSqliteHubStatus | null> {
+  if (isSqliteReadOnlyMode()) {
+    return null;
+  }
   try {
     const res = await fetch(`/api/hub/memories/${encodeURIComponent(id)}`, {
       method: 'DELETE',

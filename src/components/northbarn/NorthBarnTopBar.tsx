@@ -87,7 +87,7 @@ export function NorthBarnTopBar({
     return (
       <ResponsiveTopBar
         id="studio-topbar"
-        className="sticky top-0 z-30 bg-[var(--color-surface-canvas)]/92 backdrop-blur-md border-b border-[var(--border-divider)] px-4 sm:px-6"
+        className="relative z-20 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] px-4 sm:px-6"
       >
         <div className="w-full max-w-7xl mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
           {/* Left: Minimalist Brand Wordmark + Studio Nav Links */}
@@ -264,7 +264,7 @@ export function NorthBarnTopBar({
   return (
     <ResponsiveTopBar
       id="studio-topbar"
-      className="sticky top-0 z-30 bg-[var(--color-surface-canvas)]/92 backdrop-blur-md border-b border-[var(--border-divider)] px-3 sm:px-5 gap-x-2 gap-y-2"
+      className="relative z-20 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] px-3 sm:px-5 gap-x-2 gap-y-2"
     >
       {/* Left: Back to Hub + Active Project Title + Stage Indicator */}
       <div className="flex flex-wrap items-center gap-2 min-w-0">

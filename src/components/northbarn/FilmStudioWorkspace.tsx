@@ -79,6 +79,7 @@ export interface FilmStudioWorkspaceProps {
   onAddVaultSuite?: (entities: VaultEntitySheet[]) => void;
   onRemoveVaultEntity?: (entityId: string) => void;
   onTogglePinVaultEntity: (entityId: string) => void;
+  onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
   onUpdateThoughtDecision: (
     thoughtId: string,
     decision: ThoughtDecision,
@@ -228,6 +229,7 @@ export function FilmStudioWorkspace({
   onAddVaultSuite,
   onRemoveVaultEntity,
   onTogglePinVaultEntity,
+  onInspectVaultEntity,
   onUpdateThoughtDecision,
   onOpenLive3DStage,
   onOpen3DSculptor,
@@ -1045,7 +1047,7 @@ export function FilmStudioWorkspace({
                   <button
                     type="button"
                     onClick={onOpenCharacterForge}
-                    className="min-h-[38px] px-3.5 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/60 hover:bg-[#F59E0B]/25 text-xs font-bold text-[#FEF3C7]"
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 hover:bg-[var(--color-accent-amber-bg)] text-xs font-bold text-[var(--color-accent-amber-ink)]"
                   >
                     Forge Hero .GLB
                   </button>
@@ -1058,7 +1060,7 @@ export function FilmStudioWorkspace({
                     aria-label="Projects inside Music and Video Studio"
                     value={room.activeProjectId}
                     onChange={(e) => onSelectProjectPreset(e.target.value)}
-                    className="min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                    className="min-h-[38px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
                   >
                     {STUDIO_PROJECTS_CATALOG.film.map((proj) => (
                       <option key={proj.id} value={proj.id}>
@@ -1080,7 +1082,7 @@ export function FilmStudioWorkspace({
             {/* Stage 1 Sub-Step Tabs matching :4900 screenshot */}
             <TabList
               aria-label="Stage 1 Sub-Steps"
-              className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-[#252530]"
+              className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-[var(--border-hairline)]"
             >
               {(
                 [
@@ -1097,8 +1099,8 @@ export function FilmStudioWorkspace({
                     value={tab.id}
                     className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border transition-colors ${
                       active
-                        ? 'bg-[#17171F] border-[#F59E0B] text-[#FEF3C7]'
-                        : 'bg-[#0D0D12] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                        ? 'bg-[var(--color-surface-container)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                        : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                     }`}
                   >
                     {tab.label}
@@ -1111,21 +1113,21 @@ export function FilmStudioWorkspace({
           {/* SUB-STEP 3 DEDICATED VIEW: 6 CURATED ART STYLE PACKS + CREATE YOUR OWN ART STYLE */}
           <TabPanel
             value="art_style"
-            className="rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-5"
+            className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-5"
           >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-bold text-[#F4F4F5]">
+                  <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
                     Step 3 — Lock One Art Style Look
                   </h2>
-                  <p className="text-xs text-[#A1A1AA]">
+                  <p className="text-xs text-[var(--color-text-muted)]">
                     Lock one visual style card so every character turnaround,
                     Mirror Pond setting, and rendered camera shot shares the
                     exact same brushwork and lighting — or generate your own
                     custom style below.
                   </p>
                 </div>
-                <span className="px-3 py-1 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-xs font-bold text-[#F59E0B]">
+                <span className="px-3 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-xs font-bold text-[var(--color-accent-amber-ink)]">
                   Locked: {lockedStylePack?.title}
                 </span>
               </div>
@@ -1133,19 +1135,19 @@ export function FilmStudioWorkspace({
               {/* Zero-API ComfyUI Automatic Style Switch (Local 48 GB Replacement for Paid Nano Banana Pro) */}
               <div
                 data-testid="zero-api-auto-style-switch"
-                className="rounded-2xl bg-[#131722] border border-[#38BDF8]/45 p-4 space-y-3"
+                className="rounded-2xl bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <strong className="text-sm font-bold text-[#E0F2FE]">
+                    <strong className="text-sm font-bold text-[var(--color-accent-sky-ink)]">
                       Zero-API ComfyUI Automatic Style Switch (48 GB RunPod)
                     </strong>
-                    <p className="text-xs text-[#A1A1AA] mt-0.5">
+                    <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
                       Replaces paid Nano Banana Pro API calls: locking any Art Style Pack automatically compiles a local 48 GB ComfyUI style-transfer &amp; multi-reference edit graph.
                     </p>
                   </div>
 
-                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#F4F4F5] cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--color-ink-primary)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={autoStyleSwitchEnabled}
@@ -1168,7 +1170,7 @@ export function FilmStudioWorkspace({
                         e.target.value as ZeroApiStyleEngineId
                       )
                     }
-                    className="min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                    className="min-h-[38px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
                   >
                     <option value="qwen_image_edit_style_48gb">
                       Qwen-Image-Edit 2511 (20B BF16 · Multi-Reference Identity + Typography Lock)
@@ -1217,7 +1219,7 @@ export function FilmStudioWorkspace({
                   className={!autoStyleReceipt ? '!m-0' : undefined}
                 >
                   {autoStyleReceipt && (
-                    <p className="text-xs text-[#7DD3FC] font-medium">
+                    <p className="text-xs text-[var(--color-accent-sky-ink)] font-medium">
                       {autoStyleReceipt}
                     </p>
                   )}
@@ -1225,12 +1227,12 @@ export function FilmStudioWorkspace({
               </div>
 
               {/* Create Your Own Art Style Box */}
-              <div className="rounded-2xl bg-[#17171F] border border-[#F59E0B]/40 p-4 space-y-3">
+              <div className="rounded-2xl bg-[var(--color-surface-container)] border border-[#F59E0B]/40 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-sm font-bold text-[#FEF3C7]">
+                  <strong className="text-sm font-bold text-[var(--color-accent-amber-ink)]">
                     Create Your Own Art Style
                   </strong>
-                  <span className="text-xs text-[#A1A1AA]">
+                  <span className="text-xs text-[var(--color-text-muted)]">
                     Not limited to the built-in presets
                   </span>
                 </div>
@@ -1239,7 +1241,7 @@ export function FilmStudioWorkspace({
                   <div className="md:col-span-4 space-y-1">
                     <label
                       htmlFor="custom-style-name-full"
-                      className="text-xs font-semibold text-[#F4F4F5]"
+                      className="text-xs font-semibold text-[var(--color-ink-primary)]"
                     >
                       Style Name (Optional — Jarvis Can Name It)
                     </label>
@@ -1249,13 +1251,13 @@ export function FilmStudioWorkspace({
                       value={customStyleName}
                       onChange={(e) => setCustomStyleName(e.target.value)}
                       placeholder="e.g. Northern Woodcut & Starlight Ink"
-                      className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                     />
                   </div>
                   <div className="md:col-span-8 space-y-1">
                     <label
                       htmlFor="custom-style-prompt-full"
-                      className="text-xs font-semibold text-[#F4F4F5]"
+                      className="text-xs font-semibold text-[var(--color-ink-primary)]"
                     >
                       Describe Medium, Brushwork, Lighting &amp; Texture
                     </label>
@@ -1265,7 +1267,7 @@ export function FilmStudioWorkspace({
                       value={customStylePrompt}
                       onChange={(e) => setCustomStylePrompt(e.target.value)}
                       placeholder="e.g. Hand-carved woodcut prints washed with indigo starlight and warm birch-amber oil glazes (<= 80% Ruskin)"
-                      className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                     />
                   </div>
                 </div>
@@ -1286,7 +1288,7 @@ export function FilmStudioWorkspace({
                         }" calibrated to <= 84% Ruskin luminance ceiling and Where Starlight Falls continuity.`
                       );
                     }}
-                    className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-extrabold hover:bg-[#F59E0B]/30"
+                    className="min-h-[40px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold hover:bg-[#F59E0B]/30"
                   >
                     Generate Style Sample
                   </button>
@@ -1333,7 +1335,7 @@ export function FilmStudioWorkspace({
                 </div>
 
                 {customStyleSampleMsg && (
-                  <p className="text-xs text-[#D1FAE5]">{customStyleSampleMsg}</p>
+                  <p className="text-xs text-[var(--color-status-ok-ink)]">{customStyleSampleMsg}</p>
                 )}
               </div>
 
@@ -1346,12 +1348,12 @@ export function FilmStudioWorkspace({
                       key={pack.id}
                       className={`rounded-2xl p-3.5 border-2 flex flex-col justify-between gap-3 transition-colors ${
                         isLocked
-                          ? 'bg-[#151310] border-[#F59E0B]'
-                          : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/60'
+                          ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B]'
+                          : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
                       }`}
                     >
                       <div className="space-y-3">
-                        <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530]">
+                        <div className="relative aspect-video rounded-xl overflow-hidden border border-[var(--border-hairline)]">
                           <img
                             src={pack.previewUrl}
                             alt={pack.title}
@@ -1369,27 +1371,27 @@ export function FilmStudioWorkspace({
 
                         <div className="flex flex-wrap gap-1.5">
                           {pack.categoryBadge && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[10px] font-bold text-[#38BDF8]">
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ text-[10px] font-bold text-[var(--color-accent-sky-ink)]">
                               {pack.categoryBadge}
                             </span>
                           )}
                           {pack.sourceBadge && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#17171F] border border-[#252530] text-[10px] font-semibold text-[#A1A1AA]">
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[10px] font-semibold text-[var(--color-text-muted)]">
                               {pack.sourceBadge}
                             </span>
                           )}
                           {pack.curatedBadge && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#17171F] border border-[#252530] text-[10px] font-semibold text-[#A1A1AA]">
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[10px] font-semibold text-[var(--color-text-muted)]">
                               {pack.curatedBadge}
                             </span>
                           )}
                         </div>
 
                         <div className="space-y-1">
-                          <h3 className="text-sm font-bold text-[#F4F4F5]">
+                          <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
                             {pack.title}
                           </h3>
-                          <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                          <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                             {pack.mediumPrompt}
                           </p>
                         </div>
@@ -1418,7 +1420,7 @@ export function FilmStudioWorkspace({
                         className={`w-full min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
                           isLocked
                             ? 'bg-[#F59E0B] text-[#09090B]'
-                            : 'bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#F59E0B]'
+                            : 'bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[#F59E0B]'
                         }`}
                       >
                         {isLocked
@@ -1430,11 +1432,11 @@ export function FilmStudioWorkspace({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#252530]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
                 <button
                   type="button"
                   onClick={() => onUpdateRoom({ stage1SubStep: 'cockpit' })}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#17171F] border border-[#252530] text-xs font-bold text-[#F4F4F5]"
+                  className="min-h-[40px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)]"
                 >
                   ← Back to Cinema Cockpit
                 </button>
@@ -1455,19 +1457,19 @@ export function FilmStudioWorkspace({
           >
               {/* LEFT COLUMN (3 cols): Active Music Video + Story & Mood + Jarvis Visual Story Ideas */}
               <div className="xl:col-span-3 space-y-3.5">
-                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3 flex items-center justify-between gap-2.5">
+                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3 flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <img
                       src={STUDIO_VISUAL_ASSETS.castAiylaSinger}
                       alt="Active music video thumbnail"
                       referrerPolicy="no-referrer"
-                      className="h-10 w-10 rounded-lg object-cover border border-[#252530] shrink-0"
+                      className="h-10 w-10 rounded-lg object-cover border border-[var(--border-hairline)] shrink-0"
                     />
                     <div className="min-w-0">
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
                         ACTIVE MUSIC VIDEO
                       </span>
-                      <strong className="block text-xs font-bold text-[#F4F4F5] truncate">
+                      <strong className="block text-xs font-bold text-[var(--color-ink-primary)] truncate">
                         {room.projectTitle}
                       </strong>
                     </div>
@@ -1484,8 +1486,8 @@ export function FilmStudioWorkspace({
                     }
                     className={`h-8 px-2.5 rounded-lg border text-[10px] font-extrabold shrink-0 ${
                       room.teaMix.silentActingLocked
-                        ? 'bg-[#0E221B] border-[#34D399]/60 text-[#D1FAE5]'
-                        : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/ text-[var(--color-status-ok-ink)]'
+                        : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
                     }`}
                     title="Silent Acting ON enforces closed-lip eye acting (allow_singing: 0)"
                   >
@@ -1496,15 +1498,15 @@ export function FilmStudioWorkspace({
                 </div>
 
                 {/* Story & Mood Live Look-Dev Editor */}
-                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-3">
+                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="film-story-mood-box"
-                      className="text-xs font-bold text-[#F4F4F5]"
+                      className="text-xs font-bold text-[var(--color-ink-primary)]"
                     >
                       12-Beat World &amp; Story Blueprint
                     </label>
-                    <span className="px-2 py-0.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[10px] font-bold text-[#F59E0B]">
+                    <span className="px-2 py-0.5 rounded bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/50 text-[10px] font-bold text-[var(--color-accent-amber-ink)]">
                       4 Acts · 3:00
                     </span>
                   </div>
@@ -1516,7 +1518,7 @@ export function FilmStudioWorkspace({
                     onChange={(e) =>
                       onUpdateRoom({ storyOrConceptText: e.target.value })
                     }
-                    className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] focus:border-[#38BDF8] p-3 text-xs text-[#F4F4F5] leading-relaxed resize-y"
+                    className="w-full rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] p-3 text-xs text-[var(--color-ink-primary)] leading-relaxed resize-y"
                   />
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1528,21 +1530,21 @@ export function FilmStudioWorkspace({
                           'Tighten our Where Starlight Falls 12-beat arc keeping Silent Acting ON, dry mossy Mirror Pond bank (zero torches), and two separate foes on Storm Ridge.'
                         );
                       }}
-                      className="min-h-[36px] px-3 rounded-lg bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-bold hover:bg-[#F59E0B]/30"
+                      className="min-h-[36px] px-3 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-bold hover:bg-[#F59E0B]/30"
                     >
                       Ask Jarvis
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenSnapTab('references')}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#E0F2FE]"
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-xs font-semibold text-[var(--color-accent-sky-ink)]"
                     >
                       Ref Sheets
                     </button>
                     <button
                       type="button"
                       onClick={() => setPopOutReaderOpen(true)}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F5]"
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
                     >
                       Full 12-Beat Script
                     </button>
@@ -1550,12 +1552,12 @@ export function FilmStudioWorkspace({
                 </div>
 
                 {/* Jarvis Visual Story Ideas */}
-                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-bold text-[#F4F4F5]">
+                    <h2 className="text-xs font-bold text-[var(--color-ink-primary)]">
                       Key Anchor Moments
                     </h2>
-                    <span className="text-[11px] text-[#A1A1AA]">
+                    <span className="text-[11px] text-[var(--color-text-muted)]">
                       Click to preview
                     </span>
                   </div>
@@ -1568,8 +1570,8 @@ export function FilmStudioWorkspace({
                           key={idea.id}
                           className={`rounded-xl p-2.5 border transition-colors ${
                             isPreviewed
-                              ? 'bg-[#17171F] border-[#F59E0B]'
-                              : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/50'
+                              ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
+                              : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
                           }`}
                         >
                           <div className="flex items-start gap-2.5">
@@ -1582,7 +1584,7 @@ export function FilmStudioWorkspace({
                                 )
                               }
                               aria-label={`Preview ${idea.title}`}
-                              className="shrink-0 rounded-lg overflow-hidden border border-[#252530]"
+                              className="shrink-0 rounded-lg overflow-hidden border border-[var(--border-hairline)]"
                             >
                               <img
                                 src={idea.previewUrl}
@@ -1594,21 +1596,21 @@ export function FilmStudioWorkspace({
 
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex items-center justify-between gap-1">
-                                <span className="text-[10px] font-extrabold text-[#F59E0B] tracking-wide tabular-nums">
+                                <span className="text-[10px] font-extrabold text-[var(--color-accent-amber-ink)] tracking-wide tabular-nums">
                                   {idea.timecode} · {idea.sectionTag}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => handleApplyVisualIdea(idea)}
-                                  className="px-2 py-0.5 rounded bg-[#17171F] hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/50 text-[10px] font-bold transition-colors"
+                                  className="px-2 py-0.5 rounded bg-[var(--color-surface-container)] hover:bg-[#F59E0B] text-[var(--color-accent-amber-ink)] hover:text-[#09090B] border border-[#F59E0B]/50 text-[10px] font-bold transition-colors"
                                 >
                                   Apply
                                 </button>
                               </div>
-                              <strong className="block text-xs font-bold text-[#F4F4F5]">
+                              <strong className="block text-xs font-bold text-[var(--color-ink-primary)]">
                                 {idea.title}
                               </strong>
-                              <p className="text-[11px] text-[#A1A1AA] leading-snug">
+                              <p className="text-[11px] text-[var(--color-text-muted)] leading-snug">
                                 {idea.summary}
                               </p>
                             </div>
@@ -1622,7 +1624,7 @@ export function FilmStudioWorkspace({
 
               {/* CENTER HERO COLUMN (6 cols): 16:9 Cinema Monitor + Google Flow Combiner + 12-Beat Reel + Song Waveform */}
               <div className="xl:col-span-6 space-y-3.5">
-                <div className="rounded-2xl bg-[#111116] border border-[#252530] overflow-hidden">
+                <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] overflow-hidden">
                   <div className="relative aspect-video bg-[#09090B] overflow-hidden">
                     <img
                       src={
@@ -1740,7 +1742,7 @@ export function FilmStudioWorkspace({
                   </div>
 
                   {/* Google Flow @Ingredients + Extend / Insert / Remove / Camera Combiner Bar */}
-                  <div className="px-3.5 py-2.5 bg-[#111116] border-t border-[#252530] space-y-2">
+                  <div className="px-3.5 py-2.5 bg-[var(--color-surface-low)] border-t border-[var(--border-hairline)] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {GOOGLE_FLOW_INGREDIENTS.map((ing) => (
@@ -1752,7 +1754,7 @@ export function FilmStudioWorkspace({
                                 storyOrConceptText: `${room.storyOrConceptText.trim()} (${ing.tag}: ${ing.insert})`,
                               })
                             }
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-[11px] font-semibold text-[#E0F2FE]"
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-[11px] font-semibold text-[var(--color-accent-sky-ink)]"
                           >
                             {ing.tag}
                           </button>
@@ -1792,7 +1794,7 @@ export function FilmStudioWorkspace({
                               onOpenSnapTab('jarvis');
                               onAskJarvisQuickPrompt(act.prompt);
                             }}
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] hover:border-[#F59E0B] text-[11px] font-bold text-[#A1A1AA] hover:text-[#FEF3C7]"
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-bold text-[var(--color-text-muted)] hover:text-[var(--color-accent-amber-ink)]"
                           >
                             {act.label}
                           </button>
@@ -1804,7 +1806,7 @@ export function FilmStudioWorkspace({
                       <div className="flex items-center gap-2 pt-1">
                         <label
                           htmlFor="wipe-range"
-                          className="text-[11px] text-[#A1A1AA]"
+                          className="text-[11px] text-[var(--color-text-muted)]"
                         >
                           50/50 3D Depth Wipe:
                         </label>
@@ -1827,12 +1829,12 @@ export function FilmStudioWorkspace({
                 </div>
 
                 {/* Chronological 12-Beat / 4-Act Story Reel Strip */}
-                <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <strong className="text-xs font-bold text-[#F4F4F5]">
+                    <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
                       12-Scene Chronological Story Reel (4 Acts · 0:00 → 3:00)
                     </strong>
-                    <span className="text-[11px] text-[#38BDF8] font-semibold tabular-nums">
+                    <span className="text-[11px] text-[var(--color-accent-sky-ink)] font-semibold tabular-nums">
                       Click any beat to jump playhead
                     </span>
                   </div>
@@ -1849,15 +1851,15 @@ export function FilmStudioWorkspace({
                           }
                           className={`text-left p-2 rounded-xl border transition-colors ${
                             active
-                              ? 'bg-[#17171F] border-[#F59E0B]'
-                              : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/60'
+                              ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
+                              : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
                           }`}
                         >
-                          <span className="block text-[10px] font-extrabold text-[#F59E0B] tabular-nums">
+                          <span className="block text-[10px] font-extrabold text-[var(--color-accent-amber-ink)] tabular-nums">
                             B{sc.beatNumber} · {formatTimecode(sc.startSec)}–
                             {formatTimecode(sc.endSec)}
                           </span>
-                          <span className="block text-[11px] font-bold text-[#F4F4F5] truncate">
+                          <span className="block text-[11px] font-bold text-[var(--color-ink-primary)] truncate">
                             {sc.title}
                           </span>
                         </ToggleButton>
@@ -1867,7 +1869,7 @@ export function FilmStudioWorkspace({
                 </div>
 
                 {/* Song Beat Waveform & Section Jump Card */}
-                <div className="rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+                <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <button
@@ -1881,19 +1883,19 @@ export function FilmStudioWorkspace({
                               : 'No audio loaded'
                         }
                         onClick={() => void handleToggleSongPlay()}
-                        className="h-10 w-10 rounded-full bg-[#F59E0B] hover:bg-[#FBBF24] disabled:bg-[#27272A] disabled:text-[#71717A] disabled:cursor-not-allowed text-[#09090B] font-extrabold text-sm flex items-center justify-center shrink-0"
+                        className="h-10 w-10 rounded-full bg-[#F59E0B] hover:bg-[#FBBF24] disabled:bg-[var(--color-surface-high)] disabled:text-[var(--color-text-muted)] disabled:cursor-not-allowed text-[#09090B] font-extrabold text-sm flex items-center justify-center shrink-0"
                       >
                         {audioSnap.isPlaying ? '❚❚' : '▶'}
                       </button>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <strong className="text-sm font-bold text-[#F4F4F5]">
+                          <strong className="text-sm font-bold text-[var(--color-ink-primary)]">
                             {room.songLabel}
                           </strong>
                           {audioSnap.status === 'ready_stems' && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[11px] font-bold text-[var(--color-status-ok-ink)]"
                             >
                               4 Lossless Stems Ready
                             </span>
@@ -1901,7 +1903,7 @@ export function FilmStudioWorkspace({
                           {audioSnap.status === 'ready_master' && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[11px] font-bold text-[#38BDF8]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ text-[11px] font-bold text-[var(--color-accent-sky-ink)]"
                             >
                               Master Track Ready (No Stems)
                             </span>
@@ -1909,7 +1911,7 @@ export function FilmStudioWorkspace({
                           {audioSnap.status === 'loading' && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[11px] font-bold text-[#FEF3C7]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/50 text-[11px] font-bold text-[var(--color-accent-amber-ink)]"
                             >
                               Decoding Audio...
                             </span>
@@ -1917,7 +1919,7 @@ export function FilmStudioWorkspace({
                           {audioSnap.status === 'error' && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[#291015] border border-[#F87171] text-[11px] font-bold text-[#FEE2E2]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[11px] font-bold text-[var(--color-status-danger-ink)]"
                             >
                               Audio Load Error
                             </span>
@@ -1926,18 +1928,18 @@ export function FilmStudioWorkspace({
                             audioSnap.status === 'idle') && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[#291015] border border-[#F87171]/60 text-[11px] font-bold text-[#FECACA]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/ text-[11px] font-bold text-[var(--color-status-danger-ink)]"
                             >
                               No Audio on Disk
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[#A1A1AA] tabular-nums">
+                        <p className="text-xs text-[var(--color-text-muted)] tabular-nums">
                           {audioCanPlay
                             ? formatTimecode(displayDurationSec)
                             : '0:00'}{' '}
                           ·{' '}
-                          <span className="text-[#F59E0B] font-bold">
+                          <span className="text-[var(--color-accent-amber-ink)] font-bold">
                             {audioManifest?.stemScore?.bpm
                               ? `${audioManifest.stemScore.bpm} BPM`
                               : `${room.bpm} BPM`}
@@ -1951,7 +1953,7 @@ export function FilmStudioWorkspace({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-[#252530] font-mono text-xs text-[#F4F4F5] tabular-nums">
+                      <span className="px-2.5 py-1.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] font-mono text-xs text-[var(--color-ink-primary)] tabular-nums">
                         {formatTimecode(room.playheadSec)} /{' '}
                         {formatTimecode(audioCanPlay ? displayDurationSec : 0)}
                       </span>
@@ -1973,14 +1975,14 @@ export function FilmStudioWorkspace({
                         type="button"
                         disabled={audioUploadBusy}
                         onClick={() => songUploadInputRef.current?.click()}
-                        className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/50 hover:border-[#38BDF8] text-xs font-semibold text-[#E0F2FE] disabled:opacity-50"
+                        className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/ hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-accent-sky-ink)] disabled:opacity-50"
                       >
                         {audioUploadBusy ? 'Uploading...' : 'Upload Song'}
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenSnapTab('tools')}
-                        className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+                        className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-xs font-semibold text-[var(--color-ink-primary)]"
                       >
                         4-Stem Mix
                       </button>
@@ -1990,7 +1992,7 @@ export function FilmStudioWorkspace({
                   {(audioSnap.errorMessage || audioErrorBanner) && (
                     <div
                       role="alert"
-                      className="rounded-lg bg-[#291015] border border-[#F87171] px-3 py-2 text-xs text-[#FEE2E2]"
+                      className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
                     >
                       {audioErrorBanner || audioSnap.errorMessage}
                     </div>
@@ -2000,7 +2002,7 @@ export function FilmStudioWorkspace({
                   <div
                     role="group"
                     aria-label="Song Beat Waveform Scrubber"
-                    className="h-14 rounded-xl bg-[#09090B] border border-[#252530] px-3 flex items-center justify-between gap-0.5"
+                    className="h-14 rounded-xl bg-[#09090B] border border-[var(--border-hairline)] px-3 flex items-center justify-between gap-0.5"
                   >
                     {audioCanPlay && audioSnap.waveformBars64.length > 0 ? (
                       audioSnap.waveformBars64.map((amp, idx) => {
@@ -2020,13 +2022,13 @@ export function FilmStudioWorkspace({
                             className={`flex-1 rounded-full transition-colors ${
                               passed
                                 ? 'bg-[#F59E0B]'
-                                : 'bg-[#3F3F4E] hover:bg-[#38BDF8]'
+                                : 'bg-[var(--border-hairline)] hover:bg-[#38BDF8]'
                             }`}
                           />
                         );
                       })
                     ) : (
-                      <div className="w-full text-center text-xs text-[#A1A1AA]">
+                      <div className="w-full text-center text-xs text-[var(--color-text-muted)]">
                         {audioIsLoading
                           ? 'Decoding project audio buffers...'
                           : 'No audio loaded for this project — click "Upload Song" (.mp3, .flac, .wav) to add a real track.'}
@@ -2038,9 +2040,9 @@ export function FilmStudioWorkspace({
 
               {/* RIGHT COLUMN (3 cols): 6 Art Style Packs Quick Switcher + 2x2 Pinned World Bible */}
               <div className="xl:col-span-3 space-y-3.5">
-                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-bold text-[#F4F4F5]">
+                    <h2 className="text-xs font-bold text-[var(--color-ink-primary)]">
                       Art Style Packs ({room.stylePacks.length})
                     </h2>
                     <button
@@ -2048,7 +2050,7 @@ export function FilmStudioWorkspace({
                       onClick={() =>
                         onUpdateRoom({ stage1SubStep: 'art_style' })
                       }
-                      className="text-[11px] font-bold text-[#F59E0B] hover:underline"
+                      className="text-[11px] font-bold text-[var(--color-accent-amber-ink)] hover:underline"
                     >
                       Expand All 6 →
                     </button>
@@ -2067,7 +2069,7 @@ export function FilmStudioWorkspace({
                           className={`w-full text-left relative rounded-xl overflow-hidden border-2 transition-all ${
                             selected
                               ? 'border-[#F59E0B]'
-                              : 'border-[#252530] hover:border-[#38BDF8]/60'
+                              : 'border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
                           }`}
                         >
                           <div className="relative h-20 w-full">
@@ -2099,15 +2101,15 @@ export function FilmStudioWorkspace({
                 </div>
 
                 {/* 2x2 Pinned World Bible Continuity Grid */}
-                <div className="rounded-xl bg-[#111116] border border-[#252530] p-3.5 space-y-2.5">
+                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-bold text-[#F4F4F5]">
+                    <h2 className="text-xs font-bold text-[var(--color-ink-primary)]">
                       Pinned World Bible
                     </h2>
                     <button
                       type="button"
                       onClick={() => onOpenSnapTab('references')}
-                      className="text-[11px] font-semibold text-[#38BDF8] hover:underline tabular-nums"
+                      className="text-[11px] font-semibold text-[var(--color-accent-sky-ink)] hover:underline tabular-nums"
                     >
                       {room.vaultEntities.length} Sheets · Vault
                     </button>
@@ -2125,8 +2127,12 @@ export function FilmStudioWorkspace({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => onOpenSnapTab('references')}
-                          className="group relative aspect-square rounded-xl overflow-hidden border border-[#252530] hover:border-[#38BDF8] text-left"
+                          onClick={() =>
+                            onInspectVaultEntity
+                              ? onInspectVaultEntity(item)
+                              : onOpenSnapTab('references')
+                          }
+                          className="group relative aspect-square rounded-xl overflow-hidden border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                         >
                           <VaultImage
                             src={item.imageUrl}
@@ -2152,13 +2158,13 @@ export function FilmStudioWorkspace({
 
           {/* Progressive Disclosure Drawers Below Stage 1: Story Thought Tuner + Tea Ride 4-Stem Beat Locks */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
-              <summary className="cursor-pointer font-bold text-xs text-[#F4F4F5] min-h-[32px] flex items-center justify-between">
+            <details className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4">
+              <summary className="cursor-pointer font-bold text-xs text-[var(--color-ink-primary)] min-h-[32px] flex items-center justify-between">
                 <span>
                   Story Thought Tuner &amp; First-Trope Cliché Guard (Keep /
                   Steer / Cut)
                 </span>
-                <span className="text-[11px] text-[#34D399]">
+                <span className="text-[11px] text-[var(--color-status-ok-ink)]">
                   {filmPlan.continuityAudit.passed
                     ? 'Continuity Verified ✓'
                     : 'Review Thoughts'}
@@ -2168,10 +2174,10 @@ export function FilmStudioWorkspace({
                 {filmPlan.thoughts.map((th: StoryThoughtItem) => (
                   <div
                     key={th.id}
-                    className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-2"
+                    className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <strong className="text-xs text-[#FEF3C7]">
+                      <strong className="text-xs text-[var(--color-accent-amber-ink)]">
                         {th.label}
                       </strong>
                       <div className="flex items-center gap-1">
@@ -2183,9 +2189,9 @@ export function FilmStudioWorkspace({
                             className={`px-2 py-1 rounded text-[10px] font-bold uppercase border ${
                               th.decision === dec
                                 ? dec === 'cut'
-                                  ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
-                                  : 'bg-[#0E221B] border-[#34D399] text-[#D1FAE5]'
-                                : 'bg-[#09090B] border-[#252530] text-[#A1A1AA]'
+                                  ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
+                                  : 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)] text-[var(--color-status-ok-ink)]'
+                                : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
                             }`}
                           >
                             {dec}
@@ -2193,7 +2199,7 @@ export function FilmStudioWorkspace({
                         ))}
                       </div>
                     </div>
-                    <p className="text-xs text-[#A1A1AA]">{th.thought}</p>
+                    <p className="text-xs text-[var(--color-text-muted)]">{th.thought}</p>
                   </div>
                 ))}
               </div>
@@ -2201,14 +2207,14 @@ export function FilmStudioWorkspace({
 
             <details
               open={room.stage1SubStep === 'song_beats'}
-              className="rounded-xl bg-[#111116] border border-[#252530] p-4"
+              className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4"
             >
-              <summary className="cursor-pointer font-bold text-xs text-[#F4F4F5] min-h-[32px] flex items-center justify-between">
+              <summary className="cursor-pointer font-bold text-xs text-[var(--color-ink-primary)] min-h-[32px] flex items-center justify-between">
                 <span>
                   Tea Ride 4-Stem Highway &amp; &ldquo;What Drives What&rdquo;
                   Beat Locks
                 </span>
-                <span className="text-[11px] text-[#38BDF8] tabular-nums">
+                <span className="text-[11px] text-[var(--color-accent-sky-ink)] tabular-nums">
                   {room.teaLocks.length} Active Stem Locks
                 </span>
               </summary>
@@ -2219,23 +2225,23 @@ export function FilmStudioWorkspace({
                   aria-label="Tea Ride 4-stem audio highway beat visualization"
                   width={720}
                   height={138}
-                  className="w-full h-32 rounded-lg border border-[#252530] bg-[#09090B]"
+                  className="w-full h-32 rounded-lg border border-[var(--border-hairline)] bg-[#09090B]"
                 />
                 <div className="space-y-1.5">
                   {room.teaLocks.map((lk: TeaStemLockRule) => (
                     <div
                       key={lk.id}
-                      className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 flex items-center justify-between gap-2 text-xs"
+                      className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-2.5 flex items-center justify-between gap-2 text-xs"
                     >
                       <div>
-                        <strong className="text-[#FEF3C7]">
+                        <strong className="text-[var(--color-accent-amber-ink)]">
                           {lk.triggerLabel}
                         </strong>{' '}
-                        <span className="text-[#A1A1AA]">drives</span>{' '}
-                        <strong className="text-[#38BDF8]">
+                        <span className="text-[var(--color-text-muted)]">drives</span>{' '}
+                        <strong className="text-[var(--color-accent-sky-ink)]">
                           {lk.visualAction}
                         </strong>
-                        <p className="text-[11px] text-[#A1A1AA]">
+                        <p className="text-[11px] text-[var(--color-text-muted)]">
                           {lk.detail} · {lk.scope}
                         </p>
                       </div>
@@ -2248,7 +2254,7 @@ export function FilmStudioWorkspace({
                             ),
                           })
                         }
-                        className="px-2 py-1 rounded bg-[#09090B] border border-[#252530] text-[10px] text-[#A1A1AA] hover:text-[#FEE2E2]"
+                        className="px-2 py-1 rounded bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
                       >
                         Remove
                       </button>
@@ -2261,14 +2267,14 @@ export function FilmStudioWorkspace({
                     value={newLockTrigger}
                     onChange={(e) => setNewLockTrigger(e.target.value)}
                     aria-label="Audio stem trigger"
-                    className="min-h-[36px] px-2.5 rounded bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="min-h-[36px] px-2.5 rounded bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                   />
                   <input
                     type="text"
                     value={newLockAction}
                     onChange={(e) => setNewLockAction(e.target.value)}
                     aria-label="Visual camera or light action"
-                    className="min-h-[36px] px-2.5 rounded bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="min-h-[36px] px-2.5 rounded bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                   />
                   <button
                     type="button"
@@ -2320,12 +2326,12 @@ export function FilmStudioWorkspace({
           className="space-y-4"
         >
           {/* Top Action Banner matching :4900 Stage 2 */}
-          <div className="rounded-2xl bg-[#111116] border border-[#252530] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#F4F4F5]">
+              <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
                 Let Jarvis Paint Your Character Turnarounds, Areas &amp; Props
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Type a character, area, or prop name below and click Generate
                 Multi-Angle Sheet Suite, ask Jarvis in chat (e.g. &ldquo;Create
                 Éowyn turnaround&rdquo;), or verify all Where Starlight Falls
@@ -2348,14 +2354,14 @@ export function FilmStudioWorkspace({
                     'Create a 3-angle turnaround suite for the Winged Silver Crown prop in Mythic Oil & Chiaroscuro.'
                   );
                 }}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-bold text-[#F4F4F5]"
+                className="min-h-[40px] px-3.5 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-bold text-[var(--color-ink-primary)]"
               >
                 Co-Direct Sheets in Jarvis Chat
               </button>
               <button
                 type="button"
                 onClick={onOpen3DSculptor}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#17171F] border border-[#38BDF8]/50 text-xs font-bold text-[#E0F2FE]"
+                className="min-h-[40px] px-3.5 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/ text-xs font-bold text-[var(--color-accent-sky-ink)]"
               >
                 Open 3D Sculptor →
               </button>
@@ -2365,7 +2371,7 @@ export function FilmStudioWorkspace({
           {stage2StatusMsg && (
             <div
               role="status"
-              className="rounded-xl bg-[#0E221B] border border-[#34D399]/60 px-4 py-2.5 text-xs text-[#D1FAE5]"
+              className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)]"
             >
               {stage2StatusMsg}
             </div>
@@ -2375,7 +2381,7 @@ export function FilmStudioWorkspace({
             <div
               role="alert"
               data-testid="film-vault-save-error"
-              className="rounded-xl bg-[#2A1215] border border-[#F87171]/70 px-4 py-2.5 text-xs text-[#FEE2E2] flex items-start justify-between gap-3"
+              className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/ px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
             >
               <span>
                 <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
@@ -2393,15 +2399,15 @@ export function FilmStudioWorkspace({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* LEFT COLUMN (5 cols): Add Character, Place, or Prop Reference Sheet */}
-            <div className="lg:col-span-5 rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
-              <h3 className="text-sm font-bold text-[#F4F4F5]">
+            <div className="lg:col-span-5 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
                 Add Character, Place, or Prop Reference Sheet
               </h3>
 
               <div className="space-y-1">
                 <label
                   htmlFor="film-ent-kind"
-                  className="text-xs font-semibold text-[#A1A1AA]"
+                  className="text-xs font-semibold text-[var(--color-text-muted)]"
                 >
                   Reference Type
                 </label>
@@ -2411,7 +2417,7 @@ export function FilmStudioWorkspace({
                   onChange={(e) =>
                     setEntityKind(e.target.value as VaultEntitySheet['kind'])
                   }
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 >
                   <option value="character">Character</option>
                   <option value="place">Place</option>
@@ -2422,7 +2428,7 @@ export function FilmStudioWorkspace({
               <div className="space-y-1">
                 <label
                   htmlFor="film-ent-name"
-                  className="text-xs font-semibold text-[#A1A1AA]"
+                  className="text-xs font-semibold text-[var(--color-text-muted)]"
                 >
                   Name
                 </label>
@@ -2432,14 +2438,14 @@ export function FilmStudioWorkspace({
                   value={entityName}
                   onChange={(e) => setEntityName(e.target.value)}
                   placeholder="Elven Queen, Mirror Pond, or Winged Silver Crown"
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="film-ent-angle"
-                  className="text-xs font-semibold text-[#A1A1AA]"
+                  className="text-xs font-semibold text-[var(--color-text-muted)]"
                 >
                   Angle or Sheet View
                 </label>
@@ -2448,7 +2454,7 @@ export function FilmStudioWorkspace({
                   type="text"
                   value={entityAngle}
                   onChange={(e) => setEntityAngle(e.target.value)}
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 />
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
                   {STAGE2_QUICK_ANGLES.map((chip) => {
@@ -2460,8 +2466,8 @@ export function FilmStudioWorkspace({
                         onClick={() => setEntityAngle(chip)}
                         className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold border ${
                           active
-                            ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
-                            : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                            ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                            : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                         }`}
                       >
                         {chip}
@@ -2474,7 +2480,7 @@ export function FilmStudioWorkspace({
               <div className="space-y-1">
                 <label
                   htmlFor="film-ent-desc"
-                  className="text-xs font-semibold text-[#A1A1AA]"
+                  className="text-xs font-semibold text-[var(--color-text-muted)]"
                 >
                   Visual Continuity Notes
                 </label>
@@ -2484,13 +2490,13 @@ export function FilmStudioWorkspace({
                   value={entityDesc}
                   onChange={(e) => setEntityDesc(e.target.value)}
                   placeholder="Key colors, outfit silhouette, lighting details"
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 />
               </div>
 
               {/* Paste (Ctrl+V) or Drag & Drop Picture Box -> real upload to the vault on disk */}
               <div
-                className="rounded-xl border border-dashed border-[#38BDF8]/50 bg-[#0D0D12] p-3 space-y-2"
+                className="rounded-xl border border-dashed border-[var(--color-accent-sky)]/ bg-[var(--color-surface-canvas)] p-3 space-y-2"
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
@@ -2498,15 +2504,15 @@ export function FilmStudioWorkspace({
                   if (f) void handleStage2PasteOrFile(f);
                 }}
               >
-                <strong className="block text-xs font-bold text-[#F4F4F5]">
+                <strong className="block text-xs font-bold text-[var(--color-ink-primary)]">
                   Paste Image (Ctrl+V) or Drag &amp; Drop Picture Here
                 </strong>
-                <p className="text-[11px] text-[#A1A1AA]">
+                <p className="text-[11px] text-[var(--color-text-muted)]">
                   Copy any image from your browser and press Ctrl+V, or choose a
                   PNG, JPEG, or WEBP file from disk (max 10 MB). It is saved to
                   the vault on disk.
                 </p>
-                <div className="aspect-video w-full max-w-[220px] rounded-lg overflow-hidden border border-[#252530]">
+                <div className="aspect-video w-full max-w-[220px] rounded-lg overflow-hidden border border-[var(--border-hairline)]">
                   <VaultImage
                     src={entityPreviewUrl}
                     alt="New reference sheet image"
@@ -2529,7 +2535,7 @@ export function FilmStudioWorkspace({
                     type="button"
                     disabled={vaultImageBusy}
                     onClick={() => vaultFileRef.current?.click()}
-                    className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5] disabled:opacity-50"
+                    className="min-h-[34px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50"
                   >
                     {vaultImageBusy ? 'Uploading…' : 'Choose Image File'}
                   </button>
@@ -2537,7 +2543,7 @@ export function FilmStudioWorkspace({
                     <button
                       type="button"
                       onClick={() => setEntityPreviewUrl('')}
-                      className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F87171] text-xs font-semibold text-[#A1A1AA]"
+                      className="min-h-[34px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-text-muted)]"
                     >
                       Clear Image
                     </button>
@@ -2547,7 +2553,7 @@ export function FilmStudioWorkspace({
                   <p
                     role="alert"
                     data-testid="film-vault-image-error"
-                    className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-[11px] text-[#FEE2E2]"
+                    className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/ px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
                   >
                     Image not saved: {vaultImageError}
                   </p>
@@ -2557,7 +2563,7 @@ export function FilmStudioWorkspace({
               <div className="space-y-1">
                 <label
                   htmlFor="film-ent-why"
-                  className="text-xs font-semibold text-[#A1A1AA]"
+                  className="text-xs font-semibold text-[var(--color-text-muted)]"
                 >
                   Why Keep This Consistent
                 </label>
@@ -2567,14 +2573,14 @@ export function FilmStudioWorkspace({
                   value={entityConnection}
                   onChange={(e) => setEntityConnection(e.target.value)}
                   placeholder="Keep this visual design identical across every shot."
-                  className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 />
               </div>
 
               <div className="space-y-1">
                 <label
                   htmlFor="film-ent-source"
-                  className="text-xs font-semibold text-[#38BDF8]"
+                  className="text-xs font-semibold text-[var(--color-accent-sky-ink)]"
                 >
                   Optional Source URL &amp; License Credit
                 </label>
@@ -2584,7 +2590,7 @@ export function FilmStudioWorkspace({
                   value={entitySourceCredit}
                   onChange={(e) => setEntitySourceCredit(e.target.value)}
                   placeholder="Optional reference credit or World Bible ID"
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 />
               </div>
 
@@ -2647,7 +2653,7 @@ export function FilmStudioWorkspace({
                       setEntitySourceCredit('');
                       setEntityPreviewUrl('');
                     }}
-                    className="min-h-[40px] px-4 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B] text-[#FEF3C7] text-xs font-extrabold"
+                    className="min-h-[40px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold"
                   >
                     Save Reference Sheet
                   </button>
@@ -2655,7 +2661,7 @@ export function FilmStudioWorkspace({
                   <button
                     type="button"
                     onClick={onApproveCurrentStage}
-                    className="min-h-[40px] px-4 rounded-xl bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-bold text-[#F4F4F5]"
+                    className="min-h-[40px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-bold text-[var(--color-ink-primary)]"
                   >
                     Approve Stage 2 &amp; Continue →
                   </button>
@@ -2664,16 +2670,16 @@ export function FilmStudioWorkspace({
             </div>
 
             {/* RIGHT COLUMN (7 cols): Saved Reference Sheets on Disk / Cloud Vault */}
-            <div className="lg:col-span-7 rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
+            <div className="lg:col-span-7 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[#F4F4F5]">
+                <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
                   Saved Reference Sheets ({filteredVaultEntities.length} of{' '}
                   {room.vaultEntities.length} sheets)
                 </h3>
                 <button
                   type="button"
                   onClick={() => onOpenSnapTab('references')}
-                  className="text-xs font-semibold text-[#38BDF8] hover:underline"
+                  className="text-xs font-semibold text-[var(--color-accent-sky-ink)] hover:underline"
                 >
                   Import from Google Drive →
                 </button>
@@ -2687,7 +2693,7 @@ export function FilmStudioWorkspace({
                   onChange={(e) => setVaultSearch(e.target.value)}
                   aria-label="Search reference sheets by character, outfit, angle, or setting"
                   placeholder="Search sheets by character, outfit, angle, or setting..."
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                 />
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
@@ -2706,8 +2712,8 @@ export function FilmStudioWorkspace({
                         onClick={() => setVaultCategoryFilter(cat.id)}
                         className={`min-h-[30px] px-3 rounded-lg text-xs font-bold border ${
                           active
-                            ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
-                            : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                            ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                            : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                         }`}
                       >
                         {cat.label}
@@ -2722,7 +2728,7 @@ export function FilmStudioWorkspace({
                 {filteredVaultEntities.map((ent) => (
                   <article
                     key={ent.id}
-                    className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5 flex flex-col justify-between"
+                    className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2.5 flex flex-col justify-between"
                   >
                     <div className="space-y-2">
                       <div className="relative aspect-video rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
@@ -2747,27 +2753,37 @@ export function FilmStudioWorkspace({
                       </div>
 
                       <div>
-                        <strong className="block text-xs font-bold text-[#F4F4F5]">
+                        <strong className="block text-xs font-bold text-[var(--color-ink-primary)]">
                           {ent.name} ({ent.kind})
                         </strong>
                         <div className="flex flex-wrap gap-1.5 mt-1">
-                          <span className="px-2 py-0.5 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[10px] font-bold text-[#38BDF8]">
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ text-[10px] font-bold text-[var(--color-accent-sky-ink)]">
                             {ent.angleLabel}
                           </span>
                           {ent.sourceLabel && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#0D0D12] border border-[#252530] text-[10px] text-[#A1A1AA] truncate max-w-full">
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-[10px] text-[var(--color-text-muted)] truncate max-w-full">
                               {ent.sourceLabel}
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                      <p className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">
                         {ent.description}
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#252530]">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-hairline)]">
+                      {onInspectVaultEntity && (
+                        <button
+                          type="button"
+                          aria-label={`Inspect ${ent.name} (${ent.angleLabel})`}
+                          onClick={() => onInspectVaultEntity(ent)}
+                          className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 hover:border-[var(--color-accent-sky)] text-[11px] font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                        >
+                          Inspect
+                        </button>
+                      )}
                       <button
                         type="button"
                         aria-label={`Generate Turnaround Suite for ${ent.name}`}
@@ -2780,7 +2796,7 @@ export function FilmStudioWorkspace({
                             imageUrl: ent.imageUrl,
                           })
                         }
-                        className="min-h-[32px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] hover:border-[#F59E0B] text-[11px] font-bold text-[#F4F4F5]"
+                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                       >
                         ↻ Turnaround Suite
                       </button>
@@ -2789,7 +2805,7 @@ export function FilmStudioWorkspace({
                           type="button"
                           aria-label={`Remove ${ent.name} (${ent.angleLabel})`}
                           onClick={() => onRemoveVaultEntity(ent.id)}
-                          className="min-h-[32px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] hover:border-[#F87171] text-[11px] font-semibold text-[#A1A1AA] hover:text-[#FEE2E2]"
+                          className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                         >
                           Remove
                         </button>
@@ -2813,12 +2829,12 @@ export function FilmStudioWorkspace({
           className="space-y-4"
         >
           {/* 9 Film Tool-Mix Override Pills Bar */}
-          <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-2">
+          <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="text-xs font-bold text-[#F4F4F5]">
+              <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
                 Production Tool Mix (Tap to Pin/Toggle Across 12 Scenes)
               </strong>
-              <span className="text-[11px] text-[#38BDF8]">
+              <span className="text-[11px] text-[var(--color-accent-sky-ink)]">
                 {room.activeToolOverrides.length} of{' '}
                 {NINE_FILM_TOOL_MIX_PILLS.length} Active
               </span>
@@ -2838,8 +2854,8 @@ export function FilmStudioWorkspace({
                     }}
                     className={`min-h-[32px] px-3 rounded-lg text-[11px] font-bold border transition-colors ${
                       active
-                        ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
-                        : 'bg-[#0D0D12] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                        ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                        : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                     }`}
                   >
                     {active ? '✓ ' : '+ '}
@@ -2871,13 +2887,13 @@ export function FilmStudioWorkspace({
           />
 
           {/* Expandable Draw-Over-Frame Director Sketchpad & DoP Camera Presets */}
-          <details className="rounded-2xl bg-[#111116] border border-[#252530] p-4">
-            <summary className="cursor-pointer text-xs font-bold text-[#F4F4F5] min-h-[32px] flex items-center justify-between">
+          <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4">
+            <summary className="cursor-pointer text-xs font-bold text-[var(--color-ink-primary)] min-h-[32px] flex items-center justify-between">
               <span>
                 Draw-Over-Frame Director Sketchpad &amp; Higgsfield DoP Rig
                 Presets
               </span>
-              <span className="text-[11px] text-[#38BDF8]">
+              <span className="text-[11px] text-[var(--color-accent-sky-ink)]">
                 {room.frameAnnotations.length} Frame Annotations ·{' '}
                 {room.selectedDopMotion}
               </span>
@@ -2886,7 +2902,7 @@ export function FilmStudioWorkspace({
             <div className="pt-3 grid grid-cols-1 xl:grid-cols-12 gap-4">
               <div className="xl:col-span-7 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-[#A1A1AA]">
+                  <span className="text-xs text-[var(--color-text-muted)]">
                     Click anywhere on the frame to place focus circles, motion
                     arrows, or continuity notes:
                   </span>
@@ -2905,7 +2921,7 @@ export function FilmStudioWorkspace({
                         className={`h-8 px-2.5 rounded-lg text-xs font-bold border ${
                           drawTool === t.id
                             ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                            : 'bg-[#17171F] border-[#252530] text-[#F4F4F5]'
+                            : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
                         }`}
                       >
                         {t.label}
@@ -2914,14 +2930,14 @@ export function FilmStudioWorkspace({
                     <button
                       type="button"
                       onClick={() => onUpdateRoom({ frameAnnotations: [] })}
-                      className="h-8 px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs text-[#A1A1AA] hover:text-[#FEE2E2]"
+                      className="h-8 px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
                     >
                       Clear
                     </button>
                   </div>
                 </div>
 
-                <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530] bg-[#09090B]">
+                <div className="relative aspect-video rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[#09090B]">
                   <img
                     src={
                       currentBeatFromPlayhead?.paintedPreviewUrl ??
@@ -2949,13 +2965,13 @@ export function FilmStudioWorkspace({
                     onChange={(e) => setDrawNoteText(e.target.value)}
                     placeholder="Type director note, then click anywhere on the frame..."
                     aria-label="Director frame annotation note"
-                    className="w-full min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
                   />
                 )}
               </div>
 
               <div className="xl:col-span-5 space-y-2">
-                <strong className="text-xs font-bold text-[#F4F4F5]">
+                <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
                   Camera Motion Preset (DoP Rig)
                 </strong>
                 <div className="space-y-2">
@@ -2970,17 +2986,17 @@ export function FilmStudioWorkspace({
                         }
                         className={`w-full text-left rounded-lg p-3 border transition-colors ${
                           selected
-                            ? 'bg-[#17171F] border-[#F59E0B]'
-                            : 'bg-[#0D0D12] border-[#252530] hover:border-[#38BDF8]/60'
+                            ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
+                            : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
                         }`}
                       >
-                        <strong className="block text-xs text-[#F4F4F5]">
+                        <strong className="block text-xs text-[var(--color-ink-primary)]">
                           {m.title}
                         </strong>
-                        <span className="block text-[10px] font-bold text-[#38BDF8] mt-0.5">
+                        <span className="block text-[10px] font-bold text-[var(--color-accent-sky-ink)] mt-0.5">
                           {m.badge}
                         </span>
-                        <p className="text-[11px] text-[#A1A1AA] mt-1">
+                        <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
                           {m.desc}
                         </p>
                       </button>
@@ -3000,15 +3016,15 @@ export function FilmStudioWorkspace({
         <section
           data-stage-panel="4"
           aria-label="Stage 4 — Start, Mid, and End Paint Frames across 12 Scenes"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+          className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#F4F4F5]">
+              <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
                 Start / Mid / End Continuity Anchor Frames ({room.filmScenes.length}{' '}
                 Scenes · 0:00–3:00)
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Every 15-second scene locks its Start, Mid, and End keyframes to
                 your {room.vaultEntities.length} World Bible sheets before
                 RunPod Serverless or Antigravity paints video motion.
@@ -3032,14 +3048,14 @@ export function FilmStudioWorkspace({
               return (
                 <article
                   key={sc.id}
-                  className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-2.5"
+                  className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3.5 space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <strong className="text-xs font-bold text-[#FEF3C7] tabular-nums">
+                    <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)] tabular-nums">
                       Beat {sc.beatNumber} · {sc.title} (
                       {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)})
                     </strong>
-                    <span className="text-[11px] text-[#34D399] font-semibold">
+                    <span className="text-[11px] text-[var(--color-status-ok-ink)] font-semibold">
                       Critic {sc.criticScore}/100 ✓
                     </span>
                   </div>
@@ -3057,7 +3073,7 @@ export function FilmStudioWorkspace({
                     ].map((frame) => (
                       <div
                         key={frame.label}
-                        className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]"
+                        className="rounded-lg overflow-hidden border border-[var(--border-hairline)] bg-[#09090B]"
                       >
                         <img
                           src={frame.src}
@@ -3065,13 +3081,13 @@ export function FilmStudioWorkspace({
                           referrerPolicy="no-referrer"
                           className="h-24 w-full object-cover"
                         />
-                        <span className="block text-[10px] text-center py-1 text-[#A1A1AA] font-semibold">
+                        <span className="block text-[10px] text-center py-1 text-[var(--color-text-muted)] font-semibold">
                           {frame.label}
                         </span>
                       </div>
                     ))}
                   </div>
-                  <p className="text-xs text-[#A1A1AA]">{sc.continuityLock}</p>
+                  <p className="text-xs text-[var(--color-text-muted)]">{sc.continuityLock}</p>
                 </article>
               );
             })}
@@ -3086,15 +3102,15 @@ export function FilmStudioWorkspace({
         <section
           data-stage-panel="5"
           aria-label="Stage 5 — RunPod Serverless and Shot Pack Video Queue"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+          className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#F4F4F5]">
+              <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
                 Step 2 Painted Cinema Renders — RunPod Serverless ($0/hr Idle) +
                 Google Drive / Antigravity Bridge
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Dial Wan 2.2 VACE adherence per scene (0.62 close-up silent
                 acting, 0.72 balanced motion, 0.82 wide 3D lock). Dispatch
                 straight to RunPod Serverless when a RunPod API key is set on
@@ -3131,7 +3147,7 @@ export function FilmStudioWorkspace({
                 <button
                   type="button"
                   onClick={onOpenRunpodGpu}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-[#0E221B] hover:bg-[#132E24] border border-[#34D399]/60 text-[#D1FAE5] text-xs font-bold"
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[var(--color-status-ok-bg)] hover:bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[var(--color-status-ok-ink)] text-xs font-bold"
                 >
                   Open RunPod GPU Bridge
                 </button>
@@ -3141,8 +3157,8 @@ export function FilmStudioWorkspace({
                 title={runpodReason || undefined}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
                   runpodState === 'unreachable' || runpodState === 'status_error'
-                    ? 'bg-[#2A1E0A] border border-[#F59E0B]/60 text-[#FEF3C7]'
-                    : 'bg-[#0E221B] border border-[#34D399]/50 text-[#D1FAE5]'
+                    ? 'bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]'
+                    : 'bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[var(--color-status-ok-ink)]'
                 }`}
               >
                 {runpodState === 'connected'
@@ -3161,7 +3177,7 @@ export function FilmStudioWorkspace({
                 <p
                   role="status"
                   data-testid="stage5-runpod-reason"
-                  className="basis-full w-full text-[11px] text-[#FEF3C7]"
+                  className="basis-full w-full text-[11px] text-[var(--color-accent-amber-ink)]"
                 >
                   {runpodReason}
                 </p>
@@ -3177,8 +3193,8 @@ export function FilmStudioWorkspace({
                 data-testid="stage5-dispatch-notice"
                 className={`rounded-lg border px-3.5 py-2.5 text-xs leading-snug ${
                   stage5NoticeIsError
-                    ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
-                    : 'bg-[#17171F] border-[#38BDF8]/50 text-[#E0F2FE]'
+                    ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
+                    : 'bg-[var(--color-surface-container)] border-[var(--color-accent-sky)]/ text-[var(--color-accent-sky-ink)]'
                 }`}
               >
                 {stage5Notice}
@@ -3190,18 +3206,18 @@ export function FilmStudioWorkspace({
             {room.filmScenes.map((sc) => (
               <article
                 key={sc.id}
-                className="rounded-xl bg-[#17171F] border border-[#252530] p-3.5 space-y-3"
+                className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3.5 space-y-3"
               >
                 <div className="flex items-center justify-between">
-                  <strong className="text-xs font-bold text-[#F4F4F5] tabular-nums">
+                  <strong className="text-xs font-bold text-[var(--color-ink-primary)] tabular-nums">
                     Beat {sc.beatNumber} · {sc.title} (
                     {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)})
                   </strong>
-                  <span className="text-xs font-mono text-[#38BDF8] tabular-nums">
+                  <span className="text-xs font-mono text-[var(--color-accent-sky-ink)] tabular-nums">
                     VACE {sc.vaceStrength.toFixed(2)}
                   </span>
                 </div>
-                <p className="text-xs text-[#A1A1AA] line-clamp-2">
+                <p className="text-xs text-[var(--color-text-muted)] line-clamp-2">
                   {sc.directorPrompt}
                 </p>
 
@@ -3223,8 +3239,8 @@ export function FilmStudioWorkspace({
                       }
                       className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border tabular-nums ${
                         Math.abs(sc.vaceStrength - opt.val) < 0.02
-                          ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
-                          : 'bg-[#09090B] border-[#252530] text-[#A1A1AA]'
+                          ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                          : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
                       }`}
                     >
                       {opt.label}
@@ -3232,8 +3248,8 @@ export function FilmStudioWorkspace({
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#252530]">
-                  <span className="text-[11px] text-[#A1A1AA] tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-hairline)]">
+                  <span className="text-[11px] text-[var(--color-text-muted)] tabular-nums">
                     Silent Acting:{' '}
                     {room.teaMix.silentActingLocked ? 'ON' : 'OFF'} · Ruskin
                     &le; 84%
@@ -3264,7 +3280,7 @@ export function FilmStudioWorkspace({
                           );
                           setStage5Notice(msg);
                         }}
-                        className="min-h-[36px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-xs font-bold text-[#D1FAE5]"
+                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-xs font-bold text-[var(--color-status-ok-ink)]"
                       >
                         Queue Drive
                       </button>
@@ -3284,15 +3300,15 @@ export function FilmStudioWorkspace({
         <section
           data-stage-panel="6"
           aria-label="Stage 6 — Beat-Locked Edit and Shared Film Color across 12 Scenes"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-4"
+          className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#F4F4F5]">
+              <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
                 Full 3:00 Song Assembly ({room.filmScenes.length} Scenes @
                 157.89 BPM) &amp; Shared Chiaroscuro Color Grade
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 One shared color LUT across all 12 scenes guarantees zero
                 palette drift between Indigo Starlight Mirror Pond and Warm
                 Birch-Amber memories.
@@ -3302,7 +3318,7 @@ export function FilmStudioWorkspace({
             <div className="flex items-center gap-2">
               <label
                 htmlFor="film-color-grade"
-                className="text-xs text-[#A1A1AA]"
+                className="text-xs text-[var(--color-text-muted)]"
               >
                 Shared Color Grade:
               </label>
@@ -3310,7 +3326,7 @@ export function FilmStudioWorkspace({
                 id="film-color-grade"
                 value={selectedColorLook}
                 onChange={(e) => setSelectedColorLook(e.target.value)}
-                className="min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                className="min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
               >
                 <option>
                   Mythic Oil Kodak 2383 Chiaroscuro (Ruskin &le; 80%)
@@ -3325,16 +3341,16 @@ export function FilmStudioWorkspace({
             {room.filmScenes.map((sc) => (
               <div
                 key={sc.id}
-                className="rounded-xl bg-[#17171F] border border-[#252530] p-3 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="space-y-0.5 max-w-2xl">
-                  <span className="text-xs font-extrabold text-[#F59E0B] tabular-nums">
+                  <span className="text-xs font-extrabold text-[var(--color-accent-amber-ink)] tabular-nums">
                     Beat {sc.beatNumber} · {formatTimecode(sc.startSec)}–
                     {formatTimecode(sc.endSec)} · {sc.title}
                   </span>
-                  <p className="text-xs text-[#F4F4F5]">{sc.continuityLock}</p>
+                  <p className="text-xs text-[var(--color-ink-primary)]">{sc.continuityLock}</p>
                 </div>
-                <span className="px-2.5 py-1 rounded bg-[#0E221B] border border-[#34D399]/50 text-[11px] text-[#D1FAE5] tabular-nums">
+                <span className="px-2.5 py-1 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
                   157.89 BPM Downbeat Locked · {sc.shotScale}
                 </span>
               </div>
@@ -3350,21 +3366,21 @@ export function FilmStudioWorkspace({
         <section
           data-stage-panel="7"
           aria-label="Stage 7 — Dual Native Masters 16:9 4K Cinema and 9:16 Vertical Shorts"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-5"
+          className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold text-[#F4F4F5]">
+              <h2 className="text-lg font-bold text-[var(--color-ink-primary)]">
                 Dual Native Master Screening Room — {room.projectTitle}
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Two dedicated native camera masters rendered from your 3D stage
                 (never a lazy center crop) · {room.vaultEntities.length} World
                 Bible sheets · {room.filmScenes.length} scenes · Silent Acting{' '}
                 {room.teaMix.silentActingLocked ? 'ON' : 'OFF'}.
               </p>
             </div>
-            <span className="px-3 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-xs font-bold text-[#D1FAE5]">
+            <span className="px-3 py-1.5 rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)]">
               Ruskin &le; 84% Verified · Zero Lip-Sync Drift
             </span>
           </div>
@@ -3441,7 +3457,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={onOpenLive3DStage}
-                className="min-h-[42px] px-4 rounded-xl bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE]"
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/ text-xs font-bold text-[var(--color-accent-sky-ink)]"
               >
                 Open Live 3D Stage &amp; Record Instant .WebM →
               </button>
@@ -3462,7 +3478,7 @@ export function FilmStudioWorkspace({
                     }
                   );
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-bold text-[#FEF3C7]"
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)]"
               >
                 ⬇ Download Complete Production Shot Pack (.JSON)
               </button>
@@ -3483,18 +3499,18 @@ export function FilmStudioWorkspace({
           NON-DESTRUCTIVE REVIEW BOUNCE-BACK (STAGES 2..7)
          ===================================================================== */}
       {room.activeStage > 1 && (
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[#A1A1AA] hover:text-[#F4F4F5] min-h-[30px] flex items-center justify-between">
+        <details className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[30px] flex items-center justify-between">
             <span>
               Send Revision Note to an Earlier Stage (Non-Destructive — Keeps
               All {room.vaultEntities.length} Saved Vault Sheets)
             </span>
-            <span className="text-[11px] text-[#38BDF8]">Safe Re-Open</span>
+            <span className="text-[11px] text-[var(--color-accent-sky-ink)]">Safe Re-Open</span>
           </summary>
           <div className="pt-3 flex flex-wrap items-center gap-2">
             <label
               htmlFor="film-bounce-stage"
-              className="text-xs text-[#A1A1AA]"
+              className="text-xs text-[var(--color-text-muted)]"
             >
               Return to:
             </label>
@@ -3502,7 +3518,7 @@ export function FilmStudioWorkspace({
               id="film-bounce-stage"
               value={bounceTargetStage}
               onChange={(e) => setBounceTargetStage(Number(e.target.value))}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
             >
               {STUDIO_STAGE_DEFINITIONS.film
                 .filter((s) => s.stage < room.activeStage)
@@ -3518,7 +3534,7 @@ export function FilmStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="What should we adjust in that earlier stage?"
               aria-label="Revision note for earlier stage"
-              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
             />
             <button
               type="button"
@@ -3543,18 +3559,18 @@ export function FilmStudioWorkspace({
           aria-labelledby="art-style-sample-title"
           className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-2xl rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2
                 id="art-style-sample-title"
-                className="text-base font-bold text-[#F4F4F5]"
+                className="text-base font-bold text-[var(--color-ink-primary)]"
               >
                 {sampleModalStyle.title} — Look-Dev Sample
               </h2>
               <button
                 type="button"
                 onClick={() => setSampleModalStyle(null)}
-                className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-bold text-[#F4F4F5]"
+                className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)]"
               >
                 Close Sample
               </button>
@@ -3563,9 +3579,9 @@ export function FilmStudioWorkspace({
               src={sampleModalStyle.previewUrl}
               alt={sampleModalStyle.title}
               referrerPolicy="no-referrer"
-              className="w-full aspect-video object-cover rounded-xl border border-[#252530]"
+              className="w-full aspect-video object-cover rounded-xl border border-[var(--border-hairline)]"
             />
-            <p className="text-xs text-[#A1A1AA] leading-relaxed">
+            <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
               {sampleModalStyle.mediumPrompt}
             </p>
             <div className="flex justify-end gap-2">
@@ -3592,18 +3608,18 @@ export function FilmStudioWorkspace({
           aria-labelledby="film-popout-title"
           className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-2xl rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2
                 id="film-popout-title"
-                className="text-base font-bold text-[#F4F4F5]"
+                className="text-base font-bold text-[var(--color-ink-primary)]"
               >
                 Full 12-Beat Production Blueprint — {room.projectTitle}
               </h2>
               <button
                 type="button"
                 onClick={() => setPopOutReaderOpen(false)}
-                className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
               >
                 Close Reader
               </button>
@@ -3615,23 +3631,23 @@ export function FilmStudioWorkspace({
                 onUpdateRoom({ storyOrConceptText: e.target.value })
               }
               aria-label="Full story and visual continuity script"
-              className="w-full rounded-xl bg-[#0D0D12] border border-[#252530] p-3.5 text-sm text-[#F4F4F5] leading-relaxed"
+              className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed"
             />
             <div className="space-y-2">
-              <strong className="text-xs font-bold text-[#FEF3C7]">
+              <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">
                 12-Beat Chronological Continuity Map (0:00 → 3:00)
               </strong>
               {room.filmScenes.map((sc) => (
                 <div
                   key={sc.id}
-                  className="p-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs space-y-0.5"
+                  className="p-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs space-y-0.5"
                 >
-                  <strong className="text-[#F59E0B] tabular-nums">
+                  <strong className="text-[var(--color-accent-amber-ink)] tabular-nums">
                     Beat {sc.beatNumber} ({formatTimecode(sc.startSec)}–
                     {formatTimecode(sc.endSec)}) · {sc.title}
                   </strong>
-                  <p className="text-[#F4F4F5]">{sc.directorPrompt}</p>
-                  <p className="text-[11px] text-[#34D399]">
+                  <p className="text-[var(--color-ink-primary)]">{sc.directorPrompt}</p>
+                  <p className="text-[11px] text-[var(--color-status-ok-ink)]">
                     {sc.shotScale} · {sc.cameraMove} · VACE {sc.vaceStrength}
                   </p>
                 </div>

@@ -142,7 +142,7 @@ export function TopBar({
             type="button"
             onClick={onReturnToStudio}
             title={`Return to ${returnToStudioLabel}`}
-            className="min-h-9 py-1.5 px-2.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/70 text-[#FEF3C7] text-xs font-semibold break-words text-left cursor-pointer transition-colors"
+            className="min-h-9 py-1.5 px-2.5 rounded-lg bg-[var(--color-accent-amber-bg)] hover:opacity-90 border border-[var(--color-accent-container)]/70 text-[var(--color-accent-amber-ink)] text-xs font-semibold break-words text-left cursor-pointer transition-opacity"
           >
             ← {returnToStudioLabel}
           </button>

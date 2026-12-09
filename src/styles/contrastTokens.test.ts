@@ -26,7 +26,13 @@ const OBSIDIAN_SURFACE_TOKENS = [
   '--color-ink-soft',
   '--color-accent-primary',
   '--color-accent-container',
+  '--color-accent-amber-ink',
+  '--color-accent-sky',
+  '--color-accent-sky-ink',
   '--color-status-healthy',
+  '--color-status-ok-ink',
+  '--color-status-danger',
+  '--color-status-danger-ink',
 ] as const;
 
 type SemanticTokenName = (typeof REQUIRED_TOKENS)[number];
@@ -183,7 +189,13 @@ test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', ()
       '--color-ink-primary',
       '--color-ink-soft',
       '--color-accent-primary',
+      '--color-accent-amber-ink',
+      '--color-accent-sky',
+      '--color-accent-sky-ink',
       '--color-status-healthy',
+      '--color-status-ok-ink',
+      '--color-status-danger',
+      '--color-status-danger-ink',
     ] as const) {
       const fg = darkTokens[token];
       const ratio = contrastRatio(fg, bg);
@@ -230,6 +242,25 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
       assert.ok(
         ratio >= 3.0,
         `Light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 3.0:1`
+      );
+    }
+
+    for (const token of [
+      '--color-ink-primary',
+      '--color-ink-soft',
+      '--color-accent-primary',
+      '--color-accent-amber-ink',
+      '--color-accent-sky',
+      '--color-accent-sky-ink',
+      '--color-status-healthy',
+      '--color-status-ok-ink',
+      '--color-status-danger-ink',
+    ] as const) {
+      const fg = lightTokens[token];
+      const ratio = contrastRatio(fg, bg);
+      assert.ok(
+        ratio >= 4.5,
+        `Sunlight Paper light ${token} (${fg}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 4.5:1`
       );
     }
   }

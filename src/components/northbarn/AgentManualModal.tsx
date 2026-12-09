@@ -156,10 +156,10 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               <Tab
                 key={t.id}
                 value={t.id}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                   activeTab === t.id
-                    ? 'bg-[#F59E0B] text-[#09090B]'
-                    : 'bg-[#17171F] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                    ? 'bg-[var(--color-accent-container)] text-[#09090B]'
+                    : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
                 }`}
               >
                 {t.label}
@@ -170,7 +170,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
           <div className="flex items-center gap-2">
             <label
               htmlFor="agent-role-select"
-              className="text-xs text-[#A1A1AA] whitespace-nowrap"
+              className="text-xs text-[var(--color-text-muted)] whitespace-nowrap"
             >
               Agent Persona:
             </label>
@@ -178,7 +178,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               id="agent-role-select"
               value={selectedRole}
               onChange={(e) => setSelectedRole(e.target.value as AgentRoleId)}
-              className="min-h-[36px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {AGENT_ROLE_PROFILES.map((role) => (
                 <option key={role.id} value={role.id}>
@@ -192,23 +192,23 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {/* Active Role Briefing Banner */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 rounded-xl bg-[#111116] border border-[#252530] p-4 items-stretch">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 items-stretch">
             <div className="lg:col-span-2 space-y-2.5">
-              <div className="text-xs text-[#38BDF8] font-mono">
+              <div className="text-xs text-[var(--color-accent-sky)] font-mono">
                 {activeRole.label} · {activeRole.targetWorkspace}
               </div>
-              <p className="text-sm text-[#E4E4E7] leading-relaxed">
+              <p className="text-sm text-[var(--color-ink-primary)] leading-relaxed">
                 {activeRole.primaryObjective}
               </p>
               <div className="space-y-1 pt-1">
                 {activeRole.criticalInvariants.map((inv) => (
-                  <p key={inv} className="text-xs text-[#A1A1AA]">
+                  <p key={inv} className="text-xs text-[var(--color-text-muted)]">
                     • {inv}
                   </p>
                 ))}
               </div>
             </div>
-            <div className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
+            <div className="rounded-lg overflow-hidden border border-[var(--border-hairline)] bg-[#0E0E10]">
               <img
                 src={GENERATED_MANUAL_IMAGES.heroArchitecture}
                 alt="NorthBarn Studio unified 48 GB GPU, Cinema Stage, 3D Character Forge, and HBHL Ice Engine diagram"
@@ -231,13 +231,13 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       key={pb.id}
                       type="button"
                       onClick={() => setSelectedPlaybookId(pb.id)}
-                      className={`w-full text-left rounded-lg p-3 border transition-colors ${
+                      className={`w-full text-left rounded-lg p-3 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                         active
-                          ? 'bg-[#17171F] border-[#38BDF8] text-[#F4F4F5]'
-                          : 'bg-[#111116] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                          ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-sky)] text-[var(--color-ink-primary)]'
+                          : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
                       }`}
                     >
-                      <div className="text-[11px] font-mono text-[#F59E0B] tabular-nums">
+                      <div className="text-[11px] font-mono text-[var(--color-accent-primary)] tabular-nums">
                         {pb.indexLabel}. {pb.subsystem}
                       </div>
                       <div className="text-xs font-bold mt-0.5">{pb.title}</div>
@@ -246,29 +246,29 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 })}
               </nav>
 
-              <article className="lg:col-span-8 rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-5">
-                <header className="space-y-1.5 border-b border-[#252530] pb-4">
-                  <div className="text-xs font-mono text-[#38BDF8]">
+              <article className="lg:col-span-8 rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-5">
+                <header className="space-y-1.5 border-b border-[var(--border-divider)] pb-4">
+                  <div className="text-xs font-mono text-[var(--color-accent-sky)]">
                     Chapter {activePlaybook.indexLabel} · {activePlaybook.readTime} ·{' '}
                     {activePlaybook.subsystem}
                   </div>
-                  <h3 className="text-lg font-bold text-[#F4F4F5]">
+                  <h3 className="text-lg font-bold text-[var(--color-ink-primary)]">
                     {activePlaybook.title}
                   </h3>
-                  <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                  <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                     {activePlaybook.subtitle}
                   </p>
                 </header>
 
                 {activePlaybook.visualAsset && (
-                  <figure className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
+                  <figure className="rounded-lg overflow-hidden border border-[var(--border-hairline)] bg-[var(--color-surface-lowest)]">
                     <img
                       src={activePlaybook.visualAsset.src}
                       alt={activePlaybook.visualAsset.alt}
                       referrerPolicy="no-referrer"
-                      className="w-full max-h-56 object-cover"
+                      className="w-full max-h-56 object-cover bg-[#0E0E10]"
                     />
-                    <figcaption className="px-3.5 py-2 text-[11px] text-[#A1A1AA] border-t border-[#252530]">
+                    <figcaption className="px-3.5 py-2 text-[11px] text-[var(--color-text-muted)] border-t border-[var(--border-divider)]">
                       {activePlaybook.visualAsset.caption}
                     </figcaption>
                   </figure>
@@ -278,20 +278,20 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                   {activePlaybook.steps.map((step) => (
                     <div
                       key={step.stepNumber}
-                      className="rounded-lg bg-[#17171F] border border-[#252530] p-4 space-y-2.5"
+                      className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-4 space-y-2.5"
                     >
-                      <div className="text-xs font-bold text-[#F4F4F5] tabular-nums">
+                      <div className="text-xs font-bold text-[var(--color-ink-primary)] tabular-nums">
                         Step {step.stepNumber} — {step.title}
                       </div>
-                      <p className="text-xs text-[#D4D4D8] leading-relaxed">
+                      <p className="text-xs text-[var(--color-ink-soft)] leading-relaxed">
                         {step.rationale}
                       </p>
-                      <p className="text-[11px] font-mono text-[#6EE7B7]">
+                      <p className="text-[11px] font-mono text-[var(--color-status-healthy)]">
                         Verify: {step.verificationCheck}
                       </p>
                       {step.codeBlock && (
-                        <div className="rounded-lg bg-[#09090B] border border-[#252530] overflow-hidden">
-                          <div className="flex items-center justify-between px-3 py-1.5 bg-[#111116] border-b border-[#252530] text-[11px] text-[#A1A1AA]">
+                        <div className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] overflow-hidden">
+                          <div className="flex items-center justify-between px-3 py-1.5 bg-[var(--color-surface-high)] border-b border-[var(--border-divider)] text-[11px] text-[var(--color-text-muted)]">
                             <span>{step.codeBlock.label}</span>
                             <button
                               type="button"
@@ -301,12 +301,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                                   step.codeBlock!.content
                                 )
                               }
-                              className="text-[#38BDF8] hover:underline font-semibold"
+                              className="text-[var(--color-accent-sky)] hover:underline font-semibold"
                             >
                               {copiedId === step.stepNumber ? 'Copied ✓' : 'Copy'}
                             </button>
                           </div>
-                          <pre className="p-3 text-[11px] font-mono text-[#E4E4E7] overflow-x-auto">
+                          <pre className="p-3 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto">
                             {step.codeBlock.content}
                           </pre>
                         </div>
@@ -317,28 +317,28 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
 
                 {activePlaybook.failureModes.length > 0 && (
                   <div className="space-y-2 pt-2">
-                    <h4 className="text-xs font-bold text-[#F4F4F5]">
+                    <h4 className="text-xs font-bold text-[var(--color-ink-primary)]">
                       Failure Modes & Deterministic Recovery
                     </h4>
-                    <div className="overflow-x-auto rounded-lg border border-[#252530]">
+                    <div className="overflow-x-auto rounded-lg border border-[var(--border-hairline)]">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-[#17171F] text-[#A1A1AA]">
+                        <thead className="bg-[var(--color-surface-high)] text-[var(--color-text-muted)]">
                           <tr>
                             <th className="p-2.5">Symptom</th>
                             <th className="p-2.5">Root Cause</th>
                             <th className="p-2.5">Deterministic Fix</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#252530] bg-[#0D0D12]">
+                        <tbody className="divide-y divide-[var(--border-divider)] bg-[var(--color-surface-container)]">
                           {activePlaybook.failureModes.map((fm) => (
                             <tr key={fm.symptom}>
-                              <td className="p-2.5 font-semibold text-[#FCA5A5]">
+                              <td className="p-2.5 font-semibold text-[var(--color-status-danger-ink)]">
                                 {fm.symptom}
                               </td>
-                              <td className="p-2.5 text-[#A1A1AA]">
+                              <td className="p-2.5 text-[var(--color-text-muted)]">
                                 {fm.rootCause}
                               </td>
-                              <td className="p-2.5 text-[#D1FAE5]">
+                              <td className="p-2.5 text-[var(--color-status-ok-ink)]">
                                 {fm.deterministicFix}
                               </td>
                             </tr>
@@ -367,10 +367,10 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       key={cat.id}
                       type="button"
                       onClick={() => setRefCategory(cat.id)}
-                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                         refCategory === cat.id
-                          ? 'bg-[#38BDF8] text-[#06131F]'
-                          : 'bg-[#17171F] text-[#A1A1AA] hover:text-[#F4F4F5]'
+                          ? 'bg-[var(--color-accent-sky)] text-white'
+                          : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                       }`}
                     >
                       {cat.label}
@@ -388,14 +388,14 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter tools, /api/* routes, VRAM..."
-                    className="w-full min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   />
                 </div>
               </div>
 
               {filteredReferences.length === 0 ? (
-                <div className="rounded-xl bg-[#111116] border border-[#252530] p-8 text-center space-y-3">
-                  <p className="text-sm text-[#A1A1AA]">
+                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-8 text-center space-y-3">
+                  <p className="text-sm text-[var(--color-text-muted)]">
                     No tools or endpoints matched "{searchQuery}".
                   </p>
                   <button
@@ -404,7 +404,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       setRefCategory('all');
                       setSearchQuery('');
                     }}
-                    className="min-h-[38px] px-4 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-bold"
+                    className="min-h-[38px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-white text-xs font-bold"
                   >
                     Reset Filters
                   </button>
@@ -414,23 +414,23 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                   {filteredReferences.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-2"
+                      className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <code className="text-xs font-bold text-[#38BDF8]">
+                        <code className="text-xs font-bold text-[var(--color-accent-sky)]">
                           {item.name}
                         </code>
-                        <span className="text-[11px] font-mono text-[#A1A1AA] tabular-nums">
+                        <span className="text-[11px] font-mono text-[var(--color-text-muted)] tabular-nums">
                           {item.methodOrScope} · {item.metricBadge}
                         </span>
                       </div>
-                      <p className="text-xs text-[#E4E4E7] leading-relaxed">
+                      <p className="text-xs text-[var(--color-ink-soft)] leading-relaxed">
                         {item.summary}
                       </p>
-                      <div className="text-[11px] font-mono text-[#A1A1AA] bg-[#09090B] rounded p-2 overflow-x-auto">
+                      <div className="text-[11px] font-mono text-[var(--color-ink-soft)] bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded p-2 overflow-x-auto">
                         {item.parametersSchema}
                       </div>
-                      <p className="text-[11px] text-[#FDE68A]">
+                      <p className="text-[11px] text-[var(--color-accent-amber-ink)]">
                         Guardrail: {item.guardrailNote}
                       </p>
                     </div>
@@ -444,21 +444,21 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               {WIRE_DSL_SPECS.map((dsl) => (
                 <div
                   key={dsl.id}
-                  className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-2.5"
+                  className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[#F4F4F5]">
+                    <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
                       {dsl.name}
                     </h3>
-                    <span className="text-[11px] font-mono text-[#6EE7B7] tabular-nums">
+                    <span className="text-[11px] font-mono text-[var(--color-status-healthy)] tabular-nums">
                       {dsl.tokenReduction}
                     </span>
                   </div>
-                  <p className="text-xs text-[#A1A1AA]">{dsl.purpose}</p>
-                  <div className="text-[11px] text-[#38BDF8] font-mono">
+                  <p className="text-xs text-[var(--color-text-muted)]">{dsl.purpose}</p>
+                  <div className="text-[11px] text-[var(--color-accent-sky)] font-mono">
                     {dsl.codeLookupSummary}
                   </div>
-                  <pre className="rounded-lg bg-[#09090B] border border-[#252530] p-3 text-[11px] font-mono text-[#E4E4E7] overflow-x-auto">
+                  <pre className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto">
                     {dsl.samplePayload}
                   </pre>
                 </div>
@@ -466,45 +466,45 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
           </TabPanel>
 
           {/* TAB 4: SQLITE WAL + STRICT ARCHITECTURE */}
-          <TabPanel value="sqlite_arch" className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4">
+          <TabPanel value="sqlite_arch" className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4">
               <div className="space-y-1">
-                <h3 className="text-base font-bold text-[#F4F4F5]">
+                <h3 className="text-base font-bold text-[var(--color-ink-primary)]">
                   Built-In Node 22 SQLite (node:sqlite · WAL + STRICT Tables · Zero Firebase)
                 </h3>
-                <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                   NorthBarn Hub persists all isolated studio blueprints, Continuity Vault sheets, and Jarvis permanent rules directly to a local WAL-mode SQLite database on your RunPod persistent volume (/workspace/data/northbarn-hub.db) with zero cloud vendor lock-in.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs font-mono tabular-nums">
-                <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3">
-                  <div className="text-[#A1A1AA]">Engine & Journal</div>
-                  <div className="text-sm font-bold text-[#6EE7B7] mt-1">
+                <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3">
+                  <div className="text-[var(--color-text-muted)]">Engine & Journal</div>
+                  <div className="text-sm font-bold text-[var(--color-status-healthy)] mt-1">
                     {sqliteStatus?.engine ?? 'node:sqlite'} ·{' '}
                     {(sqliteStatus?.journalMode ?? 'wal').toUpperCase()}
                   </div>
                 </div>
-                <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3">
-                  <div className="text-[#A1A1AA]">Saved Rooms</div>
-                  <div className="text-sm font-bold text-[#F4F4F5] mt-1">
+                <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3">
+                  <div className="text-[var(--color-text-muted)]">Saved Rooms</div>
+                  <div className="text-sm font-bold text-[var(--color-ink-primary)] mt-1">
                     {sqliteStatus?.counts.rooms ?? 0} STRICT rows
                   </div>
                 </div>
-                <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3">
-                  <div className="text-[#A1A1AA]">Vault Entities</div>
-                  <div className="text-sm font-bold text-[#F4F4F5] mt-1">
+                <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3">
+                  <div className="text-[var(--color-text-muted)]">Vault Entities</div>
+                  <div className="text-sm font-bold text-[var(--color-ink-primary)] mt-1">
                     {sqliteStatus?.counts.entities ?? 0} STRICT rows
                   </div>
                 </div>
-                <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3">
-                  <div className="text-[#A1A1AA]">Agent Memories</div>
-                  <div className="text-sm font-bold text-[#F4F4F5] mt-1">
+                <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3">
+                  <div className="text-[var(--color-text-muted)]">Agent Memories</div>
+                  <div className="text-sm font-bold text-[var(--color-ink-primary)] mt-1">
                     {sqliteStatus?.counts.memories ?? 0} STRICT rows
                   </div>
                 </div>
               </div>
 
-              <pre className="rounded-lg bg-[#09090B] border border-[#252530] p-4 text-[11px] font-mono text-[#E4E4E7] overflow-x-auto">
+              <pre className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto">
 {`-- Active DB File: ${sqliteStatus?.dbPath ?? '/workspace/data/northbarn-hub.db'}
 -- RunPod Persistent Target: /workspace/data/northbarn-hub.db
 PRAGMA journal_mode = WAL;
