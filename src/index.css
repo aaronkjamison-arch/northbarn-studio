@@ -72,6 +72,7 @@
     --border-hairline: rgba(255, 255, 255, 0.08);
     --border-hairline-hover: rgba(255, 255, 255, 0.16);
     --border-divider: rgba(255, 255, 255, 0.06);
+    --hub-bottom-overlay-clearance: 7rem;
   }
 
   [data-theme='light'] {
@@ -125,6 +126,14 @@
   html,
   body {
     overflow-x: clip;
+  }
+
+  html {
+    scroll-padding-bottom: var(--hub-bottom-overlay-clearance);
+  }
+
+  #studio-main :is(a, button, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-bottom: var(--hub-bottom-overlay-clearance);
   }
 
   main[tabindex='-1']:focus:not(:focus-visible) {

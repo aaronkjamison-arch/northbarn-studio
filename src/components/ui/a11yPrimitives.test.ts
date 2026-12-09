@@ -26,6 +26,7 @@ import { AgentManualModal } from '../northbarn/AgentManualModal';
 import { GameStudioWorkspace } from '../northbarn/GameStudioWorkspace';
 import { AppWebStudioWorkspace } from '../northbarn/AppWebStudioWorkspace';
 import { StudioPageShell } from '../northbarn/StudioPageShell';
+import { UnifiedHubLanding } from '../northbarn/UnifiedHubLanding';
 import {
   clampFloatPosition,
   nudgeFloatPosition,
@@ -614,6 +615,72 @@ test('index.html and src/index.css enforce reflow and prefers-reduced-motion rul
   assert.match(rmMatch[1], /scroll-behavior:\s*auto\s*!important/);
   assert.match(rmMatch[1], /studio-slider::-webkit-slider-thumb:hover/);
   assert.match(rmMatch[1], /transform:\s*none/);
+});
+
+test('UnifiedHubLanding and src/index.css reserve bottom scroll clearance above the fixed Jarvis bar', () => {
+  const indexCss = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  assert.match(
+    indexCss,
+    /--hub-bottom-overlay-clearance:\s*7rem\s*;/,
+    'src/index.css must define --hub-bottom-overlay-clearance: 7rem in :root'
+  );
+  assert.match(
+    indexCss,
+    /html\s*\{[^}]*scroll-padding-bottom:\s*var\(--hub-bottom-overlay-clearance\)\s*;/,
+    'src/index.css must apply scroll-padding-bottom: var(--hub-bottom-overlay-clearance) on html'
+  );
+  assert.match(
+    indexCss,
+    /#studio-main\s+:is\(a,\s*button,\s*input,\s*select,\s*textarea,\s*summary,\s*\[tabindex\]\)\s*\{[^}]*scroll-margin-bottom:\s*var\(--hub-bottom-overlay-clearance\)\s*;/,
+    'src/index.css must apply scroll-margin-bottom: var(--hub-bottom-overlay-clearance) on focusable controls in #studio-main'
+  );
+
+  const noop = () => {};
+  const hubHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: createInitialNorthBarnMultiStudioState(),
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+
+  assert.match(
+    hubHtml,
+    /<div[^>]*class="[^"]*\boverflow-y-auto\b[^"]*\bscroll-pb-28\b[^"]*"/,
+    'UnifiedHubLanding scroll container must include scroll-pb-28'
+  );
+  assert.match(
+    hubHtml,
+    /<main[^>]*id="studio-main"[^>]*class="[^"]*\bpb-28\b[^"]*"/,
+    'UnifiedHubLanding main#studio-main must preserve pb-28 bottom padding'
+  );
 });
 
 function extractSliderInnerHtml(html: string): string {
