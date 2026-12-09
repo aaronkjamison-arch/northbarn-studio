@@ -14,13 +14,99 @@ concurrency:
 
 jobs:
   ci:
-    name: Lint, Test, and Build
+    name: Lint, Test, Build, and Bench
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: World Bible diff protection
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          BASE_SHA=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              BASE_SHA="$PUSH_BEFORE_SHA"
+            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE_SHA="$(git rev-parse HEAD~1)"
+            fi
+          fi
+
+          if [ -z "$BASE_SHA" ]; then
+            echo "No base commit available for diff check; skipping World Bible diff gate."
+            exit 0
+          fi
+
+          echo "Checking Where Starlight Falls World Bible diff protection against base $BASE_SHA..."
+
+          FAILED=0
+
+          # 1. Fail if any protected Where Starlight Falls World Bible asset or dedicated World Bible file is modified, renamed, or deleted.
+          PROTECTED_ASSETS=(
+            "src/assets/images/cast_aiyla_singer_1796693438851.jpg"
+            "src/assets/images/cast_twilight_ranger_1796693442353.jpg"
+            "src/assets/images/misty_shoreline_chorus_1796693438790.jpg"
+            "src/assets/images/prop_amber_lantern_1796693440487.jpg"
+            "src/assets/images/starlight_clearing_hero_1796693436652.jpg"
+            "src/assets/images/starlight_crown_bridge_1796693438004.jpg"
+          )
+
+          while IFS=$'\t' read -r status path1 path2; do
+            [ -z "$status" ] && continue
+            case "$status" in
+              M|D|T|R*)
+                for protected in "${PROTECTED_ASSETS[@]}"; do
+                  if [ "$path1" = "$protected" ] || [ "${path2:-}" = "$protected" ]; then
+                    echo "::error::Protected Where Starlight Falls World Bible asset was modified or deleted ($status): $path1"
+                    FAILED=1
+                  fi
+                done
+                if printf '%s\n%s\n' "$path1" "${path2:-}" | grep -iEq '(world[-_ ]?bible|where[-_ ]?starlight[-_ ]?falls)'; then
+                  echo "::error::Protected World Bible file was modified or deleted ($status): $path1"
+                  FAILED=1
+                fi
+                ;;
+            esac
+          done < <(git diff --name-status "$BASE_SHA" HEAD)
+
+          # 2. Fail if canonical Where Starlight Falls World Bible rules in server.ts were edited or deleted.
+          if git cat-file -e "${BASE_SHA}:server.ts" 2>/dev/null; then
+            BASE_RULES="$(git show "${BASE_SHA}:server.ts" | awk '/Hard World Bible Rules:/,/`/')"
+            HEAD_RULES="$(git show "HEAD:server.ts" | awk '/Hard World Bible Rules:/,/`/')"
+            if [ -n "$BASE_RULES" ] && [ "$BASE_RULES" != "$HEAD_RULES" ]; then
+              echo "::error::Canonical Where Starlight Falls Hard World Bible Rules in server.ts were modified or deleted."
+              FAILED=1
+            fi
+          fi
+
+          # 3. Fail if canonical WHERE_STARLIGHT_FALLS_12_BEATS in src/hub/northBarnStudioStore.ts was edited or deleted.
+          if git cat-file -e "${BASE_SHA}:src/hub/northBarnStudioStore.ts" 2>/dev/null; then
+            BASE_BEATS="$(git show "${BASE_SHA}:src/hub/northBarnStudioStore.ts" | awk '/export const WHERE_STARLIGHT_FALLS_12_BEATS:/,/^];$/')"
+            HEAD_BEATS="$(git show "HEAD:src/hub/northBarnStudioStore.ts" | awk '/export const WHERE_STARLIGHT_FALLS_12_BEATS:/,/^];$/')"
+            if [ -n "$BASE_BEATS" ] && [ "$BASE_BEATS" != "$HEAD_BEATS" ]; then
+              echo "::error::Canonical WHERE_STARLIGHT_FALLS_12_BEATS World Bible canon in src/hub/northBarnStudioStore.ts was modified or deleted."
+              FAILED=1
+            fi
+          fi
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "World Bible diff protection gate FAILED. Revert edits/deletions to Where Starlight Falls World Bible files."
+            exit 1
+          fi
+
+          echo "World Bible diff protection gate PASSED."
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -39,3 +125,6 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Run performance benchmarks
+        run: npm run bench
