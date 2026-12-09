@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  POD_PINNED_REPOS,
   build48GbComfyWorkflow,
   build48GbPodBootstrapScript,
   buildAutoStyleSwitchWorkflow,
@@ -136,6 +137,14 @@ test('parseComfySystemStats and estimate48GbJobRun classify T4 vs 48 GB Sweet Sp
   assert.equal(bootScript.includes('--highvram \\\n'), false);
   assert.equal(bootScript.includes('comfyAuthProxy.ts'), true);
   assert.equal(bootScript.includes('hmac.compare_digest'), true);
+  assert.equal(/curl[^\n|]*\|\s*(?:ba)?sh/i.test(bootScript), false);
+  assert.equal(bootScript.includes('checkout --detach'), true);
+  assert.equal(bootScript.includes('rev-parse HEAD'), true);
+  for (const repo of Object.values(POD_PINNED_REPOS)) {
+    assert.match(repo.commit, /^[0-9a-f]{40}$/);
+    assert.equal(bootScript.includes(repo.url), true);
+    assert.equal(bootScript.includes(repo.commit), true);
+  }
 });
 
 test('Zero-API ComfyUI Automatic Style Switch compiles Qwen-Image-Edit 2511 and FLUX.1 Kontext Dev within 48 GB', () => {
@@ -1134,6 +1143,34 @@ test('build48GbPodBootstrapScript binds ComfyUI to 127.0.0.1:8189 behind constan
       { mode: 0o755 }
     );
 
+    // Stub git for pre-created workspace directories so pinned SHA verification succeeds offline
+    fs.writeFileSync(
+      path.join(binDir, 'git'),
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = "-C" ]; then
+  dir="$2"
+  shift 2
+  case "$1" in
+    cat-file)
+      exit 0
+      ;;
+    checkout)
+      sha="\${@: -1}"
+      printf '%s\\n' "\${sha}" > "\${dir}/.fake_head"
+      exit 0
+      ;;
+    rev-parse)
+      cat "\${dir}/.fake_head"
+      exit 0
+      ;;
+  esac
+fi
+exit 0
+`,
+      { mode: 0o755 }
+    );
+
     // Fake ComfyUI/main.py: records CLI args and serves loopback HTTP on the passed --listen / --port
     const fakeComfyPy = `
 import http.server, json, pathlib, sys
@@ -1290,6 +1327,318 @@ ReusableServer((listen_host, listen_port), FakeComfy).serve_forever()
         });
       });
     }
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+const TEST_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function writeOfflineBootShims(
+  binDir: string,
+  logDir: string,
+  options: {
+    nodeMajor?: number;
+    mismatchRevParse?: boolean;
+  } = {}
+): void {
+  const curlMarker = path.join(logDir, 'curl_pipe_bash_marker.txt');
+  const gitLog = path.join(logDir, 'git_calls.log');
+  const pythonLog = path.join(logDir, 'python_calls.log');
+  const npmLog = path.join(logDir, 'npm_calls.log');
+
+  fs.writeFileSync(
+    path.join(binDir, 'nvidia-smi'),
+    '#!/usr/bin/env bash\nif [[ "$*" == *"memory.total"* ]]; then echo "49140"; else echo "NVIDIA L40S"; fi\n',
+    { mode: 0o755 }
+  );
+
+  // curl shim emits an inert marker script (to -o file or stdout) so any `curl | bash` would create curl_pipe_bash_marker.txt
+  fs.writeFileSync(
+    path.join(binDir, 'curl'),
+    `#!/usr/bin/env bash
+set -euo pipefail
+out_file=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ] || [ "$1" = "--output" ]; then
+    out_file="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+payload='echo UNVERIFIED_REMOTE_SCRIPT_EXECUTED > "${curlMarker}"'
+if [ -n "\${out_file}" ]; then
+  printf '%s\\n' "\${payload}" > "\${out_file}"
+else
+  printf '%s\\n' "\${payload}"
+fi
+`,
+    { mode: 0o755 }
+  );
+
+  fs.writeFileSync(
+    path.join(binDir, 'git'),
+    `#!/usr/bin/env bash
+set -euo pipefail
+printf 'git %s\\n' "$*" >> "${gitLog}"
+if [ "$1" = "clone" ]; then
+  target="\${@: -1}"
+  mkdir -p "\${target}"
+  exit 0
+fi
+if [ "$1" = "-C" ]; then
+  dir="$2"
+  shift 2
+  case "$1" in
+    cat-file)
+      exit 0
+      ;;
+    fetch)
+      exit 0
+      ;;
+    checkout)
+      sha="\${@: -1}"
+      mkdir -p "\${dir}"
+      printf '%s\\n' "\${sha}" > "\${dir}/.fake_head"
+      exit 0
+      ;;
+    rev-parse)
+      if [ "${options.mismatchRevParse ? '1' : '0'}" = "1" ]; then
+        echo "0000000000000000000000000000000000000000"
+      else
+        cat "\${dir}/.fake_head"
+      fi
+      exit 0
+      ;;
+  esac
+fi
+exit 0
+`,
+    { mode: 0o755 }
+  );
+
+  fs.writeFileSync(
+    path.join(binDir, 'python3'),
+    `#!/usr/bin/env bash
+set -euo pipefail
+printf 'python3 %s\\n' "$*" >> "${pythonLog}"
+if [ "\${1:-}" = "-c" ]; then
+  exit 1
+fi
+exit 0
+`,
+    { mode: 0o755 }
+  );
+
+  fs.writeFileSync(
+    path.join(binDir, 'npm'),
+    `#!/usr/bin/env bash
+set -euo pipefail
+printf 'npm %s\\n' "$*" >> "${npmLog}"
+if [ "\${1:-}" = "ci" ]; then
+  mkdir -p node_modules
+fi
+exit 0
+`,
+    { mode: 0o755 }
+  );
+
+  if (options.nodeMajor !== undefined) {
+    fs.writeFileSync(
+      path.join(binDir, 'node'),
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [ "\${1:-}" = "-p" ]; then
+  echo "${options.nodeMajor}"
+  exit 0
+fi
+exit 0
+`,
+      { mode: 0o755 }
+    );
+  }
+}
+
+test('start-pod.sh offline PATH-shim verification blocks curl|bash, fails fast on Node SHA-256 mismatch, pins 4 repos, and enforces pip --require-hashes + npm ci', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Offline bash execution test requires POSIX bash');
+    return;
+  }
+
+  const startPodSource = path.join(TEST_REPO_ROOT, 'start-pod.sh');
+  const syntax = await runProcessToCompletion('bash', ['-n', startPodSource], { ...process.env });
+  assert.equal(syntax.code, 0, `bash -n start-pod.sh failed: ${syntax.stderr}`);
+
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-startpod-verify-'));
+  try {
+    // 1) Node.js < 22 triggers tarball download -> tampered payload fails fast on SHA-256 mismatch without executing payload
+    const mismatchBin = path.join(runDir, 'bin-node-mismatch');
+    const mismatchLogs = path.join(runDir, 'logs-node-mismatch');
+    const mismatchWorkspace = path.join(runDir, 'ws-node-mismatch');
+    fs.mkdirSync(mismatchBin, { recursive: true });
+    fs.mkdirSync(mismatchLogs, { recursive: true });
+    writeOfflineBootShims(mismatchBin, mismatchLogs, { nodeMajor: 20 });
+
+    const mismatchRes = await runProcessToCompletion('bash', [startPodSource], {
+      ...process.env,
+      PATH: `${mismatchBin}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: mismatchWorkspace,
+      NORTHBARN_API_TOKEN: 'test-pod-token-1234',
+      NODE_INSTALL_PREFIX: path.join(runDir, 'node-prefix'),
+    });
+    assert.notEqual(mismatchRes.code, 0, 'Expected non-zero exit on Node.js tarball SHA-256 mismatch');
+    assert.match(mismatchRes.stderr, /SHA-256/i);
+    assert.equal(fs.existsSync(path.join(mismatchLogs, 'curl_pipe_bash_marker.txt')), false);
+
+    // 2) Fresh persistent volume with Node 22: clones & checks out all 4 pinned 40-hex SHAs, runs pip --require-hashes and npm ci
+    const podBin = path.join(runDir, 'bin-pod');
+    const podLogs = path.join(runDir, 'logs-pod');
+    const podWorkspace = path.join(runDir, 'ws-pod');
+    const hubDir = path.join(runDir, 'hub');
+    fs.mkdirSync(podBin, { recursive: true });
+    fs.mkdirSync(podLogs, { recursive: true });
+    fs.mkdirSync(hubDir, { recursive: true });
+
+    fs.copyFileSync(startPodSource, path.join(hubDir, 'start-pod.sh'));
+    fs.copyFileSync(path.join(TEST_REPO_ROOT, 'package.json'), path.join(hubDir, 'package.json'));
+    fs.copyFileSync(path.join(TEST_REPO_ROOT, 'package-lock.json'), path.join(hubDir, 'package-lock.json'));
+    fs.copyFileSync(
+      path.join(TEST_REPO_ROOT, 'requirements-pod.lock'),
+      path.join(hubDir, 'requirements-pod.lock')
+    );
+
+    writeOfflineBootShims(podBin, podLogs, { nodeMajor: 22 });
+
+    const podEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${podBin}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: podWorkspace,
+      NORTHBARN_API_TOKEN: 'test-pod-token-1234',
+    };
+    const podRes = await runProcessToCompletion('bash', [path.join(hubDir, 'start-pod.sh')], podEnv);
+    assert.equal(podRes.code, 0, `start-pod.sh failed: ${podRes.stderr}\n${podRes.stdout}`);
+
+    assert.equal(fs.existsSync(path.join(podLogs, 'curl_pipe_bash_marker.txt')), false);
+
+    const gitLogLines = fs
+      .readFileSync(path.join(podLogs, 'git_calls.log'), 'utf8')
+      .trim()
+      .split('\n');
+    const cloneCalls = gitLogLines.filter((line) => /^git clone /.test(line));
+    const checkoutCalls = gitLogLines.filter((line) =>
+      /^git -C .* checkout --detach [0-9a-f]{40}\b/.test(line)
+    );
+    assert.equal(cloneCalls.length, 4);
+    assert.equal(checkoutCalls.length, 4);
+    for (const repo of Object.values(POD_PINNED_REPOS)) {
+      assert.ok(
+        checkoutCalls.some((line) => line.includes(repo.commit)),
+        `Expected checkout for ${repo.name} (${repo.commit})`
+      );
+    }
+
+    const pythonLog = fs.readFileSync(path.join(podLogs, 'python_calls.log'), 'utf8');
+    assert.equal(
+      pythonLog.includes(
+        `python3 -m pip install --no-cache-dir --require-hashes -r ${path.join(hubDir, 'requirements-pod.lock')}`
+      ),
+      true
+    );
+    assert.equal(pythonLog.includes('--listen 127.0.0.1 --port 8189'), true);
+    assert.equal(pythonLog.includes('--highvram'), false);
+
+    const npmLog = fs.readFileSync(path.join(podLogs, 'npm_calls.log'), 'utf8');
+    assert.equal(npmLog.includes('npm ci'), true);
+    assert.equal(npmLog.includes('npm install'), false);
+
+    // 3) Re-run on existing persistent volume: preserves /workspace/models and still checks out all 4 pinned SHAs
+    const sentinelModel = path.join(podWorkspace, 'models', 'sentinel.safetensors');
+    fs.writeFileSync(sentinelModel, 'weights-v1');
+    fs.writeFileSync(path.join(podLogs, 'git_calls.log'), '');
+
+    const rerunRes = await runProcessToCompletion('bash', [path.join(hubDir, 'start-pod.sh')], podEnv);
+    assert.equal(rerunRes.code, 0, `start-pod.sh rerun failed: ${rerunRes.stderr}`);
+    assert.equal(fs.readFileSync(sentinelModel, 'utf8'), 'weights-v1');
+
+    const rerunCheckoutCalls = fs
+      .readFileSync(path.join(podLogs, 'git_calls.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => /^git -C .* checkout --detach [0-9a-f]{40}\b/.test(line));
+    assert.equal(rerunCheckoutCalls.length, 4);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('build48GbPodBootstrapScript offline PATH-shim verification pins all 4 repos to 40-hex SHAs and fails closed on commit mismatch', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Offline bash execution test requires POSIX bash');
+    return;
+  }
+
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-genboot-verify-'));
+  try {
+    const scriptPath = path.join(runDir, 'northbarn_48gb_boot.sh');
+    fs.writeFileSync(scriptPath, build48GbPodBootstrapScript(), { mode: 0o755 });
+
+    const syntax = await runProcessToCompletion('bash', ['-n', scriptPath], { ...process.env });
+    assert.equal(syntax.code, 0, `bash -n failed: ${syntax.stderr}`);
+
+    // 1) Fresh volume run with PATH shims
+    const genBin = path.join(runDir, 'bin-gen');
+    const genLogs = path.join(runDir, 'logs-gen');
+    const genWorkspace = path.join(runDir, 'ws-gen');
+    fs.mkdirSync(genBin, { recursive: true });
+    fs.mkdirSync(genLogs, { recursive: true });
+    writeOfflineBootShims(genBin, genLogs, { nodeMajor: 22 });
+
+    const genRes = await runProcessToCompletion('bash', [scriptPath], {
+      ...process.env,
+      PATH: `${genBin}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: genWorkspace,
+      CLOUD_GPU_AUTH_TOKEN: 'test-bootstrap-token-5678',
+      NORTHBARN_HUB_DIR: path.join(runDir, 'no-hub'),
+    });
+    assert.equal(genRes.code, 0, `Bootstrap script failed: ${genRes.stderr}\n${genRes.stdout}`);
+    assert.equal(fs.existsSync(path.join(genLogs, 'curl_pipe_bash_marker.txt')), false);
+
+    const gitLogLines = fs
+      .readFileSync(path.join(genLogs, 'git_calls.log'), 'utf8')
+      .trim()
+      .split('\n');
+    const cloneCalls = gitLogLines.filter((line) => /^git clone /.test(line));
+    const checkoutCalls = gitLogLines.filter((line) =>
+      /^git -C .* checkout --detach [0-9a-f]{40}\b/.test(line)
+    );
+    assert.equal(cloneCalls.length, 4);
+    assert.equal(checkoutCalls.length, 4);
+    for (const repo of Object.values(POD_PINNED_REPOS)) {
+      assert.ok(
+        checkoutCalls.some((line) => line.includes(repo.commit)),
+        `Expected checkout for ${repo.name} (${repo.commit})`
+      );
+    }
+
+    // 2) Mismatched rev-parse HEAD must abort before launching ComfyUI
+    const badBin = path.join(runDir, 'bin-bad');
+    const badLogs = path.join(runDir, 'logs-bad');
+    const badWorkspace = path.join(runDir, 'ws-bad');
+    fs.mkdirSync(badBin, { recursive: true });
+    fs.mkdirSync(badLogs, { recursive: true });
+    writeOfflineBootShims(badBin, badLogs, { nodeMajor: 22, mismatchRevParse: true });
+
+    const badRes = await runProcessToCompletion('bash', [scriptPath], {
+      ...process.env,
+      PATH: `${badBin}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: badWorkspace,
+      CLOUD_GPU_AUTH_TOKEN: 'test-bootstrap-token-5678',
+      NORTHBARN_HUB_DIR: path.join(runDir, 'no-hub'),
+    });
+    assert.notEqual(badRes.code, 0, 'Expected non-zero exit when rev-parse HEAD does not match pinned SHA');
+    assert.match(badRes.stderr, /Commit verification failed/i);
+    assert.equal(fs.existsSync(path.join(badLogs, 'python_calls.log')), false);
+  } finally {
     fs.rmSync(runDir, { recursive: true, force: true });
   }
 });

@@ -465,29 +465,64 @@ test('server.ts preserves zero-friction local 127.0.0.1 development when no NORT
   }
 });
 
-test('start-pod.sh validates NORTHBARN_API_TOKEN fail-fast, binds ComfyUI to 127.0.0.1:8189, and launches the :8188 Bearer proxy', () => {
+test('start-pod.sh validates NORTHBARN_API_TOKEN fail-fast, pins upstream dependencies, binds ComfyUI to 127.0.0.1:8189, and launches the :8188 Bearer proxy', () => {
   const scriptPath = path.join(REPO_ROOT, 'start-pod.sh');
   const script = fs.readFileSync(scriptPath, 'utf8');
 
   // Preserve LF line endings
   assert.equal(script.includes('\r\n'), false);
 
-  // Fail-fast NORTHBARN_API_TOKEN validation right after VRAM check and before cloning/installing/launching
+  // Fail-fast NORTHBARN_API_TOKEN validation right after VRAM check and before downloading/cloning/installing/launching
   const vramCheckIdx = script.indexOf('nvidia-smi');
   const tokenCheckIdx = script.indexOf('NORTHBARN_API_TOKEN');
+  const curlIdx = script.indexOf('curl ');
   const gitCloneIdx = script.indexOf('git clone');
   const comfyLaunchIdx = script.indexOf('main.py');
-  const npmInstallIdx = script.indexOf('npm install');
+  const npmCiIdx = script.indexOf('npm ci');
   assert.ok(vramCheckIdx >= 0);
   assert.ok(tokenCheckIdx > vramCheckIdx);
+  assert.ok(curlIdx > tokenCheckIdx);
   assert.ok(tokenCheckIdx < gitCloneIdx);
   assert.ok(tokenCheckIdx < comfyLaunchIdx);
-  assert.ok(tokenCheckIdx < npmInstallIdx);
+  assert.ok(tokenCheckIdx < npmCiIdx);
 
-  // ComfyUI bound strictly to 127.0.0.1:8189
+  // No unverified curl | bash or NodeSource setup script
+  assert.equal(/curl[^\n|]*\|\s*(?:ba)?sh/i.test(script), false);
+  assert.equal(script.includes('deb.nodesource.com/setup_'), false);
+
+  // Pinned, SHA-256-verified official Node.js 22 LTS tarball
+  assert.match(script, /NODE_VERSION="22\.\d+\.\d+"/);
+  assert.match(script, /NODE_SHA256_X64="[0-9a-f]{64}"/);
+  assert.match(script, /NODE_SHA256_ARM64="[0-9a-f]{64}"/);
+  assert.equal(script.includes('sha256sum -c -'), true);
+
+  // Pinned 40-hex commit SHAs for ComfyUI and all three custom nodes with detached checkout + HEAD verification
+  assert.match(script, /COMFYUI_COMMIT="[0-9a-f]{40}"/);
+  assert.match(script, /VHS_COMMIT="[0-9a-f]{40}"/);
+  assert.match(script, /KJNODES_COMMIT="[0-9a-f]{40}"/);
+  assert.match(script, /SEEDVR2_COMMIT="[0-9a-f]{40}"/);
+  assert.equal(script.includes('checkout --detach'), true);
+  assert.equal(script.includes('rev-parse HEAD'), true);
+
+  // Lockfile and hash enforcement for npm and pip
+  assert.equal(script.includes('npm ci'), true);
+  assert.equal(script.includes('npm install'), false);
+  assert.equal(
+    script.includes('python3 -m pip install --no-cache-dir --require-hashes -r "${POD_REQUIREMENTS_LOCK}"'),
+    true
+  );
+  assert.equal(/pip install[^\n]*\|\|\s*true/.test(script), false);
+
+  const lockfilePath = path.join(REPO_ROOT, 'requirements-pod.lock');
+  assert.equal(fs.existsSync(lockfilePath), true);
+  const lockfile = fs.readFileSync(lockfilePath, 'utf8');
+  assert.match(lockfile, /--hash=sha256:[0-9a-f]{64}/);
+
+  // ComfyUI bound strictly to 127.0.0.1:8189 and --highvram omitted
   assert.equal(script.includes('--listen 127.0.0.1'), true);
   assert.equal(script.includes('--port 8189'), true);
   assert.equal(script.includes('--listen 0.0.0.0'), false);
+  assert.equal(script.includes('--highvram \\\n'), false);
   assert.equal(
     script.includes('export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8189"'),
     true

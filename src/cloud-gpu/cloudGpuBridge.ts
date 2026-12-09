@@ -1482,17 +1482,42 @@ export function buildAutoStyleSwitchWorkflow(
   });
 }
 
+export const POD_PINNED_REPOS = {
+  comfyUi: {
+    name: 'ComfyUI',
+    url: 'https://github.com/comfyanonymous/ComfyUI.git',
+    commit: 'f45d1ff5174be3a5afe6fa5e4921434438075069',
+  },
+  videoHelperSuite: {
+    name: 'ComfyUI-VideoHelperSuite',
+    url: 'https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git',
+    commit: '775ae691ecbab6a6d09a2c186f95d130cf8a10d3',
+  },
+  kjNodes: {
+    name: 'ComfyUI-KJNodes',
+    url: 'https://github.com/kijai/ComfyUI-KJNodes.git',
+    commit: '7e3db9e2f50d5ac05dfe1d317fdd8baaf10c6365',
+  },
+  seedVr2: {
+    name: 'ComfyUI-SeedVR2_VideoUpscaler',
+    url: 'https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git',
+    commit: 'f7362118d67db1045f4374428a0f5c814c7d0b7a',
+  },
+} as const;
+
 /**
  * Generates a ready-to-run 48 GB RunPod / Vast.ai startup script (A40, L40S, RTX 6000 Ada)
  * configured without --highvram so dual-14B Wan 2.2 VACE & SeedVR2 4K never OOM.
- * Fails closed unless CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN is set, binds ComfyUI
- * strictly to 127.0.0.1:8189, and fronts 0.0.0.0:8188 with a constant-time Bearer proxy.
+ * Fails closed unless CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN is set, pins ComfyUI
+ * and custom nodes to immutable 40-hex commit SHAs, binds ComfyUI strictly to 127.0.0.1:8189,
+ * and fronts 0.0.0.0:8188 with a constant-time Bearer proxy.
  */
 export function build48GbPodBootstrapScript(): string {
   return `#!/usr/bin/env bash
 # North Barn Studio — 48 GB Creative Sweet Spot Worker (A40 / L40S / RTX 6000 Ada)
 # Persistent Volume layout: /workspace/models & /workspace/cache
 # Security: Fails closed without CLOUD_GPU_AUTH_TOKEN (or NORTHBARN_API_TOKEN),
+# pins ComfyUI + custom nodes to immutable 40-hex commit SHAs,
 # binds ComfyUI strictly to 127.0.0.1:8189, and fronts 0.0.0.0:8188 with Bearer auth.
 set -euo pipefail
 
@@ -1536,20 +1561,48 @@ export TORCHINDUCTOR_CACHE_DIR="\${WORKSPACE_DIR}/cache/torchinductor"
 export TRITON_CACHE_DIR="\${WORKSPACE_DIR}/cache/triton"
 mkdir -p "\${HF_HOME}" "\${TORCHINDUCTOR_CACHE_DIR}" "\${TRITON_CACHE_DIR}" "\${WORKSPACE_DIR}/models"
 
-if [ ! -d "\${WORKSPACE_DIR}/ComfyUI" ]; then
-  git clone https://github.com/comfyanonymous/ComfyUI.git "\${WORKSPACE_DIR}/ComfyUI"
-fi
+COMFYUI_REPO="${POD_PINNED_REPOS.comfyUi.url}"
+COMFYUI_COMMIT="${POD_PINNED_REPOS.comfyUi.commit}"
+VHS_REPO="${POD_PINNED_REPOS.videoHelperSuite.url}"
+VHS_COMMIT="${POD_PINNED_REPOS.videoHelperSuite.commit}"
+KJNODES_REPO="${POD_PINNED_REPOS.kjNodes.url}"
+KJNODES_COMMIT="${POD_PINNED_REPOS.kjNodes.commit}"
+SEEDVR2_REPO="${POD_PINNED_REPOS.seedVr2.url}"
+SEEDVR2_COMMIT="${POD_PINNED_REPOS.seedVr2.commit}"
+
+sync_pinned_repo() {
+  local repo_url="$1"
+  local target_dir="$2"
+  local pinned_sha="$3"
+
+  if [[ ! "\${pinned_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "ERROR: Invalid pinned commit SHA for \${target_dir}: \${pinned_sha}" >&2
+    exit 1
+  fi
+
+  if [ ! -d "\${target_dir}" ]; then
+    git clone "\${repo_url}" "\${target_dir}"
+  else
+    if ! git -C "\${target_dir}" cat-file -e "\${pinned_sha}^{commit}" 2>/dev/null; then
+      git -C "\${target_dir}" fetch --tags origin "\${pinned_sha}" || git -C "\${target_dir}" fetch --tags origin
+    fi
+  fi
+
+  git -C "\${target_dir}" checkout --detach "\${pinned_sha}"
+  local actual_sha
+  actual_sha="$(git -C "\${target_dir}" rev-parse HEAD)"
+  if [ "\${actual_sha}" != "\${pinned_sha}" ]; then
+    echo "ERROR: Commit verification failed for \${target_dir}: expected \${pinned_sha}, got \${actual_sha}" >&2
+    exit 1
+  fi
+}
+
+sync_pinned_repo "\${COMFYUI_REPO}" "\${WORKSPACE_DIR}/ComfyUI" "\${COMFYUI_COMMIT}"
 
 mkdir -p "\${WORKSPACE_DIR}/ComfyUI/custom_nodes"
-for repo in \\
-  "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git" \\
-  "https://github.com/kijai/ComfyUI-KJNodes.git" \\
-  "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"; do
-  name="$(basename "\${repo}" .git)"
-  if [ ! -d "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/\${name}" ]; then
-    git clone "\${repo}" "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/\${name}"
-  fi
-done
+sync_pinned_repo "\${VHS_REPO}" "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/ComfyUI-VideoHelperSuite" "\${VHS_COMMIT}"
+sync_pinned_repo "\${KJNODES_REPO}" "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/ComfyUI-KJNodes" "\${KJNODES_COMMIT}"
+sync_pinned_repo "\${SEEDVR2_REPO}" "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/ComfyUI-SeedVR2_VideoUpscaler" "\${SEEDVR2_COMMIT}"
 
 SAGE_FLAG=""
 if python3 -c "import sageattention" >/dev/null 2>&1; then
