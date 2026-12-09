@@ -37,6 +37,13 @@ function buildIsolatedServerEnv(
 ): NodeJS.ProcessEnv {
   const emptyDotenvPath = path.join(tmpDir, '.env.empty');
   fs.writeFileSync(emptyDotenvPath, '', 'utf8');
+  const fixtureDistDir = path.join(tmpDir, 'dist');
+  fs.mkdirSync(fixtureDistDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(fixtureDistDir, 'index.html'),
+    '<!doctype html><html><body>NorthBarn Test Dist</body></html>',
+    'utf8'
+  );
 
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -57,6 +64,7 @@ function buildIsolatedServerEnv(
   return {
     ...env,
     DOTENV_CONFIG_PATH: emptyDotenvPath,
+    NORTHBARN_DIST_DIR: fixtureDistDir,
     ...overrides,
   };
 }
