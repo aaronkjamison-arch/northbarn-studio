@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -844,6 +845,218 @@ test('PUT /api/hub/rooms/:studioId returns HTTP 413 for oversized roomExtra and 
     });
   } finally {
     if (child) await stopChild(child);
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('loadSnapshot ordered queries use updated_at indexes without temp B-tree sorts while preserving composite indexes', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-plan-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+
+  const store = new NorthBarnSqliteHubStore(dbFile);
+  try {
+    store.upsertContinuityEntitiesBatch([
+      { id: 'ent_1', studioId: 'film', name: 'Entity 1', imageUrl: '' },
+      { id: 'ent_2', studioId: 'game', name: 'Entity 2', imageUrl: '' },
+      { id: 'ent_3', studioId: 'app', name: 'Entity 3', imageUrl: '' },
+    ]);
+    store.upsertAgentMemory({
+      id: 'mem_1',
+      targetScope: 'film',
+      kind: 'rule',
+      role: 'user',
+      title: 'Rule 1',
+      text: 'Keep silent acting on.',
+    });
+    store.upsertAgentMemory({
+      id: 'mem_2',
+      targetScope: 'game',
+      kind: 'note',
+      role: 'jarvis',
+      title: 'Note 2',
+      text: 'Fair play physics locked.',
+    });
+  } finally {
+    store.close();
+  }
+
+  const inspectDb = new DatabaseSync(dbFile);
+  try {
+    const indexes = inspectDb
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name ASC`
+      )
+      .all()
+      .map((row) => String(row.name));
+
+    assert.deepEqual(indexes, [
+      'idx_agent_memories_scope',
+      'idx_agent_memories_updated_at',
+      'idx_continuity_entities_studio',
+      'idx_continuity_entities_updated_at',
+    ]);
+
+    const entityPlan = inspectDb
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT * FROM continuity_entities ORDER BY updated_at DESC LIMIT 200'
+      )
+      .all()
+      .map((row) => String(row.detail ?? ''))
+      .join(' | ');
+
+    assert.match(entityPlan, /idx_continuity_entities_updated_at/i);
+    assert.doesNotMatch(entityPlan, /USE TEMP B-TREE FOR ORDER BY/i);
+
+    const memoryPlan = inspectDb
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT * FROM agent_memories ORDER BY updated_at ASC LIMIT 300'
+      )
+      .all()
+      .map((row) => String(row.detail ?? ''))
+      .join(' | ');
+
+    assert.match(memoryPlan, /idx_agent_memories_updated_at/i);
+    assert.doesNotMatch(memoryPlan, /USE TEMP B-TREE FOR ORDER BY/i);
+  } finally {
+    inspectDb.close();
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('getStatus counts remain accurate across writes, upserts, deletes, and rolled-back batches', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-counts-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    const initial = store.getStatus();
+    assert.equal(initial.engine, 'node:sqlite');
+    assert.equal(initial.journalMode, 'wal');
+    assert.equal(initial.foreignKeysEnabled, true);
+    assert.deepEqual(initial.strictTables, [
+      'studio_rooms',
+      'continuity_entities',
+      'agent_memories',
+    ]);
+    assert.deepEqual(initial.counts, {
+      rooms: 0,
+      entities: 0,
+      memories: 0,
+      total: 0,
+    });
+
+    // Writes across all three tables
+    store.upsertStudioRoom({ studioId: 'film', projectTitle: 'Film v1' });
+    store.upsertStudioRoom({ studioId: 'game', projectTitle: 'Game v1' });
+    // Overwriting an existing room must not inflate count
+    store.upsertStudioRoom({ studioId: 'film', projectTitle: 'Film v2' });
+
+    store.upsertContinuityEntity({
+      id: 'ent_solo',
+      studioId: 'film',
+      name: 'Solo Sheet',
+    });
+    store.upsertContinuityEntitiesBatch([
+      { id: 'ent_batch_1', studioId: 'game', name: 'Batch 1' },
+      { id: 'ent_batch_2', studioId: 'app', name: 'Batch 2' },
+    ]);
+
+    store.upsertAgentMemory({
+      id: 'mem_a',
+      targetScope: 'hub',
+      kind: 'rule',
+      role: 'user',
+      title: 'Rule A',
+      text: 'Preserve continuity.',
+    });
+    store.upsertAgentMemory({
+      id: 'mem_b',
+      targetScope: 'film',
+      kind: 'note',
+      role: 'jarvis',
+      title: 'Note B',
+      text: 'Lighting locked.',
+    });
+    // Overwriting an existing memory must not inflate count
+    store.upsertAgentMemory({
+      id: 'mem_b',
+      targetScope: 'film',
+      kind: 'note',
+      role: 'jarvis',
+      title: 'Note B Revised',
+      text: 'Lighting locked v2.',
+    });
+
+    assert.deepEqual(store.getStatus().counts, {
+      rooms: 2,
+      entities: 3,
+      memories: 2,
+      total: 7,
+    });
+
+    // Rolled-back batch due to invalid imageUrl must not change counts
+    assert.throws(
+      () =>
+        store.upsertContinuityEntitiesBatch([
+          { id: 'ent_rollback_ok_1', studioId: 'film', name: 'Will Roll Back' },
+          {
+            id: 'ent_rollback_bad_img',
+            studioId: 'film',
+            name: 'Bad Image',
+            imageUrl: 'javascript:alert(1)',
+          },
+        ]),
+      ContinuityImageRejectedError
+    );
+
+    assert.deepEqual(store.getStatus().counts, {
+      rooms: 2,
+      entities: 3,
+      memories: 2,
+      total: 7,
+    });
+
+    // Rolled-back batch due to invalid studioId must not change counts
+    assert.throws(
+      () =>
+        store.upsertContinuityEntitiesBatch([
+          { id: 'ent_rollback_ok_2', studioId: 'game', name: 'Will Roll Back' },
+          { id: 'ent_rollback_bad_studio', studioId: 'invalid_studio', name: 'Bad Studio' },
+        ]),
+      /Invalid studioId/
+    );
+
+    assert.deepEqual(store.getStatus().counts, {
+      rooms: 2,
+      entities: 3,
+      memories: 2,
+      total: 7,
+    });
+
+    // Deletes (existing and nonexistent)
+    assert.equal(store.deleteContinuityEntity('ent_batch_1'), true);
+    assert.equal(store.deleteContinuityEntity('does_not_exist'), false);
+    assert.equal(store.deleteAgentMemory('mem_a'), true);
+    assert.equal(store.deleteAgentMemory('does_not_exist'), false);
+
+    assert.deepEqual(store.getStatus().counts, {
+      rooms: 2,
+      entities: 2,
+      memories: 1,
+      total: 5,
+    });
+  } finally {
+    store.close();
     fs.rmSync(tmpDir, {
       recursive: true,
       force: true,
