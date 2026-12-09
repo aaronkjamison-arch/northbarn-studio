@@ -18,6 +18,7 @@ import {
   type DeterministicAntiCheatSweepReport,
 } from '../../physics-engine/aiTrainer';
 import { VaultImage } from './VaultImage';
+import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
 import { StatusRegion } from '../ui/StatusRegion';
 
@@ -197,9 +198,12 @@ export function GameStudioWorkspace({
   const isHonestHbhl = room.gameRuleFence === 'hbhl_sim';
 
   return (
-    <div
-      id="studio-main"
-      className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5] px-4 py-4 space-y-4"
+    <StudioPageShell
+      studioName="Game Studio"
+      projectTitle={room.projectTitle}
+      activeStage={room.activeStage}
+      totalStages={6}
+      stageTitle={stageDef.fullTitle}
     >
       {room.guideVisible && (
         <section
@@ -950,6 +954,6 @@ export function GameStudioWorkspace({
           </div>
         </details>
       )}
-    </div>
+    </StudioPageShell>
   );
 }

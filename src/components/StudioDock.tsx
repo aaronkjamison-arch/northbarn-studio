@@ -1212,7 +1212,7 @@ export function StudioDock({
                             title={sw.label}
                             aria-label={`Apply ${sw.label} material to ${activePart.name}`}
                             style={{ backgroundColor: sw.color }}
-                            className={`w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110 ${
+                            className={`w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:scale-100 ${
                               activePart.material.color.toLowerCase() ===
                               sw.color.toLowerCase()
                                 ? 'ring-2 ring-blue-600 ring-offset-1 border-white'

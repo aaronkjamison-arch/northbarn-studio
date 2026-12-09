@@ -15,6 +15,7 @@ import {
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
 import { StatusRegion } from '../ui/StatusRegion';
+import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
 
@@ -376,7 +377,11 @@ export function UnifiedHubLanding({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5]">
-      <main className="max-w-[1360px] mx-auto px-6 py-7 space-y-6">
+      <main
+        id="studio-main"
+        tabIndex={-1}
+        className="max-w-[1360px] mx-auto px-4 sm:px-6 py-7 space-y-6"
+      >
         {/* 1. 6-STAGE OS PROOF RELAY BAR + TASK GUARD */}
         <section
           id="hub-os-proof-bar"
@@ -1456,9 +1461,10 @@ export function UnifiedHubLanding({
 
       {/* FLOATING HUB JARVIS DRAWER */}
       {state.hubJarvisOpen && (
-        <aside
+        <ViewportOverlayFrame
+          as="aside"
           aria-label="Hub Jarvis Chat Window"
-          className="fixed right-5 bottom-5 w-[390px] max-w-[calc(100vw-24px)] h-[480px] rounded-xl bg-[#111116] border border-[#F59E0B]/60 shadow-2xl flex flex-col z-40"
+          className="fixed inset-x-3 sm:inset-x-auto sm:right-5 bottom-3 w-auto sm:w-[390px] h-[min(480px,calc(100vh-2rem))] h-[min(480px,calc(100dvh-2rem))] rounded-xl bg-[#111116] border border-[#F59E0B]/60 shadow-2xl z-40"
         >
           <div className="p-3 border-b border-[#252530] flex items-center justify-between">
             <div>
@@ -1534,7 +1540,7 @@ export function UnifiedHubLanding({
               </button>
             )}
           </form>
-        </aside>
+        </ViewportOverlayFrame>
       )}
 
       {/* STAGE MAGIC 60FPS LIVE SANDBOX MODAL */}

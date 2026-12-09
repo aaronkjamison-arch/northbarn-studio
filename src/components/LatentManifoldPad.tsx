@@ -173,7 +173,7 @@ export function LatentManifoldPad({
                 </span>
               )}
               <span
-                className={`w-2.5 h-2.5 rounded-full border-2 shadow-xs transition-transform group-hover:scale-125 ${
+                className={`w-2.5 h-2.5 rounded-full border-2 shadow-xs transition-transform group-hover:scale-125 motion-reduce:transition-none motion-reduce:group-hover:scale-100 motion-reduce:scale-100 ${
                   isDark
                     ? 'bg-slate-400 group-hover:bg-white border-[#14171d]'
                     : 'bg-slate-500 group-hover:bg-slate-900 border-white'

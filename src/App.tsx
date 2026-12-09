@@ -48,6 +48,12 @@ import {
 import { AiXRayDrawer } from './components/AiXRayDrawer';
 import { CloudGpuDrawer } from './components/CloudGpuDrawer';
 import { StatusRegion } from './components/ui/StatusRegion';
+import { SkipLink } from './components/a11y/SkipLink';
+import { ResponsiveAppShell } from './components/a11y/ResponsiveLayout';
+import {
+  formatStudioDocumentTitle,
+  useDocumentTitle,
+} from './hooks/useDocumentTitle';
 import {
   computeContextBreakdown,
   estimateTokens,
@@ -3323,6 +3329,49 @@ export default function App() {
       ? null
       : nbState.studios[nbState.activeRoute];
 
+  const activeStudioTotalStages = activeStudioRoom
+    ? STUDIO_STAGE_DEFINITIONS[activeStudioRoom.studioId].length
+    : undefined;
+  const activeStudioStageDef = activeStudioRoom
+    ? STUDIO_STAGE_DEFINITIONS[activeStudioRoom.studioId].find(
+        (s) => s.stage === activeStudioRoom.activeStage
+      ) ?? STUDIO_STAGE_DEFINITIONS[activeStudioRoom.studioId][0]
+    : undefined;
+
+  const documentTitle = useMemo(
+    () =>
+      formatStudioDocumentTitle({
+        workspace,
+        activeRoute: nbState.activeRoute,
+        projectTitle: activeStudioRoom?.projectTitle,
+        activeStage: activeStudioRoom?.activeStage,
+        totalStages: activeStudioTotalStages,
+        stageTitle: activeStudioStageDef?.fullTitle,
+        assetName: importedGlb ? importedGlb.name : genome.name,
+        worldTitle: worldTab === 'director' ? filmProject.title : activeVenueTitle,
+        engineName: engineMode === 'ecs' ? ecsGenome.name : gameGenome.name,
+        engineMode,
+      }),
+    [
+      workspace,
+      nbState.activeRoute,
+      activeStudioRoom?.projectTitle,
+      activeStudioRoom?.activeStage,
+      activeStudioTotalStages,
+      activeStudioStageDef?.fullTitle,
+      importedGlb,
+      genome.name,
+      worldTab,
+      filmProject.title,
+      activeVenueTitle,
+      engineMode,
+      ecsGenome.name,
+      gameGenome.name,
+    ]
+  );
+
+  useDocumentTitle(documentTitle);
+
   const returnToStudioLabel =
     nbState.activeRoute === 'film'
       ? `Music & Video Studio (Stage ${nbState.studios.film.activeStage})`
@@ -3334,10 +3383,14 @@ export default function App() {
 
   if (workspace === 'hub') {
     return (
-      <div
+      <ResponsiveAppShell
         data-theme={isDarkTheme ? 'dark' : 'light'}
-        className="w-screen h-screen overflow-hidden bg-[#09090B] text-[#F4F4F5] flex flex-col"
+        className="bg-[#09090B] text-[#F4F4F5]"
       >
+        <SkipLink targetId="studio-main" />
+        <StatusRegion variant="status" className="sr-only">
+          {documentTitle}
+        </StatusRegion>
         <NorthBarnTopBar
           activeRoute={nbState.activeRoute}
           activeRoom={activeStudioRoom}
@@ -3553,7 +3606,7 @@ export default function App() {
             onStopHubJarvis={handleStopScopedJarvis}
           />
         ) : (
-          <div className="flex-1 min-h-0 flex overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-x-clip md:overflow-hidden">
             {nbState.activeRoute === 'film' && (
               <FilmStudioWorkspace
                 room={nbState.studios.film}
@@ -3942,17 +3995,20 @@ export default function App() {
           sqliteStatus={sqliteStatus}
           onClose={() => setAgentManualOpen(false)}
         />
-      </div>
+      </ResponsiveAppShell>
     );
   }
 
   return (
-    <div
+    <ResponsiveAppShell
       data-theme={isDarkTheme ? 'dark' : 'light'}
-      className={`w-screen h-screen overflow-hidden flex flex-col ${
-        isDarkTheme ? 'bg-[#0B0E14]' : 'bg-[#eceef2]'
-      }`}
+      lockDesktopHeight
+      className={isDarkTheme ? 'bg-[#0B0E14]' : 'bg-[#eceef2]'}
     >
+      <SkipLink targetId="loom-main" />
+      <StatusRegion variant="status" className="sr-only">
+        {documentTitle}
+      </StatusRegion>
       {/* Loom3D 3D Workbench Top Bar (Sculpt / 3D Cinema Stage / 60fps Game Engine) */}
       <TopBar
         workspace={workspace}
@@ -3999,11 +4055,13 @@ export default function App() {
       />
 
       {/* Workbench Split: Dedicated Left Controls Sidebar + Clean Unobstructed 3D Working Area (+ Optional Right Drawer) */}
-      <div className="flex-1 min-h-0 w-full flex flex-col md:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 w-full flex flex-col md:flex-row overflow-x-clip md:overflow-hidden">
         {/* Clean Unobstructed 3D Working Area */}
         <main
+          id="loom-main"
+          tabIndex={-1}
           data-testid="loom-working-area"
-          className="order-1 md:order-2 relative flex-1 min-w-0 min-h-0 h-full overflow-hidden"
+          className="order-1 md:order-2 relative flex-1 min-w-0 min-h-[320px] md:min-h-0 md:h-full overflow-hidden"
         >
           {workspace === 'engine' ? (
             engineMode === 'ecs' ? (
@@ -4188,6 +4246,26 @@ export default function App() {
                     {world.genre} · {activeCastCount} floor-plan marks ·{' '}
                     {compiledWorld.physics.walkablePct}% walkable ·{' '}
                     {worldTokenEconomy.wireTokens} SWG tokens
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+          {workspace === 'engine' && (
+            <div className="absolute top-3 left-5 z-10 pointer-events-none select-none max-w-xl text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]">
+              <h1 className="font-display text-lg font-semibold tracking-tight leading-tight truncate">
+                {engineMode === 'ecs' ? ecsGenome.name : gameGenome.name}
+              </h1>
+              <p className="mt-0.5 text-xs font-mono-tabular text-slate-200 truncate">
+                {engineMode === 'ecs' ? (
+                  <>
+                    ECS 3D Engine · {ecsGenome.world.spaceType} ·{' '}
+                    {ecsGenome.archetypes.length} archetypes
+                  </>
+                ) : (
+                  <>
+                    60Hz Physics Sim · {gameGenome.genre} ·{' '}
+                    {gameGenome.homeTeam.abbr} vs {gameGenome.awayTeam.abbr}
                   </>
                 )}
               </p>
@@ -4574,6 +4652,6 @@ export default function App() {
         sqliteStatus={sqliteStatus}
         onClose={() => setAgentManualOpen(false)}
       />
-    </div>
+    </ResponsiveAppShell>
   );
 }

@@ -1155,7 +1155,7 @@ export const EcsGraphViewport = forwardRef<
                 type="button"
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
-                className="px-5 py-2.5 rounded-lg text-sm font-bold text-slate-950 cursor-pointer transition-transform active:scale-98"
+                className="px-5 py-2.5 rounded-lg text-sm font-bold text-slate-950 cursor-pointer transition-transform active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100"
                 style={{ backgroundColor: genome.world.accentColor }}
               >
                 Start Game

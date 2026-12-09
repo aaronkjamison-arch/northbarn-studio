@@ -33,6 +33,7 @@ import {
   StudioAudioPlayer,
   type StudioAudioPlayerSnapshot,
 } from '../../hub/studioAudioPlayer';
+import { StudioPageShell } from './StudioPageShell';
 import type { ImportedGlbAsset } from '../../engine/importedGlbStore';
 import type { SemanticGenome } from '../../engine/semanticGenome';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
@@ -934,9 +935,12 @@ export function FilmStudioWorkspace({
   });
 
   return (
-    <div
-      id="studio-main"
-      className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5] px-4 py-4 space-y-4"
+    <StudioPageShell
+      studioName="Music & Video Studio"
+      projectTitle={room.projectTitle}
+      activeStage={room.activeStage}
+      totalStages={7}
+      stageTitle={stageDef.fullTitle}
     >
       {/* Guided Coach Banner (toggled via Topbar Guide: ON/OFF) */}
       {room.guideVisible && (
@@ -2120,7 +2124,7 @@ export function FilmStudioWorkspace({
                             src={item.imageUrl}
                             alt={item.name}
                             compact
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform motion-reduce:transition-none motion-reduce:group-hover:scale-100 motion-reduce:scale-100"
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent" />
                           <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-[#09090B]/85 border border-[#252530] text-[9px] font-extrabold text-[#F4F4F5]">
@@ -3619,6 +3623,6 @@ export function FilmStudioWorkspace({
           </div>
         </div>
       )}
-    </div>
+    </StudioPageShell>
   );
 }

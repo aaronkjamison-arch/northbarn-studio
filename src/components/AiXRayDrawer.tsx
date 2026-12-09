@@ -144,9 +144,10 @@ export function AiXRayDrawer({
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
+            aria-hidden="true"
             className={`w-2 h-2 rounded-full shrink-0 ${
               driving
-                ? 'bg-sky-400 animate-pulse'
+                ? 'bg-sky-400 animate-pulse motion-reduce:animate-none'
                 : paired
                   ? 'bg-emerald-400'
                   : 'bg-slate-500'
@@ -389,7 +390,10 @@ export function AiXRayDrawer({
                       >
                         <div className="flex items-start gap-1.5 min-w-0">
                           {span.status === 'running' ? (
-                            <Loader2 className="w-3.5 h-3.5 text-sky-400 animate-spin shrink-0 mt-0.5" />
+                            <Loader2
+                              aria-hidden="true"
+                              className="w-3.5 h-3.5 text-sky-400 animate-spin motion-reduce:animate-none shrink-0 mt-0.5"
+                            />
                           ) : span.status === 'error' ? (
                             <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
                           ) : (

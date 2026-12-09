@@ -1747,7 +1747,7 @@ export const PhysicsEngineViewport = forwardRef<
               type="button"
               data-start="true"
               onClick={startMatch}
-              className="px-6 py-2.5 rounded-lg bg-white text-slate-950 font-display text-sm font-bold tracking-wide hover:bg-sky-100 active:scale-[0.98] transition-all shadow-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="px-6 py-2.5 rounded-lg bg-white text-slate-950 font-display text-sm font-bold tracking-wide hover:bg-sky-100 active:scale-[0.98] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100 shadow-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               Start Match
             </button>

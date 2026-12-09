@@ -90,7 +90,10 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
     return (
       <div className="min-h-screen w-full bg-[#0B0E14] text-[#F4F4F5] flex items-center justify-center p-6">
         <div className="flex items-center gap-3 text-xs text-[#A1A1AA]">
-          <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#F59E0B] animate-pulse" />
+          <span
+            aria-hidden="true"
+            className="inline-block h-2.5 w-2.5 rounded-full bg-[#F59E0B] animate-pulse motion-reduce:animate-none"
+          />
           <span>Connecting to North Barn Studio Hub…</span>
         </div>
       </div>

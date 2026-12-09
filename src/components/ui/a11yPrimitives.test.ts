@@ -19,6 +19,15 @@ import { CloudGpuDrawer } from '../CloudGpuDrawer';
 import { AgentManualModal } from '../northbarn/AgentManualModal';
 import { GameStudioWorkspace } from '../northbarn/GameStudioWorkspace';
 import { AppWebStudioWorkspace } from '../northbarn/AppWebStudioWorkspace';
+import { StudioPageShell } from '../northbarn/StudioPageShell';
+import { clampFloatPosition } from '../northbarn/JarvisSideSnapDock';
+import { SkipLink } from '../a11y/SkipLink';
+import {
+  ResponsiveAppShell,
+  ResponsiveTopBar,
+  ViewportOverlayFrame,
+} from '../a11y/ResponsiveLayout';
+import { formatStudioDocumentTitle } from '../../hooks/useDocumentTitle';
 import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
 
 test('Tabs pairs deterministic tab/panel IDs, roving tabIndex, and omits dangling aria-controls', () => {
@@ -353,4 +362,136 @@ test('migrated drawers, modals, and studios emit connected Tabs, ToggleButton, a
       `${rel} must not use raw role="tablist" divs`
     );
   }
+});
+
+test('SkipLink renders visually hidden at rest and reveals on focus-visible targeting main landmark', () => {
+  const studioSkipHtml = renderToStaticMarkup(
+    React.createElement(SkipLink, { targetId: 'studio-main' })
+  );
+  assert.match(studioSkipHtml, /<a[^>]*href="#studio-main"/);
+  assert.match(studioSkipHtml, /\bsr-only\b/);
+  assert.match(studioSkipHtml, /focus-visible:not-sr-only/);
+  assert.match(studioSkipHtml, /Skip to main content/);
+  assert.doesNotMatch(studioSkipHtml, /\boutline-none\b/);
+
+  const loomSkipHtml = renderToStaticMarkup(
+    React.createElement(SkipLink, { targetId: 'loom-main' })
+  );
+  assert.match(loomSkipHtml, /<a[^>]*href="#loom-main"/);
+});
+
+test('StudioPageShell renders semantic main#studio-main landmark with visible h1 header strip', () => {
+  const shellHtml = renderToStaticMarkup(
+    React.createElement(
+      StudioPageShell,
+      {
+        studioName: 'Music & Video Studio',
+        projectTitle: 'Where Starlight Falls',
+        activeStage: 1,
+        totalStages: 7,
+        stageTitle: 'World, 12-Beat Story, Song & Art Style',
+      },
+      React.createElement('h2', null, 'Stage 1')
+    )
+  );
+  assert.match(shellHtml, /<main[^>]*id="studio-main"[^>]*tabindex="-1"/);
+  assert.match(shellHtml, /<h1[^>]*>Music &amp; Video Studio — Where Starlight Falls<\/h1>/);
+  assert.match(shellHtml, /Stage 1 of 7 · World, 12-Beat Story, Song &amp; Art Style/);
+  assert.match(shellHtml, /<h2>Stage 1<\/h2>/);
+});
+
+test('formatStudioDocumentTitle produces descriptive per-mode and per-stage titles', () => {
+  assert.equal(
+    formatStudioDocumentTitle({ workspace: 'hub', activeRoute: 'hub' }),
+    'Unified Studio Hub — North Barn Studio'
+  );
+  assert.equal(
+    formatStudioDocumentTitle({
+      workspace: 'hub',
+      activeRoute: 'film',
+      projectTitle: 'Where Starlight Falls',
+      activeStage: 3,
+      totalStages: 7,
+    }),
+    'Music & Video Studio — Where Starlight Falls (Stage 3 of 7) | North Barn Studio'
+  );
+  assert.equal(
+    formatStudioDocumentTitle({
+      workspace: 'asset',
+      activeRoute: 'hub',
+      assetName: 'Twilight Ranger',
+    }),
+    'Twilight Ranger — 3D Sculpt & Rig | North Barn Studio'
+  );
+  assert.equal(
+    formatStudioDocumentTitle({
+      workspace: 'world',
+      activeRoute: 'hub',
+      worldTitle: 'Starlight Clearing',
+    }),
+    'Starlight Clearing — 3D Cinema Stage | North Barn Studio'
+  );
+  assert.equal(
+    formatStudioDocumentTitle({
+      workspace: 'engine',
+      activeRoute: 'hub',
+      engineName: 'Starfighter Canyon Run',
+      engineMode: 'ecs',
+    }),
+    'Starfighter Canyon Run — ECS 3D Engine | North Barn Studio'
+  );
+  assert.equal(
+    formatStudioDocumentTitle({
+      workspace: 'engine',
+      activeRoute: 'hub',
+      engineName: 'Home Barn Hockey League',
+      engineMode: 'hbhl',
+    }),
+    'Home Barn Hockey League — 60Hz Game Engine | North Barn Studio'
+  );
+});
+
+test('Responsive layout primitives and clampFloatPosition prevent overflow and off-screen drag on 320px viewports', () => {
+  const shellHtml = renderToStaticMarkup(
+    React.createElement(
+      ResponsiveAppShell,
+      { lockDesktopHeight: true },
+      React.createElement(ResponsiveTopBar, null, 'Top'),
+      React.createElement(ViewportOverlayFrame, null, 'Overlay')
+    )
+  );
+  assert.match(shellHtml, /min-h-screen/);
+  assert.match(shellHtml, /min-h-dvh/);
+  assert.match(shellHtml, /overflow-x-clip/);
+  assert.match(shellHtml, /md:h-dvh/);
+  assert.match(shellHtml, /<header[^>]*min-h-14[^>]*flex-wrap/);
+  assert.match(shellHtml, /<aside[^>]*max-w-full[^>]*max-h-\[calc\(100dvh-2rem\)\]/);
+
+  // Narrow 320x480 viewport drag clamping: x and y must never go negative or push header off-screen
+  const narrowNeg = clampFloatPosition(-120, -50, 320, 480, 420);
+  assert.ok(narrowNeg.x >= 0, `Expected non-negative x, got ${narrowNeg.x}`);
+  assert.ok(narrowNeg.y >= 0, `Expected non-negative y, got ${narrowNeg.y}`);
+
+  const narrowFar = clampFloatPosition(900, 900, 320, 480, 420);
+  assert.ok(narrowFar.x >= 0 && narrowFar.x <= 320, `Expected clamped x, got ${narrowFar.x}`);
+  assert.ok(narrowFar.y >= 0 && narrowFar.y <= 480 - 160, `Expected header visible y, got ${narrowFar.y}`);
+});
+
+test('index.html and src/index.css enforce reflow and prefers-reduced-motion rules', () => {
+  const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  assert.doesNotMatch(
+    indexHtml,
+    /<body[^>]*overflow-hidden/,
+    'index.html body must not lock overflow-hidden'
+  );
+
+  const indexCss = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  const rmMatch = indexCss.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(rmMatch, 'src/index.css must include @media (prefers-reduced-motion: reduce)');
+  assert.match(rmMatch[1], /animation-duration:\s*0\.01ms\s*!important/);
+  assert.match(rmMatch[1], /transition-duration:\s*0\.01ms\s*!important/);
+  assert.match(rmMatch[1], /animation-iteration-count:\s*1\s*!important/);
+  assert.match(rmMatch[1], /scroll-behavior:\s*auto\s*!important/);
+  assert.match(rmMatch[1], /studio-slider::-webkit-slider-thumb:hover/);
+  assert.match(rmMatch[1], /transform:\s*none/);
 });
