@@ -2091,9 +2091,9 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   // =========================================================================
   const mediaRootDir = path.resolve(__dirname, 'data', 'media');
 
-  app.get('/api/media/:projectId/manifest', (req, res) => {
+  app.get('/api/media/:projectId/manifest', async (req, res) => {
     try {
-      const manifest = inspectProjectAudioManifest(
+      const manifest = await inspectProjectAudioManifest(
         req.params.projectId,
         mediaRootDir
       );
@@ -2106,9 +2106,9 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   });
 
-  app.get('/api/media/:projectId/file/:fileName', (req, res) => {
+  app.get('/api/media/:projectId/file/:fileName', async (req, res) => {
     try {
-      const resolved = resolveProjectAudioFilePath(
+      const resolved = await resolveProjectAudioFilePath(
         req.params.projectId,
         req.params.fileName,
         mediaRootDir
@@ -2152,7 +2152,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         next();
       });
     },
-    (req, res) => {
+    async (req, res) => {
       try {
         if (!Buffer.isBuffer(req.body)) {
           throw new MediaValidationError(
@@ -2167,7 +2167,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         const slot =
           typeof req.query.slot === 'string' ? req.query.slot : 'master';
 
-        const manifest = saveUploadedProjectAudio({
+        const manifest = await saveUploadedProjectAudio({
           projectId: req.params.projectId,
           rawFileName,
           slot,
@@ -2234,7 +2234,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         next();
       });
     },
-    (req, res) => {
+    async (req, res) => {
       try {
         if (!Buffer.isBuffer(req.body)) {
           throw new MediaValidationError(
@@ -2242,7 +2242,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
             400
           );
         }
-        const saved = saveUploadedVaultImage({
+        const saved = await saveUploadedVaultImage({
           studioId: req.query.studioId,
           bytes: req.body,
           vaultRootDir: vaultImageRootDir,
@@ -2257,9 +2257,9 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   );
 
-  app.get('/api/vault/images/:studioId/:fileName', (req, res) => {
+  app.get('/api/vault/images/:studioId/:fileName', async (req, res) => {
     try {
-      const resolved = resolveVaultImageFilePath(
+      const resolved = await resolveVaultImageFilePath(
         req.params.studioId,
         req.params.fileName,
         vaultImageRootDir

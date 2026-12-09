@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -27,18 +28,20 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
-function withTempMediaRoot(fn: (rootDir: string) => void): void {
+async function withTempMediaRoot(
+  fn: (rootDir: string) => void | Promise<void>
+): Promise<void> {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-media-test-'));
   try {
-    fn(rootDir);
+    await fn(rootDir);
   } finally {
     fs.rmSync(rootDir, { recursive: true, force: true });
   }
 }
 
-test('empty or missing project directory returns hasPlayableAudio=false and hasAllFourStems=false', () => {
-  withTempMediaRoot((rootDir) => {
-    const manifest = inspectProjectAudioManifest('prj_missing', rootDir);
+test('empty or missing project directory returns hasPlayableAudio=false and hasAllFourStems=false', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    const manifest = await inspectProjectAudioManifest('prj_missing', rootDir);
     assert.equal(manifest.projectId, 'prj_missing');
     assert.equal(manifest.hasPlayableAudio, false);
     assert.equal(manifest.hasAllFourStems, false);
@@ -51,26 +54,26 @@ test('empty or missing project directory returns hasPlayableAudio=false and hasA
   });
 });
 
-test('0-byte audio files on disk are ignored and do not report playable audio', () => {
-  withTempMediaRoot((rootDir) => {
+test('0-byte audio files on disk are ignored and do not report playable audio', async () => {
+  await withTempMediaRoot(async (rootDir) => {
     const projDir = path.join(rootDir, 'prj_zero');
     fs.mkdirSync(projDir, { recursive: true });
     fs.writeFileSync(path.join(projDir, 'song.mp3'), Buffer.alloc(0));
     fs.writeFileSync(path.join(projDir, 'vocals.flac'), Buffer.alloc(0));
 
-    const manifest = inspectProjectAudioManifest('prj_zero', rootDir);
+    const manifest = await inspectProjectAudioManifest('prj_zero', rootDir);
     assert.equal(manifest.hasPlayableAudio, false);
     assert.equal(manifest.masterTrack, null);
     assert.equal(manifest.stems.vocals, null);
     assert.equal(
-      resolveProjectAudioFilePath('prj_zero', 'song.mp3', rootDir),
+      await resolveProjectAudioFilePath('prj_zero', 'song.mp3', rootDir),
       null
     );
   });
 });
 
-test('4 FLAC stems + master MP3 + stem-score.json resolve with exact byte sizes and parsed envelopes', () => {
-  withTempMediaRoot((rootDir) => {
+test('4 FLAC stems + master MP3 + stem-score.json resolve with exact byte sizes and parsed envelopes', async () => {
+  await withTempMediaRoot(async (rootDir) => {
     const projDir = path.join(rootDir, 'prj_90f9526b6de8');
     fs.mkdirSync(projDir, { recursive: true });
     fs.writeFileSync(
@@ -100,7 +103,7 @@ test('4 FLAC stems + master MP3 + stem-score.json resolve with exact byte sizes 
       })
     );
 
-    const manifest = inspectProjectAudioManifest('prj_90f9526b6de8', rootDir);
+    const manifest = await inspectProjectAudioManifest('prj_90f9526b6de8', rootDir);
     assert.equal(manifest.hasPlayableAudio, true);
     assert.equal(manifest.hasAllFourStems, true);
     assert.equal(manifest.masterTrack?.fileName, 'where-starlight-falls.mp3');
@@ -117,7 +120,7 @@ test('4 FLAC stems + master MP3 + stem-score.json resolve with exact byte sizes 
   });
 });
 
-test('path traversal, unsupported extensions, bad projectIds, and 0-byte uploads throw MediaValidationError', () => {
+test('path traversal, unsupported extensions, bad projectIds, and 0-byte uploads throw MediaValidationError', async () => {
   assert.throws(() => assertSafeProjectId('../bad'), MediaValidationError);
   assert.throws(() => assertSafeProjectId('a'), MediaValidationError);
   assert.throws(
@@ -133,8 +136,8 @@ test('path traversal, unsupported extensions, bad projectIds, and 0-byte uploads
     MediaValidationError
   );
 
-  withTempMediaRoot((rootDir) => {
-    assert.throws(
+  await withTempMediaRoot(async (rootDir) => {
+    await assert.rejects(
       () =>
         saveUploadedProjectAudio({
           projectId: 'prj_test',
@@ -144,7 +147,7 @@ test('path traversal, unsupported extensions, bad projectIds, and 0-byte uploads
         }),
       MediaValidationError
     );
-    assert.throws(
+    await assert.rejects(
       () =>
         saveUploadedProjectAudio({
           projectId: 'prj_test',
@@ -157,9 +160,9 @@ test('path traversal, unsupported extensions, bad projectIds, and 0-byte uploads
   });
 });
 
-test('uploading a single master wav/mp3 sets hasPlayableAudio=true and hasAllFourStems=false', () => {
-  withTempMediaRoot((rootDir) => {
-    const manifest = saveUploadedProjectAudio({
+test('uploading a single master wav/mp3 sets hasPlayableAudio=true and hasAllFourStems=false', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    const manifest = await saveUploadedProjectAudio({
       projectId: 'prj_harmonic_frequencies_track2',
       rawFileName: 'Harmonic Frequencies Mix (v1).wav',
       slot: 'master',
@@ -194,9 +197,9 @@ test('detectVaultImageType accepts PNG/JPEG/WEBP magic bytes only', () => {
   assert.equal(detectVaultImageType(Buffer.from('<svg></svg>')), null);
 });
 
-test('saveUploadedVaultImage writes a server-named file and it resolves back from disk', () => {
-  withTempMediaRoot((rootDir) => {
-    const saved = saveUploadedVaultImage({
+test('saveUploadedVaultImage writes a server-named file and it resolves back from disk', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    const saved = await saveUploadedVaultImage({
       studioId: 'film',
       bytes: PNG_BYTES,
       vaultRootDir: rootDir,
@@ -208,47 +211,50 @@ test('saveUploadedVaultImage writes a server-named file and it resolves back fro
     const onDisk = path.join(rootDir, 'film', saved.fileName);
     assert.deepEqual(fs.readFileSync(onDisk), PNG_BYTES);
 
-    const resolved = resolveVaultImageFilePath('film', saved.fileName, rootDir);
+    const resolved = await resolveVaultImageFilePath('film', saved.fileName, rootDir);
     assert.equal(resolved?.absPath, onDisk);
     assert.equal(resolved?.mimeType, 'image/png');
     // Same file is not visible under another studio
-    assert.equal(resolveVaultImageFilePath('game', saved.fileName, rootDir), null);
+    assert.equal(
+      await resolveVaultImageFilePath('game', saved.fileName, rootDir),
+      null
+    );
   });
 });
 
-test('vault image upload rejects bad studio, empty, too-big, wrong type, and traversal names', () => {
-  withTempMediaRoot((rootDir) => {
+test('vault image upload rejects bad studio, empty, too-big, wrong type, and traversal names', async () => {
+  await withTempMediaRoot(async (rootDir) => {
     const base = { vaultRootDir: rootDir, randomHex24: HEX24 };
-    const expectStatus = (fn: () => unknown, status: number) =>
-      assert.throws(
+    const expectStatus = (fn: () => Promise<unknown>, status: number) =>
+      assert.rejects(
         fn,
         (err: unknown) =>
           err instanceof MediaValidationError && err.statusCode === status
       );
 
-    expectStatus(
+    await expectStatus(
       () => saveUploadedVaultImage({ ...base, studioId: 'hub', bytes: PNG_BYTES }),
       400
     );
-    expectStatus(
+    await expectStatus(
       () => saveUploadedVaultImage({ ...base, studioId: '../film', bytes: PNG_BYTES }),
       400
     );
-    expectStatus(
+    await expectStatus(
       () => saveUploadedVaultImage({ ...base, studioId: 'film', bytes: Buffer.alloc(0) }),
       400
     );
     const tooBig = Buffer.alloc(VAULT_IMAGE_MAX_BYTES + 1);
     PNG_BYTES.copy(tooBig);
-    expectStatus(
+    await expectStatus(
       () => saveUploadedVaultImage({ ...base, studioId: 'film', bytes: tooBig }),
       413
     );
-    expectStatus(
+    await expectStatus(
       () => saveUploadedVaultImage({ ...base, studioId: 'film', bytes: GIF_BYTES }),
       415
     );
-    expectStatus(
+    await expectStatus(
       () =>
         saveUploadedVaultImage({
           ...base,
@@ -262,11 +268,11 @@ test('vault image upload rejects bad studio, empty, too-big, wrong type, and tra
       () => assertSafeVaultImageFileName('../vimg_0123456789abcdef01234567.png'),
       MediaValidationError
     );
-    assert.throws(
+    await assert.rejects(
       () => resolveVaultImageFilePath('film', '..\\..\\northbarn-hub.db', rootDir),
       MediaValidationError
     );
-    assert.throws(
+    await assert.rejects(
       () => resolveVaultImageFilePath('film', 'evil.gif', rootDir),
       MediaValidationError
     );
@@ -284,7 +290,7 @@ const M4A_BYTES = Buffer.from([
   0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20,
 ]);
 
-test('detectAudioMagicType and saveUploadedProjectAudio accept valid MP3 (ID3 & frame sync), FLAC, WAV, OGG, and M4A', () => {
+test('detectAudioMagicType and saveUploadedProjectAudio accept valid MP3 (ID3 & frame sync), FLAC, WAV, OGG, and M4A', async () => {
   assert.equal(detectAudioMagicType(MP3_ID3_BYTES)?.ext, '.mp3');
   assert.equal(detectAudioMagicType(MP3_FRAME_SYNC_BYTES)?.ext, '.mp3');
   assert.equal(detectAudioMagicType(FLAC_BYTES)?.ext, '.flac');
@@ -298,7 +304,7 @@ test('detectAudioMagicType and saveUploadedProjectAudio accept valid MP3 (ID3 & 
   assert.equal(detectAudioMagicType(Buffer.from('<html>not audio</html>')), null);
   assert.equal(detectAudioMagicType(Buffer.from('RIFF\x10\x00\x00\x00WEBP')), null);
 
-  withTempMediaRoot((rootDir) => {
+  await withTempMediaRoot(async (rootDir) => {
     const validCases: Array<{ fileName: string; slot: string; bytes: Buffer }> = [
       { fileName: 'track_id3.mp3', slot: 'master', bytes: MP3_ID3_BYTES },
       { fileName: 'drums.mp3', slot: 'drums', bytes: MP3_FRAME_SYNC_BYTES },
@@ -309,7 +315,7 @@ test('detectAudioMagicType and saveUploadedProjectAudio accept valid MP3 (ID3 & 
     ];
 
     for (const tc of validCases) {
-      const manifest = saveUploadedProjectAudio({
+      const manifest = await saveUploadedProjectAudio({
         projectId: 'prj_magic_ok',
         rawFileName: tc.fileName,
         slot: tc.slot,
@@ -321,16 +327,16 @@ test('detectAudioMagicType and saveUploadedProjectAudio accept valid MP3 (ID3 & 
   });
 });
 
-test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes with HTTP 415 and writes nothing', () => {
-  withTempMediaRoot((rootDir) => {
-    const expect415 = (fn: () => unknown) =>
-      assert.throws(
+test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes with HTTP 415 and writes nothing', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    const expect415 = (fn: () => Promise<unknown>) =>
+      assert.rejects(
         fn,
         (err: unknown) =>
           err instanceof MediaValidationError && err.statusCode === 415
       );
 
-    expect415(() =>
+    await expect415(() =>
       saveUploadedProjectAudio({
         projectId: 'prj_magic_bad',
         rawFileName: 'spoof.mp3',
@@ -338,7 +344,7 @@ test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes w
         mediaRootDir: rootDir,
       })
     );
-    expect415(() =>
+    await expect415(() =>
       saveUploadedProjectAudio({
         projectId: 'prj_magic_bad',
         rawFileName: 'jpeg_as_mp3.mp3',
@@ -346,7 +352,7 @@ test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes w
         mediaRootDir: rootDir,
       })
     );
-    expect415(() =>
+    await expect415(() =>
       saveUploadedProjectAudio({
         projectId: 'prj_magic_bad',
         rawFileName: 'wav_as_flac.flac',
@@ -354,7 +360,7 @@ test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes w
         mediaRootDir: rootDir,
       })
     );
-    expect415(() =>
+    await expect415(() =>
       saveUploadedProjectAudio({
         projectId: 'prj_magic_bad',
         rawFileName: 'short.m4a',
@@ -364,6 +370,112 @@ test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes w
     );
 
     assert.equal(fs.existsSync(path.join(rootDir, 'prj_magic_bad')), false);
+  });
+});
+
+test('async audio and vault writes clean up .tmp files on rename failure and allow concurrent uploads', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    // 1. Force rename failure by placing a directory at the destination file path (Windows & POSIX safe)
+    const audioProjDir = path.join(rootDir, 'prj_rename_fail');
+    fs.mkdirSync(path.join(audioProjDir, 'blocked.mp3'), { recursive: true });
+    await assert.rejects(() =>
+      saveUploadedProjectAudio({
+        projectId: 'prj_rename_fail',
+        rawFileName: 'blocked.mp3',
+        slot: 'master',
+        bytes: MP3_ID3_BYTES,
+        mediaRootDir: rootDir,
+      })
+    );
+    assert.deepEqual(
+      fs.readdirSync(audioProjDir).filter((f) => f.endsWith('.tmp')),
+      []
+    );
+
+    const vaultStudioDir = path.join(rootDir, 'film');
+    fs.mkdirSync(path.join(vaultStudioDir, `vimg_${HEX24}.png`), {
+      recursive: true,
+    });
+    await assert.rejects(() =>
+      saveUploadedVaultImage({
+        studioId: 'film',
+        bytes: PNG_BYTES,
+        vaultRootDir: rootDir,
+        randomHex24: HEX24,
+      })
+    );
+    assert.deepEqual(
+      fs.readdirSync(vaultStudioDir).filter((f) => f.endsWith('.tmp')),
+      []
+    );
+
+    // 2. Concurrent uploads to the same target filename do not collide on temp filenames
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        saveUploadedProjectAudio({
+          projectId: 'prj_concurrent',
+          rawFileName: 'master.mp3',
+          slot: 'master',
+          bytes: MP3_ID3_BYTES,
+          mediaRootDir: rootDir,
+        })
+      )
+    );
+    for (const manifest of results) {
+      assert.equal(manifest.hasPlayableAudio, true);
+      assert.equal(manifest.masterTrack?.fileName, 'master.mp3');
+    }
+    assert.deepEqual(
+      fs
+        .readdirSync(path.join(rootDir, 'prj_concurrent'))
+        .filter((f) => f.endsWith('.tmp')),
+      []
+    );
+  });
+});
+
+test('large async media and vault writes do not stall the Node.js event loop', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    const audioPayload = Buffer.alloc(32 * 1024 * 1024, 0x41);
+    MP3_ID3_BYTES.copy(audioPayload);
+
+    const pngPayload = Buffer.alloc(10 * 1024 * 1024, 0x42);
+    PNG_BYTES.copy(pngPayload);
+
+    const eld = monitorEventLoopDelay({ resolution: 10 });
+    eld.enable();
+
+    try {
+      const [audioManifest, vaultImage] = await Promise.all([
+        saveUploadedProjectAudio({
+          projectId: 'prj_eld_test',
+          rawFileName: 'large_master.mp3',
+          slot: 'master',
+          bytes: audioPayload,
+          mediaRootDir: rootDir,
+        }),
+        saveUploadedVaultImage({
+          studioId: 'film',
+          bytes: pngPayload,
+          vaultRootDir: rootDir,
+          randomHex24: HEX24,
+        }),
+      ]);
+
+      eld.disable();
+
+      assert.equal(audioManifest.hasPlayableAudio, true);
+      assert.equal(audioManifest.masterTrack?.sizeBytes, audioPayload.byteLength);
+      assert.equal(vaultImage.sizeBytes, pngPayload.byteLength);
+
+      const maxDelayMs = eld.max / 1e6;
+      assert.ok(
+        maxDelayMs < 80,
+        `Expected event loop max delay < 80 ms during concurrent 32 MB audio + 10 MB vault writes, got ${maxDelayMs.toFixed(2)} ms`
+      );
+    } finally {
+      eld.disable();
+    }
   });
 });
 
