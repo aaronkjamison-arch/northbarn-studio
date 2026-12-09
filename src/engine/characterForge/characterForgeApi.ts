@@ -59,7 +59,7 @@ const UNSUPPORTED_SPEC_GUIDANCE =
   'For other characters, creatures, props, or silhouettes, import an external .glb asset or generate one with TRELLIS.2 (.glb).';
 
 const SUPPORTED_ARCHETYPE_PATTERN =
-  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|starlight|queen|princess|empress|monarch|sovereign|duchess|lady|maiden|noblewoman|sorceress|enchantress|priestess|oracle|valkyrie|ranger|mage|wizard|mystic|druid|healer|gown|dress|robe|robes|silk|circlet|tiara|braid|braids|pointed ears)\b/i;
+  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|starlight|queen|princess|empress|monarch|sovereign|duchess|lady|maiden|shieldmaiden|noblewoman|sorceress|enchantress|priestess|oracle|valkyrie|ranger|mage|wizard|mystic|druid|healer|gown|dress|robe|robes|silk|circlet|tiara|braid|braids|pointed ears)\b/i;
 
 const INCOMPATIBLE_ARCHETYPE_PATTERN =
   /\b(mech|mecha|robot|robots|robotic|android|cyborg|automaton|droid|drone|cyberpunk|sci fi|scifi|futuristic|spaceship|starship|starfighter|aircraft|vehicle|car|truck|tank|motorcycle|hovercraft|spacesuit|astronaut|exosuit|exo suit|power armor|space marine|dragon|wyvern|griffin|phoenix|wolf|dog|cat|horse|bear|lion|tiger|shark|eagle|bird|snake|serpent|spider|insect|fish|whale|dino|dinosaur|monster|beast|creature|alien|demon|devil|gargoyle|golem|zombie|skeleton|ghoul|orc|goblin|troll|ogre|dwarf|dwarven|minotaur|centaur|werewolf|hockey|goalie|skater|football|basketball|baseball|soccer|boxer|athlete|soldier|marine|trooper|commando|sniper|pilot|firefighter|police|cop|detective|cowboy|pirate|viking|samurai|ninja|knight|paladin|barbarian|gladiator|blacksmith|lumberjack|fisherman|chef|doctor|surgeon|skateboarder|guitarist|drummer|rockstar|rapper|business|businessman|tuxedo|suit|jeans|hoodie|jacket|sneakers|tactical|helmet|armor|armour|armored|armoured|plate mail|chainmail|shield|rifle|gun|blaster|weapon|beard|bearded|mustache|moustache|building|castle|house|barn|stadium|arena|chair|table|tree)\b/i;
@@ -122,7 +122,7 @@ export function validateCharacterForgeSpec(
   }
 
   if (
-    !rawPrompt &&
+    !hasCustomPrompt &&
     hasCustomName &&
     !SUPPORTED_ARCHETYPE_PATTERN.test(normalizedName)
   ) {

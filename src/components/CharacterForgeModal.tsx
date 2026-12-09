@@ -336,7 +336,7 @@ export function CharacterForgeModal({
     try {
       const result = await buildCharacterForgeGlb({
         name: name.trim(),
-        prompt: prompt.trim() || ELVEN_QUEEN_SAMPLE_SPEC.prompt,
+        prompt,
         targetTriangles,
         effectiveGridResolution: 264,
         textureSize: 2048,

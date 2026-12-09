@@ -373,6 +373,11 @@ test('validateCharacterForgeSpec accepts valid matching specs and preserves over
   });
   assert.equal(crimsonPromptOnly.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
   assert.match(crimsonPromptOnly.prompt, /crimson dress/i);
+
+  const goldenShieldmaidenSpec = validateCharacterForgeSpec({
+    name: 'Golden Shieldmaiden',
+  });
+  assert.equal(goldenShieldmaidenSpec.name, 'Golden Shieldmaiden');
 });
 
 test('validateCharacterForgeSpec fails closed on non-matching prompts/specs with imported and TRELLIS.2 .glb guidance', () => {
@@ -454,6 +459,20 @@ test('validateCharacterForgeSpec fails closed on non-matching prompts/specs with
       name: 'John Doe',
     },
     'unrelated name without prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'John Doe',
+      prompt: ELVEN_QUEEN_SAMPLE_SPEC.prompt,
+    },
+    'unrelated name paired with default sample prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'Golden Shieldmaiden',
+      prompt: 'Golden Shieldmaiden in plate armor and helmet',
+    },
+    'canon shieldmaiden name paired with incompatible armored/helmeted prompt'
   );
   assertRejectsWithGuidance(
     {
