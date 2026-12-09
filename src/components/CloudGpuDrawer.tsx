@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { StatusRegion } from './ui/StatusRegion';
 import {
   Camera,
   Check,
@@ -689,8 +691,8 @@ export function CloudGpuDrawer({
       </div>
 
       {/* 3-Tab Segmented Switcher */}
-      <div
-        role="tablist"
+      <Tabs value={tab} onValueChange={(next) => setTab(next as CloudDrawerTab)}>
+      <TabList
         aria-label="48 GB Cloud GPU sections"
         className={`grid grid-cols-3 gap-1 p-2 border-b shrink-0 ${
           isDarkTheme
@@ -708,12 +710,9 @@ export function CloudGpuDrawer({
           const Icon = item.icon;
           const active = tab === item.id;
           return (
-            <button
+            <Tab
               key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(item.id)}
+              value={item.id}
               className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors duration-100 cursor-pointer whitespace-nowrap ${
                 active
                   ? isDarkTheme
@@ -726,15 +725,14 @@ export function CloudGpuDrawer({
             >
               <Icon className="w-3 h-3" />
               {item.label}
-            </button>
+            </Tab>
           );
         })}
-      </div>
+      </TabList>
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {tab === 'forge' && (
-          <>
+        <TabPanel value="forge" className="space-y-3">
             {/* 48 GB Target Card Selector */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
@@ -1002,15 +1000,20 @@ export function CloudGpuDrawer({
                 )
               )}
 
-              {submitMessage && (
-                <p
-                  className={`text-[11px] font-mono-tabular leading-snug ${
-                    isDarkTheme ? 'text-sky-300' : 'text-sky-700'
-                  }`}
-                >
-                  {submitMessage}
-                </p>
-              )}
+              <StatusRegion
+                variant="status"
+                className={!submitMessage ? '!m-0' : undefined}
+              >
+                {submitMessage && (
+                  <p
+                    className={`text-[11px] font-mono-tabular leading-snug ${
+                      isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                    }`}
+                  >
+                    {submitMessage}
+                  </p>
+                )}
+              </StatusRegion>
             </div>
 
             {/* Live Queued & Completed Pod Jobs */}
@@ -1085,11 +1088,9 @@ export function CloudGpuDrawer({
                 ))}
               </div>
             )}
-          </>
-        )}
+        </TabPanel>
 
-        {tab === 'pod' && (
-          <div className="space-y-4">
+        <TabPanel value="pod" className="space-y-4">
             {/* RunPod Control-Plane & Hugging Face Profile Card */}
             <div className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}>
               <div className="flex items-center justify-between gap-2">
@@ -1148,22 +1149,56 @@ export function CloudGpuDrawer({
                 {hasHfToken === null ? 'unknown' : hasHfToken ? 'set' : 'not set'}
               </p>
 
-              {podsMessage && (
-                <p
-                  data-testid="runpod-reason"
-                  className={`text-[11px] font-mono-tabular leading-snug ${
-                    runpodState === 'unreachable' || runpodState === 'config_error'
-                      ? isDarkTheme
-                        ? 'text-amber-300'
-                        : 'text-amber-700'
-                      : isDarkTheme
-                        ? 'text-sky-300'
-                        : 'text-sky-700'
-                  }`}
-                >
-                  {podsMessage}
-                </p>
-              )}
+              <StatusRegion
+                variant="alert"
+                className={
+                  !(
+                    podsMessage &&
+                    (runpodState === 'unreachable' ||
+                      runpodState === 'config_error')
+                  )
+                    ? '!m-0'
+                    : undefined
+                }
+              >
+                {podsMessage &&
+                  (runpodState === 'unreachable' ||
+                    runpodState === 'config_error') && (
+                    <p
+                      data-testid="runpod-reason"
+                      className={`text-[11px] font-mono-tabular leading-snug ${
+                        isDarkTheme ? 'text-amber-300' : 'text-amber-700'
+                      }`}
+                    >
+                      {podsMessage}
+                    </p>
+                  )}
+              </StatusRegion>
+              <StatusRegion
+                variant="status"
+                className={
+                  !(
+                    podsMessage &&
+                    runpodState !== 'unreachable' &&
+                    runpodState !== 'config_error'
+                  )
+                    ? '!m-0'
+                    : undefined
+                }
+              >
+                {podsMessage &&
+                  runpodState !== 'unreachable' &&
+                  runpodState !== 'config_error' && (
+                    <p
+                      data-testid="runpod-reason"
+                      className={`text-[11px] font-mono-tabular leading-snug ${
+                        isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                      }`}
+                    >
+                      {podsMessage}
+                    </p>
+                  )}
+              </StatusRegion>
 
               {discoveredPods.length > 0 && (
                 <div className="space-y-1.5 pt-1">
@@ -1348,11 +1383,9 @@ export function CloudGpuDrawer({
                 </p>
               </div>
             )}
-          </div>
-        )}
+        </TabPanel>
 
-        {tab === 'bootkit' && (
-          <div className="space-y-3.5">
+        <TabPanel value="bootkit" className="space-y-3.5">
             <div className={`p-3.5 rounded-lg border space-y-2 ${surfaceBg}`}>
               <h3 className="text-xs font-semibold">
                 01. Why Dedicated 48 GB RunPod VRAM Wins
@@ -1442,9 +1475,9 @@ export function CloudGpuDrawer({
                 <ExternalLink className="w-3 h-3 opacity-60" />
               </span>
             </div>
-          </div>
-        )}
+        </TabPanel>
       </div>
+      </Tabs>
 
       {/* Sticky Primary Dispatch Footer for Forge & Queue */}
       {tab === 'forge' && (

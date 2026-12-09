@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
+import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import {
   AGENT_PLAYBOOKS,
   AGENT_ROLE_PROFILES,
@@ -135,9 +136,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
         </div>
 
         {/* Role Selector + Section Tabs */}
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(next as ManualTabId)}
+        >
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 bg-[#09090B] border-b border-[#252530] shrink-0">
-          <div
-            role="tablist"
+          <TabList
             aria-label="Agent Manual Sections"
             className="flex flex-wrap items-center gap-1.5"
           >
@@ -149,12 +153,9 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 { id: 'sqlite_arch', label: 'SQLite WAL + STRICT Schema' },
               ] as const
             ).map((t) => (
-              <button
+              <Tab
                 key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === t.id}
-                onClick={() => setActiveTab(t.id)}
+                value={t.id}
                 className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   activeTab === t.id
                     ? 'bg-[#F59E0B] text-[#09090B]'
@@ -162,9 +163,9 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 }`}
               >
                 {t.label}
-              </button>
+              </Tab>
             ))}
-          </div>
+          </TabList>
 
           <div className="flex items-center gap-2">
             <label
@@ -218,8 +219,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
           </div>
 
           {/* TAB 1: PLAYBOOKS */}
-          {activeTab === 'playbooks' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <TabPanel value="playbooks" className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <nav
                 aria-label="SOP Playbook Chapters"
                 className="lg:col-span-4 space-y-1.5"
@@ -349,12 +349,10 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                   </div>
                 )}
               </article>
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 2: SEARCHABLE REFERENCE */}
-          {activeTab === 'reference' && (
-            <div className="space-y-4">
+          <TabPanel value="reference" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
@@ -439,12 +437,10 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                   ))}
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 3: WIRE DSLS */}
-          {activeTab === 'wire_dsl' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <TabPanel value="wire_dsl" className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {WIRE_DSL_SPECS.map((dsl) => (
                 <div
                   key={dsl.id}
@@ -467,12 +463,10 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                   </pre>
                 </div>
               ))}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 4: SQLITE WAL + STRICT ARCHITECTURE */}
-          {activeTab === 'sqlite_arch' && (
-            <div className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4">
+          <TabPanel value="sqlite_arch" className="rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4">
               <div className="space-y-1">
                 <h3 className="text-base font-bold text-[#F4F4F5]">
                   Built-In Node 22 SQLite (node:sqlite · WAL + STRICT Tables · Zero Firebase)
@@ -527,9 +521,9 @@ DELETE /api/hub/entities/:id
 PUT    /api/hub/memories/:id
 DELETE /api/hub/memories/:id`}
               </pre>
-            </div>
-          )}
+          </TabPanel>
         </div>
+        </Tabs>
       </div>
     </div>
   );

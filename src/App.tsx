@@ -47,6 +47,7 @@ import {
 } from './components/EcsGraphViewport';
 import { AiXRayDrawer } from './components/AiXRayDrawer';
 import { CloudGpuDrawer } from './components/CloudGpuDrawer';
+import { StatusRegion } from './components/ui/StatusRegion';
 import {
   computeContextBreakdown,
   estimateTokens,
@@ -3908,18 +3909,20 @@ export default function App() {
           </div>
         )}
 
-        {driveSaveReceipt && (
-          <div className="fixed bottom-4 right-4 z-40 rounded-xl bg-[#0E221B] border border-[#34D399] px-4 py-2.5 text-xs text-[#D1FAE5] flex items-center gap-3 shadow-xl">
-            <span>{driveSaveReceipt}</span>
-            <button
-              type="button"
-              onClick={() => setDriveSaveReceipt(null)}
-              className="font-bold underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+        <StatusRegion variant="status">
+          {driveSaveReceipt && (
+            <div className="fixed bottom-4 right-4 z-40 rounded-xl bg-[#0E221B] border border-[#34D399] px-4 py-2.5 text-xs text-[#D1FAE5] flex items-center gap-3 shadow-xl">
+              <span>{driveSaveReceipt}</span>
+              <button
+                type="button"
+                onClick={() => setDriveSaveReceipt(null)}
+                className="font-bold underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+        </StatusRegion>
         <CloudGpuDrawer
           open={cloudGpuOpen}
           onClose={() => setCloudGpuOpen(false)}

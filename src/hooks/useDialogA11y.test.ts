@@ -6,6 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AiXRayDrawer } from '../components/AiXRayDrawer';
 import { CloudGpuDrawer } from '../components/CloudGpuDrawer';
+import '../components/ui/a11yPrimitives.test';
 import {
   getFocusableElements,
   handleDialogKeyDown,

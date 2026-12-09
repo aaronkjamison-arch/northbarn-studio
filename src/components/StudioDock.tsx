@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import {
   ChevronLeft,
   ChevronRight,
@@ -435,9 +436,12 @@ export function StudioDock({
       </div>
 
       {/* Sidebar Section Tabs */}
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => onSelectTab?.(next as DockTab)}
+      >
       {onSelectTab && (
-        <div
-          role="tablist"
+        <TabList
           aria-label="Sculpt inspector sections"
           className={`px-3 py-2 border-b flex flex-wrap gap-1 shrink-0 ${
             isDark ? 'border-slate-800/90' : 'border-slate-200/90'
@@ -446,12 +450,9 @@ export function StudioDock({
           {sidebarTabs.map((t) => {
             const active = activeTab === t.id;
             return (
-              <button
+              <Tab
                 key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onSelectTab(t.id)}
+                value={t.id}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? isDark
@@ -461,17 +462,16 @@ export function StudioDock({
                 }`}
               >
                 {t.label}
-              </button>
+              </Tab>
             );
           })}
-        </div>
+        </TabList>
       )}
 
       {/* Scrollable Sidebar Controls Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         {/* TAB 1: SYNTHESIZE (AI SMG-Wire + Zero-Token Offspring + Seed Archetypes) */}
-        {activeTab === 'synthesize' && (
-          <div className="flex flex-col gap-3">
+        <TabPanel value="synthesize" className="flex flex-col gap-3">
             <form
               onSubmit={handleSubmitPrompt}
               className="flex flex-wrap items-center gap-2"
@@ -779,12 +779,10 @@ export function StudioDock({
                     : `Local mesh compile: ${assembly.compileTimeMs}ms`}
                 </span>
               </div>
-            </div>
-          )}
+        </TabPanel>
 
           {/* TAB 2: LATENT SPACE & NON-HUMAN MORPHOGENETIC FIELDS */}
-          {activeTab === 'latent' && (
-            <div className="flex flex-col gap-4">
+          <TabPanel value="latent" className="flex flex-col gap-4">
               <div>
                 <LatentManifoldPad
                   coords={genome.latentCoords}
@@ -1004,12 +1002,10 @@ export function StudioDock({
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 3: ANATOMY, NODES & SMG-WIRE PROTOCOL */}
-          {activeTab === 'anatomy' && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="anatomy" className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-3">
                 <div
                   className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
@@ -1375,12 +1371,10 @@ export function StudioDock({
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 4: ZERO-TOKEN PHYSICS CO-EVOLUTION & SEMANTIC AUTO-RIG */}
-          {activeTab === 'physics' && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="physics" className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-3">
                 <div
                   className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
@@ -1734,12 +1728,10 @@ export function StudioDock({
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 5: RENDER, COMPILER ENGINE & CAMERA */}
-          {activeTab === 'render' && (
-            <div className="flex flex-col gap-4">
+          <TabPanel value="render" className="flex flex-col gap-4">
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
                   <span className={`text-xs font-medium ${mutedText}`}>
@@ -1992,9 +1984,9 @@ export function StudioDock({
                   )}
                 </div>
               </div>
-            </div>
-          )}
+          </TabPanel>
       </div>
+      </Tabs>
     </aside>
   );
 }

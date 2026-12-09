@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { StatusRegion } from './ui/StatusRegion';
 import type { EcsPlayabilityAudit } from '../ecs-engine/ecsSim';
 import {
   ECS_GAME_CARTRIDGES,
@@ -345,21 +347,21 @@ export function EngineDock({
       </div>
 
       {/* Sidebar Section Tabs */}
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => onSelectTab?.(next as EngineDockTab)}
+      >
       {onSelectTab && (
-        <div
-          role="tablist"
+        <TabList
           aria-label="Game engine inspector sections"
           className="px-3 py-2 border-b border-slate-800/90 flex flex-wrap gap-1 shrink-0"
         >
           {sidebarTabs.map((t) => {
             const active = activeTab === t.id;
             return (
-              <button
+              <Tab
                 key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onSelectTab(t.id)}
+                value={t.id}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -367,17 +369,16 @@ export function EngineDock({
                 }`}
               >
                 {t.label}
-              </button>
+              </Tab>
             );
           })}
-        </div>
+        </TabList>
       )}
 
       {/* Scrollable Sidebar Controls Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         {/* TAB 1: PLAY & GAME CARTRIDGES (UNIVERSAL ECS + HBHL ARENAS) */}
-        {activeTab === 'play' && (
-          <div className="flex flex-col gap-3">
+        <TabPanel value="play" className="flex flex-col gap-3">
               {/* Runtime Mode Switcher: Universal Composable ECS vs. HBHL & Sports Arenas */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
                 <div
@@ -619,12 +620,10 @@ export function EngineDock({
                   </div>
                 </>
               )}
-            </div>
-          )}
+        </TabPanel>
 
           {/* TAB 2: AGE-BASED HOCKEY ACADEMY & HBHL PLAYBOOK LAB */}
-          {activeTab === 'academy' && (
-            <div className="flex flex-col gap-2.5">
+          <TabPanel value="academy" className="flex flex-col gap-2.5">
               {/* Row 1: Age-Based Coaching Tier Selector */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -763,12 +762,10 @@ export function EngineDock({
                   {playWireCopied ? 'Copied Play-Wire' : 'Copy Play-Wire DSL'}
                 </button>
               </div>
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 5: AI GAME SYNTHESIS (UNIVERSAL ECS-WIRE + HBHL SPG-WIRE) */}
-          {activeTab === 'synthesize' && (
-            <div className="flex flex-col gap-2.5">
+          <TabPanel value="synthesize" className="flex flex-col gap-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
                 <div
                   role="group"
@@ -928,14 +925,24 @@ export function EngineDock({
                     </div>
                   )}
 
-                  {ecsSynthError && (
-                    <p className="text-xs text-rose-400">{ecsSynthError}</p>
-                  )}
-                  {lastEcsSynthMeta && (
-                    <p className="text-xs font-mono-tabular text-sky-300">
-                      Synthesized universal 3D ECS game in {lastEcsSynthMeta.outputTokens} ECS-Wire tokens ({lastEcsSynthMeta.latencyMs}ms).
-                    </p>
-                  )}
+                  <StatusRegion
+                    variant="alert"
+                    className={!ecsSynthError ? '!m-0' : undefined}
+                  >
+                    {ecsSynthError && (
+                      <p className="text-xs text-rose-400">{ecsSynthError}</p>
+                    )}
+                  </StatusRegion>
+                  <StatusRegion
+                    variant="status"
+                    className={!lastEcsSynthMeta ? '!m-0' : undefined}
+                  >
+                    {lastEcsSynthMeta && (
+                      <p className="text-xs font-mono-tabular text-sky-300">
+                        Synthesized universal 3D ECS game in {lastEcsSynthMeta.outputTokens} ECS-Wire tokens ({lastEcsSynthMeta.latencyMs}ms).
+                      </p>
+                    )}
+                  </StatusRegion>
                 </>
               ) : (
                 <>
@@ -1056,27 +1063,38 @@ export function EngineDock({
                     </div>
                   )}
 
-                  {synthError && (
-                    <p className="text-xs text-rose-400">{synthError}</p>
-                  )}
-                  {lastSynthMeta && (
-                    <p className="text-xs font-mono-tabular text-sky-300">
-                      Synthesized complete physics game in {lastSynthMeta.outputTokens} SPG tokens ({lastSynthMeta.latencyMs}ms).
-                    </p>
-                  )}
-                  {lastTuneReport && (
-                    <p className="text-xs font-mono-tabular text-emerald-300">
-                      {lastTuneReport.summary}
-                    </p>
-                  )}
+                  <StatusRegion
+                    variant="alert"
+                    className={!synthError ? '!m-0' : undefined}
+                  >
+                    {synthError && (
+                      <p className="text-xs text-rose-400">{synthError}</p>
+                    )}
+                  </StatusRegion>
+                  <StatusRegion
+                    variant="status"
+                    className={
+                      !lastSynthMeta && !lastTuneReport ? '!m-0' : undefined
+                    }
+                  >
+                    {lastSynthMeta && (
+                      <p className="text-xs font-mono-tabular text-sky-300">
+                        Synthesized complete physics game in {lastSynthMeta.outputTokens} SPG tokens ({lastSynthMeta.latencyMs}ms).
+                      </p>
+                    )}
+                    {lastTuneReport && (
+                      <p className="text-xs font-mono-tabular text-emerald-300">
+                        {lastTuneReport.summary}
+                      </p>
+                    )}
+                  </StatusRegion>
                 </>
               )}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 3: LIVE PHYSICS LAB, ECS BEHAVIOR RULE GRAPH & HBHL TIME-TRAVEL */}
-          {activeTab === 'physics' &&
-            (engineMode === 'ecs' ? (
+          <TabPanel value="physics">
+            {engineMode === 'ecs' ? (
               <div className="flex flex-col gap-2.5">
                 {/* ECS World & Controller Dials */}
                 <div className="grid grid-cols-2 gap-3">
@@ -1508,11 +1526,16 @@ export function EngineDock({
                     </div>
                   )}
 
-                  {adoptedBranchBanner && (
-                    <p className="text-xs font-mono-tabular text-emerald-300">
-                      {adoptedBranchBanner}
-                    </p>
-                  )}
+                  <StatusRegion
+                    variant="status"
+                    className={!adoptedBranchBanner ? '!m-0' : undefined}
+                  >
+                    {adoptedBranchBanner && (
+                      <p className="text-xs font-mono-tabular text-emerald-300">
+                        {adoptedBranchBanner}
+                      </p>
+                    )}
+                  </StatusRegion>
 
                   {/* Row 3: Live AI Ground-Truth Bus (Structured Perception for AI Builder) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs">
@@ -1795,11 +1818,11 @@ export function EngineDock({
                 </>
               )}
             </div>
-          ))}
+          )}
+          </TabPanel>
 
           {/* TAB 4: GROUND-UP ANTI-CHEAT AI TRAINER & FAIR-PLAY GUARDRAILS */}
-          {activeTab === 'trainer' && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="trainer" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/90 cursor-pointer">
@@ -1937,9 +1960,9 @@ export function EngineDock({
                   )}
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
       </div>
+      </Tabs>
     </aside>
   );
 }

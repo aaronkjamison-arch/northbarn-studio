@@ -12,6 +12,7 @@ import {
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
+import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import {
   VAULT_SAVE_ERROR_EVENT,
   type VaultSaveErrorDetail,
@@ -360,14 +361,17 @@ export function JarvisSideSnapDock({
         }`}
       >
         {/* Snap Dock Header Tabs */}
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => onSelectTab(next as SnapDockTabId)}
+        >
         <div
           onMouseDown={handleStartFloatDrag}
           className={`px-3 py-2 border-b border-[#252530] flex items-center justify-between gap-2 ${
             floating ? 'cursor-move bg-[#17171F] rounded-t-xl' : ''
           }`}
         >
-          <div
-            role="tablist"
+          <TabList
             aria-label="Side Snap Dock Tabs"
             className="flex items-center gap-1"
           >
@@ -381,12 +385,9 @@ export function JarvisSideSnapDock({
             ).map((t) => {
               const selected = activeTab === t.id;
               return (
-                <button
+                <Tab
                   key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => onSelectTab(t.id)}
+                  value={t.id}
                   className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative ${
                     selected
                       ? 'bg-[#17171F] text-[#FEF3C7] border border-[#F59E0B]/70'
@@ -394,10 +395,10 @@ export function JarvisSideSnapDock({
                   }`}
                 >
                   {t.label}
-                </button>
+                </Tab>
               );
             })}
-          </div>
+          </TabList>
 
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -421,8 +422,7 @@ export function JarvisSideSnapDock({
         </div>
 
         {/* TAB 0: ISOLATED PER-STUDIO JARVIS CHAT & PERSISTENT MEMORY */}
-        {activeTab === 'jarvis' && (
-          <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
+        <TabPanel value="jarvis" className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
             <div className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <strong className="text-xs font-bold text-[#FEF3C7] truncate">
@@ -780,12 +780,10 @@ export function JarvisSideSnapDock({
                 )}
               </div>
             </form>
-          </div>
-        )}
+        </TabPanel>
 
         {/* TAB 1: ISOLATED CONTINUITY VAULT & GOOGLE DRIVE REFERENCES */}
-        {activeTab === 'references' && (
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+        <TabPanel value="references" className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
             <div className="rounded-lg bg-[#17171F] border border-[#252530] p-3 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#F4F4F5]">
@@ -958,12 +956,10 @@ export function JarvisSideSnapDock({
                 </div>
               ))}
             </div>
-          </div>
-        )}
+        </TabPanel>
 
         {/* TAB 2: VISUAL RESEARCH FINDER */}
-        {activeTab === 'research' && (
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+        <TabPanel value="research" className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
             <div className="space-y-1.5">
               <label
                 htmlFor="snap-research-input"
@@ -1055,12 +1051,10 @@ export function JarvisSideSnapDock({
                 </a>
               ))}
             </div>
-          </div>
-        )}
+        </TabPanel>
 
         {/* TAB 3: SNAP-ON WORKBENCH TOOLS (TEA RIDE 4-STEM & 3D 6-VIEW RIG) */}
-        {activeTab === 'tools' && (
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+        <TabPanel value="tools" className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
             {/* Snap-On 1: Tea Ride 4-Stem Resonator */}
             <div className="rounded-xl bg-[#17171F] border border-[#252530] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1215,8 +1209,8 @@ export function JarvisSideSnapDock({
                 Open 3D Sculptor ({selectedRigAngle} View) →
               </button>
             </div>
-          </div>
-        )}
+        </TabPanel>
+        </Tabs>
       </aside>
 
       {zoomContactSheet && (
