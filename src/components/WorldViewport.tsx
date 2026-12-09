@@ -1439,17 +1439,22 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         beatFx: effectiveBeatFx,
       };
 
+      const materialBackend =
+        ctx.renderer instanceof THREE_WEBGPU.WebGPURenderer ? 'webgpu' : 'webgl2';
+
       disposeObjectTree(ctx.fxGroup);
       const handle = buildBeatFxRig3D(
         effectiveStage,
         compiled.grid,
-        world.terrain.waterLevel
+        world.terrain.waterLevel,
+        materialBackend
       );
       updateBeatFxRigFrame(handle, effectiveBeatFx, ctx.worldTimeSec);
       ctx.fxGroup.add(handle.group);
       ctx.beatFxHandle = handle;
       ctx.requestRender();
     }, [
+      activeBackendState,
       effectiveStageMode,
       effectiveRoomId,
       stageConfig.marks,
@@ -1877,7 +1882,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
 
           const aovMat = createFusedDepthNormalAovMaterial(
             0.4,
-            stg.mode === 'indoor_room' ? 24 : 95
+            stg.mode === 'indoor_room' ? 24 : 95,
+            ctx.renderer instanceof THREE_WEBGPU.WebGPURenderer ? 'webgpu' : 'webgl2'
           );
           ctx.fxGroup.visible = false;
           ctx.skyMesh.visible = false;
@@ -1978,7 +1984,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           if (passMode === 'aov_depth_normal') {
             tempMat = createFusedDepthNormalAovMaterial(
               0.4,
-              stg.mode === 'indoor_room' ? 24 : 95
+              stg.mode === 'indoor_room' ? 24 : 95,
+              ctx.renderer instanceof THREE_WEBGPU.WebGPURenderer ? 'webgpu' : 'webgl2'
             );
             ctx.scene.overrideMaterial = tempMat;
             ctx.fxGroup.visible = false;
@@ -2264,7 +2271,11 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           let tempMat: THREE.Material | null = null;
           ctx.diagGroup.visible = false;
           if (passMode === 'aov_depth_normal') {
-            tempMat = createFusedDepthNormalAovMaterial(0.4, 28);
+            tempMat = createFusedDepthNormalAovMaterial(
+              0.4,
+              28,
+              ctx.renderer instanceof THREE_WEBGPU.WebGPURenderer ? 'webgpu' : 'webgl2'
+            );
             ctx.scene.overrideMaterial = tempMat;
             ctx.fxGroup.visible = false;
             ctx.skyMesh.visible = false;
@@ -2536,7 +2547,11 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           const midFrameDataUrl = snapAtFraction(0.5);
           const endFrameDataUrl = snapAtFraction(0.96);
 
-          const aovMat = createFusedDepthNormalAovMaterial(0.4, 28);
+          const aovMat = createFusedDepthNormalAovMaterial(
+            0.4,
+            28,
+            ctx.renderer instanceof THREE_WEBGPU.WebGPURenderer ? 'webgpu' : 'webgl2'
+          );
           ctx.fxGroup.visible = false;
           ctx.skyMesh.visible = false;
           ctx.scene.overrideMaterial = aovMat;
