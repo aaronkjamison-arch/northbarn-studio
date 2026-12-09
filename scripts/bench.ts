@@ -68,9 +68,9 @@ async function benchHeroCharacterForge(): Promise<BenchmarkResult> {
     );
   }
 
-  if (report.triangleCount < 40000 || report.triangleCount > 80000) {
+  if (report.triangleCount < 55000 || report.triangleCount > 80000) {
     throw new Error(
-      `Hero Character Forge benchmark failed quality floor: triangleCount (${report.triangleCount}) outside [40000, 80000]`
+      `Hero Character Forge benchmark failed quality floor: triangleCount (${report.triangleCount}) outside [55000, 80000]`
     );
   }
 
