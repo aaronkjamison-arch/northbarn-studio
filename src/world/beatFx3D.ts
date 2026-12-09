@@ -12,7 +12,7 @@ import {
   mod,
   normalize,
   normalView,
-  pointUV,
+  positionGeometry,
   positionLocal,
   positionView,
   positionWorld,
@@ -22,6 +22,7 @@ import {
   uv,
   vec2,
   vec3,
+  vertexStage,
 } from 'three/tsl';
 import {
   evaluateBeatFxFrame,
@@ -191,12 +192,14 @@ export function buildBeatFxRig3D(
       const uFloorY = uniform(baseFloorY);
       const aSeed = attribute('aSeed', 'float');
       const fall = mod(
-        positionLocal.y.sub(uTime.mul(float(8.5).add(aSeed.mul(3.5)))),
+        positionGeometry.y.sub(uTime.mul(float(8.5).add(aSeed.mul(3.5)))),
         uHeight
       );
       const fallRatio = fall.div(uHeight);
-      const vAlpha = smoothstep(0.0, 0.12, fallRatio).mul(
-        float(1.0).sub(smoothstep(0.86, 1.0, fallRatio))
+      const vAlpha = vertexStage(
+        smoothstep(0.0, 0.12, fallRatio).mul(
+          float(1.0).sub(smoothstep(0.86, 1.0, fallRatio))
+        )
       );
 
       const nodeMat = new THREE_WEBGPU.LineBasicNodeMaterial({
@@ -204,9 +207,9 @@ export function buildBeatFxRig3D(
         depthWrite: false,
       });
       nodeMat.positionNode = vec3(
-        positionLocal.x,
+        positionGeometry.x,
         uFloorY.add(fall),
-        positionLocal.z
+        positionGeometry.z
       );
       nodeMat.colorNode = uColor;
       nodeMat.opacityNode = clamp(vAlpha.mul(uLum).mul(0.78), 0.0, 0.84);
@@ -273,40 +276,34 @@ export function buildBeatFxRig3D(
       phases[i] = ((i * 67) % 1000) / 1000;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-
-    let mat: THREE.Material;
     if (isWebGpu) {
       const uTime = uniform(0);
       const uPulse = uniform(0.5);
       const uLum = uniform(0.5);
       const uColor = uniform(accentColor);
+      const instPos = attribute('aInstPos', 'vec3');
       const aPhase = attribute('aPhase', 'float');
 
-      const posX = positionLocal.x.add(
+      const posX = instPos.x.add(
         sin(uTime.mul(0.7).add(aPhase.mul(6.283))).mul(0.42)
       );
-      const posY = positionLocal.y.add(
+      const posY = instPos.y.add(
         cos(uTime.mul(0.55).add(aPhase.mul(9.42))).mul(0.28)
       );
-      const posZ = positionLocal.z.add(
+      const posZ = instPos.z.add(
         sin(uTime.mul(0.6).add(aPhase.mul(4.71))).mul(0.36)
       );
-      const twinkle = float(0.45).add(
-        sin(uTime.mul(2.1).add(aPhase.mul(12.56))).mul(0.55)
+      const twinkle = vertexStage(
+        float(0.45).add(sin(uTime.mul(2.1).add(aPhase.mul(12.56))).mul(0.55))
       );
-      const d = distance(
-        pointUV as unknown as ReturnType<typeof vec2>,
-        vec2(0.5)
-      );
+      const d = distance(uv(), vec2(0.5));
       const disc = smoothstep(0.5, 0.08, d);
 
       const nodeMat = new THREE_WEBGPU.PointsNodeMaterial({
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        sizeAttenuation: false,
       });
       nodeMat.positionNode = vec3(posX, posY, posZ);
       nodeMat.sizeNode = clamp(
@@ -316,9 +313,28 @@ export function buildBeatFxRig3D(
       );
       nodeMat.colorNode = uColor;
       nodeMat.opacityNode = clamp(disc.mul(twinkle).mul(uLum), 0.0, 0.84);
-      mat = nodeMat;
+
+      const sprite = new THREE.Sprite(nodeMat);
+      const spriteGeo = sprite.geometry.clone();
+      spriteGeo.setAttribute(
+        'aInstPos',
+        new THREE.InstancedBufferAttribute(positions, 3)
+      );
+      spriteGeo.setAttribute(
+        'aPhase',
+        new THREE.InstancedBufferAttribute(phases, 1)
+      );
+      sprite.geometry = spriteGeo;
+      sprite.count = count;
+      sprite.frustumCulled = false;
+      group.add(sprite);
+      uniformMaterials.push(nodeMat);
       uniformBindings.push({ uTime, uPulse, uLum });
     } else {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+
       const shaderMat = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -356,18 +372,16 @@ export function buildBeatFxRig3D(
           }
         `,
       });
-      mat = shaderMat;
+      const pts = new THREE.Points(geo, shaderMat);
+      pts.frustumCulled = false;
+      group.add(pts);
+      uniformMaterials.push(shaderMat);
       uniformBindings.push({
         uTime: shaderMat.uniforms.uTime,
         uPulse: shaderMat.uniforms.uPulse,
         uLum: shaderMat.uniforms.uLum,
       });
     }
-
-    const pts = new THREE.Points(geo, mat);
-    pts.frustumCulled = false;
-    group.add(pts);
-    uniformMaterials.push(mat);
   } else if (preset === 'aurora_ribbons') {
     // 2 overhead undulating aurora shader curtains
     for (let r = 0; r < 2; r++) {

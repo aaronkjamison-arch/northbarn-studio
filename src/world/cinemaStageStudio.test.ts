@@ -14,6 +14,8 @@ import {
   RUSKIN_MAX_LUMINANCE,
 } from './cinemaStageStudio';
 import * as THREE from 'three';
+import * as THREE_WEBGPU from 'three/webgpu';
+import { context } from 'three/tsl';
 import {
   buildBeatFxRig3D,
   createFusedDepthNormalAovMaterial,
@@ -161,7 +163,56 @@ test('buildWan22ShotPackManifest bundles per-actor GLB slots + continuous Depth+
   assert.equal(parsed.castFloorPlanMarks[1].hasDedicatedGlbSlot, true);
 });
 
-test('WebGPU beatFx3D & AOV materials emit NodeMaterials (never ShaderMaterial) while preserving WebGL2 fallback', () => {
+function buildHeadlessWgslShaders(object: THREE.Object3D): {
+  vertexShader: string;
+  fragmentShader: string;
+} {
+  const mockRenderer = {
+    backend: {
+      isWebGPUBackend: true,
+      get: () => ({}),
+      hasFeature: () => false,
+      isOutputOpaque: () => true,
+    },
+    debug: { diagnostics: { keywords: true } },
+    lighting: { enabled: false },
+    shadowMap: { enabled: false },
+    xr: { enabled: false },
+    contextNode: context(),
+    library: { fromMaterial: (m: THREE.Material) => m },
+    nodes: {
+      getForRenderCacheKey: () => '',
+      getEnvironmentNode: () => null,
+      getFogNode: () => null,
+      getToneMappingNode: () => null,
+    },
+    getRenderTarget: () => null,
+    getDrawingBufferSize: (v: THREE.Vector2) => v.set(1280, 720),
+    getPixelRatio: () => 1,
+    toneMapping: THREE.NoToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+  };
+  interface HeadlessWgslBuilder {
+    camera: THREE.Camera;
+    scene: THREE.Scene;
+    build: () => void;
+    vertexShader?: string | null;
+    fragmentShader?: string | null;
+  }
+  const builder = new THREE_WEBGPU.WGSLNodeBuilder(
+    object,
+    mockRenderer as unknown as THREE_WEBGPU.WebGPURenderer
+  ) as unknown as HeadlessWgslBuilder;
+  builder.camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+  builder.scene = new THREE.Scene();
+  builder.build();
+  return {
+    vertexShader: String(builder.vertexShader ?? ''),
+    fragmentShader: String(builder.fragmentShader ?? ''),
+  };
+}
+
+test('WebGPU beatFx3D & AOV materials emit pure WGSL NodeMaterials (zero GLSL tokens or ShaderMaterial) while preserving WebGL2 fallback', () => {
   const world = WORLD_ARCHETYPES[0];
   const compiled = compileWorldScene(world);
 
@@ -176,6 +227,13 @@ test('WebGPU beatFx3D & AOV materials emit NodeMaterials (never ShaderMaterial) 
     true,
     'WebGPU AOV override material must be a Three.js NodeMaterial'
   );
+  const aovMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), webgpuAov);
+  const aovWgsl = buildHeadlessWgslShaders(aovMesh);
+  assert.ok(aovWgsl.vertexShader.includes('@vertex'));
+  assert.ok(aovWgsl.fragmentShader.includes('@fragment'));
+  assert.doesNotMatch(aovWgsl.vertexShader, /\bgl_[A-Za-z0-9_]+/);
+  assert.doesNotMatch(aovWgsl.fragmentShader, /\bgl_[A-Za-z0-9_]+/);
+  aovMesh.geometry.dispose();
   webgpuAov.dispose();
 
   const webglAov = createFusedDepthNormalAovMaterial(0.4, 28, 'webgl2');
@@ -193,6 +251,8 @@ test('WebGPU beatFx3D & AOV materials emit NodeMaterials (never ShaderMaterial) 
     'reflection_ripple',
     'beat_bloom',
   ] as const;
+
+  const defaultSharedSpriteGeo = new THREE.Sprite().geometry;
 
   for (const preset of presets) {
     const stage = {
@@ -222,6 +282,47 @@ test('WebGPU beatFx3D & AOV materials emit NodeMaterials (never ShaderMaterial) 
         true,
         `WebGPU Beat-FX preset ${preset} must instantiate a NodeMaterial`
       );
+    }
+
+    for (const child of rig.group.children) {
+      const wgsl = buildHeadlessWgslShaders(child);
+      assert.ok(wgsl.vertexShader.includes('@vertex'), `${preset} compiles @vertex WGSL`);
+      assert.ok(wgsl.fragmentShader.includes('@fragment'), `${preset} compiles @fragment WGSL`);
+      assert.doesNotMatch(
+        wgsl.vertexShader,
+        /\bgl_[A-Za-z0-9_]+/,
+        `${preset} vertex WGSL must not leak GLSL builtins`
+      );
+      assert.doesNotMatch(
+        wgsl.fragmentShader,
+        /\bgl_[A-Za-z0-9_]+/,
+        `${preset} fragment WGSL must not leak GLSL builtins (e.g. gl_PointCoord)`
+      );
+
+      if (preset === 'starlight_motes') {
+        assert.ok(
+          child instanceof THREE.Sprite,
+          'WebGPU starlight_motes uses instanced Sprite so sizeNode scales > 1px'
+        );
+        assert.ok(child.count >= 240, 'WebGPU starlight_motes sets instanced count');
+        assert.notEqual(
+          child.geometry,
+          defaultSharedSpriteGeo,
+          'WebGPU starlight_motes clones geometry so disposal never breaks shared Sprite singleton'
+        );
+        assert.ok(
+          wgsl.vertexShader.includes('clamp('),
+          'WebGPU starlight_motes compiles perspective sizeNode into @vertex WGSL'
+        );
+      }
+
+      if (preset === 'rain_streaks') {
+        assert.equal(
+          wgsl.fragmentShader.includes('8.5'),
+          false,
+          'WebGPU rain_streaks interpolates vAlpha from @vertex without double-subtracting uTime in @fragment'
+        );
+      }
     }
 
     updateBeatFxRigFrame(rig, stage.beatFx, 2.5);
