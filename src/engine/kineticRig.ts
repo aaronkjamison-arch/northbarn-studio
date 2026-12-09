@@ -54,7 +54,8 @@ export function evaluatePartKineticTransform(
     };
   }
 
-  const amp = Math.max(0, Math.min(2.2, amplitude));
+  const safeAmplitude = Number.isFinite(amplitude) ? amplitude : 1.0;
+  const amp = Math.max(0, Math.min(2.2, safeAmplitude));
   const sideSign = meta.rootPos[0] < -0.02 || meta.isMirrored ? -1 : 1;
   const isFront = meta.rootPos[2] >= assemblyCenterZ;
   const gaitOffset = (sideSign < 0 ? Math.PI : 0) + (isFront ? 0 : Math.PI * 0.85);

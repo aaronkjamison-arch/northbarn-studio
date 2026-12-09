@@ -161,6 +161,52 @@ function sanitizeBoneName(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_]/g, '_');
 }
 
+function sanitizeFinite(value: number, fallback = 0): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function sanitizeClampedUnit(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(1, value));
+}
+
+function sanitizeVec3(v: readonly [number, number, number] | undefined): Vec3 {
+  if (!v) return [0, 0, 0];
+  return [
+    sanitizeFinite(v[0], 0),
+    sanitizeFinite(v[1], 0),
+    sanitizeFinite(v[2], 0),
+  ];
+}
+
+function sanitizeFloat32Array(src: Float32Array, fallback = 0): Float32Array {
+  const out = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i++) {
+    const v = src[i];
+    out[i] = Number.isFinite(v) ? v : fallback;
+  }
+  return out;
+}
+
+function sanitizeNormals(src: Float32Array): Float32Array {
+  const out = new Float32Array(src.length);
+  for (let i = 0; i + 2 < src.length; i += 3) {
+    const nx = src[i];
+    const ny = src[i + 1];
+    const nz = src[i + 2];
+    if (Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz)) {
+      out[i] = nx;
+      out[i + 1] = ny;
+      out[i + 2] = nz;
+    } else {
+      out[i] = 0;
+      out[i + 1] = 1;
+      out[i + 2] = 0;
+    }
+  }
+  return out;
+}
+
 interface PartBoneBinding {
   part: CompiledPartMesh;
   meta: PartKineticMeta;
@@ -181,6 +227,8 @@ export function buildAnimatedSkinnedGltfScene(
   amplitude = 1.0,
   modes: KineticMotionMode[] = ['walk', 'flight', 'breathe', 'surge']
 ): BuiltSkinnedRigScene {
+  const safeAmplitude = Number.isFinite(amplitude) ? amplitude : 1.0;
+
   const root = new THREE.Group();
   root.name = 'Loom3D_RiggedAsset';
 
@@ -193,6 +241,15 @@ export function buildAnimatedSkinnedGltfScene(
   const bindings: PartBoneBinding[] = [];
 
   assembly.parts.forEach((part, partIndex) => {
+    if (
+      !part.positions ||
+      part.positions.length < 3 ||
+      !part.indices ||
+      part.indices.length < 3
+    ) {
+      return;
+    }
+
     // Match skeleton spine nodes belonging to this exact part instance
     const matchingNodes = assembly.skeletonNodes
       .filter(
@@ -203,13 +260,12 @@ export function buildAnimatedSkinnedGltfScene(
       )
       .sort((a, b) => a.nodeIndex - b.nodeIndex);
 
+    const safeRootPos = sanitizeVec3(part.rootPos);
+    const safeCentroid = sanitizeVec3(part.centroid);
     const chainPositions: Vec3[] =
       matchingNodes.length >= 2
-        ? matchingNodes.map((n) => [n.pos[0], n.pos[1], n.pos[2]])
-        : [
-            [part.rootPos[0], part.rootPos[1], part.rootPos[2]],
-            [part.centroid[0], part.centroid[1], part.centroid[2]],
-          ];
+        ? matchingNodes.map((n) => sanitizeVec3(n.pos))
+        : [safeRootPos, safeCentroid];
 
     const safePrefix = sanitizeBoneName(`${part.instanceId}_p${partIndex}`);
     const partRootBone = new THREE.Bone();
@@ -231,7 +287,11 @@ export function buildAnimatedSkinnedGltfScene(
       const curr = chainPositions[k];
       const child = new THREE.Bone();
       child.name = `${safePrefix}_j${k}`;
-      child.position.set(curr[0] - prev[0], curr[1] - prev[1], curr[2] - prev[2]);
+      child.position.set(
+        sanitizeFinite(curr[0] - prev[0], 0),
+        sanitizeFinite(curr[1] - prev[1], 0),
+        sanitizeFinite(curr[2] - prev[2], 0)
+      );
       parentBone.add(child);
       globalBoneIndices.push(allBones.length);
       allBones.push(child);
@@ -244,8 +304,8 @@ export function buildAnimatedSkinnedGltfScene(
       instanceId: part.instanceId,
       role: part.role,
       isMirrored: part.isMirrored,
-      rootPos: part.rootPos,
-      centroid: part.centroid,
+      rootPos: safeRootPos,
+      centroid: safeCentroid,
       partIndex,
     };
 
@@ -268,23 +328,18 @@ export function buildAnimatedSkinnedGltfScene(
   const disposableMats: THREE.Material[] = [];
 
   for (const b of bindings) {
+    const safePositions = sanitizeFloat32Array(b.part.positions, 0);
+    const safeNormals = sanitizeNormals(b.part.normals);
+    const safeUvs = sanitizeFloat32Array(b.part.uvs, 0);
+
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array(b.part.positions), 3)
-    );
-    geo.setAttribute(
-      'normal',
-      new THREE.BufferAttribute(new Float32Array(b.part.normals), 3)
-    );
-    geo.setAttribute(
-      'uv',
-      new THREE.BufferAttribute(new Float32Array(b.part.uvs), 2)
-    );
+    geo.setAttribute('position', new THREE.BufferAttribute(safePositions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(safeNormals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(safeUvs, 2));
     geo.setIndex(new THREE.BufferAttribute(new Uint32Array(b.part.indices), 1));
 
     const { skinIndices, skinWeights } = computeAutoSkinWeights(
-      b.part.positions,
+      safePositions,
       b.boneWorldPositions,
       b.globalBoneIndices
     );
@@ -295,8 +350,8 @@ export function buildAnimatedSkinnedGltfScene(
     const mat = new THREE.MeshStandardMaterial({
       name: `${sanitizeBoneName(b.part.instanceId)}_mat`,
       color: new THREE.Color(b.part.material.color),
-      roughness: b.part.material.roughness,
-      metalness: b.part.material.metalness,
+      roughness: sanitizeClampedUnit(b.part.material.roughness, 0.5),
+      metalness: sanitizeClampedUnit(b.part.material.metalness, 0.0),
     });
 
     const skinned = new THREE.SkinnedMesh(geo, mat);
@@ -319,7 +374,7 @@ export function buildAnimatedSkinnedGltfScene(
 
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   const tmpQuat = new THREE.Quaternion();
-  const centerZ = assembly.bounds.center[2];
+  const centerZ = sanitizeFinite(assembly.bounds?.center?.[2], 0);
 
   const MODE_LABEL: Record<KineticMotionMode, string> = {
     rest: 'Rest',
@@ -351,7 +406,7 @@ export function buildAnimatedSkinnedGltfScene(
           b.meta,
           mode,
           phase,
-          amplitude,
+          safeAmplitude,
           centerZ
         );
 
@@ -393,7 +448,7 @@ export function buildAnimatedSkinnedGltfScene(
             b.meta,
             mode,
             basePhase - lag,
-            amplitude,
+            safeAmplitude,
             centerZ
           );
           tmpEuler.set(
@@ -418,6 +473,8 @@ export function buildAnimatedSkinnedGltfScene(
         );
       });
     }
+
+    if (tracks.length === 0) continue;
 
     const clipName = MODE_LABEL[mode];
     clips.push(new THREE.AnimationClip(clipName, duration, tracks));
@@ -456,10 +513,16 @@ export async function exportAnimatedSkinnedGLB(
   const built = buildAnimatedSkinnedGltfScene(assembly, amplitude);
   try {
     const exporter = new GLTFExporter();
-    const buffer = (await exporter.parseAsync(built.root, {
+    const exportOptions: { binary: true; animations?: THREE.AnimationClip[] } = {
       binary: true,
-      animations: built.clips,
-    })) as ArrayBuffer;
+    };
+    if (built.clips.length > 0) {
+      exportOptions.animations = built.clips;
+    }
+    const buffer = (await exporter.parseAsync(
+      built.root,
+      exportOptions
+    )) as ArrayBuffer;
 
     const blob = new Blob([buffer], { type: 'model/gltf-binary' });
     const url = URL.createObjectURL(blob);
