@@ -9,6 +9,13 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function escapeHtmlComment(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
  * Compiles any Loom3D Universal ECS-Wire 3D game genome into a standalone,
  * zero-build-step, single-file HTML5 3D WebGL game ready to host on any domain
@@ -16,7 +23,7 @@ function escapeHtml(text: string): string {
  */
 export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): string {
   const genome = sanitizeEcsGenome(rawGenome);
-  const ecsWireComment = encodeEcsWire(genome).replace(/-->/g, '-- >');
+  const ecsWireComment = escapeHtmlComment(encodeEcsWire(genome));
   const serializedGenome = JSON.stringify(genome).replace(/</g, '\\u003c');
   const safeTitle = escapeHtml(genome.name);
   const safeGenre = escapeHtml(genome.genre);
