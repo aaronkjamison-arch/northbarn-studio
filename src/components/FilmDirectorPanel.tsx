@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Camera,
   Cloud,
@@ -14,6 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { Accessible2DPad } from './a11y/Accessible2DPad';
 import type { ImportedGlbAsset } from '../engine/importedGlbStore';
 import {
   BEAT_FX_PRESETS,
@@ -141,8 +142,6 @@ export function FilmDirectorPanel({
   const [selectedActorMarkId, setSelectedActorMarkId] = useState<string>('mark_lead');
   const [waypointDragEndpoint, setWaypointDragEndpoint] = useState<'start' | 'end'>('end');
   const [exportPassMode, setExportPassMode] = useState<BlockingPassMode>('pbr');
-  const mapSvgRef = useRef<SVGSVGElement | null>(null);
-  const draggingMapRef = useRef(false);
 
   const mutedText = isDarkSky ? 'text-slate-400' : 'text-slate-500';
   const subtleSurface = isDarkSky
@@ -201,21 +200,20 @@ export function FilmDirectorPanel({
     onSeekPlayhead(0);
   };
 
-  const handleMapPointer = (clientX: number, clientY: number) => {
-    const svg = mapSvgRef.current;
-    if (!svg || !selectedActorDir) return;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const nz = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-    const worldX = Number(((nx * 2 - 1) * halfWidthM).toFixed(2));
-    const worldZ = Number(((nz * 2 - 1) * halfDepthM).toFixed(2));
+  const handleMapCoordsChange = ([worldX, worldZ]: [number, number]) => {
+    if (!selectedActorDir) return;
     if (waypointDragEndpoint === 'start') {
       updateSelectedActor({ enabled: true, startX: worldX, startZ: worldZ });
     } else {
       updateSelectedActor({ enabled: true, endX: worldX, endZ: worldZ });
     }
   };
+
+  const activeWaypointCoords: [number, number] = selectedActorDir
+    ? waypointDragEndpoint === 'start'
+      ? [selectedActorDir.startX, selectedActorDir.startZ]
+      : [selectedActorDir.endX, selectedActorDir.endZ]
+    : [0, 0];
 
   const getMarkMeta = (markId: string) =>
     stageMarks.find((m) => m.id === markId) ?? {
@@ -595,107 +593,124 @@ export function FilmDirectorPanel({
         </div>
 
         {/* Interactive Start -> End Waypoint Blocking Floor Plan */}
-        <div className="flex items-center gap-3">
-          <svg
-            ref={mapSvgRef}
-            viewBox="0 0 156 106"
-            role="application"
-            aria-label="Scene character start-to-end movement path map"
-            onPointerDown={(e) => {
-              draggingMapRef.current = true;
-              (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-              handleMapPointer(e.clientX, e.clientY);
-            }}
-            onPointerMove={(e) => {
-              if (draggingMapRef.current) {
-                handleMapPointer(e.clientX, e.clientY);
-              }
-            }}
-            onPointerUp={() => {
-              draggingMapRef.current = false;
-            }}
-            className={`w-[156px] h-[106px] rounded-xl border cursor-crosshair select-none touch-none shrink-0 ${
-              isDarkSky ? 'bg-[#0b0f17] border-slate-700' : 'bg-white border-slate-300'
-            }`}
-          >
-            <rect
-              x="8"
-              y="8"
-              width="140"
-              height="86"
-              fill="none"
-              stroke={isDarkSky ? '#334155' : '#cbd5e1'}
-              strokeWidth="1.5"
-              strokeDasharray="3 2"
-            />
-            <text
-              x="78"
-              y="102"
-              textAnchor="middle"
-              fill={isDarkSky ? '#94a3b8' : '#475569'}
-              fontSize="7.5"
-              fontFamily="monospace"
-            >
-              ▲ CAMERA FOURTH WALL (+Z)
-            </text>
-
-            {activeScene.actors.map((act) => {
-              const meta = getMarkMeta(act.markId);
-              const sx = 12 + ((act.startX / halfWidthM + 1) * 0.5) * 132;
-              const sz = 12 + ((act.startZ / halfDepthM + 1) * 0.5) * 78;
-              const ex = 12 + ((act.endX / halfWidthM + 1) * 0.5) * 132;
-              const ez = 12 + ((act.endZ / halfDepthM + 1) * 0.5) * 78;
-              const liveAct = liveFrame.actors[act.markId];
-              const lx = liveAct
-                ? 12 + ((liveAct.x / halfWidthM + 1) * 0.5) * 132
-                : sx;
-              const lz = liveAct
-                ? 12 + ((liveAct.z / halfDepthM + 1) * 0.5) * 78
-                : sz;
-              const isSel = act.markId === selectedActorDir.markId;
-
-              return (
-                <g key={act.markId} opacity={act.enabled ? 1 : 0.2}>
-                  <line
-                    x1={sx}
-                    y1={sz}
-                    x2={ex}
-                    y2={ez}
-                    stroke={meta.badgeColorHex}
-                    strokeWidth={isSel ? 2 : 1.2}
+        <div className="flex items-start gap-3">
+          <div className="w-[156px] shrink-0">
+              <Accessible2DPad
+                groupLabel={`Scene blocking path for ${getMarkMeta(selectedActorDir.markId).roleLabel}`}
+                padLabel={`Scene character ${waypointDragEndpoint} waypoint path map`}
+                value={activeWaypointCoords}
+                onChange={handleMapCoordsChange}
+                xRange={[-halfWidthM, halfWidthM]}
+                yRange={[-halfDepthM, halfDepthM]}
+                xLabel="X (m)"
+                yLabel="Z (m)"
+                step={0.5}
+                fineStep={0.1}
+                largeStep={1.5}
+                invertY={false}
+                isDark={isDarkSky}
+                padTestId="film-director-blocking-pad"
+                valueText={`${getMarkMeta(selectedActorDir.markId).roleLabel} ${waypointDragEndpoint} waypoint: X ${activeWaypointCoords[0].toFixed(2)} meters, Z ${activeWaypointCoords[1].toFixed(2)} meters`}
+                padClassName={`w-[156px] h-[106px] rounded-xl border cursor-crosshair select-none touch-none overflow-hidden ${
+                  isDarkSky ? 'bg-[#0b0f17] border-slate-700' : 'bg-white border-slate-300'
+                }`}
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 156 106"
+                  className="w-full h-full pointer-events-none"
+                >
+                  <rect
+                    x="8"
+                    y="8"
+                    width="140"
+                    height="86"
+                    fill="none"
+                    stroke={isDarkSky ? '#334155' : '#cbd5e1'}
+                    strokeWidth="1.5"
                     strokeDasharray="3 2"
                   />
-                  {/* Start Mark (hollow ring) */}
-                  <circle
-                    cx={sx}
-                    cy={sz}
-                    r={isSel ? 4.2 : 3.2}
-                    fill="#0b0f17"
-                    stroke={meta.badgeColorHex}
-                    strokeWidth="1.6"
-                  />
-                  {/* End Mark (filled target) */}
-                  <circle
-                    cx={ex}
-                    cy={ez}
-                    r={isSel ? 4.8 : 3.6}
-                    fill={meta.badgeColorHex}
-                  />
-                  {/* Live Playhead Position */}
-                  {liveFrame.scene.id === activeScene.id && act.enabled && (
-                    <circle
-                      cx={lx}
-                      cy={lz}
-                      r="6.8"
-                      fill="none"
-                      stroke="#ffffff"
-                      strokeWidth="1.1"
-                    />
-                  )}
-                </g>
-              );
-            })}
-          </svg>
+                  <text
+                    x="78"
+                    y="102"
+                    textAnchor="middle"
+                    fill={isDarkSky ? '#94a3b8' : '#475569'}
+                    fontSize="7.5"
+                    fontFamily="monospace"
+                  >
+                    ▲ CAMERA FOURTH WALL (+Z)
+                  </text>
+
+                  {activeScene.actors.map((act) => {
+                    const meta = getMarkMeta(act.markId);
+                    const sx = 12 + ((act.startX / halfWidthM + 1) * 0.5) * 132;
+                    const sz = 12 + ((act.startZ / halfDepthM + 1) * 0.5) * 78;
+                    const ex = 12 + ((act.endX / halfWidthM + 1) * 0.5) * 132;
+                    const ez = 12 + ((act.endZ / halfDepthM + 1) * 0.5) * 78;
+                    const liveAct = liveFrame.actors[act.markId];
+                    const lx = liveAct
+                      ? 12 + ((liveAct.x / halfWidthM + 1) * 0.5) * 132
+                      : sx;
+                    const lz = liveAct
+                      ? 12 + ((liveAct.z / halfDepthM + 1) * 0.5) * 78
+                      : sz;
+                    const isSel = act.markId === selectedActorDir.markId;
+
+                    return (
+                      <g key={act.markId} opacity={act.enabled ? 1 : 0.2}>
+                        <line
+                          x1={sx}
+                          y1={sz}
+                          x2={ex}
+                          y2={ez}
+                          stroke={meta.badgeColorHex}
+                          strokeWidth={isSel ? 2 : 1.2}
+                          strokeDasharray="3 2"
+                        />
+                        {/* Start Mark (hollow ring) */}
+                        <circle
+                          cx={sx}
+                          cy={sz}
+                          r={isSel ? 4.2 : 3.2}
+                          fill="#0b0f17"
+                          stroke={meta.badgeColorHex}
+                          strokeWidth="1.6"
+                        />
+                        {/* End Mark (filled target) */}
+                        <circle
+                          cx={ex}
+                          cy={ez}
+                          r={isSel ? 4.8 : 3.6}
+                          fill={meta.badgeColorHex}
+                        />
+                        {/* Active waypoint focus halo */}
+                        {isSel && (
+                          <circle
+                            cx={waypointDragEndpoint === 'start' ? sx : ex}
+                            cy={waypointDragEndpoint === 'start' ? sz : ez}
+                            r="7.5"
+                            fill="none"
+                            stroke="#38bdf8"
+                            strokeWidth="1.5"
+                          />
+                        )}
+                        {/* Live Playhead Position */}
+                        {liveFrame.scene.id === activeScene.id && act.enabled && (
+                          <circle
+                            cx={lx}
+                            cy={lz}
+                            r="6.8"
+                            fill="none"
+                            stroke="#ffffff"
+                            strokeWidth="1.1"
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </Accessible2DPad>
+            </div>
 
           <div className="flex flex-col gap-1.5 min-w-0 flex-1">
             <div className="flex items-center justify-between gap-1">

@@ -13,6 +13,7 @@ import {
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
+import { KeyboardResizableSplitter } from '../a11y/KeyboardResizableSplitter';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import {
   VAULT_SAVE_ERROR_EVENT,
@@ -120,6 +121,27 @@ export function clampFloatPosition(
     x: Math.max(marginX, Math.min(maxX, x)),
     y: Math.max(marginY, Math.min(maxY, y)),
   };
+}
+
+export type FloatNudgeDirection = 'up' | 'down' | 'left' | 'right';
+
+export function nudgeFloatPosition(
+  pos: { x: number; y: number },
+  direction: FloatNudgeDirection,
+  stepPx: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  panelWidth: number
+): { x: number; y: number } {
+  const dx = direction === 'left' ? -stepPx : direction === 'right' ? stepPx : 0;
+  const dy = direction === 'up' ? -stepPx : direction === 'down' ? stepPx : 0;
+  return clampFloatPosition(
+    pos.x + dx,
+    pos.y + dy,
+    viewportWidth,
+    viewportHeight,
+    panelWidth
+  );
 }
 
 export function JarvisSideSnapDock({
@@ -317,21 +339,13 @@ export function JarvisSideSnapDock({
     setAttachments([]);
   };
 
-  const handleStartResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = widthPx;
-    const onMove = (mv: MouseEvent) => {
-      const delta = startX - mv.clientX;
-      const clamped = Math.max(300, Math.min(560, startWidth + delta));
-      onChangeWidthPx(clamped);
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+  const handleNudgeFloat = (direction: FloatNudgeDirection, stepPx = 40) => {
+    if (!floating) return;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    setFloatPos((prev) =>
+      nudgeFloatPosition(prev, direction, stepPx, vw, vh, widthPx)
+    );
   };
 
   const handleStartFloatDrag = (e: React.MouseEvent) => {
@@ -380,13 +394,14 @@ export function JarvisSideSnapDock({
   return (
     <>
       {!floating && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize Jarvis Side Snap Dock"
-          tabIndex={0}
-          onMouseDown={handleStartResize}
-          className="hidden md:block w-1.5 shrink-0 cursor-col-resize bg-[var(--color-surface-canvas)] hover:bg-[var(--color-accent-container)]/50 transition-colors self-stretch focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+        <KeyboardResizableSplitter
+          value={widthPx}
+          min={300}
+          max={560}
+          step={20}
+          growDirection="left"
+          label="Resize Jarvis Side Snap Dock"
+          onChange={onChangeWidthPx}
         />
       )}
 
@@ -441,7 +456,7 @@ export function JarvisSideSnapDock({
                 <Tab
                   key={t.id}
                   value={t.id}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 inline-flex items-center justify-center rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     selected
                       ? 'bg-[var(--color-surface-high)] text-[var(--color-accent-amber-ink)] border border-[var(--color-accent-container)]/70'
                       : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
@@ -459,7 +474,7 @@ export function JarvisSideSnapDock({
               aria-pressed={floating}
               onClick={onToggleFloating}
               title="Undock panel to move freely across your screen"
-              className="h-8 px-2 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {floating ? 'Snap Right' : 'Move'}
             </button>
@@ -467,12 +482,45 @@ export function JarvisSideSnapDock({
               type="button"
               onClick={onClose}
               aria-label="Close Side Snap Dock"
-              className="h-8 px-2 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Close
             </button>
           </div>
         </div>
+
+        {/* Keyboard & Single-Pointer Floating Dock Position Nudge Controls */}
+        {floating && (
+          <div
+            role="group"
+            aria-label="Move floating dock position"
+            className="px-3 py-1.5 border-b border-[var(--border-divider)] bg-[var(--color-surface-container)]/70 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span className="text-[11px] font-medium text-[var(--color-text-muted)]">
+              Position ({Math.round(safeFloatPos.x)}, {Math.round(safeFloatPos.y)})
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { dir: 'left', label: 'Left', aria: 'Move floating dock left' },
+                  { dir: 'up', label: 'Up', aria: 'Move floating dock up' },
+                  { dir: 'down', label: 'Down', aria: 'Move floating dock down' },
+                  { dir: 'right', label: 'Right', aria: 'Move floating dock right' },
+                ] as const
+              ).map((btn) => (
+                <button
+                  key={btn.dir}
+                  type="button"
+                  aria-label={btn.aria}
+                  onClick={() => handleNudgeFloat(btn.dir)}
+                  className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[var(--color-surface-low)] hover:bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border border-[var(--border-hairline)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* TAB 0: ISOLATED PER-STUDIO JARVIS CHAT & PERSISTENT MEMORY */}
         <TabPanel value="jarvis" className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
