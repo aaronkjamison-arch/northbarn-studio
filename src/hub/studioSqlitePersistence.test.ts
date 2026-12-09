@@ -4,7 +4,9 @@ import { createInitialNorthBarnMultiStudioState } from './northBarnStudioStore';
 import {
   deleteAgentMemoryFromSqlite,
   deleteContinuityEntityFromSqlite,
+  fetchSqliteHubStatus,
   isSqliteReadOnlyMode,
+  loadAllPersistedStudioStateFromSqlite,
   saveAgentMemoryToSqlite,
   saveContinuityEntitiesBatchToSqlite,
   saveContinuityEntityToSqlite,
@@ -12,7 +14,18 @@ import {
   setSqliteReadOnlyMode,
   uploadVaultImageFile,
   VAULT_SAVE_ERROR_EVENT,
+  type ClientSqliteHubStatus,
 } from './studioSqlitePersistence';
+
+const MOCK_STATUS: ClientSqliteHubStatus = {
+  engine: 'node:sqlite',
+  dbPath: '/tmp/test.db',
+  runpodTargetDbPath: '/workspace/data/northbarn-hub.db',
+  journalMode: 'wal',
+  foreignKeysEnabled: true,
+  strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
+  counts: { rooms: 1, entities: 1, memories: 1, total: 3 },
+};
 
 test('Read-Only Recovery Mode blocks all 7 SQLite write/delete/upload helpers with zero fetch calls and resumes cleanly', async (t) => {
   const originalFetch = globalThis.fetch;
@@ -42,20 +55,10 @@ test('Read-Only Recovery Mode blocks all 7 SQLite write/delete/upload helpers wi
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
-    return new Response(
-      JSON.stringify({
-        status: {
-          engine: 'node:sqlite',
-          dbPath: '/tmp/test.db',
-          runpodTargetDbPath: '/workspace/data/northbarn-hub.db',
-          journalMode: 'wal',
-          foreignKeysEnabled: true,
-          strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
-          counts: { rooms: 1, entities: 1, memories: 1, total: 3 },
-        },
-      }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } }
-    );
+    return new Response(JSON.stringify({ status: MOCK_STATUS }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }) as typeof fetch;
 
   t.after(() => {
@@ -79,27 +82,40 @@ test('Read-Only Recovery Mode blocks all 7 SQLite write/delete/upload helpers wi
   setSqliteReadOnlyMode(true);
   assert.equal(isSqliteReadOnlyMode(), true);
 
-  assert.equal(await saveStudioRoomBlueprintToSqlite(sampleRoom), null);
-  assert.equal(await saveContinuityEntityToSqlite('film', sampleEntity), null);
-  assert.equal(
-    await saveContinuityEntitiesBatchToSqlite('film', [sampleEntity]),
-    null
-  );
-  assert.equal(
-    await saveAgentMemoryToSqlite({
-      id: 'mem_ro_test',
-      targetScope: 'film',
-      kind: 'rule',
-      role: 'user',
-      title: 'Read-Only Test',
-      text: 'Should not write while read-only',
-      stageContext: 1,
-      pinned: true,
-    }),
-    null
-  );
-  assert.equal(await deleteContinuityEntityFromSqlite(sampleEntity.id), null);
-  assert.equal(await deleteAgentMemoryFromSqlite('mem_ro_test'), null);
+  const roRoom = await saveStudioRoomBlueprintToSqlite(sampleRoom);
+  assert.equal(roRoom.ok, false);
+  assert.equal(roRoom.kind, 'read_only');
+
+  const roEntity = await saveContinuityEntityToSqlite('film', sampleEntity);
+  assert.equal(roEntity.ok, false);
+  assert.equal(roEntity.kind, 'read_only');
+
+  const roBatch = await saveContinuityEntitiesBatchToSqlite('film', [
+    sampleEntity,
+  ]);
+  assert.equal(roBatch.ok, false);
+  assert.equal(roBatch.kind, 'read_only');
+
+  const roMem = await saveAgentMemoryToSqlite({
+    id: 'mem_ro_test',
+    targetScope: 'film',
+    kind: 'rule',
+    role: 'user',
+    title: 'Read-Only Test',
+    text: 'Should not write while read-only',
+    stageContext: 1,
+    pinned: true,
+  });
+  assert.equal(roMem.ok, false);
+  assert.equal(roMem.kind, 'read_only');
+
+  const roDelEnt = await deleteContinuityEntityFromSqlite(sampleEntity.id);
+  assert.equal(roDelEnt.ok, false);
+  assert.equal(roDelEnt.kind, 'read_only');
+
+  const roDelMem = await deleteAgentMemoryFromSqlite('mem_ro_test');
+  assert.equal(roDelMem.ok, false);
+  assert.equal(roDelMem.kind, 'read_only');
 
   await assert.rejects(
     () => uploadVaultImageFile('film', sampleBlob),
@@ -122,15 +138,18 @@ test('Read-Only Recovery Mode blocks all 7 SQLite write/delete/upload helpers wi
   assert.equal(isSqliteReadOnlyMode(), false);
 
   const roomRes = await saveStudioRoomBlueprintToSqlite(sampleRoom);
-  assert.equal(roomRes?.counts.total, 3);
+  assert.equal(roomRes.ok, true);
+  assert.equal(roomRes.status.counts.total, 3);
 
   const entityRes = await saveContinuityEntityToSqlite('film', sampleEntity);
-  assert.equal(entityRes?.counts.total, 3);
+  assert.equal(entityRes.ok, true);
+  assert.equal(entityRes.status.counts.total, 3);
 
   const batchRes = await saveContinuityEntitiesBatchToSqlite('film', [
     sampleEntity,
   ]);
-  assert.equal(batchRes?.counts.total, 3);
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.status.counts.total, 3);
 
   const memRes = await saveAgentMemoryToSqlite({
     id: 'mem_rw_test',
@@ -142,13 +161,16 @@ test('Read-Only Recovery Mode blocks all 7 SQLite write/delete/upload helpers wi
     stageContext: 1,
     pinned: true,
   });
-  assert.equal(memRes?.counts.total, 3);
+  assert.equal(memRes.ok, true);
+  assert.equal(memRes.status.counts.total, 3);
 
   const delEntRes = await deleteContinuityEntityFromSqlite(sampleEntity.id);
-  assert.equal(delEntRes?.counts.total, 3);
+  assert.equal(delEntRes.ok, true);
+  assert.equal(delEntRes.status.counts.total, 3);
 
   const delMemRes = await deleteAgentMemoryFromSqlite('mem_rw_test');
-  assert.equal(delMemRes?.counts.total, 3);
+  assert.equal(delMemRes.ok, true);
+  assert.equal(delMemRes.status.counts.total, 3);
 
   const uploadedUrl = await uploadVaultImageFile('film', sampleBlob);
   assert.equal(uploadedUrl, '/api/vault/images/mock.png');
@@ -158,4 +180,243 @@ test('Read-Only Recovery Mode blocks all 7 SQLite write/delete/upload helpers wi
     7,
     `Expected all 7 helpers to call fetch after exiting Read-Only mode, got ${fetchCalls.length}`
   );
+});
+
+test('saveStudioRoomBlueprintToSqlite and loadAllPersistedStudioStateFromSqlite round-trip selectedCartridgeOrClub, appAccentHex, and appSvgBadgeText', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const storedRooms = new Map<string, Record<string, unknown>>();
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : String(input);
+    const method = init?.method ?? 'GET';
+
+    if (method === 'PUT' && url.startsWith('/api/hub/rooms/')) {
+      const studioId = decodeURIComponent(url.split('/').pop() ?? '');
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<
+        string,
+        unknown
+      >;
+      storedRooms.set(studioId, {
+        studioId,
+        ...parsed,
+        roomExtraJson: JSON.stringify(parsed.roomExtra ?? {}),
+        updatedAt: new Date().toISOString(),
+      });
+      return new Response(JSON.stringify({ ok: true, status: MOCK_STATUS }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (method === 'GET' && url === '/api/hub/state') {
+      return new Response(
+        JSON.stringify({
+          status: MOCK_STATUS,
+          rooms: Array.from(storedRooms.values()),
+          entities: [],
+          memories: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify({ error: 'Not found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  t.after(() => {
+    setSqliteReadOnlyMode(false);
+    globalThis.fetch = originalFetch;
+  });
+
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const customGameRoom = {
+    ...baseState.studios.game,
+    selectedCartridgeOrClub: 'ECS · Canyon Hover Derby',
+  };
+  const customAppRoom = {
+    ...baseState.studios.app,
+    appAccentHex: '#2DD4BF',
+    appSvgBadgeText: 'OFFLINE VAULT V2',
+  };
+
+  const gameSave = await saveStudioRoomBlueprintToSqlite(customGameRoom);
+  assert.equal(gameSave.ok, true);
+
+  const appSave = await saveStudioRoomBlueprintToSqlite(customAppRoom);
+  assert.equal(appSave.ok, true);
+
+  const hydrated = await loadAllPersistedStudioStateFromSqlite(
+    createInitialNorthBarnMultiStudioState()
+  );
+  assert.equal(hydrated.ok, true);
+  assert.equal(
+    hydrated.hydratedState.studios.game.selectedCartridgeOrClub,
+    'ECS · Canyon Hover Derby'
+  );
+  assert.equal(hydrated.hydratedState.studios.app.appAccentHex, '#2DD4BF');
+  assert.equal(
+    hydrated.hydratedState.studios.app.appSvgBadgeText,
+    'OFFLINE VAULT V2'
+  );
+});
+
+test('persistence helpers return typed http_error, network_error, and parse_error results instead of null', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const vaultEvents: Array<{ message: string; entityId: string | null }> = [];
+
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent(evt: CustomEvent<{ message: string; entityId: string | null }>) {
+      if (evt?.type === VAULT_SAVE_ERROR_EVENT && evt.detail) {
+        vaultEvents.push({
+          message: evt.detail.message,
+          entityId: evt.detail.entityId,
+        });
+      }
+      return true;
+    },
+  };
+
+  t.after(() => {
+    setSqliteReadOnlyMode(false);
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  });
+
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const sampleRoom = baseState.studios.film;
+  const sampleEntity = sampleRoom.vaultEntities[0]!;
+
+  // 1. HTTP 413 error on room save
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        error: 'roomExtra payload exceeds 512 KiB limit.',
+      }),
+      { status: 413, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+
+  const room413 = await saveStudioRoomBlueprintToSqlite(sampleRoom);
+  assert.equal(room413.ok, false);
+  assert.equal(room413.kind, 'http_error');
+  assert.equal(room413.httpStatus, 413);
+  assert.match(room413.message, /512 KiB/);
+
+  // 2. Network error on status check & memory save
+  globalThis.fetch = (async () => {
+    throw new Error('ECONNREFUSED');
+  }) as typeof fetch;
+
+  const netStatus = await fetchSqliteHubStatus();
+  assert.equal(netStatus.ok, false);
+  assert.equal(netStatus.kind, 'network_error');
+  assert.match(netStatus.message, /ECONNREFUSED/);
+
+  const netMem = await saveAgentMemoryToSqlite({
+    id: 'mem_net_err',
+    targetScope: 'hub',
+    kind: 'note',
+    role: 'user',
+    title: 'Net Err',
+    text: 'Body',
+    stageContext: 1,
+    pinned: false,
+  });
+  assert.equal(netMem.ok, false);
+  assert.equal(netMem.kind, 'network_error');
+
+  // 3. Parse error (HTTP 200 with malformed JSON) on single & batch entity save
+  globalThis.fetch = (async () =>
+    new Response('not-json{{{', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch;
+
+  const entityParseErr = await saveContinuityEntityToSqlite(
+    'film',
+    sampleEntity
+  );
+  assert.equal(entityParseErr.ok, false);
+  assert.equal(entityParseErr.kind, 'parse_error');
+  assert.equal(entityParseErr.entityId, sampleEntity.id);
+
+  const batchParseErr = await saveContinuityEntitiesBatchToSqlite('film', [
+    sampleEntity,
+  ]);
+  assert.equal(batchParseErr.ok, false);
+  assert.equal(batchParseErr.kind, 'parse_error');
+  assert.equal(vaultEvents.length, 2);
+});
+
+test('loadAllPersistedStudioStateFromSqlite propagates HTTP, network, and malformed JSON boot hydration failures', async (t) => {
+  const originalFetch = globalThis.fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const baseState = createInitialNorthBarnMultiStudioState();
+
+  // 1. HTTP 500 on boot load
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'SQLITE_BUSY: database is locked' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch;
+
+  const httpFail = await loadAllPersistedStudioStateFromSqlite(baseState);
+  assert.equal(httpFail.ok, false);
+  assert.equal(httpFail.kind, 'http_error');
+  assert.equal(httpFail.httpStatus, 500);
+  assert.match(httpFail.message, /SQLITE_BUSY/);
+
+  // 2. Network failure on boot load
+  globalThis.fetch = (async () => {
+    throw new Error('Failed to fetch');
+  }) as typeof fetch;
+
+  const netFail = await loadAllPersistedStudioStateFromSqlite(baseState);
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.kind, 'network_error');
+  assert.match(netFail.message, /Failed to fetch/);
+
+  // 3. Corrupted roomExtraJson inside otherwise 200 snapshot
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        status: MOCK_STATUS,
+        rooms: [
+          {
+            studioId: 'film',
+            projectTitle: 'Corrupt Room',
+            kindTag: 'Film',
+            activeStage: 1,
+            highestApprovedStage: 0,
+            directorMode: 'co_direct',
+            storyOrConceptText: 'Test',
+            lockedStyleId: 'mythic_oil',
+            gameRuleFence: 'standard',
+            appHeadline: '',
+            appPrimaryCta: '',
+            roomExtraJson: '{corrupted_json',
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        entities: [],
+        memories: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+
+  const parseFail = await loadAllPersistedStudioStateFromSqlite(baseState);
+  assert.equal(parseFail.ok, false);
+  assert.equal(parseFail.kind, 'parse_error');
+  assert.match(parseFail.message, /roomExtraJson/i);
 });

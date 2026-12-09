@@ -26,6 +26,35 @@ export interface ClientSqliteHubStatus {
   };
 }
 
+export type SqlitePersistenceFailureKind =
+  | 'http_error'
+  | 'network_error'
+  | 'parse_error'
+  | 'read_only';
+
+export interface SqlitePersistenceError {
+  ok: false;
+  kind: SqlitePersistenceFailureKind;
+  message: string;
+  httpStatus?: number;
+  entityId?: string | null;
+}
+
+export type SqlitePersistenceResult<T = ClientSqliteHubStatus> =
+  | { ok: true; status: T }
+  | SqlitePersistenceError;
+
+export interface SqliteHydrationSuccess {
+  ok: true;
+  hydratedState: NorthBarnMultiStudioState;
+  loadedDocsCount: number;
+  status: ClientSqliteHubStatus;
+}
+
+export type SqliteHydrationResult =
+  | SqliteHydrationSuccess
+  | SqlitePersistenceError;
+
 interface SqliteRoomPayload {
   studioId: IsolatedStudioId;
   projectTitle: string;
@@ -75,6 +104,9 @@ interface PersistedRoomExtra {
   teaMix?: TeaStemMixLevels;
   filmScenes?: FilmSceneBlockCard[];
   historyLog?: RevisionHistoryEntry[];
+  selectedCartridgeOrClub?: string;
+  appAccentHex?: string;
+  appSvgBadgeText?: string;
 }
 
 let sqliteReadOnlyMode = false;
@@ -87,57 +119,200 @@ export function isSqliteReadOnlyMode(): boolean {
   return sqliteReadOnlyMode;
 }
 
-export async function fetchSqliteHubStatus(): Promise<ClientSqliteHubStatus | null> {
+function readOnlyResult(entityId?: string | null): SqlitePersistenceError {
+  return {
+    ok: false,
+    kind: 'read_only',
+    message:
+      'Read-Only Recovery Mode is active — SQLite writes are paused until you resume normal sync.',
+    ...(entityId !== undefined ? { entityId } : {}),
+  };
+}
+
+function isValidSqliteHubStatus(val: unknown): val is ClientSqliteHubStatus {
+  if (!val || typeof val !== 'object') return false;
+  const candidate = val as Partial<ClientSqliteHubStatus>;
+  return (
+    typeof candidate.dbPath === 'string' &&
+    Boolean(candidate.counts) &&
+    typeof candidate.counts?.total === 'number'
+  );
+}
+
+async function readHttpErrorDetails(
+  res: Response,
+  fallbackMessage: string
+): Promise<{ message: string; entityId?: string }> {
   try {
-    const res = await fetch('/api/hub/sqlite-status');
-    if (!res.ok) return null;
-    return (await res.json()) as ClientSqliteHubStatus;
+    const data = (await res.json()) as { error?: unknown; entityId?: unknown };
+    const message =
+      typeof data?.error === 'string' && data.error.trim()
+        ? data.error
+        : fallbackMessage;
+    const entityId =
+      typeof data?.entityId === 'string' ? data.entityId : undefined;
+    return { message, entityId };
   } catch {
-    return null;
+    return { message: fallbackMessage };
   }
+}
+
+async function parseStatusEnvelope(
+  res: Response,
+  operationLabel: string
+): Promise<SqlitePersistenceResult> {
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'malformed JSON';
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: `${operationLabel} returned unreadable JSON (${detail}).`,
+    };
+  }
+  const envelope = json as { status?: unknown };
+  if (!isValidSqliteHubStatus(envelope?.status)) {
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: `${operationLabel} response was missing valid SQLite status telemetry.`,
+    };
+  }
+  return { ok: true, status: envelope.status };
+}
+
+export async function fetchSqliteHubStatus(): Promise<
+  SqlitePersistenceResult<ClientSqliteHubStatus>
+> {
+  let res: Response;
+  try {
+    res = await fetch('/api/hub/sqlite-status');
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'server unreachable';
+    return {
+      ok: false,
+      kind: 'network_error',
+      message: `SQLite status check failed: ${detail}.`,
+    };
+  }
+
+  if (!res.ok) {
+    const { message } = await readHttpErrorDetails(
+      res,
+      `SQLite status check failed (HTTP ${res.status}).`
+    );
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      message,
+    };
+  }
+
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'malformed JSON';
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: `SQLite status response was unreadable JSON (${detail}).`,
+    };
+  }
+
+  if (!isValidSqliteHubStatus(json)) {
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: 'SQLite status response was missing required telemetry fields.',
+    };
+  }
+
+  return { ok: true, status: json };
 }
 
 export async function saveStudioRoomBlueprintToSqlite(
   room: IsolatedStudioRoomState
-): Promise<ClientSqliteHubStatus | null> {
+): Promise<SqlitePersistenceResult> {
   if (isSqliteReadOnlyMode()) {
-    return null;
+    return readOnlyResult();
   }
-  try {
-    const roomExtra: PersistedRoomExtra = {
-      guideVisible: room.guideVisible,
-      armedMagicTrickIds: room.armedMagicTrickIds,
-      teaMix: room.teaMix,
-      filmScenes: room.filmScenes,
-      historyLog: room.historyLog,
-    };
 
-    const res = await fetch(
+  const roomExtra: PersistedRoomExtra = {
+    guideVisible: room.guideVisible,
+    armedMagicTrickIds: room.armedMagicTrickIds,
+    teaMix: room.teaMix,
+    filmScenes: room.filmScenes,
+    historyLog: room.historyLog,
+    selectedCartridgeOrClub: room.selectedCartridgeOrClub,
+    appAccentHex: room.appAccentHex,
+    appSvgBadgeText: room.appSvgBadgeText,
+  };
+
+  let body: string;
+  try {
+    body = JSON.stringify({
+      projectTitle: room.projectTitle,
+      kindTag: room.kindTag,
+      activeStage: room.activeStage,
+      highestApprovedStage: room.highestApprovedStage,
+      directorMode: room.directorMode,
+      storyOrConceptText: room.storyOrConceptText,
+      lockedStyleId: room.lockedStyleId,
+      gameRuleFence: room.gameRuleFence,
+      appHeadline: room.appHeadline,
+      appPrimaryCta: room.appPrimaryCta,
+      roomExtra,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'unserializable room state';
+    return {
+      ok: false,
+      kind: 'parse_error',
+      message: `Could not serialize "${room.studioId}" room blueprint (${detail}).`,
+    };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(
       `/api/hub/rooms/${encodeURIComponent(room.studioId)}`,
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectTitle: room.projectTitle,
-          kindTag: room.kindTag,
-          activeStage: room.activeStage,
-          highestApprovedStage: room.highestApprovedStage,
-          directorMode: room.directorMode,
-          storyOrConceptText: room.storyOrConceptText,
-          lockedStyleId: room.lockedStyleId,
-          gameRuleFence: room.gameRuleFence,
-          appHeadline: room.appHeadline,
-          appPrimaryCta: room.appPrimaryCta,
-          roomExtra,
-        }),
+        body,
       }
     );
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
-    return json.status ?? null;
-  } catch {
-    return null;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'server unreachable';
+    return {
+      ok: false,
+      kind: 'network_error',
+      message: `Room save failed for "${room.studioId}": ${detail}.`,
+    };
   }
+
+  if (!res.ok) {
+    const { message } = await readHttpErrorDetails(
+      res,
+      `Room save failed for "${room.studioId}" (HTTP ${res.status}).`
+    );
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      message,
+    };
+  }
+
+  return parseStatusEnvelope(res, `Room save for "${room.studioId}"`);
 }
 
 export const VAULT_SAVE_ERROR_EVENT = 'northbarn:vault-save-error';
@@ -152,27 +327,11 @@ export interface VaultSaveErrorDetail {
  * Reports a failed vault sheet save loudly: console + a window event that the
  * Film workspace and Jarvis dock render as a visible error (never swallowed).
  */
-async function reportVaultSaveFailure(
+function emitVaultSaveError(
   studioId: IsolatedStudioId,
-  res: Response | null,
-  fallbackEntityId: string | null,
-  networkError?: unknown
-): Promise<void> {
-  let message: string;
-  let entityId: string | null = fallbackEntityId;
-  if (res) {
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      entityId?: string;
-    };
-    message = data.error || `Vault save failed (HTTP ${res.status}).`;
-    if (typeof data.entityId === 'string') entityId = data.entityId;
-  } else {
-    message =
-      networkError instanceof Error
-        ? `Vault save failed: ${networkError.message}`
-        : 'Vault save failed: server unreachable.';
-  }
+  entityId: string | null,
+  message: string
+): void {
   console.error('[NorthBarn vault save error]', { studioId, entityId, message });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
@@ -217,9 +376,9 @@ export async function uploadVaultImageFile(
 export async function saveContinuityEntityToSqlite(
   studioId: IsolatedStudioId,
   entity: VaultEntitySheet
-): Promise<ClientSqliteHubStatus | null> {
+): Promise<SqlitePersistenceResult> {
   if (isSqliteReadOnlyMode()) {
-    return null;
+    return readOnlyResult(entity.id);
   }
   let res: Response;
   try {
@@ -242,27 +401,58 @@ export async function saveContinuityEntityToSqlite(
       }
     );
   } catch (err) {
-    await reportVaultSaveFailure(studioId, null, entity.id, err);
-    return null;
+    const message =
+      err instanceof Error
+        ? `Vault save failed: ${err.message}`
+        : 'Vault save failed: server unreachable.';
+    emitVaultSaveError(studioId, entity.id, message);
+    return {
+      ok: false,
+      kind: 'network_error',
+      entityId: entity.id,
+      message,
+    };
   }
+
   if (!res.ok) {
-    await reportVaultSaveFailure(studioId, res, entity.id);
-    return null;
+    const { message, entityId } = await readHttpErrorDetails(
+      res,
+      `Vault save failed (HTTP ${res.status}).`
+    );
+    const resolvedEntityId = entityId ?? entity.id;
+    emitVaultSaveError(studioId, resolvedEntityId, message);
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      entityId: resolvedEntityId,
+      message,
+    };
   }
-  const json = (await res.json().catch(() => ({}))) as {
-    status?: ClientSqliteHubStatus;
-  };
-  return json.status ?? null;
+
+  const parsed = await parseStatusEnvelope(res, `Vault save for "${entity.id}"`);
+  if (!parsed.ok) {
+    emitVaultSaveError(studioId, entity.id, parsed.message);
+    return { ...parsed, entityId: entity.id };
+  }
+  return parsed;
 }
 
 export async function saveContinuityEntitiesBatchToSqlite(
   studioId: IsolatedStudioId,
   entities: VaultEntitySheet[]
-): Promise<ClientSqliteHubStatus | null> {
+): Promise<SqlitePersistenceResult> {
   if (isSqliteReadOnlyMode()) {
-    return null;
+    return readOnlyResult(null);
   }
-  if (entities.length === 0) return null;
+  if (entities.length === 0) {
+    return {
+      ok: false,
+      kind: 'parse_error',
+      entityId: null,
+      message: 'Cannot save an empty continuity entity batch.',
+    };
+  }
   let res: Response;
   try {
     res = await fetch('/api/hub/entities/batch', {
@@ -285,17 +475,41 @@ export async function saveContinuityEntitiesBatchToSqlite(
       }),
     });
   } catch (err) {
-    await reportVaultSaveFailure(studioId, null, null, err);
-    return null;
+    const message =
+      err instanceof Error
+        ? `Vault batch save failed: ${err.message}`
+        : 'Vault batch save failed: server unreachable.';
+    emitVaultSaveError(studioId, null, message);
+    return {
+      ok: false,
+      kind: 'network_error',
+      entityId: null,
+      message,
+    };
   }
+
   if (!res.ok) {
-    await reportVaultSaveFailure(studioId, res, null);
-    return null;
+    const { message, entityId } = await readHttpErrorDetails(
+      res,
+      `Vault batch save failed (HTTP ${res.status}).`
+    );
+    const resolvedEntityId = entityId ?? null;
+    emitVaultSaveError(studioId, resolvedEntityId, message);
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      entityId: resolvedEntityId,
+      message,
+    };
   }
-  const json = (await res.json().catch(() => ({}))) as {
-    status?: ClientSqliteHubStatus;
-  };
-  return json.status ?? null;
+
+  const parsed = await parseStatusEnvelope(res, 'Vault batch save');
+  if (!parsed.ok) {
+    emitVaultSaveError(studioId, null, parsed.message);
+    return { ...parsed, entityId: null };
+  }
+  return parsed;
 }
 
 export async function saveAgentMemoryToSqlite(params: {
@@ -307,12 +521,13 @@ export async function saveAgentMemoryToSqlite(params: {
   text: string;
   stageContext: number;
   pinned: boolean;
-}): Promise<ClientSqliteHubStatus | null> {
+}): Promise<SqlitePersistenceResult> {
   if (isSqliteReadOnlyMode()) {
-    return null;
+    return readOnlyResult();
   }
+  let res: Response;
   try {
-    const res = await fetch(
+    res = await fetch(
       `/api/hub/memories/${encodeURIComponent(params.id)}`,
       {
         method: 'PUT',
@@ -320,76 +535,197 @@ export async function saveAgentMemoryToSqlite(params: {
         body: JSON.stringify(params),
       }
     );
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
-    return json.status ?? null;
-  } catch {
-    return null;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'server unreachable';
+    return {
+      ok: false,
+      kind: 'network_error',
+      message: `Memory save failed for "${params.id}": ${detail}.`,
+    };
   }
+
+  if (!res.ok) {
+    const { message } = await readHttpErrorDetails(
+      res,
+      `Memory save failed for "${params.id}" (HTTP ${res.status}).`
+    );
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      message,
+    };
+  }
+
+  return parseStatusEnvelope(res, `Memory save for "${params.id}"`);
 }
 
 export async function deleteContinuityEntityFromSqlite(
   id: string
-): Promise<ClientSqliteHubStatus | null> {
+): Promise<SqlitePersistenceResult> {
   if (isSqliteReadOnlyMode()) {
-    return null;
+    return readOnlyResult(id);
   }
+  let res: Response;
   try {
-    const res = await fetch(`/api/hub/entities/${encodeURIComponent(id)}`, {
+    res = await fetch(`/api/hub/entities/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
-    return json.status ?? null;
-  } catch {
-    return null;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'server unreachable';
+    return {
+      ok: false,
+      kind: 'network_error',
+      entityId: id,
+      message: `Vault delete failed for "${id}": ${detail}.`,
+    };
   }
+
+  if (!res.ok) {
+    const { message } = await readHttpErrorDetails(
+      res,
+      `Vault delete failed for "${id}" (HTTP ${res.status}).`
+    );
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      entityId: id,
+      message,
+    };
+  }
+
+  const parsed = await parseStatusEnvelope(res, `Vault delete for "${id}"`);
+  if (!parsed.ok) {
+    return { ...parsed, entityId: id };
+  }
+  return parsed;
 }
 
 export async function deleteAgentMemoryFromSqlite(
   id: string
-): Promise<ClientSqliteHubStatus | null> {
+): Promise<SqlitePersistenceResult> {
   if (isSqliteReadOnlyMode()) {
-    return null;
+    return readOnlyResult();
   }
+  let res: Response;
   try {
-    const res = await fetch(`/api/hub/memories/${encodeURIComponent(id)}`, {
+    res = await fetch(`/api/hub/memories/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: ClientSqliteHubStatus };
-    return json.status ?? null;
-  } catch {
-    return null;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'server unreachable';
+    return {
+      ok: false,
+      kind: 'network_error',
+      message: `Memory delete failed for "${id}": ${detail}.`,
+    };
   }
+
+  if (!res.ok) {
+    const { message } = await readHttpErrorDetails(
+      res,
+      `Memory delete failed for "${id}" (HTTP ${res.status}).`
+    );
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      message,
+    };
+  }
+
+  return parseStatusEnvelope(res, `Memory delete for "${id}"`);
 }
 
 /**
  * Hydrates NorthBarn Hub state from built-in server SQLite (WAL + STRICT tables)
  * immediately on page load / Refresh with zero Firebase or sign-in gate.
+ * Returns a typed SqliteHydrationResult so boot hydration failures are surfaced
+ * honestly instead of silently falling back to stock defaults.
  */
 export async function loadAllPersistedStudioStateFromSqlite(
   baseState: NorthBarnMultiStudioState
-): Promise<{
-  hydratedState: NorthBarnMultiStudioState;
-  loadedDocsCount: number;
-  status: ClientSqliteHubStatus | null;
-}> {
-  const res = await fetch('/api/hub/state');
-  if (!res.ok) {
-    return { hydratedState: baseState, loadedDocsCount: 0, status: null };
+): Promise<SqliteHydrationResult> {
+  let res: Response;
+  try {
+    res = await fetch('/api/hub/state');
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'server unreachable';
+    return {
+      ok: false,
+      kind: 'network_error',
+      message: `Failed to load persisted studio state from SQLite: ${detail}.`,
+    };
   }
 
-  const data = (await res.json()) as {
-    status?: ClientSqliteHubStatus;
-    rooms?: SqliteRoomPayload[];
-    entities?: SqliteEntityPayload[];
-    memories?: SqliteMemoryPayload[];
+  if (!res.ok) {
+    const { message } = await readHttpErrorDetails(
+      res,
+      `Failed to load persisted studio state from SQLite (HTTP ${res.status}).`
+    );
+    return {
+      ok: false,
+      kind: 'http_error',
+      httpStatus: res.status,
+      message,
+    };
+  }
+
+  let rawData: unknown;
+  try {
+    rawData = await res.json();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'malformed JSON';
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: `SQLite boot state response was unreadable JSON (${detail}).`,
+    };
+  }
+
+  if (!rawData || typeof rawData !== 'object') {
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: 'SQLite boot state response was not a valid JSON object.',
+    };
+  }
+
+  const data = rawData as {
+    status?: unknown;
+    rooms?: unknown;
+    entities?: unknown;
+    memories?: unknown;
   };
 
-  const rooms = Array.isArray(data.rooms) ? data.rooms : [];
-  const entities = Array.isArray(data.entities) ? data.entities : [];
-  const memories = Array.isArray(data.memories) ? data.memories : [];
+  if (!isValidSqliteHubStatus(data.status)) {
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: 'SQLite boot state response was missing valid status telemetry.',
+    };
+  }
+
+  if (
+    (data.rooms !== undefined && !Array.isArray(data.rooms)) ||
+    (data.entities !== undefined && !Array.isArray(data.entities)) ||
+    (data.memories !== undefined && !Array.isArray(data.memories))
+  ) {
+    return {
+      ok: false,
+      kind: 'parse_error',
+      httpStatus: res.status,
+      message: 'SQLite boot state response contained invalid collection payloads.',
+    };
+  }
+
+  const rooms = (data.rooms ?? []) as SqliteRoomPayload[];
+  const entities = (data.entities ?? []) as SqliteEntityPayload[];
+  const memories = (data.memories ?? []) as SqliteMemoryPayload[];
 
   const nextStudios = structuredClone(baseState.studios);
 
@@ -397,12 +733,33 @@ export async function loadAllPersistedStudioStateFromSqlite(
     const sId = r.studioId;
     if (sId !== 'film' && sId !== 'game' && sId !== 'app') continue;
 
-    let extra: PersistedRoomExtra = {};
+    let parsedExtra: unknown;
     try {
-      extra = JSON.parse(r.roomExtraJson || '{}') as PersistedRoomExtra;
-    } catch {
-      extra = {};
+      parsedExtra = JSON.parse(r.roomExtraJson || '{}');
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'malformed JSON';
+      return {
+        ok: false,
+        kind: 'parse_error',
+        httpStatus: res.status,
+        message: `Failed to parse persisted roomExtraJson for "${sId}" studio (${detail}).`,
+      };
     }
+
+    if (
+      !parsedExtra ||
+      typeof parsedExtra !== 'object' ||
+      Array.isArray(parsedExtra)
+    ) {
+      return {
+        ok: false,
+        kind: 'parse_error',
+        httpStatus: res.status,
+        message: `Persisted roomExtraJson for "${sId}" studio must be a JSON object.`,
+      };
+    }
+
+    const extra = parsedExtra as PersistedRoomExtra;
 
     nextStudios[sId] = {
       ...nextStudios[sId],
@@ -439,6 +796,18 @@ export async function loadAllPersistedStudioStateFromSqlite(
         Array.isArray(extra.historyLog) && extra.historyLog.length > 0
           ? extra.historyLog
           : nextStudios[sId].historyLog,
+      selectedCartridgeOrClub:
+        typeof extra.selectedCartridgeOrClub === 'string'
+          ? extra.selectedCartridgeOrClub
+          : nextStudios[sId].selectedCartridgeOrClub,
+      appAccentHex:
+        typeof extra.appAccentHex === 'string' && extra.appAccentHex.trim()
+          ? extra.appAccentHex
+          : nextStudios[sId].appAccentHex,
+      appSvgBadgeText:
+        typeof extra.appSvgBadgeText === 'string'
+          ? extra.appSvgBadgeText
+          : nextStudios[sId].appSvgBadgeText,
     };
   }
 
@@ -520,6 +889,7 @@ export async function loadAllPersistedStudioStateFromSqlite(
   const loadedDocsCount = rooms.length + entities.length + memories.length;
 
   return {
+    ok: true,
     hydratedState: {
       ...baseState,
       permanentNotes: nextNotes,
@@ -527,6 +897,6 @@ export async function loadAllPersistedStudioStateFromSqlite(
       studios: nextStudios,
     },
     loadedDocsCount,
-    status: data.status ?? null,
+    status: data.status,
   };
 }

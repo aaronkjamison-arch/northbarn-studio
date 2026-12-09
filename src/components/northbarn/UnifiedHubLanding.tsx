@@ -31,9 +31,12 @@ export interface UnifiedHubLandingProps {
   sqliteSyncedCount: number;
   sqliteDbPath?: string;
   sqliteSaveError?: string | null;
+  sqliteErrorKind?: 'boot_load' | 'save' | null;
+  unsavedRoomStudios?: IsolatedStudioId[];
   readOnlyMode?: boolean;
   onOpenSqliteInspector?: () => void;
   onRetrySqliteSave?: () => void;
+  onDismissSaveError?: () => void;
   onExportSnapshot?: () => void;
   onToggleReadOnlyMode?: () => void;
   onOpenAgentManual?: () => void;
@@ -86,9 +89,12 @@ export function UnifiedHubLanding({
   sqliteSyncedCount,
   sqliteDbPath = '/workspace/data/northbarn-hub.db',
   sqliteSaveError = null,
+  sqliteErrorKind = null,
+  unsavedRoomStudios = [],
   readOnlyMode = false,
   onOpenSqliteInspector,
   onRetrySqliteSave,
+  onDismissSaveError,
   onExportSnapshot,
   onToggleReadOnlyMode,
   onOpenAgentManual,
@@ -397,7 +403,7 @@ export function UnifiedHubLanding({
         className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-28 space-y-10"
       >
         {/* 0. RECOVERY & PERSISTENCE ALERT BANNERS (WHEN ACTIVE) */}
-        {(sqliteSaveError || readOnlyMode) && (
+        {(sqliteSaveError || unsavedRoomStudios.length > 0 || readOnlyMode) && (
           <div className="space-y-3">
             {sqliteSaveError && (
               <div
@@ -411,7 +417,9 @@ export function UnifiedHubLanding({
                   />
                   <div className="space-y-0.5 min-w-0">
                     <p className="text-sm font-semibold text-[var(--color-ink-primary)]">
-                      SQLite WAL Save Failed — Local Buffer Protected
+                      {sqliteErrorKind === 'boot_load'
+                        ? 'SQLite Boot Load Failed — Persisted Studio State Not Loaded'
+                        : 'SQLite WAL Save Failed — Local Buffer Protected'}
                     </p>
                     <p className="text-xs text-[var(--color-text-muted)] break-words">
                       {sqliteSaveError}
@@ -425,7 +433,16 @@ export function UnifiedHubLanding({
                       onClick={onRetrySqliteSave}
                       className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                     >
-                      Retry Sync
+                      {sqliteErrorKind === 'boot_load' ? 'Retry Load' : 'Retry Save'}
+                    </button>
+                  )}
+                  {onDismissSaveError && (
+                    <button
+                      type="button"
+                      onClick={onDismissSaveError}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Dismiss
                     </button>
                   )}
                   {onOpenSqliteInspector && (
@@ -444,6 +461,58 @@ export function UnifiedHubLanding({
                       className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                     >
                       Export Snapshot
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {unsavedRoomStudios.length > 0 && !sqliteSaveError && (
+              <div
+                role="status"
+                className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] mt-1.5 shrink-0"
+                  />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-semibold text-[var(--color-ink-primary)]">
+                      Unsaved Room Draft{unsavedRoomStudios.length > 1 ? 's' : ''} Pending SQLite Save
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Local changes in{' '}
+                      {unsavedRoomStudios
+                        .map((id) =>
+                          id === 'film'
+                            ? 'Music & Video'
+                            : id === 'game'
+                              ? 'Game Studio'
+                              : 'App & Web'
+                        )
+                        .join(', ')}{' '}
+                      have not been written to SQLite yet.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onRetrySqliteSave && (
+                    <button
+                      type="button"
+                      onClick={onRetrySqliteSave}
+                      className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Retry Save
+                    </button>
+                  )}
+                  {onOpenSqliteInspector && (
+                    <button
+                      type="button"
+                      onClick={onOpenSqliteInspector}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Open Sync Inspector
                     </button>
                   )}
                 </div>
