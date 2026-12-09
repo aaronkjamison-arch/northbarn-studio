@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import {
   Activity,
   AlertCircle,
@@ -212,8 +213,8 @@ export function AiXRayDrawer({
       </div>
 
       {/* 4-Tab Segmented Switcher */}
-      <div
-        role="tablist"
+      <Tabs value={tab} onValueChange={(next) => setTab(next as XRayTab)}>
+      <TabList
         aria-label="AI X-Ray sections"
         className={`grid grid-cols-4 gap-1 p-2 border-b shrink-0 ${
           isDarkTheme ? 'border-slate-800 bg-[#0e121a]' : 'border-slate-200 bg-slate-50'
@@ -234,12 +235,9 @@ export function AiXRayDrawer({
           const Icon = item.icon;
           const active = tab === item.id;
           return (
-            <button
+            <Tab
               key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(item.id)}
+              value={item.id}
               className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap truncate ${
                 active
                   ? isDarkTheme
@@ -252,15 +250,14 @@ export function AiXRayDrawer({
             >
               <Icon className="w-3 h-3 shrink-0" />
               <span className="truncate">{item.label}</span>
-            </button>
+            </Tab>
           );
         })}
-      </div>
+      </TabList>
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {tab === 'pair' && (
-          <>
+        <TabPanel value="pair" className="space-y-4">
             {/* Natural-Language Live Director Prompt */}
             <form onSubmit={handleSubmitPrompt} className="space-y-2">
               <label
@@ -470,11 +467,9 @@ export function AiXRayDrawer({
                 </p>
               </div>
             )}
-          </>
-        )}
+        </TabPanel>
 
-        {tab === 'guard' && (
-          <div className="space-y-3">
+        <TabPanel value="guard" className="space-y-3">
             <div className={`p-3 rounded-lg border space-y-2 ${cardBg}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold">
@@ -552,11 +547,9 @@ export function AiXRayDrawer({
                 ))
               )}
             </div>
-          </div>
-        )}
+        </TabPanel>
 
-        {tab === 'trace' && (
-          <div className="space-y-3">
+        <TabPanel value="trace" className="space-y-3">
             <div className="flex items-center justify-between">
               <span className={`text-[11px] font-medium uppercase tracking-wider ${mutedText}`}>
                 Turn &amp; Tool Waterfall
@@ -688,11 +681,9 @@ export function AiXRayDrawer({
                 );
               })
             )}
-          </div>
-        )}
+        </TabPanel>
 
-        {tab === 'context' && (
-          <div className="space-y-4">
+        <TabPanel value="context" className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
               <div className={`p-2.5 rounded-lg border ${cardBg}`}>
                 <div className={`text-[10px] uppercase tracking-wider ${mutedText}`}>
@@ -807,9 +798,9 @@ export function AiXRayDrawer({
               <Download className="w-3.5 h-3.5" />
               Export Session Trace (.JSON)
             </button>
-          </div>
-        )}
+        </TabPanel>
       </div>
+      </Tabs>
     </aside>
   );
 }

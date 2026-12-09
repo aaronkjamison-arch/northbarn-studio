@@ -12,6 +12,7 @@ import {
   type VaultSaveErrorDetail,
 } from '../../hub/studioSqlitePersistence';
 import { VaultImage } from './VaultImage';
+import { ToggleButton } from '../ui/ToggleButton';
 
 export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
 const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -786,9 +787,9 @@ export function AppWebStudioWorkspace({
 
             <div className="flex flex-wrap items-center gap-2">
               {(['hex', 'shield', 'circle'] as const).map((shape) => (
-                <button
+                <ToggleButton
                   key={shape}
-                  type="button"
+                  pressed={svgShape === shape}
                   onClick={() => setSvgShape(shape)}
                   className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border ${
                     svgShape === shape
@@ -797,7 +798,7 @@ export function AppWebStudioWorkspace({
                   }`}
                 >
                   {shape} Frame
-                </button>
+                </ToggleButton>
               ))}
               <input
                 type="text"
@@ -997,9 +998,9 @@ export function AppWebStudioWorkspace({
             <div className="flex items-center gap-1.5">
               {(['populated', 'empty', 'loading', 'error'] as const).map(
                 (mode) => (
-                  <button
+                  <ToggleButton
                     key={mode}
-                    type="button"
+                    pressed={uiStateMode === mode}
                     onClick={() => setUiStateMode(mode)}
                     className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border ${
                       uiStateMode === mode
@@ -1008,7 +1009,7 @@ export function AppWebStudioWorkspace({
                     }`}
                   >
                     {mode}
-                  </button>
+                  </ToggleButton>
                 )
               )}
             </div>
@@ -1294,9 +1295,9 @@ export function AppWebStudioWorkspace({
                   className="space-y-1.5"
                 >
                   {prototypeTasks.map((t) => (
-                    <button
+                    <ToggleButton
                       key={t.id}
-                      type="button"
+                      pressed={t.done}
                       onClick={() =>
                         setPrototypeTasks((prev) =>
                           prev.map((x) =>
@@ -1312,7 +1313,7 @@ export function AppWebStudioWorkspace({
                       <span className="text-[11px] text-[#34D399]">
                         {t.done ? 'Synced ✓' : 'Queued'}
                       </span>
-                    </button>
+                    </ToggleButton>
                   ))}
                 </div>
               )}
@@ -1434,9 +1435,9 @@ export function AppWebStudioWorkspace({
               {previewActiveMenu === 'nav_workspace' && (
                 <div className="space-y-1.5">
                   {prototypeTasks.map((t) => (
-                    <button
+                    <ToggleButton
                       key={t.id}
-                      type="button"
+                      pressed={t.done}
                       onClick={() =>
                         setPrototypeTasks((prev) =>
                           prev.map((x) =>
@@ -1456,7 +1457,7 @@ export function AppWebStudioWorkspace({
                       <span className="text-[10px] font-bold text-[#047857] shrink-0">
                         {t.done ? 'Done' : 'Open'}
                       </span>
-                    </button>
+                    </ToggleButton>
                   ))}
                 </div>
               )}

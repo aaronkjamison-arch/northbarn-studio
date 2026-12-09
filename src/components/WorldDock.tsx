@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import {
   ArrowRight,
   Camera,
@@ -345,8 +346,12 @@ export function WorldDock({
       </div>
 
       {/* Sidebar Section Tabs */}
-      <div
-        role="tablist"
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => onSelectTab(next as WorldDockTab)}
+        valueAliases={{ geology: 'latent' }}
+      >
+      <TabList
         aria-label="Cinema inspector sections"
         className={`px-3 py-2 border-b flex flex-wrap gap-1 shrink-0 ${
           isDarkSky ? 'border-slate-800/90' : 'border-slate-200/90'
@@ -356,12 +361,9 @@ export function WorldDock({
           const active =
             activeTab === t.id || (t.id === 'latent' && activeTab === 'geology');
           return (
-            <button
+            <Tab
               key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onSelectTab(t.id)}
+              value={t.id}
               className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active
                   ? isDarkSky
@@ -371,15 +373,15 @@ export function WorldDock({
               }`}
             >
               {t.label}
-            </button>
+            </Tab>
           );
         })}
-      </div>
+      </TabList>
 
       {/* Scrollable Sidebar Controls Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         {/* TAB -1: MULTI-SCENE FILM DIRECTOR & MUSIC VIDEO BASE -> REALISM OVERLAY */}
-        {activeTab === 'director' && (
+        <TabPanel value="director">
           <FilmDirectorPanel
             project={filmProject}
             onChangeProject={onChangeFilmProject}
@@ -397,11 +399,10 @@ export function WorldDock({
             recordingPct={controlVideoPct}
             isDarkSky={isDarkSky}
           />
-        )}
+        </TabPanel>
 
         {/* TAB 0: BLENDER-FREE STAGE & MULTI-CHARACTER FLOOR-PLAN CAST */}
-        {activeTab === 'stage' && (
-          <div className="flex flex-col gap-3.5">
+        <TabPanel value="stage" className="flex flex-col gap-3.5">
               {/* Top Row: Indoor Room vs Outdoor World + Room Presets + Blocking Formations */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -967,12 +968,10 @@ export function WorldDock({
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+        </TabPanel>
 
           {/* TAB 1: CAMERA RIG, 60FPS BEAT-REACTIVE FX & 1-CLICK WAN 2.2 SHOT PACK */}
-          {activeTab === 'cinema' && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="cinema" className="flex flex-col gap-3">
               {/* Row 1: Camera Rails + Play/Pause + Lens + 2.39:1 Scope + Shot Scrub */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1255,12 +1254,10 @@ export function WorldDock({
                   </span>
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 2: SYNTHESIZE OUTDOOR WORLD */}
-          {activeTab === 'synthesize' && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="synthesize" className="flex flex-col gap-3">
               <form
                 onSubmit={handleSubmit}
                 className="flex flex-wrap items-center gap-2"
@@ -1447,12 +1444,10 @@ export function WorldDock({
                     : `Local world compile: ${compiled.compileTimeMs}ms`}
                 </span>
               </div>
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 3: WORLD MANIFOLD, GEOLOGY & SWG-WIRE */}
-          {(activeTab === 'latent' || activeTab === 'geology') && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="latent" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}>
                   <button
@@ -1767,12 +1762,10 @@ export function WorldDock({
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
 
           {/* TAB 4: GAME PLAYTEST WALKTHROUGH */}
-          {activeTab === 'playtest' && (
-            <div className="flex flex-col gap-3">
+          <TabPanel value="playtest" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs">
                   <Compass className="w-4 h-4 text-blue-500 shrink-0" />
@@ -1826,9 +1819,9 @@ export function WorldDock({
                   ))}
                 </div>
               )}
-            </div>
-          )}
+          </TabPanel>
       </div>
+      </Tabs>
     </aside>
   );
 }

@@ -43,6 +43,9 @@ import {
 import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
 import { TeaRide3DStageCards } from './TeaRide3DStageCards';
 import { VaultImage } from './VaultImage';
+import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
+import { ToggleButton } from '../ui/ToggleButton';
+import { StatusRegion } from '../ui/StatusRegion';
 import {
   uploadVaultImageFile,
   VAULT_SAVE_ERROR_EVENT,
@@ -983,11 +986,17 @@ export function FilmStudioWorkspace({
           className="space-y-4"
         >
           {/* Director Mode Bar + Sub-Step Tabs (:4900 screenshot fidelity) */}
+          <Tabs
+            value={room.stage1SubStep ?? 'cockpit'}
+            onValueChange={(next) =>
+              onUpdateRoom({ stage1SubStep: next as Stage1SubStepId })
+            }
+          >
           <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <ToggleButton
+                  pressed={room.directorMode === 'co_direct'}
                   onClick={() => onSelectDirectorMode('co_direct')}
                   className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border ${
                     room.directorMode === 'co_direct'
@@ -996,9 +1005,9 @@ export function FilmStudioWorkspace({
                   }`}
                 >
                   Co-Direct Step-by-Step
-                </button>
-                <button
-                  type="button"
+                </ToggleButton>
+                <ToggleButton
+                  pressed={room.directorMode === 'one_shot'}
                   onClick={() => onSelectDirectorMode('one_shot')}
                   className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border ${
                     room.directorMode === 'one_shot'
@@ -1007,7 +1016,7 @@ export function FilmStudioWorkspace({
                   }`}
                 >
                   One-Shot Auto-Direct
-                </button>
+                </ToggleButton>
                 <button
                   type="button"
                   onClick={() => {
@@ -1057,8 +1066,7 @@ export function FilmStudioWorkspace({
             </div>
 
             {/* Stage 1 Sub-Step Tabs matching :4900 screenshot */}
-            <div
-              role="tablist"
+            <TabList
               aria-label="Stage 1 Sub-Steps"
               className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-[#252530]"
             >
@@ -1072,12 +1080,9 @@ export function FilmStudioWorkspace({
               ).map((tab) => {
                 const active = (room.stage1SubStep ?? 'cockpit') === tab.id;
                 return (
-                  <button
+                  <Tab
                     key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => onUpdateRoom({ stage1SubStep: tab.id })}
+                    value={tab.id}
                     className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border transition-colors ${
                       active
                         ? 'bg-[#17171F] border-[#F59E0B] text-[#FEF3C7]'
@@ -1085,15 +1090,17 @@ export function FilmStudioWorkspace({
                     }`}
                   >
                     {tab.label}
-                  </button>
+                  </Tab>
                 );
               })}
-            </div>
+            </TabList>
           </div>
 
           {/* SUB-STEP 3 DEDICATED VIEW: 6 CURATED ART STYLE PACKS + CREATE YOUR OWN ART STYLE */}
-          {room.stage1SubStep === 'art_style' ? (
-            <div className="rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-5">
+          <TabPanel
+            value="art_style"
+            className="rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-5"
+          >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-[#F4F4F5]">
@@ -1193,11 +1200,16 @@ export function FilmStudioWorkspace({
                   </button>
                 </div>
 
-                {autoStyleReceipt && (
-                  <p className="text-xs text-[#7DD3FC] font-medium">
-                    {autoStyleReceipt}
-                  </p>
-                )}
+                <StatusRegion
+                  variant="status"
+                  className={!autoStyleReceipt ? '!m-0' : undefined}
+                >
+                  {autoStyleReceipt && (
+                    <p className="text-xs text-[#7DD3FC] font-medium">
+                      {autoStyleReceipt}
+                    </p>
+                  )}
+                </StatusRegion>
               </div>
 
               {/* Create Your Own Art Style Box */}
@@ -1422,10 +1434,13 @@ export function FilmStudioWorkspace({
                   Approve Stage 1 &amp; Continue →
                 </button>
               </div>
-            </div>
-          ) : (
-            /* ALL-IN-ONE CINEMA COCKPIT + 12-BEAT STORY REEL + SONG WAVEFORM */
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          </TabPanel>
+
+          {/* ALL-IN-ONE CINEMA COCKPIT + 12-BEAT STORY REEL + SONG WAVEFORM */}
+          <TabPanel
+            value={['cockpit', 'world_story', 'song_beats']}
+            className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+          >
               {/* LEFT COLUMN (3 cols): Active Music Video + Story & Mood + Jarvis Visual Story Ideas */}
               <div className="xl:col-span-3 space-y-3.5">
                 <div className="rounded-xl bg-[#111116] border border-[#252530] p-3 flex items-center justify-between gap-2.5">
@@ -1814,9 +1829,9 @@ export function FilmStudioWorkspace({
                       const active =
                         currentBeatFromPlayhead?.beatNumber === sc.beatNumber;
                       return (
-                        <button
+                        <ToggleButton
                           key={sc.id}
-                          type="button"
+                          current={active}
                           onClick={() =>
                             handleJumpPlayhead(sc.startSec + 1, sc.sceneKey)
                           }
@@ -1833,7 +1848,7 @@ export function FilmStudioWorkspace({
                           <span className="block text-[11px] font-bold text-[#F4F4F5] truncate">
                             {sc.title}
                           </span>
-                        </button>
+                        </ToggleButton>
                       );
                     })}
                   </div>
@@ -2031,9 +2046,9 @@ export function FilmStudioWorkspace({
                     {room.stylePacks.map((pack: ArtStylePackCard) => {
                       const selected = room.lockedStyleId === pack.id;
                       return (
-                        <button
+                        <ToggleButton
                           key={pack.id}
-                          type="button"
+                          pressed={selected}
                           onClick={() =>
                             onUpdateRoom({ lockedStyleId: pack.id })
                           }
@@ -2065,7 +2080,7 @@ export function FilmStudioWorkspace({
                               </span>
                             </div>
                           </div>
-                        </button>
+                        </ToggleButton>
                       );
                     })}
                   </div>
@@ -2120,8 +2135,8 @@ export function FilmStudioWorkspace({
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+          </TabPanel>
+          </Tabs>
 
           {/* Progressive Disclosure Drawers Below Stage 1: Story Thought Tuner + Tea Ride 4-Stem Beat Locks */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2427,9 +2442,9 @@ export function FilmStudioWorkspace({
                   {STAGE2_QUICK_ANGLES.map((chip) => {
                     const active = entityAngle === chip;
                     return (
-                      <button
+                      <ToggleButton
                         key={chip}
-                        type="button"
+                        pressed={active}
                         onClick={() => setEntityAngle(chip)}
                         className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold border ${
                           active
@@ -2438,7 +2453,7 @@ export function FilmStudioWorkspace({
                         }`}
                       >
                         {chip}
-                      </button>
+                      </ToggleButton>
                     );
                   })}
                 </div>

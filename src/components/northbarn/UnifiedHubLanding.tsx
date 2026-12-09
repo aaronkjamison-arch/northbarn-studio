@@ -14,6 +14,7 @@ import {
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
+import { StatusRegion } from '../ui/StatusRegion';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
 
@@ -1477,7 +1478,11 @@ export function UnifiedHubLanding({
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 bg-[#09090B]">
+          <StatusRegion
+            variant="log"
+            aria-label="Studio Hub Jarvis chat log"
+            className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 bg-[#09090B]"
+          >
             {state.hubChatLog.map((m) => (
               <div
                 key={m.id}
@@ -1490,7 +1495,7 @@ export function UnifiedHubLanding({
                 <p className="whitespace-pre-wrap">{m.text}</p>
               </div>
             ))}
-          </div>
+          </StatusRegion>
 
           <form
             onSubmit={(e) => {

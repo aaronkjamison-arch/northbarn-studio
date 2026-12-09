@@ -18,6 +18,8 @@ import {
   type DeterministicAntiCheatSweepReport,
 } from '../../physics-engine/aiTrainer';
 import { VaultImage } from './VaultImage';
+import { ToggleButton } from '../ui/ToggleButton';
+import { StatusRegion } from '../ui/StatusRegion';
 
 export interface GameStage6AntiCheatBanner {
   status: 'pass' | 'flagged' | 'unaudited';
@@ -290,8 +292,8 @@ export function GameStudioWorkspace({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
+              <ToggleButton
+                pressed={isHonestHbhl}
                 onClick={() => {
                   onChangeRuleFence('hbhl_sim');
                   setPassSnapAssist(0);
@@ -311,10 +313,10 @@ export function GameStudioWorkspace({
                 <p className="text-[11px] text-[#A1A1AA] mt-1">
                   Enforces honest momentum, real ice friction, and blocks arcade rubber-banding or hit-stop.
                 </p>
-              </button>
+              </ToggleButton>
 
-              <button
-                type="button"
+              <ToggleButton
+                pressed={room.gameRuleFence === 'pure_beef'}
                 onClick={() => onChangeRuleFence('pure_beef')}
                 className={`text-left rounded-xl p-3 border-2 transition-colors ${
                   room.gameRuleFence === 'pure_beef'
@@ -331,7 +333,7 @@ export function GameStudioWorkspace({
                 <p className="text-[11px] text-[#A1A1AA] mt-1">
                   Unlocks 3-frame hit-stop, space/mech/platformer ECS cartridges, and exaggerated FX.
                 </p>
-              </button>
+              </ToggleButton>
             </div>
 
             <div className="space-y-1.5">
@@ -432,9 +434,9 @@ export function GameStudioWorkspace({
               {ROSTER_AND_CARTRIDGE_OPTIONS.map((item) => {
                 const selected = room.selectedCartridgeOrClub === item.id;
                 return (
-                  <button
+                  <ToggleButton
                     key={item.id}
-                    type="button"
+                    pressed={selected}
                     onClick={() => {
                       onUpdateRoom({ selectedCartridgeOrClub: item.id });
                       onChangeRuleFence(item.division);
@@ -458,7 +460,7 @@ export function GameStudioWorkspace({
                     <p className="text-[11px] text-[#A1A1AA] mt-1">
                       {item.desc}
                     </p>
-                  </button>
+                  </ToggleButton>
                 );
               })}
             </div>
@@ -613,9 +615,9 @@ export function GameStudioWorkspace({
             </div>
             <div className="flex items-center gap-1.5">
               {(['U10', 'U14', 'U18'] as const).map((tier) => (
-                <button
+                <ToggleButton
                   key={tier}
-                  type="button"
+                  pressed={ageTier === tier}
                   onClick={() => setAgeTier(tier)}
                   className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
                     ageTier === tier
@@ -624,7 +626,7 @@ export function GameStudioWorkspace({
                   }`}
                 >
                   HBHL {tier} Pace
-                </button>
+                </ToggleButton>
               ))}
             </div>
           </div>
@@ -688,39 +690,40 @@ export function GameStudioWorkspace({
                 )}
               </div>
 
-              {sweepReport ? (
-                <div
-                  role="status"
-                  data-testid="game-anticheat-sweep-result"
-                  className={`text-xs rounded-lg p-2.5 border space-y-1.5 ${
-                    sweepReport.passed
-                      ? 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50'
-                      : 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60'
-                  }`}
-                >
-                  <p>{sweepReport.summary}</p>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono opacity-90 tabular-nums">
-                    <span>Fair-Play: {sweepReport.fairPlayScore}/100</span>
-                    <span>Skill: {sweepReport.skillScore}/100</span>
-                    <span>Ticks: {sweepReport.ticksSimulated}</span>
-                    <span>Reaction: {sweepReport.reactionDelayMs}ms</span>
-                    <span>Damping: {sweepReport.effectiveGlideFriction}</span>
+              <StatusRegion variant="status">
+                {sweepReport ? (
+                  <div
+                    data-testid="game-anticheat-sweep-result"
+                    className={`text-xs rounded-lg p-2.5 border space-y-1.5 ${
+                      sweepReport.passed
+                        ? 'text-[#D1FAE5] bg-[#0E221B] border-[#34D399]/50'
+                        : 'text-[#FEE2E2] bg-[#2A1215] border-[#F87171]/60'
+                    }`}
+                  >
+                    <p>{sweepReport.summary}</p>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono opacity-90 tabular-nums">
+                      <span>Fair-Play: {sweepReport.fairPlayScore}/100</span>
+                      <span>Skill: {sweepReport.skillScore}/100</span>
+                      <span>Ticks: {sweepReport.ticksSimulated}</span>
+                      <span>Reaction: {sweepReport.reactionDelayMs}ms</span>
+                      <span>Damping: {sweepReport.effectiveGlideFriction}</span>
+                    </div>
+                    {sweepReport.violations.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                        {sweepReport.violations.map((v, idx) => (
+                          <li key={`${v.kind}-${idx}`}>
+                            <strong>{v.kind}</strong>: {v.detail}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                  {sweepReport.violations.length > 0 && (
-                    <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
-                      {sweepReport.violations.map((v, idx) => (
-                        <li key={`${v.kind}-${idx}`}>
-                          <strong>{v.kind}</strong>: {v.detail}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-[#A1A1AA] bg-[#0D0D12] border border-[#252530] rounded-lg p-2.5">
-                  Not audited yet. Run a deterministic 90-tick rigid-body sweep to verify current glide friction, reaction floor, and zero hidden assist.
-                </p>
-              )}
+                ) : (
+                  <p className="text-xs text-[#A1A1AA] bg-[#0D0D12] border border-[#252530] rounded-lg p-2.5">
+                    Not audited yet. Run a deterministic 90-tick rigid-body sweep to verify current glide friction, reaction floor, and zero hidden assist.
+                  </p>
+                )}
+              </StatusRegion>
 
               <button
                 type="button"
@@ -798,14 +801,16 @@ export function GameStudioWorkspace({
             </button>
           </div>
 
-          {magicAlert && (
-            <div
-              role="alert"
-              className="rounded-lg bg-[#291015] border border-[#F87171] p-2.5 text-xs text-[#FEE2E2]"
-            >
-              {magicAlert}
-            </div>
-          )}
+          <StatusRegion
+            variant="alert"
+            className={!magicAlert ? '!m-0' : undefined}
+          >
+            {magicAlert && (
+              <div className="rounded-lg bg-[#291015] border border-[#F87171] p-2.5 text-xs text-[#FEE2E2]">
+                {magicAlert}
+              </div>
+            )}
+          </StatusRegion>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {TEN_STAGE_MAGIC_TRICKS.filter((t) =>
@@ -830,8 +835,8 @@ export function GameStudioWorkspace({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={armed}
                     onClick={() => {
                       const err = onToggleStageMagicArm(trick.id);
                       setMagicAlert(err);
@@ -843,7 +848,7 @@ export function GameStudioWorkspace({
                     }`}
                   >
                     {armed ? 'Armed ✓' : 'Arm'}
-                  </button>
+                  </ToggleButton>
                 </div>
               );
             })}
