@@ -77,6 +77,12 @@ import {
   runAgyJsonTurn,
   type AgyImageAttachmentInput,
 } from './src/hub/agyCliRouter';
+import {
+  createApiAuthMiddleware,
+  MissingApiAuthTokenError,
+  registerApiAuthRoutes,
+  resolveApiAuthConfig,
+} from './src/hub/apiAuth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -257,6 +263,10 @@ async function resolveSafeCloudGpuOrigin(rawUrl?: unknown): Promise<string> {
     throw new Error(check.error || 'Invalid Cloud GPU endpoint URL.');
   }
 
+  if (check.isTrustedLoopbackComfy) {
+    return check.normalizedOrigin;
+  }
+
   const records = await dns.lookup(check.hostname, { all: true });
   if (!records.length) {
     throw new Error(`Could not resolve Cloud GPU host ${check.hostname}.`);
@@ -347,8 +357,21 @@ function extractComfyHistoryArtifacts(
 }
 
 async function startServer() {
+  let authConfig;
+  try {
+    authConfig = resolveApiAuthConfig(process.env);
+  } catch (err: unknown) {
+    if (err instanceof MissingApiAuthTokenError) {
+      console.error(`[NorthBarn Auth] ${err.message}`);
+      process.exit(1);
+    }
+    throw err;
+  }
+
   const app = express();
   app.use(express.json({ limit: '8mb' }));
+  app.use('/api', createApiAuthMiddleware(authConfig));
+  registerApiAuthRoutes(app, authConfig);
 
   app.get('/api/ai/status', async (_req, res) => {
     try {
@@ -2143,13 +2166,14 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     });
   }
 
-  const HOST =
-    process.env.HOST?.trim() ||
-    (process.env.RUNPOD_POD_ID || process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
+  const HOST = authConfig.host;
 
   app.listen(PORT, HOST, () => {
+    const authMode = authConfig.authEnabled
+      ? 'enabled'
+      : 'disabled (local loopback)';
     console.log(
-      `NorthBarn Studio Hub running at http://${HOST}:${PORT} (SQLite WAL: ${sqliteStore.dbPath})`
+      `NorthBarn Studio Hub running at http://${HOST}:${PORT} (API auth: ${authMode}, SQLite WAL: ${sqliteStore.dbPath})`
     );
   });
 }

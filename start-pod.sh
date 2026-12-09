@@ -91,18 +91,18 @@ fi
 
 # NOTE: --highvram is intentionally OMITTED on 48 GB cards so ComfyUI smart-swaps
 # Wan 2.2 VACE High-Noise 14B -> Low-Noise 14B -> SeedVR2 7B cleanly in system RAM.
-echo "==> Launching Headless ComfyUI (:8188) in background..."
+echo "==> Launching Headless ComfyUI (127.0.0.1:8188) in background..."
 nohup python3 "${COMFY_DIR}/main.py" \
-  --listen 0.0.0.0 \
+  --listen 127.0.0.1 \
   --port 8188 \
   --disable-auto-launch \
   --fast \
   ${SAGE_FLAG} \
   > "${WORKSPACE_DIR}/comfyui.log" 2>&1 &
 
-# Configure same-pod ComfyUI URL automatically when running inside RunPod
-if [ -z "${CLOUD_GPU_COMFY_URL:-}" ] && [ -n "${RUNPOD_POD_ID:-}" ]; then
-  export CLOUD_GPU_COMFY_URL="https://${RUNPOD_POD_ID}-8188.proxy.runpod.net"
+# Configure same-pod loopback ComfyUI URL automatically so only the authenticated backend reaches ComfyUI
+if [ -z "${CLOUD_GPU_COMFY_URL:-}" ]; then
+  export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8188"
   echo "==> Auto-linked ComfyUI URL: ${CLOUD_GPU_COMFY_URL}"
 fi
 

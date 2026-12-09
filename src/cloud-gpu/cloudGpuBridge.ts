@@ -326,7 +326,21 @@ export interface EndpointValidationResult {
   ok: boolean;
   normalizedOrigin?: string;
   hostname?: string;
+  isTrustedLoopbackComfy?: boolean;
   error?: string;
+}
+
+const TRUSTED_SAME_POD_COMFY_ORIGIN = 'http://127.0.0.1:8188';
+
+function isExactTrustedLoopbackComfyUrl(url: URL): boolean {
+  return (
+    url.protocol === 'http:' &&
+    url.hostname === '127.0.0.1' &&
+    url.port === '8188' &&
+    !url.username &&
+    !url.password &&
+    url.origin === TRUSTED_SAME_POD_COMFY_ORIGIN
+  );
 }
 
 export function validateCloudGpuEndpoint(
@@ -350,6 +364,25 @@ export function validateCloudGpuEndpoint(
       ok: false,
       error: 'Invalid URL format. Include https:// and your pod proxy hostname.',
     };
+  }
+
+  if (configuredEnvUrl && configuredEnvUrl.trim()) {
+    try {
+      const envParsed = new URL(configuredEnvUrl.trim());
+      if (
+        isExactTrustedLoopbackComfyUrl(envParsed) &&
+        isExactTrustedLoopbackComfyUrl(parsed)
+      ) {
+        return {
+          ok: true,
+          normalizedOrigin: TRUSTED_SAME_POD_COMFY_ORIGIN,
+          hostname: '127.0.0.1',
+          isTrustedLoopbackComfy: true,
+        };
+      }
+    } catch {
+      // Ignore malformed configuredEnvUrl; continue with strict HTTPS validation below.
+    }
   }
 
   if (parsed.protocol !== 'https:') {
