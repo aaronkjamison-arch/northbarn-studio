@@ -30,7 +30,9 @@ import {
 } from '../engine/importedGlbStore';
 import { exportAnimatedSkinnedGLB } from '../engine/skinnedGlbExporter';
 import {
+  buildWebGpuFallbackProbeReport,
   createTslAerodynamicFlowField,
+  formatWebGpuInitFallbackReason,
   probeWebGpuHardware,
   runWgslTaubinMeshRelax,
   type ActiveRendererBackend,
@@ -225,6 +227,42 @@ function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
+function disposeModelGroupChildren(group: THREE.Group): void {
+  while (group.children.length > 0) {
+    const pivot = group.children.pop() as THREE.Object3D;
+    if (!pivot.userData?.isImportedGlbClone) {
+      pivot.traverse((child) => {
+        const m = child as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) {
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material.dispose();
+        }
+      });
+    }
+  }
+}
+
+function disposeOwnedGroupChildren(group: THREE.Group): void {
+  while (group.children.length > 0) {
+    const obj = group.children.pop()!;
+    obj.traverse((child) => {
+      const item = child as THREE.Mesh | THREE.Line;
+      if (item.geometry) item.geometry.dispose();
+      if (item.material) {
+        if (Array.isArray(item.material)) item.material.forEach((m) => m.dispose());
+        else item.material.dispose();
+      }
+    });
+  }
+}
+
+function disposeGridHelper(grid: THREE.GridHelper): void {
+  grid.geometry.dispose();
+  const mats = Array.isArray(grid.material) ? grid.material : [grid.material];
+  mats.forEach((m) => m.dispose());
+}
+
 export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportProps>(
   function StudioViewport(
     {
@@ -253,8 +291,15 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     const [contextLost, setContextLost] = useState(false);
     const [activeBackendState, setActiveBackendState] =
       useState<ActiveRendererBackend>('webgl2');
-    const [webGpuFallbackForced, setWebGpuFallbackForced] =
-      useState<boolean>(false);
+    const [webGpuFallback, setWebGpuFallback] = useState<{
+      forBackend: RendererBackendPreference;
+      reason: string;
+    } | null>(null);
+    const webGpuFallbackReason =
+      webGpuFallback?.forBackend === rendererBackend
+        ? webGpuFallback.reason
+        : null;
+    const webGpuFallbackForced = webGpuFallbackReason !== null;
     const onBackendStatusRef = useRef(onBackendStatusChange);
     onBackendStatusRef.current = onBackendStatusChange;
     const gpuFlowFieldRef = useRef(gpuFlowField);
@@ -325,8 +370,10 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
     } | null>(null);
 
     useEffect(() => {
-      setWebGpuFallbackForced(false);
-    }, [rendererBackend]);
+      if (webGpuFallback && webGpuFallback.forBackend !== rendererBackend) {
+        setWebGpuFallback(null);
+      }
+    }, [rendererBackend, webGpuFallback]);
 
     // Initialize WebGLRenderer or WebGPURenderer when rendererBackend changes
     useEffect(() => {
@@ -361,9 +408,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         activeBackend = 'webgpu';
       } else {
         webgpuReady = true;
+        setActiveBackendState('webgl2');
       }
-
-      setActiveBackendState(activeBackend);
 
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -962,15 +1008,25 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             scene.environment = gpuEnvRt.texture;
             gpuPmrem.dispose();
             webgpuReady = true;
+            setActiveBackendState('webgpu');
             onBackendStatusRef.current?.({ activeBackend: 'webgpu', probe });
             requestRender();
-          } catch {
+          } catch (err) {
             if (!disposed) {
-              setWebGpuFallbackForced(true);
+              setWebGpuFallback({
+                forBackend: rendererBackend,
+                reason: formatWebGpuInitFallbackReason(err),
+              });
             }
           }
         } else {
-          onBackendStatusRef.current?.({ activeBackend: 'webgl2', probe });
+          const reportedProbe = webGpuFallbackReason
+            ? buildWebGpuFallbackProbeReport(probe, webGpuFallbackReason)
+            : probe;
+          onBackendStatusRef.current?.({
+            activeBackend: 'webgl2',
+            probe: reportedProbe,
+          });
         }
       });
 
@@ -991,6 +1047,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
         renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
         controls.dispose();
+        const liveGrid = sceneCtxRef.current?.gridHelper ?? gridHelper;
+        disposeGridHelper(liveGrid);
+        disposeModelGroupChildren(modelGroup);
+        disposeOwnedGroupChildren(skeletonGroup);
+        disposeOwnedGroupChildren(cutterGroup);
+        disposeOwnedGroupChildren(physicsGroup);
         sceneCtxRef.current?.flowField?.dispose();
         envRT?.dispose();
         contactTex.dispose();
@@ -999,7 +1061,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         floorMat.dispose();
         contactGeo.dispose();
         contactMat.dispose();
-        renderer.dispose();
+        void Promise.resolve(renderer.dispose()).catch(() => {});
         if (renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
         }
@@ -1025,7 +1087,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
 
       // Rebuild grid colors cleanly
       ctx.scene.remove(ctx.gridHelper);
-      ctx.gridHelper.geometry.dispose();
+      disposeGridHelper(ctx.gridHelper);
       const newGrid = new THREE.GridHelper(18, 36, theme.gridMain, theme.gridSub);
       newGrid.position.y = -0.008;
       const gMats = Array.isArray(newGrid.material) ? newGrid.material : [newGrid.material];
@@ -1039,7 +1101,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       ctx.gridHelper = newGrid;
       ctx.scene.add(newGrid);
       ctx.requestRender();
-    }, [backdrop]);
+    }, [backdrop, rendererBackend, webGpuFallbackForced]);
 
     // Sync compiled mesh assembly, shading mode, selection highlight & Dust3D skeleton X-ray
     useEffect(() => {
@@ -1047,34 +1109,12 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       if (!ctx) return;
 
       // Dispose previous model pivot groups & meshes (skip disposing shared buffers on imported GLB clones)
-      while (ctx.modelGroup.children.length > 0) {
-        const pivot = ctx.modelGroup.children.pop() as THREE.Object3D;
-        if (!pivot.userData?.isImportedGlbClone) {
-          pivot.traverse((child) => {
-            const m = child as THREE.Mesh;
-            if (m.geometry) m.geometry.dispose();
-            if (m.material) {
-              if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-              else m.material.dispose();
-            }
-          });
-        }
-      }
+      disposeModelGroupChildren(ctx.modelGroup);
       ctx.partMeshes = [];
       ctx.assemblyCenterZ = assembly.bounds.center[2];
 
       // Dispose previous skeleton overlay
-      while (ctx.skeletonGroup.children.length > 0) {
-        const obj = ctx.skeletonGroup.children.pop()!;
-        obj.traverse((child) => {
-          const m = child as THREE.Mesh;
-          if (m.geometry) m.geometry.dispose();
-          if (m.material) {
-            if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
-            else m.material.dispose();
-          }
-        });
-      }
+      disposeOwnedGroupChildren(ctx.skeletonGroup);
       ctx.instNodesMesh = null;
       ctx.skeletonNodesList = [];
       ctx.radiusRingGroup = null;
@@ -1082,12 +1122,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       ctx.radiusRingNode = null;
 
       // Dispose previous negative boolean cutter guides
-      while (ctx.cutterGroup.children.length > 0) {
-        const obj = ctx.cutterGroup.children.pop() as THREE.Mesh;
-        obj.geometry?.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material?.dispose();
-      }
+      disposeOwnedGroupChildren(ctx.cutterGroup);
 
       // If an external Blender .GLB/.GLTF is loaded, render it cleanly on the studio stage!
       if (importedGlb) {
@@ -1400,24 +1435,23 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
 
       ctx.requestRender();
-    }, [assembly, shadingMode, showSkeleton, selectedPartId, selectedNodeIndex, importedGlb, rendererBackend]);
+    }, [
+      assembly,
+      shadingMode,
+      showSkeleton,
+      selectedPartId,
+      selectedNodeIndex,
+      importedGlb,
+      rendererBackend,
+      webGpuFallbackForced,
+    ]);
 
     // Sync 3D Physics Diagnostic Overlay (Support Polygon, CoM Plumb Line, CoP, Stress Hotspots)
     useEffect(() => {
       const ctx = sceneCtxRef.current;
       if (!ctx) return;
 
-      while (ctx.physicsGroup.children.length > 0) {
-        const obj = ctx.physicsGroup.children.pop()!;
-        obj.traverse((child) => {
-          const item = child as THREE.Mesh | THREE.Line;
-          if (item.geometry) item.geometry.dispose();
-          if (item.material) {
-            if (Array.isArray(item.material)) item.material.forEach((m) => m.dispose());
-            else item.material.dispose();
-          }
-        });
-      }
+      disposeOwnedGroupChildren(ctx.physicsGroup);
 
       if (!showPhysicsOverlay) {
         ctx.requestRender();
@@ -1564,7 +1598,13 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       }
 
       ctx.requestRender();
-    }, [physicsReport, showPhysicsOverlay, backdrop]);
+    }, [
+      physicsReport,
+      showPhysicsOverlay,
+      backdrop,
+      rendererBackend,
+      webGpuFallbackForced,
+    ]);
 
     // Trigger exploded-view, kinetic rig & TSL GPU flow-field updates
     useEffect(() => {

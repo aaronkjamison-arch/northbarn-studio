@@ -26,6 +26,33 @@ export interface WebGpuProbeReport {
   features: string[];
   recommendedBackend: ActiveRendererBackend;
   requiredLimits: Record<string, number>;
+  fallbackReason?: string;
+}
+
+export function formatWebGpuInitFallbackReason(err: unknown): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.trim();
+  }
+  if (typeof err === 'string' && err.trim().length > 0) {
+    return err.trim();
+  }
+  return 'WebGPURenderer.init() failed';
+}
+
+export function buildWebGpuFallbackProbeReport(
+  probe: WebGpuProbeReport,
+  reason: string
+): WebGpuProbeReport {
+  const cleanReason =
+    reason.trim().length > 0 ? reason.trim() : 'WebGPURenderer.init() failed';
+  return {
+    ...probe,
+    recommendedBackend: 'webgl2',
+    fallbackReason: cleanReason,
+    adapterLabel: probe.adapterLabel.includes('WebGL2 fallback')
+      ? probe.adapterLabel
+      : `${probe.adapterLabel} (WebGL2 fallback: ${cleanReason})`,
+  };
 }
 
 export interface WgslRelaxResult {
