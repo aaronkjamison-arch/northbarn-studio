@@ -150,6 +150,84 @@ async function statIfExists(filePath: string): Promise<Stats | null> {
   }
 }
 
+const destinationWriteQueues = new Map<string, Promise<void>>();
+
+function normalizeDestinationLockKey(destPath: string): string {
+  const resolved = path.resolve(destPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+async function withDestinationWriteLock<T>(
+  destPath: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const key = normalizeDestinationLockKey(destPath);
+  const previous = destinationWriteQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  destinationWriteQueues.set(key, tail);
+
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (destinationWriteQueues.get(key) === tail) {
+      destinationWriteQueues.delete(key);
+    }
+  }
+}
+
+async function renameWithWindowsRetry(
+  tmpPath: string,
+  destPath: string
+): Promise<void> {
+  const maxAttempts = 6;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await fs.rename(tmpPath, destPath);
+      return;
+    } catch (err: unknown) {
+      const retryableCode =
+        isErrnoException(err) &&
+        (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY');
+      if (!retryableCode || attempt >= maxAttempts) {
+        throw err;
+      }
+      const destStat = await statIfExists(destPath);
+      if (destStat?.isDirectory()) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15 * attempt));
+    }
+  }
+}
+
+async function atomicWriteAndReplaceFile(
+  parentDir: string,
+  targetFileName: string,
+  bytes: Uint8Array
+): Promise<string> {
+  const destPath = assertInsideProjectDir(parentDir, targetFileName);
+  await withDestinationWriteLock(destPath, async () => {
+    const tmpPath = assertInsideProjectDir(
+      parentDir,
+      `${targetFileName}.${Date.now()}.${randomBytes(8).toString('hex')}.tmp`
+    );
+    try {
+      await fs.writeFile(tmpPath, bytes);
+      await renameWithWindowsRetry(tmpPath, destPath);
+    } catch (err) {
+      await fs.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  });
+  return destPath;
+}
+
 async function readStemScoreIfPresent(
   projectDir: string
 ): Promise<StemScoreSummary | null> {
@@ -465,19 +543,7 @@ export async function saveUploadedProjectAudio(params: {
 
   const projectDir = path.join(path.resolve(params.mediaRootDir), safeProj);
   await fs.mkdir(projectDir, { recursive: true });
-
-  const destPath = assertInsideProjectDir(projectDir, targetFileName);
-  const tmpPath = assertInsideProjectDir(
-    projectDir,
-    `${targetFileName}.${Date.now()}.${randomBytes(8).toString('hex')}.tmp`
-  );
-  try {
-    await fs.writeFile(tmpPath, params.bytes);
-    await fs.rename(tmpPath, destPath);
-  } catch (err) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw err;
-  }
+  await atomicWriteAndReplaceFile(projectDir, targetFileName, params.bytes);
 
   return inspectProjectAudioManifest(safeProj, params.mediaRootDir);
 }
@@ -613,18 +679,7 @@ export async function saveUploadedVaultImage(params: {
   );
   const studioDir = path.join(path.resolve(params.vaultRootDir), studioId);
   await fs.mkdir(studioDir, { recursive: true });
-  const destPath = assertInsideProjectDir(studioDir, fileName);
-  const tmpPath = assertInsideProjectDir(
-    studioDir,
-    `${fileName}.${Date.now()}.${randomBytes(8).toString('hex')}.tmp`
-  );
-  try {
-    await fs.writeFile(tmpPath, params.bytes);
-    await fs.rename(tmpPath, destPath);
-  } catch (err) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw err;
-  }
+  await atomicWriteAndReplaceFile(studioDir, fileName, params.bytes);
 
   return {
     studioId,
