@@ -529,21 +529,25 @@ export function AppWebStudioWorkspace({
       {room.guideVisible && (
         <section
           aria-label="App and Web Studio Stage Guide"
-          className="rounded-xl bg-[#111116] border border-[#252530] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-bold tabular-nums">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-[11px] font-mono font-medium text-[var(--color-ink-primary)] tabular-nums">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-primary)] shrink-0"
+              />
               Step {room.activeStage} of 7
             </span>
-            <strong className="text-xs font-bold text-[#F4F4F5]">
+            <strong className="font-display text-xs font-semibold text-[var(--color-ink-primary)]">
               {stageDef.fullTitle}
             </strong>
-            <span className="text-xs text-[#A1A1AA]">
+            <span className="text-xs text-[var(--color-text-muted)]">
               — {stageDef.coachSummary}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() =>
@@ -551,21 +555,21 @@ export function AppWebStudioWorkspace({
                   room.directorMode === 'co_direct' ? 'one_shot' : 'co_direct'
                 )
               }
-              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Mode: {room.directorMode === 'co_direct' ? 'Co-Direct' : 'One-Shot'}
             </button>
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[34px] px-3 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FEF3C7] text-xs font-bold"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Plan With App Jarvis
             </button>
             <button
               type="button"
               onClick={onAutoFinishAllStages}
-              className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/50 text-[#E0F2FE] text-xs font-bold"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Auto-Finish 1→7
             </button>
@@ -598,16 +602,16 @@ export function AppWebStudioWorkspace({
         <section
           data-stage-panel="1"
           aria-label="App Stage 1 — Vision, Flow and Dual-Theme Tokens"
-          className="grid grid-cols-1 xl:grid-cols-12 gap-4"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6"
         >
-          <div className="xl:col-span-6 rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3">
-            <h2 className="text-sm font-bold text-[#F4F4F5]">
+          <div className="lg:col-span-6 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4">
+            <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
               Full Multi-Screen Product Architecture &amp; Copy
             </h2>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label
                 htmlFor="app-headline-input"
-                className="text-xs text-[#A1A1AA]"
+                className="text-xs text-[var(--color-text-muted)]"
               >
                 Hero Value Headline
               </label>
@@ -616,15 +620,15 @@ export function AppWebStudioWorkspace({
                 type="text"
                 value={room.appHeadline}
                 onChange={(e) => onUpdateRoom({ appHeadline: e.target.value })}
-                className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="space-y-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="app-cta-input"
-                  className="text-xs text-[#A1A1AA]"
+                  className="text-xs text-[var(--color-text-muted)]"
                 >
                   Primary Action Button Label
                 </label>
@@ -635,13 +639,13 @@ export function AppWebStudioWorkspace({
                   onChange={(e) =>
                     onUpdateRoom({ appPrimaryCta: e.target.value })
                   }
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="app-accent-select"
-                  className="text-xs text-[#A1A1AA]"
+                  className="text-xs text-[var(--color-text-muted)]"
                 >
                   Brand Accent Token
                 </label>
@@ -653,7 +657,7 @@ export function AppWebStudioWorkspace({
                       appAccentHex: sanitizeAccentHex(e.target.value),
                     })
                   }
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   <option value="#F59E0B">Warm Lantern Amber (#F59E0B)</option>
                   <option value="#38BDF8">Precision Sky (#38BDF8)</option>

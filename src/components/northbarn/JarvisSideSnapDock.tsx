@@ -384,7 +384,7 @@ export function JarvisSideSnapDock({
           aria-label="Resize Jarvis Side Snap Dock"
           tabIndex={0}
           onMouseDown={handleStartResize}
-          className="hidden md:block w-1.5 shrink-0 cursor-col-resize bg-[#09090B] hover:bg-[#38BDF8]/50 transition-colors self-stretch"
+          className="hidden md:block w-1.5 shrink-0 cursor-col-resize bg-[var(--color-surface-canvas)] hover:bg-[var(--color-accent-container)]/50 transition-colors self-stretch focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
         />
       )}
 
@@ -405,9 +405,9 @@ export function JarvisSideSnapDock({
                 '--dock-width': `${widthPx}px`,
               } as React.CSSProperties)
         }
-        className={`shrink-0 bg-[#111116] border-[#252530] ${
+        className={`shrink-0 bg-[var(--color-surface-low)] text-[var(--color-ink-primary)] border-[var(--border-hairline)] ${
           floating
-            ? 'h-[min(640px,calc(100vh-2rem))] h-[min(640px,calc(100dvh-2rem))] rounded-xl border shadow-2xl'
+            ? 'h-[min(640px,calc(100vh-2rem))] h-[min(640px,calc(100dvh-2rem))] rounded-2xl border shadow-2xl backdrop-blur-xl'
             : 'w-full md:w-[min(var(--dock-width),100vw)] border-t md:border-t-0 md:border-l md:h-[calc(100vh-56px)] md:h-[calc(100dvh-56px)] md:max-h-none md:sticky md:top-0'
         }`}
       >

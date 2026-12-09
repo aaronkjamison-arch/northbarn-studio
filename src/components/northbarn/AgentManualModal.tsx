@@ -97,19 +97,19 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
       role="dialog"
       aria-modal="true"
       aria-labelledby="agent-manual-modal-title"
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 overflow-y-auto"
     >
-      <div className="w-full max-w-6xl max-h-[92vh] flex flex-col rounded-xl bg-[#0D0D12] border border-[#252530] text-[#F4F4F5] overflow-hidden shadow-2xl">
+      <div className="w-full max-w-6xl max-h-[92vh] flex flex-col rounded-2xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] overflow-hidden shadow-2xl">
         {/* Top Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 bg-[#111116] border-b border-[#252530] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 bg-[var(--color-surface-low)] border-b border-[var(--border-divider)] shrink-0">
           <div className="space-y-0.5">
             <h2
               id="agent-manual-modal-title"
-              className="text-base font-bold text-[#F4F4F5]"
+              className="font-display text-base font-semibold text-[var(--color-ink-primary)]"
             >
               NorthBarn Studio — Extensive AI Agent How-To Guide (AGENTS.md)
             </h2>
-            <p className="text-xs text-[#A1A1AA] tabular-nums">
+            <p className="text-xs font-mono text-[var(--color-text-muted)] tabular-nums">
               14 Live 3D Tools · 5 Mechanical TaskGuard Cages · 4 Wire DSLs · Built-in SQLite WAL + STRICT · 6 RunPod 48 GB Pipelines
             </p>
           </div>
@@ -119,7 +119,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               onClick={() =>
                 handleCopyText('agents_brief', compiledAgentsMdSummary)
               }
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] hover:bg-[#7DD3FC] text-xs font-bold transition-colors whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {copiedId === 'agents_brief'
                 ? 'Copied Role Prompt ✓'
@@ -128,7 +128,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#E4E4E7] hover:bg-[#22222E] transition-colors whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Close Manual
             </button>
@@ -140,7 +140,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
           value={activeTab}
           onValueChange={(next) => setActiveTab(next as ManualTabId)}
         >
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 bg-[#09090B] border-b border-[#252530] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 bg-[var(--color-surface-lowest)] border-b border-[var(--border-divider)] shrink-0">
           <TabList
             aria-label="Agent Manual Sections"
             className="flex flex-wrap items-center gap-1.5"

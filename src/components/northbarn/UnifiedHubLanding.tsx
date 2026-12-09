@@ -30,6 +30,12 @@ export interface UnifiedHubLandingProps {
   driveSearchResults: StudioDriveFileItem[] | null;
   sqliteSyncedCount: number;
   sqliteDbPath?: string;
+  sqliteSaveError?: string | null;
+  readOnlyMode?: boolean;
+  onOpenSqliteInspector?: () => void;
+  onRetrySqliteSave?: () => void;
+  onExportSnapshot?: () => void;
+  onToggleReadOnlyMode?: () => void;
   onOpenAgentManual?: () => void;
   hubJarvisBusy: boolean;
   onOpenStudio: (studioId: IsolatedStudioId) => void;
@@ -78,6 +84,12 @@ export function UnifiedHubLanding({
   driveSearchResults,
   sqliteSyncedCount,
   sqliteDbPath = '/workspace/data/northbarn-hub.db',
+  sqliteSaveError = null,
+  readOnlyMode = false,
+  onOpenSqliteInspector,
+  onRetrySqliteSave,
+  onExportSnapshot,
+  onToggleReadOnlyMode,
   onOpenAgentManual,
   hubJarvisBusy,
   onOpenStudio,
@@ -376,45 +388,207 @@ export function UnifiedHubLanding({
     driveSearchResults ?? driveScan?.recentStudioFiles ?? [];
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-[#09090B] text-[#F4F4F5]">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] transition-colors duration-200">
       <main
         id="studio-main"
         tabIndex={-1}
-        className="max-w-[1360px] mx-auto px-4 sm:px-6 py-7 space-y-6"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-28 space-y-10"
       >
-        {/* 1. 6-STAGE OS PROOF RELAY BAR + TASK GUARD */}
+        {/* 0. RECOVERY & PERSISTENCE ALERT BANNERS (WHEN ACTIVE) */}
+        {(sqliteSaveError || readOnlyMode) && (
+          <div className="space-y-3">
+            {sqliteSaveError && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-[var(--color-surface-low)] border border-red-500/40 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0"
+                  />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-semibold text-[var(--color-ink-primary)]">
+                      SQLite WAL Save Failed — Local Buffer Protected
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)] break-words">
+                      {sqliteSaveError}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onRetrySqliteSave && (
+                    <button
+                      type="button"
+                      onClick={onRetrySqliteSave}
+                      className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Retry Sync
+                    </button>
+                  )}
+                  {onOpenSqliteInspector && (
+                    <button
+                      type="button"
+                      onClick={onOpenSqliteInspector}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Open Sync Inspector
+                    </button>
+                  )}
+                  {onExportSnapshot && (
+                    <button
+                      type="button"
+                      onClick={onExportSnapshot}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Export Snapshot
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {readOnlyMode && (
+              <div
+                role="status"
+                className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] mt-1.5 shrink-0"
+                  />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-semibold text-[var(--color-ink-primary)]">
+                      Read-Only Recovery Mode Active
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Inspecting vault state safely while database writes are paused.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onExportSnapshot && (
+                    <button
+                      type="button"
+                      onClick={onExportSnapshot}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Export Snapshot
+                    </button>
+                  )}
+                  {onToggleReadOnlyMode && (
+                    <button
+                      type="button"
+                      onClick={onToggleReadOnlyMode}
+                      className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-xs font-semibold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    >
+                      Resume Normal Sync
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 1. ARCHITECTURAL HERO HEADER */}
+        <section className="max-w-4xl mx-auto text-center space-y-5 pt-2">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[11px] font-mono font-medium uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] shrink-0"
+            />
+            <span>North Barn OS · Built-In SQLite WAL + STRICT Memory</span>
+          </div>
+
+          <h1
+            className="font-display text-3xl sm:text-5xl font-bold text-[var(--color-ink-primary)] tracking-tight leading-[1.08]"
+            style={{ textWrap: 'balance' }}
+          >
+            Direct Full-Length Videos, Games, and Dual-Theme Apps Front to Back.
+          </h1>
+
+          <p className="max-w-2xl mx-auto text-sm sm:text-base text-[var(--color-text-muted)] leading-relaxed">
+            Every studio keeps its own isolated Continuity Vault and persistent Jarvis memory in built-in Node 22 SQLite (WAL + STRICT at{' '}
+            <code className="font-mono text-xs text-[var(--color-ink-primary)] bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-1.5 py-0.5 rounded">
+              {sqliteDbPath}
+            </code>
+            ) — zero Firebase, zero sign-in walls.
+          </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => onOpenStudio('film')}
+              className="min-h-[44px] px-6 rounded-full bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-sm font-semibold hover:opacity-90 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            >
+              Start Directing →
+            </button>
+            {onOpenSqliteInspector && (
+              <button
+                type="button"
+                onClick={onOpenSqliteInspector}
+                className="min-h-[44px] px-5 rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-sm font-medium text-[var(--color-ink-primary)] inline-flex items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0"
+                />
+                <span className="tabular-nums">
+                  SQLite Sync ({sqliteSyncedCount})
+                </span>
+              </button>
+            )}
+            {onOpenAgentManual && (
+              <button
+                type="button"
+                onClick={onOpenAgentManual}
+                className="min-h-[44px] px-5 rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              >
+                AGENTS.md Field Manual
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* 2. COMPACT INLINE 6-STAGE OS PROOF RELAY BAR + TASK GUARD */}
         <section
           id="hub-os-proof-bar"
           aria-labelledby="hub-os-proof-heading"
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 sm:p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0"
+              />
               <strong
                 id="hub-os-proof-heading"
-                className="text-sm font-bold text-[#F4F4F5]"
+                className="font-display text-sm font-semibold text-[var(--color-ink-primary)] tracking-tight"
               >
                 6-Stage OS Proof Relay
               </strong>
-              <span className="text-xs text-[#A1A1AA]">
+              <span className="text-xs text-[var(--color-text-muted)] truncate">
                 {state.osProofTicketTitle}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-[#A1A1AA] tabular-nums">
-              <span className="text-[#D1FAE5]">
-                Verified {verifiedOsCount}/6 Stages
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[var(--color-text-muted)] tabular-nums">
+              <span className="text-[var(--color-status-healthy)] font-medium">
+                Verified {verifiedOsCount}/6
               </span>
               <span aria-hidden="true">·</span>
               <span>Strikes {state.osProofStrikes}/3</span>
               <span aria-hidden="true">·</span>
-              <span className="text-[#38BDF8]">
+              <span className="text-[var(--color-accent-primary)]">
                 {state.osProofSpoofsBlocked} Spoofs Blocked
               </span>
               <button
                 type="button"
                 onClick={onTestTaskGuardSpoofBlock}
-                className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-sans font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Test Anti-Cheat Guard
               </button>
@@ -428,6 +602,12 @@ export function UnifiedHubLanding({
           >
             {state.osProofStages.map((st) => {
               const selected = selectedReceiptStage === st.stage;
+              const dotClass =
+                st.status === 'verified'
+                  ? 'bg-[var(--color-status-emerald)]'
+                  : st.status === 'bounced'
+                    ? 'bg-red-400'
+                    : 'bg-[var(--color-accent-container)]';
               return (
                 <button
                   key={st.stage}
@@ -438,31 +618,33 @@ export function UnifiedHubLanding({
                       prev === st.stage ? null : st.stage
                     )
                   }
-                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-medium border inline-flex items-center gap-2 transition-colors tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     selected
-                      ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#E0F2FE]'
-                      : st.status === 'verified'
-                        ? 'bg-[#0E221B] border-[#34D399]/50 text-[#D1FAE5]'
-                        : st.status === 'bounced'
-                          ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
-                          : 'bg-[#17171F] border-[#F59E0B]/60 text-[#FEF3C7]'
+                      ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-ink-primary)]'
+                      : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
                   }`}
                 >
-                  {st.label}{' '}
-                  {st.status === 'verified'
-                    ? '✓'
-                    : st.status === 'bounced'
-                      ? '↩'
-                      : '· Gate'}
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`}
+                  />
+                  <span>{st.label}</span>
+                  <span className="text-[11px] text-[var(--color-text-muted)]">
+                    {st.status === 'verified'
+                      ? '✓'
+                      : st.status === 'bounced'
+                        ? '↩'
+                        : 'Gate'}
+                  </span>
                 </button>
               );
             })}
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={onMarkOsProofDone}
-                className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Mark Done ✓
               </button>
@@ -470,7 +652,7 @@ export function UnifiedHubLanding({
                 type="button"
                 aria-expanded={osBounceOpen}
                 onClick={() => setOsBounceOpen((v) => !v)}
-                className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Send Back with Fixes
               </button>
@@ -488,7 +670,7 @@ export function UnifiedHubLanding({
                 value={osBounceText}
                 onChange={(e) => setOsBounceText(e.target.value)}
                 placeholder="Describe what needs fixing before Stage 6 sign-off..."
-                className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
               <button
                 type="button"
@@ -498,7 +680,7 @@ export function UnifiedHubLanding({
                   setOsBounceText('');
                   setOsBounceOpen(false);
                 }}
-                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Send Back →
               </button>
@@ -506,49 +688,22 @@ export function UnifiedHubLanding({
           )}
 
           {activeReceipt && (
-            <div className="rounded-lg bg-[#09090B] border border-[#252530] p-3 space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-mono text-[#38BDF8] tabular-nums">
+            <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-mono text-[var(--color-accent-primary)] tabular-nums">
                   {activeReceipt.label} · Receipt SHA {activeReceipt.shaShort}
                 </span>
                 <button
                   type="button"
                   onClick={() => setSelectedReceiptStage(null)}
-                  className="text-[#A1A1AA] hover:text-[#F4F4F5]"
+                  className="min-h-[44px] px-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Close Receipt
                 </button>
               </div>
-              <pre className="text-xs font-mono text-[#D1FAE5] whitespace-pre-wrap">
+              <pre className="text-xs font-mono text-[var(--color-status-healthy)] whitespace-pre-wrap overflow-x-auto">
                 {activeReceipt.receiptOutput}
               </pre>
-            </div>
-          )}
-        </section>
-
-        {/* 2. HERO HEADER */}
-        <section className="max-w-3xl space-y-2.5">
-          <p className="text-xs font-bold text-[#F59E0B] tracking-wide">
-            One Hub · Self-Contained Multi-Stage Studios · Built-In SQLite WAL + STRICT Memory
-          </p>
-          <h1
-            className="text-3xl font-bold text-[#F4F4F5] tracking-tight"
-            style={{ textWrap: 'balance' }}
-          >
-            Direct Full-Length Videos, Games, and Dual-Theme Apps Front to Back.
-          </h1>
-          <p className="text-sm text-[#A1A1AA] leading-relaxed">
-            Every studio keeps its own isolated Continuity Vault (characters, scenes, props, menus, and art style links) and persistent Jarvis memory in built-in Node 22 SQLite (WAL + STRICT tables at <code className="text-xs text-[#38BDF8]">/workspace/data/northbarn-hub.db</code> on RunPod) — zero Firebase, zero sign-in walls.
-          </p>
-          {onOpenAgentManual && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={onOpenAgentManual}
-                className="min-h-[38px] px-3.5 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-xs font-bold text-[#E0F2FE] hover:bg-[#1E2533] transition-colors"
-              >
-                Open Extensive AI Agent Field Manual (AGENTS.md)
-              </button>
             </div>
           )}
         </section>
@@ -556,7 +711,7 @@ export function UnifiedHubLanding({
         {/* 3. THREE ISOLATED SELF-CONTAINED STUDIO CARDS */}
         <section
           aria-label="North Barn Isolated Studios"
-          className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch"
+          className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch"
         >
           {(
             [
@@ -564,8 +719,9 @@ export function UnifiedHubLanding({
                 id: 'film' as const,
                 title: 'Music & Video Studio',
                 dbBadge: 'Isolated Film Vault · 7 Stages',
+                dotColor: 'bg-[var(--color-accent-container)]',
                 summary:
-                  'Plan the full story & song beat map, lock multi-angle character & prop sheets, stage 3D camera moves in Loom3D (no heavy Blender), and finish 4K masters.',
+                  'Plan the full story & song beat map, lock multi-angle character & prop sheets, stage 3D camera moves in Loom3D, and finish 4K masters.',
                 cta: 'Open Music & Video Studio →',
                 snapAction: onOpen3DCinemaStage,
                 snapLabel: 'Open Live 3D Cinema Stage',
@@ -574,6 +730,7 @@ export function UnifiedHubLanding({
                 id: 'game' as const,
                 title: 'Game Studio',
                 dbBadge: 'Isolated Game Vault · 6 Stages',
+                dotColor: 'bg-[var(--color-status-emerald)]',
                 summary:
                   'Plan the complete game loop, menus, arenas, and rosters with strict separation between HBHL Honest Barn Sim physics and Pure Beef 3D Arcade.',
                 cta: 'Open Game Studio →',
@@ -584,8 +741,9 @@ export function UnifiedHubLanding({
                 id: 'app' as const,
                 title: 'App & Web Studio',
                 dbBadge: 'Isolated App Vault · 7 Stages',
+                dotColor: 'bg-[var(--color-accent-primary)]',
                 summary:
-                  'Architect complete multi-screen apps, menus, and editable SVG brand vectors verified side-by-side in Obsidian Dark (#0B0E14) and Sunlight Paper (#F4F5F7).',
+                  'Architect complete multi-screen apps, menus, and editable SVG brand vectors verified side-by-side in Obsidian Dark and Sunlight Paper (#F4F5F7).',
                 cta: 'Open App & Web Studio →',
                 snapAction: onOpen3DSculptor,
                 snapLabel: 'Open 3D Hero & Asset Forge',
@@ -601,34 +759,40 @@ export function UnifiedHubLanding({
             return (
               <article
                 key={card.id}
-                className="rounded-xl bg-[#111116] border border-[#252530] p-5 flex flex-col justify-between gap-4"
+                className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] p-6 flex flex-col justify-between gap-6 transition-colors"
               >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs text-[#A1A1AA] tabular-nums">
-                    <span className="text-[#38BDF8] font-semibold">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--color-text-muted)] tabular-nums">
+                    <span className="inline-flex items-center gap-2 font-medium text-[var(--color-ink-primary)]">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${card.dotColor}`}
+                      />
                       {card.dbBadge}
                     </span>
                     <span>
-                      {room.vaultEntities.length} Vault Sheets · {memoryCount} Rules
+                      {room.vaultEntities.length} Sheets · {memoryCount} Rules
                     </span>
                   </div>
 
-                  <h2 className="text-xl font-bold text-[#F4F4F5]">
-                    {card.title}
-                  </h2>
-                  <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                    {card.summary}
-                  </p>
+                  <div className="space-y-2">
+                    <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--color-ink-primary)]">
+                      {card.title}
+                    </h2>
+                    <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+                      {card.summary}
+                    </p>
+                  </div>
 
-                  {/* Projects Inside This Studio (Matches :4900 Hub) */}
-                  <div className="pt-2 border-t border-[#252530] space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-[#A1A1AA]">
+                  {/* Projects Inside This Studio */}
+                  <div className="pt-2 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
                       <span>Projects Inside This Studio</span>
-                      <span className="text-[#F59E0B] font-semibold tabular-nums">
-                        {STUDIO_PROJECTS_CATALOG[card.id].length} Projects
+                      <span className="text-[var(--color-accent-primary)] tabular-nums">
+                        {STUDIO_PROJECTS_CATALOG[card.id].length} Active
                       </span>
                     </div>
-                    <div className="space-y-1.5">
+                    <div className="divide-y divide-[var(--border-divider)] border-y border-[var(--border-divider)]">
                       {STUDIO_PROJECTS_CATALOG[card.id].map((preset) => {
                         const isActivePreset = room.activeProjectId === preset.id;
                         return (
@@ -642,19 +806,39 @@ export function UnifiedHubLanding({
                                 onOpenStudio(card.id);
                               }
                             }}
-                            className={`w-full min-h-[40px] px-3 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors ${
-                              isActivePreset
-                                ? 'bg-[#17171F] border-[#F59E0B]/70 hover:border-[#F59E0B]'
-                                : 'bg-[#0D0D12] hover:bg-[#17171F] border-[#252530] hover:border-[#38BDF8]/60'
-                            }`}
+                            className="w-full min-h-[44px] py-2.5 px-2 -mx-2 rounded-lg hover:bg-[var(--color-surface-high)]/60 flex items-center justify-between gap-3 text-left transition-colors group focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                           >
-                            <span className="text-xs font-bold text-[#F4F4F5] truncate">
-                              {isActivePreset ? room.projectTitle : preset.projectTitle}
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                aria-hidden="true"
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  isActivePreset
+                                    ? 'bg-[var(--color-accent-container)]'
+                                    : 'bg-[var(--color-surface-highest)]'
+                                }`}
+                              />
+                              <span className="text-xs font-medium text-[var(--color-ink-primary)] truncate">
+                                {isActivePreset ? room.projectTitle : preset.projectTitle}
+                              </span>
                             </span>
-                            <span className="text-[11px] font-semibold text-[#38BDF8] whitespace-nowrap tabular-nums">
-                              {isActivePreset
-                                ? `Stage ${room.activeStage}/${totalStages}`
-                                : preset.kindTag}
+                            <span className="flex items-center gap-2 shrink-0 text-[11px] font-mono text-[var(--color-text-muted)] tabular-nums">
+                              <span
+                                className={
+                                  isActivePreset
+                                    ? 'text-[var(--color-accent-primary)] font-medium'
+                                    : ''
+                                }
+                              >
+                                {isActivePreset
+                                  ? `Stage ${room.activeStage}/${totalStages}`
+                                  : preset.kindTag}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className="text-[var(--color-text-muted)] group-hover:text-[var(--color-ink-primary)] group-hover:translate-x-0.5 transition-transform"
+                              >
+                                →
+                              </span>
                             </span>
                           </button>
                         );
@@ -663,18 +847,18 @@ export function UnifiedHubLanding({
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2">
+                <div className="space-y-2.5 pt-1">
                   <button
                     type="button"
                     onClick={() => onOpenStudio(card.id)}
-                    className="w-full min-h-[42px] rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-bold transition-colors"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-sm font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     {card.cta}
                   </button>
                   <button
                     type="button"
                     onClick={card.snapAction}
-                    className="w-full min-h-[38px] rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#E0F2FE] transition-colors"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     {card.snapLabel}
                   </button>
@@ -685,8 +869,8 @@ export function UnifiedHubLanding({
         </section>
 
         {/* 3B. REFERENCE ARCHITECTURE CONTACT SHEETS (HIGGSFIELD · GOOGLE FLOW · RUNWAY) */}
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
-          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] rounded-lg">
             <span>
               Reference Architecture Contact Sheets · Higgsfield · Google Flow · Runway
             </span>
@@ -725,11 +909,8 @@ export function UnifiedHubLanding({
         </details>
 
         {/* 4. BUILT-IN SQLITE WAL PERSISTENCE & OPTIONAL GOOGLE DRIVE BRIDGE DRAWER */}
-        <details
-          open
-          className="rounded-xl bg-[#111116] border border-[#252530] p-4"
-        >
-          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] rounded-lg">
             <span>
               Built-In SQLite (WAL + STRICT) Agent Memory & Optional Google Drive Reference Bridge
             </span>
@@ -923,8 +1104,8 @@ export function UnifiedHubLanding({
         </details>
 
         {/* 5. PERMANENT STUDIO RULES & PERSISTENT AGENT MEMORY */}
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
-          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] rounded-lg">
             <span>
               Permanent Studio Rules & Operational Notes · Persistent Jarvis Memory
             </span>
@@ -1077,8 +1258,8 @@ export function UnifiedHubLanding({
         </details>
 
         {/* 6. QUICK START OR 100% AUTO-PRODUCE FULL PRODUCTION */}
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
-          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] rounded-lg">
             <span>
               Start or 100% Auto-Produce a Full Front-to-Back Production in Any Studio
             </span>
@@ -1203,8 +1384,8 @@ export function UnifiedHubLanding({
         </details>
 
         {/* 7. CROSS-STUDIO CONTINUITY ASSET SEARCH */}
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
-          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] rounded-lg">
             <span>
               Search Saved Characters, Scenes, Props & Brand Vectors Across Studios
             </span>
@@ -1286,8 +1467,8 @@ export function UnifiedHubLanding({
         </details>
 
         {/* 8. 10-TRICK STAGE MAGIC & ILLUSIONS LIBRARY */}
-        <details className="rounded-xl bg-[#111116] border border-[#252530] p-4">
-          <summary className="cursor-pointer font-bold text-sm text-[#F4F4F5] min-h-[36px] flex items-center justify-between">
+        <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] rounded-lg">
             <span>
               Stage Magic & Illusions Library · 10 Executable 60fps Optical, Audio & Timing Tricks
             </span>
@@ -1459,26 +1640,56 @@ export function UnifiedHubLanding({
         </details>
       </main>
 
-      {/* FLOATING HUB JARVIS DRAWER */}
-      {state.hubJarvisOpen && (
+      {/* FLOATING JARVIS COMMAND BAR (COLLAPSED) & EXPANDED DRAWER */}
+      {!state.hubJarvisOpen ? (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[min(540px,calc(100vw-2rem))]">
+          <button
+            type="button"
+            onClick={onToggleHubJarvis}
+            className="w-full min-h-[52px] px-4 py-2 rounded-full bg-[var(--color-surface-container)]/90 backdrop-blur-xl border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] shadow-2xl flex items-center justify-between gap-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] shrink-0"
+              />
+              <span className="text-xs sm:text-sm text-[var(--color-text-muted)] truncate">
+                Ask Jarvis to direct a beat, inspect continuity, or open a studio…
+              </span>
+            </span>
+            <span className="shrink-0 px-3 py-1 rounded-full bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-[11px] font-mono text-[var(--color-ink-primary)]">
+              Jarvis
+            </span>
+          </button>
+        </div>
+      ) : (
         <ViewportOverlayFrame
           as="aside"
           aria-label="Hub Jarvis Chat Window"
-          className="fixed inset-x-3 sm:inset-x-auto sm:right-5 bottom-3 w-auto sm:w-[390px] h-[min(480px,calc(100vh-2rem))] h-[min(480px,calc(100dvh-2rem))] rounded-xl bg-[#111116] border border-[#F59E0B]/60 shadow-2xl z-40"
+          className="fixed inset-x-3 sm:inset-x-auto sm:right-5 bottom-4 w-auto sm:w-[420px] h-[min(520px,calc(100vh-2rem))] h-[min(520px,calc(100dvh-2rem))] rounded-2xl bg-[var(--color-surface-low)]/95 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl z-40"
         >
-          <div className="p-3 border-b border-[#252530] flex items-center justify-between">
-            <div>
-              <strong className="text-sm font-bold text-[#FEF3C7]">
-                Studio Hub Jarvis
-              </strong>
-              <p className="text-[11px] text-[#A1A1AA]">
+          <div className="px-4 py-3 border-b border-[var(--border-divider)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0"
+                />
+                <strong className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
+                  Studio Hub Jarvis
+                </strong>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-[var(--color-text-muted)]">
+                  SQLite Memory
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
                 Coordinates across all 3 isolated studios
               </p>
             </div>
             <button
               type="button"
               onClick={onToggleHubJarvis}
-              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] text-xs text-[#A1A1AA] hover:text-[#F4F4F5]"
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Close
             </button>
@@ -1487,18 +1698,18 @@ export function UnifiedHubLanding({
           <StatusRegion
             variant="log"
             aria-label="Studio Hub Jarvis chat log"
-            className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 bg-[#09090B]"
+            className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[var(--color-surface-lowest)]"
           >
             {state.hubChatLog.map((m) => (
               <div
                 key={m.id}
-                className={`p-2.5 rounded-lg text-xs border ${
+                className={`p-3 rounded-xl text-xs border ${
                   m.role === 'user'
-                    ? 'bg-[#38BDF8]/10 border-[#38BDF8]/40 ml-4'
-                    : 'bg-[#17171F] border-[#252530] mr-2'
+                    ? 'bg-[var(--color-surface-high)] border-[var(--border-hairline-hover)] ml-6 text-[var(--color-ink-primary)]'
+                    : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] mr-2 text-[var(--color-ink-primary)]'
                 }`}
               >
-                <p className="whitespace-pre-wrap">{m.text}</p>
+                <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
               </div>
             ))}
           </StatusRegion>
@@ -1510,7 +1721,7 @@ export function UnifiedHubLanding({
               onSendHubJarvisMessage(hubDraft.trim(), []);
               setHubDraft('');
             }}
-            className="p-3 border-t border-[#252530] flex items-center gap-2"
+            className="p-3 border-t border-[var(--border-divider)] flex items-center gap-2 bg-[var(--color-surface-low)] rounded-b-2xl"
           >
             <label htmlFor="hub-jarvis-box" className="sr-only">
               Ask Hub Jarvis
@@ -1521,20 +1732,20 @@ export function UnifiedHubLanding({
               value={hubDraft}
               onChange={(e) => setHubDraft(e.target.value)}
               placeholder="Ask Hub Jarvis which studio to open..."
-              className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             {hubJarvisBusy ? (
               <button
                 type="button"
                 onClick={onStopHubJarvis}
-                className="min-h-[40px] px-3 rounded-lg bg-[#291015] border border-[#F87171] text-xs font-bold text-[#FEE2E2]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-red-500/15 border border-red-500/40 text-xs font-semibold text-red-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Stop
               </button>
             ) : (
               <button
                 type="submit"
-                className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-xs font-semibold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Send
               </button>
@@ -1549,31 +1760,31 @@ export function UnifiedHubLanding({
           role="dialog"
           aria-modal="true"
           aria-labelledby="magic-modal-title"
-          className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50"
         >
-          <div className="max-w-2xl w-full rounded-xl bg-[#111116] border border-[#252530] p-5 space-y-4">
+          <div className="max-w-2xl w-full rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2
                   id="magic-modal-title"
-                  className="text-lg font-bold text-[#F4F4F5]"
+                  className="font-display text-lg font-semibold text-[var(--color-ink-primary)]"
                 >
                   {activeSandboxTrick.title}
                 </h2>
-                <p className="text-xs text-[#A1A1AA]">
+                <p className="text-xs text-[var(--color-text-muted)]">
                   60fps Live Optical & Timing Sandbox · Toggle Clear-Cup Reveal to inspect the mechanism
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveSandboxTrick(null)}
-                className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Close
               </button>
             </div>
 
-            <div className="rounded-lg overflow-hidden border border-[#252530] bg-[#09090B]">
+            <div className="rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--color-surface-lowest)]">
               <canvas
                 ref={magicCanvasRef}
                 role="img"
@@ -1585,7 +1796,7 @@ export function UnifiedHubLanding({
               />
             </div>
 
-            <p className="text-xs text-[#D1FAE5] bg-[#0E221B] border border-[#34D399]/40 rounded-lg p-3">
+            <p className="text-xs text-[var(--color-status-healthy)] bg-[var(--color-surface-lowest)] border border-[var(--color-status-emerald)]/40 rounded-xl p-3.5">
               {clearCupReveal
                 ? `Clear-Cup Mechanism: ${activeSandboxTrick.clearCupMechanism}`
                 : `Audience Effect: ${activeSandboxTrick.magicianSummary}`}
@@ -1597,7 +1808,7 @@ export function UnifiedHubLanding({
                   type="button"
                   aria-pressed={clearCupReveal}
                   onClick={() => setClearCupReveal((v) => !v)}
-                  className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                  className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {clearCupReveal
                     ? 'Clear-Cup Reveal (Mechanism Exposed)'
@@ -1606,14 +1817,14 @@ export function UnifiedHubLanding({
                 <button
                   type="button"
                   onClick={playShepardAudioPreview}
-                  className="min-h-[40px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Hear Psychoacoustic Riser
                 </button>
               </div>
 
               <div className="flex items-center gap-2 text-xs">
-                <label htmlFor="illusion-intensity" className="text-[#A1A1AA]">
+                <label htmlFor="illusion-intensity" className="text-[var(--color-text-muted)]">
                   Intensity
                 </label>
                 <input
@@ -1625,7 +1836,7 @@ export function UnifiedHubLanding({
                   onChange={(e) => setIllusionIntensity(Number(e.target.value))}
                   className="accent-[#F59E0B]"
                 />
-                <span className="font-mono text-[#38BDF8] tabular-nums">
+                <span className="font-mono text-[var(--color-accent-primary)] tabular-nums">
                   {illusionIntensity}%
                 </span>
               </div>
@@ -1639,25 +1850,25 @@ export function UnifiedHubLanding({
           role="dialog"
           aria-modal="true"
           aria-labelledby="hub-contact-zoom-title"
-          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50"
         >
-          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3">
+          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2
                   id="hub-contact-zoom-title"
-                  className="text-lg font-bold text-[#FEF3C7]"
+                  className="font-display text-lg font-semibold text-[var(--color-ink-primary)]"
                 >
                   {zoomContactSheet.sourceName}
                 </h2>
-                <p className="text-xs text-[#38BDF8]">
+                <p className="text-xs font-mono text-[var(--color-accent-primary)]">
                   {zoomContactSheet.badge}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setZoomContactSheet(null)}
-                className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Close
               </button>
@@ -1666,16 +1877,16 @@ export function UnifiedHubLanding({
               src={zoomContactSheet.imageUrl}
               alt={zoomContactSheet.sourceName}
               referrerPolicy="no-referrer"
-              className="w-full max-h-[60vh] object-contain rounded-xl border border-[#252530] bg-[#09090B]"
+              className="w-full max-h-[60vh] object-contain rounded-xl border border-[var(--border-hairline)] bg-[var(--color-surface-lowest)]"
             />
-            <p className="text-xs text-[#A1A1AA]">
+            <p className="text-xs text-[var(--color-text-muted)]">
               {zoomContactSheet.summary}
             </p>
-            <ul className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+            <ul className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
               {zoomContactSheet.patternsMapped.map((pat) => (
                 <li
                   key={pat}
-                  className="rounded-lg bg-[#17171F] border border-[#252530] p-2.5 text-[#D1FAE5]"
+                  className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-3 text-[var(--color-ink-primary)]"
                 >
                   ✓ {pat}
                 </li>

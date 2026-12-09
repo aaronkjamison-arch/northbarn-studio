@@ -609,13 +609,11 @@ export function CloudGpuDrawer({
     );
   };
 
-  const panelBg = isDarkTheme
-    ? 'bg-[#0B0E14]/97 border-slate-800 text-slate-100'
-    : 'bg-white/97 border-slate-200 text-slate-900';
-  const surfaceBg = isDarkTheme
-    ? 'bg-[#121722] border-slate-800/90'
-    : 'bg-slate-50 border-slate-200/90';
-  const mutedText = isDarkTheme ? 'text-slate-400' : 'text-slate-500';
+  const panelBg =
+    'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]';
+  const surfaceBg =
+    'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)]';
+  const mutedText = 'text-[var(--color-text-muted)]';
 
   const workspaceSourceLabel =
     workspace === 'asset'
@@ -634,23 +632,29 @@ export function CloudGpuDrawer({
       className={
         docked
           ? `h-full w-full md:w-[376px] xl:w-[392px] shrink-0 border-t md:border-t-0 md:border-l flex flex-col overflow-hidden ${panelBg}`
-          : `fixed top-14 right-0 bottom-0 z-30 w-[392px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`
+          : `fixed top-14 right-0 bottom-0 z-30 w-[420px] max-w-[94vw] border-l shadow-2xl flex flex-col ${panelBg}`
       }
     >
       {/* Header */}
-      <div
-        className={`flex items-center justify-between gap-2 px-4 py-3 border-b shrink-0 ${
-          isDarkTheme ? 'border-slate-800' : 'border-slate-200'
-        }`}
-      >
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border-divider)] shrink-0">
         <div className="min-w-0">
-          <h2
-            id="cloud-gpu-drawer-title"
-            className="text-xs font-semibold tracking-tight truncate"
-          >
-            48 GB Cloud GPU · ComfyUI Bridge
-          </h2>
-          <p className={`text-[11px] font-mono-tabular truncate ${mutedText}`}>
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                telemetry?.connected
+                  ? 'bg-[var(--color-status-emerald)]'
+                  : 'bg-[var(--color-accent-container)]'
+              }`}
+            />
+            <h2
+              id="cloud-gpu-drawer-title"
+              className="font-display text-xs font-semibold tracking-tight truncate"
+            >
+              48 GB Cloud GPU · ComfyUI Bridge
+            </h2>
+          </div>
+          <p className={`text-[11px] font-mono tabular-nums truncate mt-0.5 ${mutedText}`}>
             {telemetry?.connected
               ? `${telemetry.gpuName} · ${telemetry.vramFreeGiB}/${telemetry.vramTotalGiB} GiB free`
               : `Standby · RunPod: ${RUNPOD_STATE_LABELS[runpodState]} · bundle export works offline`}
@@ -661,17 +665,13 @@ export function CloudGpuDrawer({
           <button
             type="button"
             onClick={() => setTab('pod')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 text-[11px] font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
               telemetry?.connected
-                ? isDarkTheme
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : isDarkTheme
-                  ? 'bg-[#171d2b] text-slate-300 border-slate-700 hover:bg-slate-800'
-                  : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                ? 'bg-[var(--color-surface-high)] text-[var(--color-status-healthy)] border-[var(--color-status-emerald)]/40'
+                : 'bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)]'
             }`}
           >
-            <Server className="w-3 h-3" />
+            <Server className="w-3.5 h-3.5" />
             {telemetry?.connected ? 'Pod Live' : 'Link Pod'}
           </button>
 
@@ -679,14 +679,48 @@ export function CloudGpuDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close 48 GB Cloud GPU Drawer"
-            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-              isDarkTheme
-                ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+      </div>
+
+      {/* Honest Live 4-Card Cluster Summary Strip (No Mock Stats) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 px-4 py-2.5 border-b border-[var(--border-divider)] bg-[var(--color-surface-lowest)] shrink-0">
+        <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-2.5 py-2">
+          <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
+            Cluster
+          </p>
+          <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] truncate mt-0.5">
+            {RUNPOD_STATE_LABELS[runpodState]}
+          </p>
+        </div>
+        <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-2.5 py-2">
+          <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
+            Pods
+          </p>
+          <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] tabular-nums mt-0.5">
+            {discoveredPods.length} Found
+          </p>
+        </div>
+        <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-2.5 py-2">
+          <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
+            VRAM
+          </p>
+          <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] tabular-nums mt-0.5">
+            {telemetry?.connected
+              ? `${telemetry.vramFreeGiB}/${telemetry.vramTotalGiB}G`
+              : 'Offline'}
+          </p>
+        </div>
+        <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-2.5 py-2">
+          <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--color-text-muted)]">
+            Queue
+          </p>
+          <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] tabular-nums mt-0.5">
+            {activeJobs.length} Active
+          </p>
         </div>
       </div>
 
@@ -694,11 +728,7 @@ export function CloudGpuDrawer({
       <Tabs value={tab} onValueChange={(next) => setTab(next as CloudDrawerTab)}>
       <TabList
         aria-label="48 GB Cloud GPU sections"
-        className={`grid grid-cols-3 gap-1 p-2 border-b shrink-0 ${
-          isDarkTheme
-            ? 'border-slate-800 bg-[#0e121a]'
-            : 'border-slate-200 bg-slate-50'
-        }`}
+        className="grid grid-cols-3 gap-1.5 p-2 border-b border-[var(--border-divider)] bg-[var(--color-surface-lowest)] shrink-0"
       >
         {(
           [
@@ -713,14 +743,10 @@ export function CloudGpuDrawer({
             <Tab
               key={item.id}
               value={item.id}
-              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors duration-100 cursor-pointer whitespace-nowrap ${
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2 text-[11px] font-medium rounded-xl transition-colors duration-100 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                 active
-                  ? isDarkTheme
-                    ? 'bg-slate-100 text-slate-950 font-semibold'
-                    : 'bg-slate-900 text-white font-semibold'
-                  : isDarkTheme
-                    ? 'text-slate-400 hover:text-slate-100'
-                    : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] font-semibold'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)]'
               }`}
             >
               <Icon className="w-3 h-3" />

@@ -126,14 +126,21 @@ import {
 } from './hub/northBarnStudioStore';
 import { AgentManualModal } from './components/northbarn/AgentManualModal';
 import {
+  SqliteSyncInspectorDrawer,
+  type SqliteWalLogEntry,
+} from './components/northbarn/SqliteSyncInspectorDrawer';
+import {
   deleteAgentMemoryFromSqlite,
   deleteContinuityEntityFromSqlite,
+  fetchSqliteHubStatus,
   loadAllPersistedStudioStateFromSqlite,
   saveAgentMemoryToSqlite,
   saveContinuityEntitiesBatchToSqlite,
   saveContinuityEntityToSqlite,
   saveStudioRoomBlueprintToSqlite,
+  VAULT_SAVE_ERROR_EVENT,
   type ClientSqliteHubStatus,
+  type VaultSaveErrorDetail,
 } from './hub/studioSqlitePersistence';
 import {
   buildNorthBarnDriveJobPayload,
@@ -278,6 +285,31 @@ export default function App() {
   const [sqliteStatus, setSqliteStatus] =
     useState<ClientSqliteHubStatus | null>(null);
   const [sqliteSyncedCount, setSqliteSyncedCount] = useState<number>(0);
+  const [sqliteInspectorOpen, setSqliteInspectorOpen] = useState<boolean>(false);
+  const [sqliteReadOnlyMode, setSqliteReadOnlyMode] = useState<boolean>(false);
+  const [sqliteSaveError, setSqliteSaveError] = useState<string | null>(null);
+  const [sqliteWalLog, setSqliteWalLog] = useState<SqliteWalLogEntry[]>(() => [
+    {
+      id: 'wal-boot',
+      timestamp: new Date().toLocaleTimeString([], {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+      label: 'WAL engine initialized (northbarn-hub.db)',
+      status: 'ok',
+    },
+  ]);
+  const [hubThemeMode, setHubThemeMode] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('northbarn_hub_theme') === 'light'
+        ? 'light'
+        : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [agentManualOpen, setAgentManualOpen] = useState<boolean>(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const jarvisAbortRef = useRef<AbortController | null>(null);
@@ -1001,14 +1033,92 @@ export default function App() {
   // =========================================================================
   // BUILT-IN SQLITE (WAL + STRICT) PERSISTENCE & OPTIONAL GOOGLE DRIVE BRIDGE
   // =========================================================================
+  const appendWalLog = useCallback(
+    (label: string, status: 'ok' | 'warn' | 'error' = 'ok') => {
+      const entry: SqliteWalLogEntry = {
+        id: `wal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toLocaleTimeString([], {
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        label,
+        status,
+      };
+      setSqliteWalLog((prev) => [entry, ...prev].slice(0, 12));
+    },
+    []
+  );
+
   const applySqliteStatus = useCallback(
     (status: ClientSqliteHubStatus | null) => {
       if (!status) return;
       setSqliteStatus(status);
       setSqliteSyncedCount(status.counts.total);
+      setSqliteSaveError(null);
+      appendWalLog(
+        `WAL checkpoint (${status.counts.total} rows: ${status.counts.rooms} rooms, ${status.counts.entities} entities, ${status.counts.memories} memories)`,
+        'ok'
+      );
     },
-    []
+    [appendWalLog]
   );
+
+  const handleToggleHubTheme = useCallback(() => {
+    setHubThemeMode((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem('northbarn_hub_theme', next);
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRefreshSqliteStatus = useCallback(async () => {
+    const status = await fetchSqliteHubStatus();
+    if (status) {
+      applySqliteStatus(status);
+    } else {
+      appendWalLog('WAL status check offline (local buffer active)', 'warn');
+    }
+  }, [applySqliteStatus, appendWalLog]);
+
+  const handleExportSqliteSnapshot = useCallback(() => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      sqliteStatus,
+      studios: nbState.studios,
+      permanentNotes: nbState.permanentNotes,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `northbarn-sqlite-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    appendWalLog('Exported JSON snapshot archive', 'ok');
+  }, [appendWalLog, nbState.permanentNotes, nbState.studios, sqliteStatus]);
+
+  useEffect(() => {
+    const onSaveError = (event: Event) => {
+      const detail = (event as CustomEvent<VaultSaveErrorDetail>).detail;
+      const msg = detail?.message || 'SQLite WAL write failed.';
+      setSqliteSaveError(msg);
+      appendWalLog(`Write failed: ${msg}`, 'error');
+    };
+    window.addEventListener(VAULT_SAVE_ERROR_EVENT, onSaveError);
+    return () => {
+      window.removeEventListener(VAULT_SAVE_ERROR_EVENT, onSaveError);
+    };
+  }, [appendWalLog]);
 
   useEffect(() => {
     const unsubDrive = initDriveAuth(
@@ -3238,11 +3348,13 @@ export default function App() {
     world.atmosphere.waterStyle === 'lava';
   const isDarkBackdrop = backdrop === 'foundry';
   const isDarkTheme =
-    workspace === 'hub' || workspace === 'engine'
-      ? true
-      : workspace === 'asset'
-        ? isDarkBackdrop
-        : isDarkSky;
+    workspace === 'hub'
+      ? hubThemeMode === 'dark'
+      : workspace === 'engine'
+        ? true
+        : workspace === 'asset'
+          ? isDarkBackdrop
+          : isDarkSky;
 
   const carveCount = useMemo(
     () => genome.parts.filter((p) => p.booleanOp === 'subtract').length,
@@ -3385,7 +3497,7 @@ export default function App() {
     return (
       <ResponsiveAppShell
         data-theme={isDarkTheme ? 'dark' : 'light'}
-        className="bg-[#09090B] text-[#F4F4F5]"
+        className="bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] transition-colors duration-200"
       >
         <SkipLink targetId="studio-main" />
         <StatusRegion variant="status" className="sr-only">
@@ -3451,6 +3563,12 @@ export default function App() {
           driveConnected={driveConnected}
           sqliteSavedCount={sqliteSyncedCount}
           sqliteHydrated={sqliteStatus !== null}
+          sqliteSaveError={sqliteSaveError}
+          readOnlyMode={sqliteReadOnlyMode}
+          sqliteInspectorOpen={sqliteInspectorOpen}
+          onOpenSqliteInspector={() => setSqliteInspectorOpen((v) => !v)}
+          isDarkTheme={isDarkTheme}
+          onToggleTheme={handleToggleHubTheme}
           onOpenAgentManual={() => setAgentManualOpen(true)}
           onGoogleSignIn={() => void handleSignInGoogleDrive()}
           runpodOpen={cloudGpuOpen}
@@ -3471,6 +3589,12 @@ export default function App() {
             sqliteDbPath={
               sqliteStatus?.dbPath ?? '/workspace/data/northbarn-hub.db'
             }
+            sqliteSaveError={sqliteSaveError}
+            readOnlyMode={sqliteReadOnlyMode}
+            onOpenSqliteInspector={() => setSqliteInspectorOpen(true)}
+            onRetrySqliteSave={() => void handleRefreshSqliteStatus()}
+            onExportSnapshot={handleExportSqliteSnapshot}
+            onToggleReadOnlyMode={() => setSqliteReadOnlyMode((v) => !v)}
             onOpenAgentManual={() => setAgentManualOpen(true)}
             hubJarvisBusy={jarvisBusy}
             onOpenStudio={(studioId) =>
@@ -3878,37 +4002,37 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="history-modal-title"
-            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <div className="w-full max-w-lg rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3 max-h-[80vh] overflow-y-auto">
-              <div className="flex items-center justify-between">
+            <div className="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              <div className="flex items-center justify-between gap-3">
                 <h2
                   id="history-modal-title"
-                  className="text-base font-bold text-[#F4F4F5]"
+                  className="font-display text-base font-semibold text-[var(--color-ink-primary)]"
                 >
                   Why Things Changed — {activeStudioRoom.projectTitle}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setHistoryModalOpen(false)}
-                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Close
                 </button>
               </div>
-              <div className="space-y-2">
+              <div className="divide-y divide-[var(--border-divider)] border-t border-[var(--border-divider)]">
                 {activeStudioRoom.historyLog.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-lg bg-[#17171F] border border-[#252530] p-3 text-xs space-y-1"
+                    className="py-3 text-xs space-y-1"
                   >
-                    <div className="flex items-center justify-between text-[#38BDF8] tabular-nums">
+                    <div className="flex items-center justify-between font-mono text-[var(--color-accent-primary)] tabular-nums">
                       <span>
                         Stage {item.fromStage} → Stage {item.toStage}
                       </span>
-                      <span>{item.timestamp}</span>
+                      <span className="text-[var(--color-text-muted)]">{item.timestamp}</span>
                     </div>
-                    <p className="text-[#F4F4F5]">{item.summary}</p>
+                    <p className="text-[var(--color-ink-primary)]">{item.summary}</p>
                   </div>
                 ))}
               </div>
@@ -3922,33 +4046,33 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="drive-confirm-title"
-            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <div className="w-full max-w-lg rounded-2xl bg-[#111116] border border-[#252530] p-5 space-y-3">
+            <div className="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4">
               <h2
                 id="drive-confirm-title"
-                className="text-base font-bold text-[#F4F4F5]"
+                className="font-display text-base font-semibold text-[var(--color-ink-primary)]"
               >
                 Confirm Google Drive Cloud GPU Queue Write
               </h2>
-              <p className="text-xs text-[#A1A1AA]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 Save Scene {pendingDriveSave.beat.beatNumber} (
                 {pendingDriveSave.beat.sectionLabel}) Shot Pack into{' '}
-                <strong className="text-[#FEF3C7]">
+                <strong className="text-[var(--color-accent-primary)]">
                   MyDrive/{pendingDriveSave.targetFolderLabel}
                 </strong>
                 :
               </p>
-              <ul className="rounded-lg bg-[#09090B] border border-[#252530] p-3 text-xs font-mono text-[#D1FAE5] space-y-1">
+              <ul className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3.5 text-xs font-mono text-[var(--color-status-healthy)] space-y-1">
                 {pendingDriveSave.filesToCreate.map((f) => (
                   <li key={f}>{f}</li>
                 ))}
               </ul>
-              <div className="flex items-center justify-end gap-2 pt-1">
+              <div className="flex items-center justify-end gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setPendingDriveSave(null)}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] text-xs font-semibold text-[#F4F4F5]"
+                  className="min-h-[44px] px-4 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Cancel
                 </button>
@@ -3956,7 +4080,7 @@ export default function App() {
                   type="button"
                   disabled={driveSaveBusy}
                   onClick={() => void handleConfirmSaveBeatToDrive()}
-                  className="min-h-[38px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                  className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {driveSaveBusy ? 'Saving to Drive...' : 'Confirm & Save to Drive'}
                 </button>
@@ -3967,12 +4091,13 @@ export default function App() {
 
         <StatusRegion variant="status">
           {driveSaveReceipt && (
-            <div className="fixed bottom-4 right-4 z-40 rounded-xl bg-[#0E221B] border border-[#34D399] px-4 py-2.5 text-xs text-[#D1FAE5] flex items-center gap-3 shadow-xl">
+            <div className="fixed bottom-4 right-4 z-40 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-status-emerald)] px-4 py-2.5 text-xs text-[var(--color-ink-primary)] flex items-center gap-3 shadow-xl">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0" />
               <span>{driveSaveReceipt}</span>
               <button
                 type="button"
                 onClick={() => setDriveSaveReceipt(null)}
-                className="font-bold underline"
+                className="min-h-[44px] px-2 font-semibold underline text-[var(--color-status-healthy)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Dismiss
               </button>
@@ -3994,6 +4119,23 @@ export default function App() {
           open={agentManualOpen}
           sqliteStatus={sqliteStatus}
           onClose={() => setAgentManualOpen(false)}
+        />
+        <SqliteSyncInspectorDrawer
+          open={sqliteInspectorOpen}
+          onClose={() => setSqliteInspectorOpen(false)}
+          sqliteStatus={sqliteStatus}
+          sqliteSaveError={sqliteSaveError}
+          readOnlyMode={sqliteReadOnlyMode}
+          onToggleReadOnlyMode={() => setSqliteReadOnlyMode((v) => !v)}
+          onRefreshStatus={handleRefreshSqliteStatus}
+          onDismissSaveError={() => setSqliteSaveError(null)}
+          onExportSnapshot={handleExportSqliteSnapshot}
+          walLog={sqliteWalLog}
+          verifiedProofCount={
+            nbState.studios.film.highestApprovedStage +
+            nbState.studios.game.highestApprovedStage +
+            nbState.studios.app.highestApprovedStage
+          }
         />
       </ResponsiveAppShell>
     );

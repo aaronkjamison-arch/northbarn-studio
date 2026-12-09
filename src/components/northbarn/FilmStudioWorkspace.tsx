@@ -947,32 +947,36 @@ export function FilmStudioWorkspace({
         <section
           id="guided-coach-card"
           aria-label="Plain-English Stage Guide"
-          className="rounded-xl bg-[#111116] border border-[#252530] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-md bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#38BDF8] text-xs font-bold tabular-nums">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-[11px] font-mono font-medium text-[var(--color-ink-primary)] tabular-nums">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] shrink-0"
+              />
               Step {room.activeStage} of 7
             </span>
-            <strong className="text-xs font-bold text-[#F4F4F5]">
+            <strong className="font-display text-xs font-semibold text-[var(--color-ink-primary)]">
               {stageDef.fullTitle}
             </strong>
-            <span className="text-xs text-[#A1A1AA]">
+            <span className="text-xs text-[var(--color-text-muted)]">
               — {stageDef.coachSummary}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[34px] px-3 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FEF3C7] text-xs font-bold hover:bg-[#F59E0B]/25"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               4-Agent Producer Crew
             </button>
             <button
               type="button"
               onClick={() => setPopOutReaderOpen(true)}
-              className="min-h-[34px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-semibold text-[#F4F4F5]"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Pop-Out Blueprint
             </button>
@@ -996,16 +1000,16 @@ export function FilmStudioWorkspace({
               onUpdateRoom({ stage1SubStep: next as Stage1SubStepId })
             }
           >
-          <div className="rounded-2xl bg-[#111116] border border-[#252530] p-3.5 space-y-3">
+          <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <ToggleButton
                   pressed={room.directorMode === 'co_direct'}
                   onClick={() => onSelectDirectorMode('co_direct')}
-                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     room.directorMode === 'co_direct'
-                      ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
-                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                      ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-accent-primary)]'
+                      : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                   }`}
                 >
                   Co-Direct Step-by-Step
@@ -1013,10 +1017,10 @@ export function FilmStudioWorkspace({
                 <ToggleButton
                   pressed={room.directorMode === 'one_shot'}
                   onClick={() => onSelectDirectorMode('one_shot')}
-                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold border ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     room.directorMode === 'one_shot'
-                      ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FEF3C7]'
-                      : 'bg-[#17171F] border-[#252530] text-[#A1A1AA]'
+                      ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-accent-primary)]'
+                      : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                   }`}
                 >
                   One-Shot Auto-Direct
@@ -1029,7 +1033,7 @@ export function FilmStudioWorkspace({
                       'Review our 12-Beat Where Starlight Falls arc and tighten Beat 1 Mirror Pond and Beat 9 White Tree Reunion while keeping Silent Acting ON.'
                     );
                   }}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-[#17171F] border border-[#38BDF8]/50 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE]"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Plan &amp; Set Stage With Jarvis
                 </button>

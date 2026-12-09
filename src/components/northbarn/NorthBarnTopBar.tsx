@@ -1,3 +1,4 @@
+import { Moon, Sun } from 'lucide-react';
 import {
   isStudioStageUnlocked,
   STUDIO_STAGE_DEFINITIONS,
@@ -26,11 +27,20 @@ export interface NorthBarnTopBarProps {
   driveConnected: boolean;
   sqliteSavedCount?: number;
   sqliteHydrated?: boolean;
+  sqliteSaveError?: string | null;
+  readOnlyMode?: boolean;
+  sqliteInspectorOpen?: boolean;
+  onOpenSqliteInspector?: () => void;
+  isDarkTheme?: boolean;
+  onToggleTheme?: () => void;
   onOpenAgentManual?: () => void;
   onGoogleSignIn: () => void;
   runpodOpen?: boolean;
   onOpenRunpodGpu?: () => void;
 }
+
+const FOCUS_RING =
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]';
 
 export function NorthBarnTopBar({
   activeRoute,
@@ -49,121 +59,199 @@ export function NorthBarnTopBar({
   onOpen3DSculptor,
   sqliteSavedCount = 0,
   sqliteHydrated = true,
+  sqliteSaveError = null,
+  readOnlyMode = false,
+  sqliteInspectorOpen = false,
+  onOpenSqliteInspector,
+  isDarkTheme = true,
+  onToggleTheme,
   onOpenAgentManual,
   runpodOpen = false,
   onOpenRunpodGpu,
 }: NorthBarnTopBarProps) {
+  const sqliteDotClass = sqliteSaveError
+    ? 'bg-red-400'
+    : readOnlyMode || !sqliteHydrated
+      ? 'bg-[var(--color-accent-container)]'
+      : 'bg-[var(--color-status-emerald)]';
+
+  const sqliteStatusText = sqliteSaveError
+    ? 'SQLite WAL · Save Failed'
+    : readOnlyMode
+      ? 'SQLite WAL · Read-Only'
+      : sqliteHydrated
+        ? `SQLite WAL · ${sqliteSavedCount} saved`
+        : 'SQLite WAL · Syncing…';
+
   if (activeRoute === 'hub' || !activeRoom) {
     return (
       <ResponsiveTopBar
         id="studio-topbar"
-        className="bg-[#111116] border-b border-[#252530] px-3"
+        className="sticky top-0 z-30 bg-[var(--color-surface-canvas)]/92 backdrop-blur-md border-b border-[var(--border-divider)] px-4 sm:px-6"
       >
-        {/* Zone 1: Brand wordmark */}
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => onNavigateRoute('hub')}
-            className="min-h-9 py-1.5 px-2.5 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[#FEF3C7] text-xs font-extrabold tracking-wide break-words"
-          >
-            NB · North Barn Studio
-          </button>
-          <span className="text-xs text-[#A1A1AA] hidden 2xl:inline">
-            Single Hub · Isolated Studio Brains
-          </span>
-        </div>
+        <div className="w-full max-w-7xl mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+          {/* Left: Minimalist Brand Wordmark + Studio Nav Links */}
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('hub')}
+              className={`min-h-[44px] inline-flex items-center gap-2 text-sm font-display font-semibold tracking-tight text-[var(--color-ink-primary)] hover:opacity-90 transition-opacity whitespace-nowrap ${FOCUS_RING}`}
+            >
+              <span
+                className="w-2 h-2 rounded-full bg-[var(--color-accent-container)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>North Barn Studio</span>
+            </button>
 
-        {/* Zone 2: Studio rooms navigation */}
-        <nav
-          aria-label="Studios inside this Hub"
-          className="flex flex-wrap items-center gap-1.5 min-w-0"
-        >
-          {(
-            [
-              { id: 'hub', label: 'All Studios' },
-              { id: 'film', label: 'Music & Video' },
-              { id: 'game', label: 'Game Studio' },
-              { id: 'app', label: 'App & Web' },
-            ] as const
-          ).map((item) => {
-            const active = activeRoute === item.id;
-            return (
+            <nav
+              aria-label="Studios inside this Hub"
+              className="flex flex-wrap items-center gap-0.5 min-w-0"
+            >
+              {(
+                [
+                  { id: 'film', label: 'Music & Video' },
+                  { id: 'game', label: 'Game Studio' },
+                  { id: 'app', label: 'App & Web' },
+                ] as const
+              ).map((item) => {
+                const active = activeRoute === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => onNavigateRoute(item.id)}
+                    className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${FOCUS_RING} ${
+                      active
+                        ? 'text-[var(--color-ink-primary)] bg-[var(--color-surface-low)] border border-[var(--border-hairline)]'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-low)]/70'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <a
+                href="#hub-os-proof-bar"
+                className={`min-h-[44px] px-2.5 rounded-lg inline-flex items-center text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-low)]/70 transition-colors whitespace-nowrap ${FOCUS_RING}`}
+              >
+                Proof Relay
+              </a>
               <button
-                key={item.id}
                 type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => onNavigateRoute(item.id)}
-                className={`min-h-9 py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-colors break-words ${
-                  active
-                    ? 'bg-[#F59E0B]/16 border-[#F59E0B] text-[#FEF3C7]'
-                    : 'bg-[#09090B] border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 hover:bg-[#17171F]'
+                onClick={onOpen3DCinemaStage}
+                className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-low)]/70 transition-colors whitespace-nowrap ${FOCUS_RING}`}
+              >
+                3D Stage
+              </button>
+              <button
+                type="button"
+                onClick={onOpen3DSculptor}
+                className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-low)]/70 transition-colors whitespace-nowrap ${FOCUS_RING}`}
+              >
+                3D Sculpt
+              </button>
+            </nav>
+          </div>
+
+          {/* Right: Subtle Status Triggers & Theme Toggle */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {onOpenSqliteInspector ? (
+              <button
+                type="button"
+                aria-expanded={sqliteInspectorOpen}
+                onClick={onOpenSqliteInspector}
+                title="Inspect Built-in Node 22 SQLite (WAL + STRICT tables)"
+                className={`min-h-[44px] inline-flex items-center gap-2 px-3 rounded-full bg-[var(--color-surface-low)] border text-xs font-medium tabular-nums transition-colors ${FOCUS_RING} ${
+                  sqliteSaveError
+                    ? 'border-red-400/60 text-red-400'
+                    : sqliteInspectorOpen
+                      ? 'border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
+                      : 'border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
                 }`}
               >
-                {item.label}
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sqliteDotClass}`} />
+                <span>{sqliteStatusText}</span>
               </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={onOpen3DCinemaStage}
-            className="min-h-9 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 transition-colors break-words"
-          >
-            3D Stage
-          </button>
-          <button
-            type="button"
-            onClick={onOpen3DSculptor}
-            className="min-h-9 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60 transition-colors break-words"
-          >
-            3D Rig & Sculpt
-          </button>
-        </nav>
+            ) : (
+              <span
+                title="Built-in Node 22 SQLite (WAL + STRICT tables)"
+                className="min-h-[44px] inline-flex items-center gap-2 px-3 rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-text-muted)] tabular-nums"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sqliteDotClass}`} />
+                <span>{sqliteStatusText}</span>
+              </span>
+            )}
 
-        {/* Zone 3: Built-in SQLite WAL Status + AI Agent Guide + RunPod GPU + Hub Jarvis */}
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span
-            title="Built-in Node 22 SQLite (WAL + STRICT tables)"
-            className="text-xs text-[#D1FAE5] px-2.5 py-1.5 rounded-lg bg-[#0E221B] border border-[#34D399]/50 tabular-nums break-words"
-          >
-            {sqliteHydrated
-              ? `SQLite WAL · ${sqliteSavedCount} saved`
-              : 'SQLite WAL · Syncing…'}
-          </span>
-          {onOpenAgentManual && (
+            {onOpenRunpodGpu && (
+              <button
+                type="button"
+                aria-expanded={runpodOpen}
+                onClick={onOpenRunpodGpu}
+                className={`min-h-[44px] inline-flex items-center gap-2 px-3 rounded-full border text-xs font-medium transition-colors ${FOCUS_RING} ${
+                  runpodOpen
+                    ? 'bg-[var(--color-surface-high)] border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
+                    : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] shrink-0" />
+                <span>RunPod GPU</span>
+              </button>
+            )}
+
+            {onOpenAgentManual && (
+              <button
+                type="button"
+                onClick={onOpenAgentManual}
+                className={`min-h-[44px] inline-flex items-center px-3 rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs font-mono-tabular text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors ${FOCUS_RING}`}
+              >
+                AGENTS.md
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={onOpenAgentManual}
-              className="min-h-9 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-[#17171F] border border-[#38BDF8]/55 text-[#E0F2FE] hover:bg-[#1E2533] transition-colors break-words"
-            >
-              Agent Guide
-            </button>
-          )}
-          {onOpenRunpodGpu && (
-            <button
-              type="button"
-              aria-expanded={runpodOpen}
-              onClick={onOpenRunpodGpu}
-              className={`min-h-9 py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-colors break-words ${
-                runpodOpen
-                  ? 'bg-[#34D399] border-[#34D399] text-[#051B11]'
-                  : 'bg-[#0E221B] border-[#34D399]/55 text-[#D1FAE5] hover:bg-[#132E24]'
+              aria-expanded={hubJarvisOpen}
+              onClick={onToggleHubJarvis}
+              className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 rounded-full border text-xs font-medium transition-colors ${FOCUS_RING} ${
+                hubJarvisOpen
+                  ? 'bg-[var(--color-accent-container)] border-[var(--color-accent-container)] text-[#09090B] font-semibold'
+                  : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
               }`}
             >
-              RunPod GPU
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  hubJarvisOpen ? 'bg-[#09090B]' : 'bg-[var(--color-accent-container)]'
+                }`}
+              />
+              <span>Jarvis Chat</span>
             </button>
-          )}
-          <button
-            type="button"
-            aria-expanded={hubJarvisOpen}
-            onClick={onToggleHubJarvis}
-            className={`min-h-9 py-1.5 px-3 rounded-lg text-xs font-bold border transition-colors break-words ${
-              hubJarvisOpen
-                ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                : 'bg-[#17171F] border-[#F59E0B]/60 text-[#FEF3C7] hover:bg-[#22222E]'
-            }`}
-          >
-            Jarvis Chat
-          </button>
+
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={
+                  isDarkTheme
+                    ? 'Switch to Sunlight Paper light theme'
+                    : 'Switch to Obsidian Studio dark theme'
+                }
+                title={
+                  isDarkTheme
+                    ? 'Switch to Sunlight Paper (#F4F5F7)'
+                    : 'Switch to Obsidian Studio Dark (#131315)'
+                }
+                className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors ${FOCUS_RING}`}
+              >
+                {isDarkTheme ? (
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </ResponsiveTopBar>
     );
@@ -176,33 +264,37 @@ export function NorthBarnTopBar({
   return (
     <ResponsiveTopBar
       id="studio-topbar"
-      className="bg-[#111116] border-b border-[#252530] px-2.5 gap-x-1.5 gap-y-2"
+      className="sticky top-0 z-30 bg-[var(--color-surface-canvas)]/92 backdrop-blur-md border-b border-[var(--border-divider)] px-3 sm:px-5 gap-x-2 gap-y-2"
     >
-      {/* Left: Back to Hub + Active Project Title + You Are Here */}
-      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+      {/* Left: Back to Hub + Active Project Title + Stage Indicator */}
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
         <button
           type="button"
           onClick={() => onNavigateRoute('hub')}
           title="Return to Unified Studio Hub"
-          className="min-h-9 py-1.5 px-2.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-extrabold tracking-tight hover:bg-[#FBBF24] transition-colors break-words"
+          className={`min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] text-xs font-display font-semibold hover:border-[var(--border-hairline-hover)] transition-colors inline-flex items-center gap-2 ${FOCUS_RING}`}
         >
-          Studio Hub
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] shrink-0"
+            aria-hidden="true"
+          />
+          <span>Studio Hub</span>
         </button>
         <button
           type="button"
           onClick={() => onNavigateRoute('hub')}
-          className="min-h-9 py-1.5 px-2 rounded-lg bg-[#17171F] border border-[#252530] text-[#F4F4F5] text-[11px] font-semibold hover:border-[#38BDF8]/60 transition-colors max-w-[160px] 2xl:max-w-[205px] truncate"
+          className={`min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] text-xs font-medium hover:border-[var(--border-hairline-hover)] transition-colors max-w-[180px] 2xl:max-w-[230px] truncate ${FOCUS_RING}`}
           title={`Switch Studio or Project in Hub (${activeRoom.projectTitle})`}
         >
           {activeRoom.projectTitle}
         </button>
-        <span className="min-h-9 py-1.5 px-2 rounded-lg bg-[#17171F] border border-[#38BDF8]/35 text-[#38BDF8] text-[11px] font-bold inline-flex items-center tabular-nums break-words">
-          <span className="hidden 2xl:inline mr-1">You are here:</span>
-          Stage {activeRoom.activeStage}
+        <span className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-accent-primary)] text-xs font-medium inline-flex items-center gap-1.5 tabular-nums">
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)]" />
+          Stage {activeRoom.activeStage}/{maxStages}
         </span>
       </div>
 
-      {/* Center: Sequential Stage Gates (Future stages locked until approved) */}
+      {/* Center: Sequential Stage Gates */}
       <nav
         aria-label="Sequential Studio Stages"
         className="flex flex-wrap items-center gap-1 min-w-0"
@@ -225,32 +317,38 @@ export function NorthBarnTopBar({
                   ? st.fullTitle
                   : `Finish and approve Stage ${st.stage - 1} first to unlock ${st.shortLabel}`
               }
-              className={`min-h-9 py-1.5 px-1.5 2xl:px-2.5 rounded-lg text-[11px] font-semibold border transition-colors break-words tabular-nums ${
+              className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium border transition-colors tabular-nums inline-flex items-center gap-1.5 ${FOCUS_RING} ${
                 isCurrent
-                  ? 'bg-[#F59E0B]/18 border-[#F59E0B] text-[#FEF3C7]'
+                  ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)]/70 text-[var(--color-ink-primary)]'
                   : isApproved
-                    ? 'bg-[#0E221B] border-[#34D399]/55 text-[#D1FAE5] hover:border-[#34D399]'
+                    ? 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-status-healthy)] hover:border-[var(--border-hairline-hover)]'
                     : unlocked
-                      ? 'bg-[#09090B] border-[#252530] text-[#F4F4F5] hover:border-[#38BDF8]/60'
-                      : 'bg-[#09090B] border-dashed border-[#252530] text-[#A1A1AA]/55 cursor-not-allowed'
+                      ? 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-ink-soft)] hover:border-[var(--border-hairline-hover)]'
+                      : 'bg-[var(--color-surface-lowest)] border-dashed border-[var(--border-hairline)] text-[var(--color-text-muted)] opacity-60 cursor-not-allowed'
               }`}
             >
-              {st.shortLabel}
+              {isApproved && !isCurrent && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0" />
+              )}
+              {isCurrent && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)] shrink-0" />
+              )}
+              <span>{st.shortLabel}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Right: Guide toggle, Side Snap Dock (Jarvis / Vault / Research / Tools), History & Primary Approve CTA */}
+      {/* Right: Guide toggle, Side Snap Dock, SQLite Inspector, Theme Toggle & Approve CTA */}
       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
         <button
           type="button"
           aria-pressed={activeRoom.guideVisible}
           onClick={onToggleGuide}
-          className={`min-h-9 py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors break-words ${
+          className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium border transition-colors ${FOCUS_RING} ${
             activeRoom.guideVisible
-              ? 'bg-[#38BDF8]/15 border-[#38BDF8]/60 text-[#E0F2FE]'
-              : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
+              ? 'bg-[var(--color-surface-high)] border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
+              : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
           }`}
         >
           Guide {activeRoom.guideVisible ? 'ON' : 'OFF'}
@@ -259,7 +357,7 @@ export function NorthBarnTopBar({
         <div
           role="group"
           aria-label="Jarvis Chat and Studio Side Snap Dock"
-          className="flex flex-wrap items-center gap-0.5 p-0.5 rounded-lg bg-[#09090B] border border-[#252530] max-w-full"
+          className="flex flex-wrap items-center gap-0.5 p-0.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] max-w-full"
         >
           {(
             [
@@ -276,14 +374,10 @@ export function NorthBarnTopBar({
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => onToggleSnapTab(tab.id)}
-                className={`min-h-9 py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors break-words ${
+                className={`min-h-[44px] px-2.5 rounded-md text-xs font-medium transition-colors ${FOCUS_RING} ${
                   expanded
-                    ? tab.id === 'jarvis'
-                      ? 'bg-[#F59E0B]/25 text-[#FEF3C7] border border-[#F59E0B]'
-                      : 'bg-[#38BDF8]/20 text-[#E0F2FE] border border-[#38BDF8]'
-                    : tab.id === 'jarvis'
-                      ? 'text-[#FEF3C7] hover:bg-[#17171F]'
-                      : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#17171F]'
+                    ? 'bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border border-[var(--border-hairline-hover)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-low)]'
                 }`}
               >
                 {tab.label}
@@ -295,15 +389,48 @@ export function NorthBarnTopBar({
         <button
           type="button"
           onClick={onOpenHistoryModal}
-          className="min-h-9 py-1.5 px-2 rounded-lg bg-[#17171F] border border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5] hover:border-[#38BDF8]/60 text-[11px] font-semibold transition-colors break-words hidden 2xl:inline-flex items-center"
+          className={`min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] text-xs font-medium transition-colors hidden 2xl:inline-flex items-center ${FOCUS_RING}`}
         >
           History
         </button>
 
+        {onOpenSqliteInspector && (
+          <button
+            type="button"
+            aria-expanded={sqliteInspectorOpen}
+            onClick={onOpenSqliteInspector}
+            aria-label="Open SQLite Sync Inspector"
+            title={sqliteStatusText}
+            className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] inline-flex items-center justify-center gap-1.5 transition-colors ${FOCUS_RING}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${sqliteDotClass}`} />
+            <span className="hidden xl:inline">WAL</span>
+          </button>
+        )}
+
+        {onToggleTheme && (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={
+              isDarkTheme
+                ? 'Switch to Sunlight Paper light theme'
+                : 'Switch to Obsidian Studio dark theme'
+            }
+            className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors ${FOCUS_RING}`}
+          >
+            {isDarkTheme ? (
+              <Sun className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onApproveCurrentStage}
-          className="min-h-9 py-1.5 px-3 rounded-lg bg-[#38BDF8] text-[#06131F] hover:bg-[#7DD3FC] text-xs font-extrabold transition-colors break-words tabular-nums"
+          className={`min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold transition-all tabular-nums ${FOCUS_RING}`}
         >
           {isFinalStage
             ? `Sign Off Stage ${maxStages} ✓`
