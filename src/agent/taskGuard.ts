@@ -1,11 +1,23 @@
 import type { StudioWorkspace } from '../components/TopBar';
 import {
-  MAX_SAFE_FLASH_HZ,
-  RUSKIN_MAX_LUMINANCE,
   type BeatFxPresetId,
   type BlockingFormationId,
   type IndoorRoomPresetId,
 } from '../world/cinemaStageStudio';
+import {
+  BEAT_FX_INTENSITY_DEFAULT,
+  BEAT_FX_INTENSITY_MIN,
+  MAX_SAFE_FLASH_HZ,
+  RUSKIN_MAX_LUMINANCE,
+  SHOT_PACK_BPM_DEFAULT,
+  SHOT_PACK_BPM_MAX,
+  SHOT_PACK_BPM_MIN,
+  VACE_STRENGTH_MAX,
+  VACE_STRENGTH_MIN,
+  clampRuskinLuminance,
+  clampShotPackBpm,
+  clampVaceStrength,
+} from '../hub/shotPackGuardrails';
 import {
   VALID_LIVE_TOOLS,
   type LiveToolName,
@@ -318,33 +330,47 @@ export function enforceTaskGuardOnPlan(
 
     // 3. Enforce hard numerical & enum restrictions per tool
     if (tool === 'set_cinema_beat_fx') {
-      const rawIntensity = Number(args.intensity ?? 0.64);
+      const rawIntensity = Number(args.intensity ?? BEAT_FX_INTENSITY_DEFAULT);
+      const clampedIntensity = clampRuskinLuminance(rawIntensity);
       if (Number.isFinite(rawIntensity) && rawIntensity > RUSKIN_MAX_LUMINANCE) {
         interventions.push({
           id: nextId(),
           kind: 'hard_restriction_clamp',
           title: 'Clamped Ruskin Luminance Ceiling',
           caughtDetail: `Agent requested Beat-FX intensity ${rawIntensity.toFixed(2)} (exceeds ${RUSKIN_MAX_LUMINANCE} max).`,
-          correctionApplied: `Clamped intensity to ${RUSKIN_MAX_LUMINANCE} so highlights never blow out.`,
+          correctionApplied: `Clamped intensity to ${clampedIntensity} so highlights never blow out.`,
         });
-        args.intensity = RUSKIN_MAX_LUMINANCE;
-      } else if (!Number.isFinite(rawIntensity) || rawIntensity < 0.15) {
-        args.intensity = 0.64;
+      } else if (!Number.isFinite(rawIntensity) || rawIntensity < BEAT_FX_INTENSITY_MIN) {
+        interventions.push({
+          id: nextId(),
+          kind: 'hard_restriction_clamp',
+          title: 'Clamped Beat-FX Intensity Floor',
+          caughtDetail: `Agent requested invalid Beat-FX intensity ${String(args.intensity)}.`,
+          correctionApplied: `Normalized intensity to ${clampedIntensity} inside [${BEAT_FX_INTENSITY_MIN}, ${RUSKIN_MAX_LUMINANCE}].`,
+        });
       }
+      args.intensity = clampedIntensity;
 
-      const rawBpm = Number(args.bpm ?? 124);
-      if (Number.isFinite(rawBpm) && rawBpm > 180) {
+      const rawBpm = Number(args.bpm ?? SHOT_PACK_BPM_DEFAULT);
+      const clampedBpm = clampShotPackBpm(rawBpm);
+      if (Number.isFinite(rawBpm) && rawBpm > SHOT_PACK_BPM_MAX) {
         interventions.push({
           id: nextId(),
           kind: 'hard_restriction_clamp',
           title: 'Clamped Strobe Tempo Ceiling',
-          caughtDetail: `Agent requested ${Math.round(rawBpm)} BPM (> 3.0 Hz photosensitive flash limit).`,
-          correctionApplied: 'Clamped tempo to 180 BPM (<= 3.0 Hz safe pulse envelope).',
+          caughtDetail: `Agent requested ${Math.round(rawBpm)} BPM (> ${MAX_SAFE_FLASH_HZ.toFixed(1)} Hz photosensitive flash limit).`,
+          correctionApplied: `Clamped tempo to ${clampedBpm} BPM (<= ${MAX_SAFE_FLASH_HZ.toFixed(1)} Hz safe pulse envelope).`,
         });
-        args.bpm = 180;
-      } else if (!Number.isFinite(rawBpm) || rawBpm < 60) {
-        args.bpm = 124;
+      } else if (!Number.isFinite(rawBpm) || rawBpm < SHOT_PACK_BPM_MIN) {
+        interventions.push({
+          id: nextId(),
+          kind: 'hard_restriction_clamp',
+          title: 'Clamped Tempo Floor',
+          caughtDetail: `Agent requested out-of-range tempo ${String(args.bpm)} BPM.`,
+          correctionApplied: `Clamped tempo to ${clampedBpm} BPM inside [${SHOT_PACK_BPM_MIN}, ${SHOT_PACK_BPM_MAX}].`,
+        });
       }
+      args.bpm = clampedBpm;
 
       const presetStr = String(args.preset ?? 'starlight_motes') as BeatFxPresetId;
       if (!VALID_BEAT_FX.has(presetStr)) {
@@ -370,17 +396,21 @@ export function enforceTaskGuardOnPlan(
     if (tool === 'build_wan22_shot_pack') {
       if (args.vaceStrength !== undefined) {
         const rawVace = Number(args.vaceStrength);
-        if (Number.isFinite(rawVace) && (rawVace > 0.85 || rawVace < 0.55)) {
-          const clamped = Number(Math.max(0.55, Math.min(0.85, rawVace)).toFixed(2));
+        const clamped = clampVaceStrength(rawVace);
+        if (
+          !Number.isFinite(rawVace) ||
+          rawVace > VACE_STRENGTH_MAX ||
+          rawVace < VACE_STRENGTH_MIN
+        ) {
           interventions.push({
             id: nextId(),
             kind: 'hard_restriction_clamp',
             title: 'Clamped VACE Motion Lock',
-            caughtDetail: `Agent passed vaceStrength=${rawVace} (retired 0.96 polygon-lock trap).`,
-            correctionApplied: `Clamped VACE strength to ${clamped} inside [0.55, 0.85].`,
+            caughtDetail: `Agent passed vaceStrength=${String(args.vaceStrength)} (retired 0.96 polygon-lock trap).`,
+            correctionApplied: `Clamped VACE strength to ${clamped} inside [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}].`,
           });
-          args.vaceStrength = clamped;
         }
+        args.vaceStrength = clamped;
       }
     }
 
@@ -517,11 +547,15 @@ export function verifyShotPackArtifactReceipt(pack: {
     }
   }
 
-  const vace = Number(pack.recommendedVaceStrength ?? 0);
-  if (vace < 0.55 || vace > 0.85) {
+  const vace = Number(pack.recommendedVaceStrength ?? Number.NaN);
+  if (
+    !Number.isFinite(vace) ||
+    vace < VACE_STRENGTH_MIN ||
+    vace > VACE_STRENGTH_MAX
+  ) {
     return {
       valid: false,
-      reason: `VACE strength ${vace} violated [0.55, 0.85] hard restriction.`,
+      reason: `VACE strength ${String(pack.recommendedVaceStrength)} violated [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}] hard restriction.`,
     };
   }
 

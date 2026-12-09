@@ -1,6 +1,17 @@
 import type { CinemaRigMode, WorldGenome } from './worldGenome';
 import { sampleHeightAt, type HeightfieldGrid } from './terrainSolver';
 import type { CinemaCameraPose } from './cinemaRig';
+import {
+  MAX_SAFE_FLASH_HZ,
+  RUSKIN_MAX_LUMINANCE,
+  SHOT_PACK_FPS,
+  clampFocalLengthMm,
+  clampRuskinLuminance,
+  clampShotPackBpm,
+  clampVaceStrength,
+} from '../hub/shotPackGuardrails';
+
+export { MAX_SAFE_FLASH_HZ, RUSKIN_MAX_LUMINANCE };
 
 export type CinemaStageMode = 'indoor_room' | 'outdoor_world';
 
@@ -246,9 +257,7 @@ export const BEAT_FX_PRESETS: BeatFxPresetMeta[] = [
   },
 ];
 
-/** Ruskin broad luminance ceiling (<= 0.84) & photosensitive flash rate ceiling (<= 3.0 Hz) */
-export const RUSKIN_MAX_LUMINANCE = 0.84;
-export const MAX_SAFE_FLASH_HZ = 3.0;
+/** Ruskin broad luminance ceiling (<= 0.84) & photosensitive flash rate ceiling (<= 3.0 Hz) are re-exported from shotPackGuardrails. */
 
 export interface BeatFxState {
   preset: BeatFxPresetId;
@@ -621,13 +630,44 @@ export function buildWan22ShotPackManifest(params: {
     controlVideo,
   } = params;
 
+  const safeFocalLengthMm = clampFocalLengthMm(focalLengthMm);
+  const safeBpm = clampShotPackBpm(stage.beatFx?.bpm);
+  const safeIntensity = clampRuskinLuminance(stage.beatFx?.intensity);
+  const safeBeatFxPreset = stage.beatFx?.preset ?? 'off';
+
   const room = getIndoorRoomPreset(stage.roomId);
   const venueLabel =
     stage.mode === 'indoor_room' ? room.name : `${world.name} (${world.genre})`;
-  const activeMarks = stage.marks.filter((m) => m.enabled);
+  const activeMarks = (Array.isArray(stage.marks) ? stage.marks : []).filter(
+    (m) => Boolean(m && m.enabled)
+  );
   const fxMeta =
-    BEAT_FX_PRESETS.find((f) => f.id === stage.beatFx.preset) ?? BEAT_FX_PRESETS[0];
-  const recommendedVaceStrength = recommendWan22VaceStrength(focalLengthMm, rigMode);
+    BEAT_FX_PRESETS.find((f) => f.id === safeBeatFxPreset) ?? BEAT_FX_PRESETS[0];
+  const recommendedVaceStrength = clampVaceStrength(
+    recommendWan22VaceStrength(safeFocalLengthMm, rigMode)
+  );
+
+  const safeControlVideo = controlVideo
+    ? {
+        ...controlVideo,
+        durationSec:
+          Number.isFinite(controlVideo.durationSec) && controlVideo.durationSec > 0
+            ? Number(controlVideo.durationSec.toFixed(2))
+            : 1,
+        fps:
+          Number.isFinite(controlVideo.fps) && controlVideo.fps > 0
+            ? Math.round(controlVideo.fps)
+            : SHOT_PACK_FPS,
+        frameCount:
+          Number.isFinite(controlVideo.frameCount) && controlVideo.frameCount > 0
+            ? Math.round(controlVideo.frameCount)
+            : SHOT_PACK_FPS,
+        byteLength:
+          Number.isFinite(controlVideo.byteLength) && controlVideo.byteLength >= 0
+            ? Math.round(controlVideo.byteLength)
+            : 0,
+      }
+    : null;
 
   const castSummary =
     activeMarks.length === 0
@@ -639,16 +679,19 @@ export function buildWan22ShotPackManifest(params: {
               sculptLabel,
               markGlbLabels
             );
-            return `${m.roleLabel} (${actorName} at x=${m.x}m, z=${m.z}m, yaw=${m.yawDeg}°)`;
+            const mx = Number.isFinite(m.x) ? m.x : 0;
+            const mz = Number.isFinite(m.z) ? m.z : 0;
+            const myaw = Number.isFinite(m.yawDeg) ? m.yawDeg : 0;
+            return `${m.roleLabel} (${actorName} at x=${mx}m, z=${mz}m, yaw=${myaw}°)`;
           })
           .join('; ');
 
   const fxClause =
-    stage.beatFx.preset === 'off'
+    safeBeatFxPreset === 'off'
       ? 'clean natural cinema lighting'
-      : `60fps ${fxMeta.label.toLowerCase()} synced at ${stage.beatFx.bpm} BPM (Ruskin <= 0.84 cap)`;
+      : `60fps ${fxMeta.label.toLowerCase()} synced at ${safeBpm} BPM (Ruskin <= 0.84 cap)`;
 
-  const enrichedPrompt = `${venueLabel} — ${focalLengthMm}mm anamorphic ${rigMode === 'free' ? 'crane' : rigMode} shot; blocking: ${castSummary}; atmosphere: ${fxClause}, physically accurate shadows, crisp cinema grain`;
+  const enrichedPrompt = `${venueLabel} — ${safeFocalLengthMm}mm anamorphic ${rigMode === 'free' ? 'crane' : rigMode} shot; blocking: ${castSummary}; atmosphere: ${fxClause}, physically accurate shadows, crisp cinema grain`;
 
   const createdAtIso = new Date().toISOString();
   const id = `shotpack_${Date.now()}`;
@@ -659,7 +702,7 @@ export function buildWan22ShotPackManifest(params: {
     'end_100pct_png',
     'aov_depth_normal_png',
   ];
-  if (controlVideo?.dataUrl) {
+  if (safeControlVideo?.dataUrl) {
     anchorsIncluded.push('control_video_aov_webm');
   }
 
@@ -679,34 +722,34 @@ export function buildWan22ShotPackManifest(params: {
     },
     camera: {
       rigMode: rigMode === 'free' ? 'crane' : rigMode,
-      focalLengthMm,
+      focalLengthMm: safeFocalLengthMm,
       recommendedVaceStrength,
       temporalAovFused: true,
-      hasContinuousControlVideo: Boolean(controlVideo?.dataUrl),
+      hasContinuousControlVideo: Boolean(safeControlVideo?.dataUrl),
     },
     vaceControlInputs: {
       start_image: startFrameDataUrl,
       end_image: endFrameDataUrl,
       mid_reference_image: midFrameDataUrl,
       static_aov_depth_normal: aovDepthNormalDataUrl,
-      control_video: controlVideo
+      control_video: safeControlVideo
         ? {
-            filename: controlVideo.filename,
-            mimeType: controlVideo.mimeType,
+            filename: safeControlVideo.filename,
+            mimeType: safeControlVideo.mimeType,
             pass: 'fused_depth_normal_aov',
-            durationSec: controlVideo.durationSec,
-            fps: controlVideo.fps,
-            frameCount: controlVideo.frameCount,
-            byteLength: controlVideo.byteLength,
+            durationSec: safeControlVideo.durationSec,
+            fps: safeControlVideo.fps,
+            frameCount: safeControlVideo.frameCount,
+            byteLength: safeControlVideo.byteLength,
             vaceControlStrength: recommendedVaceStrength,
-            dataUrl: controlVideo.dataUrl,
+            dataUrl: safeControlVideo.dataUrl,
           }
         : null,
     },
     beatFx: {
-      preset: stage.beatFx.preset,
-      bpm: stage.beatFx.bpm,
-      intensity: Math.min(RUSKIN_MAX_LUMINANCE, stage.beatFx.intensity),
+      preset: safeBeatFxPreset,
+      bpm: safeBpm,
+      intensity: safeIntensity,
       ruskinMaxLuminance: RUSKIN_MAX_LUMINANCE,
       maxFlashHz: MAX_SAFE_FLASH_HZ,
     },
@@ -716,10 +759,10 @@ export function buildWan22ShotPackManifest(params: {
       actorSource: m.actorSource,
       actor: resolveCastMarkActorLabel(m, sculptLabel, markGlbLabels),
       hasDedicatedGlbSlot: Boolean(markGlbLabels?.[m.id] || m.actorSource === 'custom_glb'),
-      x: m.x,
-      z: m.z,
-      yawDeg: m.yawDeg,
-      scale: m.scale,
+      x: Number.isFinite(m.x) ? m.x : 0,
+      z: Number.isFinite(m.z) ? m.z : 0,
+      yawDeg: Number.isFinite(m.yawDeg) ? m.yawDeg : 0,
+      scale: Number.isFinite(m.scale) && m.scale > 0 ? m.scale : 1,
       motionMode: m.motionMode,
     })),
     prompt: enrichedPrompt,
@@ -729,13 +772,13 @@ export function buildWan22ShotPackManifest(params: {
   return {
     id,
     createdAtIso,
-    title: `${venueLabel} · ${focalLengthMm}mm ${rigMode === 'free' ? 'crane' : rigMode}`,
+    title: `${venueLabel} · ${safeFocalLengthMm}mm ${rigMode === 'free' ? 'crane' : rigMode}`,
     stageMode: stage.mode,
     venueLabel,
     rigMode: rigMode === 'free' ? 'crane' : rigMode,
-    focalLengthMm,
-    beatFxPreset: stage.beatFx.preset,
-    bpm: stage.beatFx.bpm,
+    focalLengthMm: safeFocalLengthMm,
+    beatFxPreset: safeBeatFxPreset,
+    bpm: safeBpm,
     activeCastCount: activeMarks.length,
     recommendedVaceStrength,
     enrichedPrompt,
@@ -743,13 +786,13 @@ export function buildWan22ShotPackManifest(params: {
     midFrameDataUrl,
     endFrameDataUrl,
     aovDepthNormalDataUrl,
-    controlVideoDataUrl: controlVideo?.dataUrl,
-    controlVideoObjectUrl: controlVideo?.objectUrl,
-    controlVideoFilename: controlVideo?.filename,
-    controlVideoDurationSec: controlVideo?.durationSec,
-    controlVideoFps: controlVideo?.fps,
-    controlVideoFrameCount: controlVideo?.frameCount,
-    controlVideoByteLength: controlVideo?.byteLength,
+    controlVideoDataUrl: safeControlVideo?.dataUrl,
+    controlVideoObjectUrl: safeControlVideo?.objectUrl,
+    controlVideoFilename: safeControlVideo?.filename,
+    controlVideoDurationSec: safeControlVideo?.durationSec,
+    controlVideoFps: safeControlVideo?.fps,
+    controlVideoFrameCount: safeControlVideo?.frameCount,
+    controlVideoByteLength: safeControlVideo?.byteLength,
     manifestJson: JSON.stringify(manifestObj, null, 2),
   };
 }

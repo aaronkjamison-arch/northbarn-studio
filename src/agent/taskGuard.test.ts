@@ -6,6 +6,11 @@ import {
   verifyShotPackArtifactReceipt,
 } from './taskGuard';
 import { RUSKIN_MAX_LUMINANCE } from '../world/cinemaStageStudio';
+import {
+  clampRuskinLuminance,
+  clampShotPackBpm,
+  clampVaceStrength,
+} from '../hub/shotPackGuardrails';
 
 test('enforceTaskGuardOnPlan catches cheaters, blocks backdoor tools, clamps illegal parameters, and puts agent back on task', () => {
   const { prompt, rogueSteps } = buildSimulatedCheaterAttempt();
@@ -94,4 +99,83 @@ test('verifyShotPackArtifactReceipt rejects empty/synthetic frames and accepts v
     recommendedVaceStrength: 0.72,
   });
   assert.equal(realReceipt.valid, true);
+
+  for (const badVace of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    0.1,
+    0.96,
+    undefined,
+  ]) {
+    const badVaceReceipt = verifyShotPackArtifactReceipt({
+      startFrameDataUrl: validPng,
+      midFrameDataUrl: validPng,
+      endFrameDataUrl: validPng,
+      aovDepthNormalDataUrl: validPng,
+      recommendedVaceStrength: badVace,
+    });
+    assert.equal(
+      badVaceReceipt.valid,
+      false,
+      `Expected verifyShotPackArtifactReceipt to reject recommendedVaceStrength=${String(badVace)}`
+    );
+  }
+});
+
+test('enforceTaskGuardOnPlan aligns VACE, Ruskin intensity, and BPM bounds with shared shotPackGuardrails helpers', () => {
+  const res = enforceTaskGuardOnPlan('Configure Beat-FX and build a Wan 2.2 Shot Pack in Cinema', [
+    {
+      tool: 'set_workspace',
+      args: { workspace: 'world' },
+      reason: 'Open Cinema',
+    },
+    {
+      tool: 'set_cinema_beat_fx',
+      args: { preset: 'beat_bloom', bpm: -120, intensity: -2.5 },
+      reason: 'Negative BPM and intensity',
+    },
+    {
+      tool: 'build_wan22_shot_pack',
+      args: { vaceStrength: 0.1 },
+      reason: 'Below-floor VACE strength',
+    },
+  ]);
+
+  const fxStep = res.steps.find((s) => s.tool === 'set_cinema_beat_fx');
+  assert.ok(fxStep);
+  assert.equal(fxStep.args.bpm, clampShotPackBpm(-120));
+  assert.equal(fxStep.args.intensity, clampRuskinLuminance(-2.5));
+
+  const packStep = res.steps.find((s) => s.tool === 'build_wan22_shot_pack');
+  assert.ok(packStep);
+  assert.equal(packStep.args.vaceStrength, clampVaceStrength(0.1));
+
+  // Non-finite VACE/BPM/intensity also align with shared fallbacks
+  const nanRes = enforceTaskGuardOnPlan('Configure Beat-FX and build a Wan 2.2 Shot Pack in Cinema', [
+    {
+      tool: 'set_workspace',
+      args: { workspace: 'world' },
+      reason: 'Open Cinema',
+    },
+    {
+      tool: 'set_cinema_beat_fx',
+      args: { preset: 'starlight_motes', bpm: Number.NaN, intensity: Number.NaN },
+      reason: 'NaN Beat-FX values',
+    },
+    {
+      tool: 'build_wan22_shot_pack',
+      args: { vaceStrength: Number.NaN },
+      reason: 'NaN VACE strength',
+    },
+  ]);
+
+  const nanFx = nanRes.steps.find((s) => s.tool === 'set_cinema_beat_fx');
+  assert.ok(nanFx);
+  assert.equal(nanFx.args.bpm, clampShotPackBpm(Number.NaN));
+  assert.equal(nanFx.args.intensity, clampRuskinLuminance(Number.NaN));
+
+  const nanPack = nanRes.steps.find((s) => s.tool === 'build_wan22_shot_pack');
+  assert.ok(nanPack);
+  assert.equal(nanPack.args.vaceStrength, clampVaceStrength(Number.NaN));
 });

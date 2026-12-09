@@ -54,6 +54,7 @@ import {
   type VideoBeatCard,
 } from './src/hub/studioHubPlanner';
 import { evaluateFilmSceneContinuity } from './src/hub/northBarnStudioStore';
+import { validateNorthBarnShotPackV2 } from './src/hub/shotPackGuardrails';
 import {
   ContinuityImageRejectedError,
   RoomExtraValidationError,
@@ -1789,13 +1790,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     let apiKey: string | null = null;
     try {
       const { shotPack } = req.body ?? {};
-      if (
-        !shotPack ||
-        typeof shotPack !== 'object' ||
-        !Number(shotPack.beatNumber)
-      ) {
+      const validation = validateNorthBarnShotPackV2(shotPack);
+      if (!validation.valid) {
         res.status(400).json({
-          error: 'Valid northbarn.shotpack.v2 payload with beatNumber is required.',
+          error: `Invalid northbarn.shotpack.v2 payload: ${validation.violations
+            .map((v) => `${v.field}: ${v.message}`)
+            .join('; ')}`,
+          violations: validation.violations,
         });
         return;
       }

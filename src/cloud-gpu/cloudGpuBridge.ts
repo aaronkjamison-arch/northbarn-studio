@@ -10,6 +10,9 @@
  * Enforces strict HTTPS allowlist & private-IP blocking for outbound Cloud GPU requests.
  */
 
+import { clampVaceStrength } from '../hub/shotPackGuardrails';
+export { clampVaceStrength };
+
 export type CloudGpuCardId = 'a40_48gb' | 'l40s_48gb' | 'rtx6000_ada_48gb';
 
 export type ZeroApiStyleEngineId =
@@ -988,11 +991,6 @@ export interface CompiledComfyWorkflowBundle {
   torchCompileApplied: boolean;
   outputNodeId: string;
   promptGraph: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
-}
-
-export function clampVaceStrength(raw: number): number {
-  if (!Number.isFinite(raw)) return 0.72;
-  return Number(Math.min(0.85, Math.max(0.55, raw)).toFixed(2));
 }
 
 export function build48GbComfyWorkflow(
