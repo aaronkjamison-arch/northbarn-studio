@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getWorkspaceCompilationFlags } from './workspaceCompilationGate';
+import { resolveEcsExportPlayabilityAudit } from '../components/EngineExportModal';
+import { ECS_GAME_CARTRIDGES } from '../ecs-engine/ecsWire';
 
 test('disables both 3D compilation flags for hub and engine workspaces when export modals are closed', () => {
   assert.deepEqual(
@@ -132,4 +134,16 @@ test('keeps compilation disabled for unknown or non-3D workspace modes unless ex
       }
     );
   }
+});
+
+test('resolveEcsExportPlayabilityAudit computes playability audit lazily when ecsAudit is null in hbhl mode', () => {
+  const starterGenome = ECS_GAME_CARTRIDGES[0]!;
+  const computed = resolveEcsExportPlayabilityAudit(starterGenome, null);
+  assert.ok(computed !== null && typeof computed === 'object');
+  assert.equal(computed.status, 'PASS');
+  assert.ok(Array.isArray(computed.notes));
+
+  // Returns existing cached audit instance without recomputing when already present
+  const reused = resolveEcsExportPlayabilityAudit(starterGenome, computed);
+  assert.equal(reused, computed);
 });

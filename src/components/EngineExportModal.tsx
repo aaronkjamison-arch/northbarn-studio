@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
-import type { EcsPlayabilityAudit } from '../ecs-engine/ecsSim';
+import {
+  auditEcsWorldPlayability,
+  type EcsPlayabilityAudit,
+} from '../ecs-engine/ecsSim';
 import {
   computeEcsTokenEconomy,
   encodeEcsWire,
@@ -34,6 +37,13 @@ interface EngineExportModalProps {
   activePlay: HbhlPlay;
   ageTierId: AgeCoachingTierId;
   onExportGLB: (filename: string) => Promise<void>;
+}
+
+export function resolveEcsExportPlayabilityAudit(
+  ecsGenome: EcsGameGenome,
+  cachedAudit: EcsPlayabilityAudit | null
+): EcsPlayabilityAudit {
+  return cachedAudit ?? auditEcsWorldPlayability(ecsGenome);
 }
 
 function downloadJsonFile(filename: string, payload: unknown): void {
@@ -100,7 +110,7 @@ export function EngineExportModal({
     downloadJsonFile(`${slug}.ecs.json`, {
       format: 'Loom3D ECS-Wire v1 Universal 3D Game & Behavior Graph Blueprint',
       ecsWire: encodeEcsWire(ecsGenome),
-      playabilityAudit: ecsAudit,
+      playabilityAudit: resolveEcsExportPlayabilityAudit(ecsGenome, ecsAudit),
       godot4SceneSpec: {
         rootNode: 'Node3D',
         spaceType: ecsGenome.world.spaceType,
