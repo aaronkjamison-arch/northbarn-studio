@@ -3,6 +3,13 @@ import {
   type StudioDriveFileItem,
   type VideoProjectPlan,
 } from './studioHubPlanner';
+import {
+  RUSKIN_MAX_LUMINANCE,
+  clampShotPackBpm,
+  clampVaceStrength,
+  normalizeShotPackTiming,
+  resolveSilentActingAllowSinging,
+} from './shotPackGuardrails';
 
 export type IsolatedStudioId = 'film' | 'game' | 'app';
 export type JarvisScopeId = 'hub' | IsolatedStudioId;
@@ -1731,11 +1738,27 @@ export function buildRunPodAntigravityShotPack(
   room: IsolatedStudioRoomState,
   scene: FilmSceneBlockCard
 ): RunPodAntigravityShotPack {
+  const safeStylePacks = Array.isArray(room?.stylePacks)
+    ? room.stylePacks.filter((s): s is ArtStylePackCard => Boolean(s && typeof s === 'object'))
+    : [];
   const activeStyle =
-    room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
-    room.stylePacks[0];
-  const durationSec = Math.max(1, Number((scene.endSec - scene.startSec).toFixed(2)));
-  const pinnedRefs = room.vaultEntities
+    safeStylePacks.find((s) => s.id === room?.lockedStyleId) ??
+    safeStylePacks[0];
+
+  const timing = normalizeShotPackTiming(scene.startSec, scene.endSec);
+  const clampedBpm = clampShotPackBpm(room?.bpm);
+  const clampedVaceStrength = clampVaceStrength(scene.vaceStrength);
+  const safeBeatNumber =
+    typeof scene.beatNumber === 'number' &&
+    Number.isFinite(scene.beatNumber) &&
+    scene.beatNumber >= 1
+      ? Math.round(scene.beatNumber)
+      : 1;
+
+  const safeVaultEntities = Array.isArray(room?.vaultEntities)
+    ? room.vaultEntities.filter((v): v is VaultEntitySheet => Boolean(v && typeof v === 'object'))
+    : [];
+  const pinnedRefs = safeVaultEntities
     .filter((v) => v.pinnedToWorldBible)
     .slice(0, 8)
     .map((v) => ({
@@ -1746,48 +1769,58 @@ export function buildRunPodAntigravityShotPack(
       continuityNotes: v.description,
     }));
 
-  const baseYaw = ((scene.beatNumber - 1) * 14) % 45 - 18;
-  const isClose = scene.vaceStrength <= 0.64;
+  const silentActingLocked = Boolean(room?.teaMix?.silentActingLocked ?? true);
+  const allowSinging = resolveSilentActingAllowSinging(silentActingLocked);
+
+  const baseYaw = ((safeBeatNumber - 1) * 14) % 45 - 18;
+  const isClose = clampedVaceStrength <= 0.64;
+
+  const safeControlVideoDurationSec =
+    typeof scene.controlVideoDurationSec === 'number' &&
+    Number.isFinite(scene.controlVideoDurationSec) &&
+    scene.controlVideoDurationSec > 0
+      ? scene.controlVideoDurationSec
+      : null;
+  const safeControlVideoFrameCount =
+    typeof scene.controlVideoFrameCount === 'number' &&
+    Number.isFinite(scene.controlVideoFrameCount) &&
+    scene.controlVideoFrameCount > 0
+      ? Math.round(scene.controlVideoFrameCount)
+      : null;
 
   return {
     schemaVersion: 'northbarn.shotpack.v2',
-    projectId: room.activeProjectId,
-    projectTitle: room.projectTitle,
-    songLabel: room.songLabel,
-    bpm: room.bpm,
+    projectId: room?.activeProjectId ?? '',
+    projectTitle: room?.projectTitle ?? '',
+    songLabel: room?.songLabel ?? '',
+    bpm: clampedBpm,
     runnerTargets: [
       'runpod_serverless',
       'antigravity_local',
       'google_drive_bridge',
     ],
-    beatNumber: scene.beatNumber,
+    beatNumber: safeBeatNumber,
     actLabel: scene.actLabel,
     sceneTitle: scene.title,
-    timing: {
-      startSec: scene.startSec,
-      endSec: scene.endSec,
-      durationSec,
-      fps: 24,
-      frameCount: Math.round(durationSec * 24),
-    },
+    timing,
     lockedStyle: {
       id: activeStyle?.id ?? 'style_mythic_oil_chiaroscuro',
       title: activeStyle?.title ?? 'Mythic Oil & Chiaroscuro',
       mediumPrompt:
         activeStyle?.mediumPrompt ??
         'Mythic oil painting and Rembrandt chiaroscuro cinema (<= 84% Ruskin ceiling).',
-      ruskinLuminanceCap: 0.84,
+      ruskinLuminanceCap: RUSKIN_MAX_LUMINANCE,
     },
     performanceRules: {
-      silentActingLocked: room.teaMix.silentActingLocked,
-      allowSinging: room.teaMix.silentActingLocked ? 0 : 1,
+      silentActingLocked,
+      allowSinging,
       continuityLock: scene.continuityLock,
     },
     spatial3DGuide: {
       sceneKey: scene.sceneKey,
       shotScale: scene.shotScale,
       cameraMove: scene.cameraMove,
-      vaceControlStrength: scene.vaceStrength,
+      vaceControlStrength: clampedVaceStrength,
       startCameraTransform: {
         fovDeg: isClose ? 32 : 35,
         zMeters: isClose ? 3.2 : 6.8,
@@ -1814,8 +1847,8 @@ export function buildRunPodAntigravityShotPack(
       aov_depth_normal: scene.aov3DSnapUrl ?? null,
       control_video_webm: scene.controlVideoDataUrl ?? null,
       control_video_filename: scene.controlVideoFilename ?? null,
-      control_video_duration_sec: scene.controlVideoDurationSec ?? null,
-      control_video_frames: scene.controlVideoFrameCount ?? null,
+      control_video_duration_sec: safeControlVideoDurationSec,
+      control_video_frames: safeControlVideoFrameCount,
     },
     pinnedWorldBibleRefs: pinnedRefs,
     directorPrompt: scene.directorPrompt,

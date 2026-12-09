@@ -18,7 +18,17 @@ import {
   TEN_STAGE_MAGIC_TRICKS,
   toggleArmedStageMagicTrick,
   updateFilmSceneBlock,
+  type IsolatedStudioRoomState,
 } from './northBarnStudioStore';
+import {
+  RUSKIN_MAX_LUMINANCE,
+  SHOT_PACK_BPM_MAX,
+  SHOT_PACK_BPM_MIN,
+  VACE_STRENGTH_DEFAULT,
+  VACE_STRENGTH_MAX,
+  VACE_STRENGTH_MIN,
+  validateNorthBarnShotPackV2,
+} from './shotPackGuardrails';
 
 test('initial state opens on the Unified Studio Hub and creates 3 isolated studios with 6 Film Art Styles, 15 World Bible sheets, and 12 paired 3D-to-Paint scenes', () => {
   const state = createInitialNorthBarnMultiStudioState();
@@ -216,4 +226,108 @@ test('Film Stage 5 definition uses 48 GB RunPod label and never references stale
   );
   assert.ok(!filmStage5.fullTitle.includes('96 GB'));
   assert.ok(!filmStage5.coachSummary.includes('96 GB'));
+});
+
+test('buildRunPodAntigravityShotPack clamps out-of-bounds VACE/BPM, normalizes inverted or non-finite timing, guards null collections, and locks Silent Acting', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const baseRoom = state.studios.film;
+  const baseScene = baseRoom.filmScenes[0];
+
+  // High VACE (0.96), high BPM (260), inverted timing (30 -> 10)
+  const highPack = buildRunPodAntigravityShotPack(
+    { ...baseRoom, bpm: 260 },
+    {
+      ...baseScene,
+      vaceStrength: 0.96 as unknown as typeof baseScene.vaceStrength,
+      startSec: 30,
+      endSec: 10,
+    }
+  );
+  assert.equal(highPack.spatial3DGuide.vaceControlStrength, VACE_STRENGTH_MAX);
+  assert.equal(highPack.bpm, SHOT_PACK_BPM_MAX);
+  assert.equal(highPack.timing.startSec, 30);
+  assert.equal(highPack.timing.endSec, 31);
+  assert.equal(highPack.timing.durationSec, 1);
+  assert.equal(highPack.timing.frameCount, 24);
+  assert.equal(highPack.lockedStyle.ruskinLuminanceCap, RUSKIN_MAX_LUMINANCE);
+  assert.equal(highPack.performanceRules.silentActingLocked, true);
+  assert.equal(highPack.performanceRules.allowSinging, 0);
+  assert.equal(validateNorthBarnShotPackV2(highPack).valid, true);
+
+  // Low VACE (0.10), negative BPM (-120)
+  const lowPack = buildRunPodAntigravityShotPack(
+    { ...baseRoom, bpm: -120 },
+    {
+      ...baseScene,
+      vaceStrength: 0.1 as unknown as typeof baseScene.vaceStrength,
+    }
+  );
+  assert.equal(lowPack.spatial3DGuide.vaceControlStrength, VACE_STRENGTH_MIN);
+  assert.equal(lowPack.bpm, SHOT_PACK_BPM_MIN);
+  assert.equal(validateNorthBarnShotPackV2(lowPack).valid, true);
+
+  // NaN / Infinity inputs and null stylePacks / vaultEntities (must not throw TypeError)
+  const corruptedRoom = {
+    ...baseRoom,
+    bpm: Number.NaN,
+    stylePacks: null,
+    vaultEntities: null,
+    teaMix: { ...baseRoom.teaMix, silentActingLocked: true },
+  } as unknown as IsolatedStudioRoomState;
+
+  const corruptedPack = buildRunPodAntigravityShotPack(corruptedRoom, {
+    ...baseScene,
+    beatNumber: Number.NaN,
+    vaceStrength: Number.POSITIVE_INFINITY as unknown as typeof baseScene.vaceStrength,
+    startSec: Number.NaN,
+    endSec: Number.NEGATIVE_INFINITY,
+    controlVideoDurationSec: Number.NaN,
+    controlVideoFrameCount: Number.POSITIVE_INFINITY,
+  });
+
+  assert.equal(corruptedPack.spatial3DGuide.vaceControlStrength, VACE_STRENGTH_DEFAULT);
+  assert.equal(corruptedPack.beatNumber, 1);
+  assert.equal(corruptedPack.timing.startSec, 0);
+  assert.equal(corruptedPack.timing.endSec, 1);
+  assert.equal(corruptedPack.timing.durationSec, 1);
+  assert.equal(corruptedPack.timing.frameCount, 24);
+  assert.deepEqual(corruptedPack.pinnedWorldBibleRefs, []);
+  assert.equal(corruptedPack.lockedStyle.id, 'style_mythic_oil_chiaroscuro');
+  assert.equal(corruptedPack.performanceRules.silentActingLocked, true);
+  assert.equal(corruptedPack.performanceRules.allowSinging, 0);
+  assert.equal(corruptedPack.vace3DAnchors?.control_video_duration_sec, null);
+  assert.equal(corruptedPack.vace3DAnchors?.control_video_frames, null);
+  assert.equal(validateNorthBarnShotPackV2(corruptedPack).valid, true);
+
+  // JSON round-trip contains zero NaN/Infinity or unexpected null numeric fields
+  const serialized = JSON.parse(JSON.stringify(corruptedPack));
+  assert.equal(validateNorthBarnShotPackV2(serialized).valid, true);
+});
+
+test('canonical 12-scene manifests from createInitialNorthBarnMultiStudioState preserve timings, styles, and camera transforms and pass validation', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+  assert.equal(room.filmScenes.length, 12);
+
+  for (const scene of room.filmScenes) {
+    const pack = buildRunPodAntigravityShotPack(room, scene);
+    assert.equal(pack.schemaVersion, 'northbarn.shotpack.v2');
+    assert.equal(pack.beatNumber, scene.beatNumber);
+    assert.equal(pack.bpm, room.bpm);
+    assert.equal(pack.timing.startSec, scene.startSec);
+    assert.equal(pack.timing.endSec, scene.endSec);
+    assert.equal(pack.timing.durationSec, Number((scene.endSec - scene.startSec).toFixed(2)));
+    assert.equal(pack.timing.frameCount, Math.round(pack.timing.durationSec * 24));
+    assert.equal(pack.spatial3DGuide.vaceControlStrength, scene.vaceStrength);
+    assert.equal(pack.lockedStyle.id, room.lockedStyleId);
+    assert.equal(pack.performanceRules.silentActingLocked, true);
+    assert.equal(pack.performanceRules.allowSinging, 0);
+
+    const validation = validateNorthBarnShotPackV2(pack);
+    assert.equal(
+      validation.valid,
+      true,
+      `Canonical beat ${scene.beatNumber} failed validation: ${JSON.stringify(validation.violations)}`
+    );
+  }
 });

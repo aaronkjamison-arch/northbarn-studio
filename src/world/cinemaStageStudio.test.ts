@@ -24,6 +24,12 @@ import {
 import { WORLD_ARCHETYPES } from './worldArchetypes';
 import { compileWorldScene } from './terrainSolver';
 import { evaluateCinemaShot } from './cinemaRig';
+import {
+  FOCAL_LENGTH_MM_MIN,
+  SHOT_PACK_BPM_MAX,
+  SHOT_PACK_BPM_MIN,
+  validateWan22ShotPackV2,
+} from '../hub/shotPackGuardrails';
 
 test('clampMarkToStageBounds keeps indoor actors clear of architectural walls', () => {
   const room = getIndoorRoomPreset('recording_loft');
@@ -343,5 +349,68 @@ test('WebGPU beatFx3D & AOV materials emit pure WGSL NodeMaterials (zero GLSL to
     'webgl2'
   );
   assert.equal(webglRig.uniformMaterials[0] instanceof THREE.ShaderMaterial, true);
+});
+
+test('buildWan22ShotPackManifest sanitizes out-of-range, negative, and NaN bpm/intensity/focalLengthMm with zero null numeric JSON fields', () => {
+  const world = WORLD_ARCHETYPES[0];
+
+  const highAndNanPack = buildWan22ShotPackManifest({
+    world,
+    stage: {
+      ...DEFAULT_CINEMA_STAGE_CONFIG,
+      beatFx: {
+        preset: 'beat_bloom',
+        bpm: 260,
+        intensity: Number.NaN,
+        accentHex: '#f59e0b',
+      },
+    },
+    rigMode: 'crane',
+    focalLengthMm: -10,
+    sculptLabel: 'Hero Rig',
+    startFrameDataUrl: 'data:image/png;base64,START',
+    midFrameDataUrl: 'data:image/png;base64,MID',
+    endFrameDataUrl: 'data:image/png;base64,END',
+    aovDepthNormalDataUrl: 'data:image/png;base64,AOV',
+  });
+
+  assert.equal(highAndNanPack.bpm, SHOT_PACK_BPM_MAX);
+  assert.equal(highAndNanPack.focalLengthMm, FOCAL_LENGTH_MM_MIN);
+  const parsedHigh = JSON.parse(highAndNanPack.manifestJson);
+  assert.equal(parsedHigh.beatFx.bpm, SHOT_PACK_BPM_MAX);
+  assert.equal(typeof parsedHigh.beatFx.intensity, 'number');
+  assert.ok(
+    parsedHigh.beatFx.intensity >= 0 && parsedHigh.beatFx.intensity <= RUSKIN_MAX_LUMINANCE
+  );
+  assert.equal(parsedHigh.camera.focalLengthMm, FOCAL_LENGTH_MM_MIN);
+  assert.equal(validateWan22ShotPackV2(parsedHigh).valid, true);
+
+  const lowAndNegPack = buildWan22ShotPackManifest({
+    world,
+    stage: {
+      ...DEFAULT_CINEMA_STAGE_CONFIG,
+      beatFx: {
+        preset: 'starlight_motes',
+        bpm: -50,
+        intensity: -2.5,
+        accentHex: '#fde68a',
+      },
+    },
+    rigMode: 'dolly',
+    focalLengthMm: Number.POSITIVE_INFINITY,
+    sculptLabel: 'Hero Rig',
+    startFrameDataUrl: 'data:image/png;base64,START',
+    midFrameDataUrl: 'data:image/png;base64,MID',
+    endFrameDataUrl: 'data:image/png;base64,END',
+    aovDepthNormalDataUrl: 'data:image/png;base64,AOV',
+  });
+
+  assert.equal(lowAndNegPack.bpm, SHOT_PACK_BPM_MIN);
+  const parsedLow = JSON.parse(lowAndNegPack.manifestJson);
+  assert.equal(parsedLow.beatFx.bpm, SHOT_PACK_BPM_MIN);
+  assert.equal(parsedLow.beatFx.intensity, 0);
+  assert.equal(typeof parsedLow.camera.focalLengthMm, 'number');
+  assert.ok(parsedLow.camera.focalLengthMm >= FOCAL_LENGTH_MM_MIN);
+  assert.equal(validateWan22ShotPackV2(parsedLow).valid, true);
 });
 
