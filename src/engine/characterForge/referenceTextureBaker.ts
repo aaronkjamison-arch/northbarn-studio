@@ -9,7 +9,10 @@ import {
   type ReferenceViewSlot,
 } from './types';
 
-function clamp(v: number, lo: number, hi: number): number {
+function clamp(v: number, lo: number, hi: number, fallback = lo): number {
+  if (!Number.isFinite(v)) {
+    return fallback < lo ? lo : fallback > hi ? hi : fallback;
+  }
   return v < lo ? lo : v > hi ? hi : v;
 }
 
@@ -719,7 +722,7 @@ export async function bakeCharacterAlbedo2048(options: {
   previewDataUrl: string;
   projectedViews: ReferenceViewSlot[];
 }> {
-  const size = clamp(Math.round(options.textureSize ?? 2048), 512, 4096);
+  const size = clamp(Math.round(options.textureSize ?? 2048), 512, 4096, 2048);
   const { mesh, params } = options;
   const rgba = new Uint8Array(size * size * 4);
 

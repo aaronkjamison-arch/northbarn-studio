@@ -321,11 +321,6 @@ export async function buildHumanoidClipsWithClothAndHair(options: {
   preferCpu?: boolean;
 }): Promise<CompiledHumanoidClip[]> {
   const { rig } = options;
-  const clipList: HumanoidClipName[] =
-    options.requestedClips && options.requestedClips.length >= 5
-      ? options.requestedClips
-      : ['idle', 'walk', 'kneel', 'head_turn', 'reach', 'surge'];
-
   const clipSpecs: Record<
     HumanoidClipName,
     { durationSec: number; frames: number; loop: boolean }
@@ -337,6 +332,25 @@ export async function buildHumanoidClipsWithClothAndHair(options: {
     reach: { durationSec: 2.6, frames: 25, loop: false },
     surge: { durationSec: 1.8, frames: 23, loop: true },
   };
+
+  const uniqueValidClips: HumanoidClipName[] = [];
+  if (Array.isArray(options.requestedClips)) {
+    const seen = new Set<HumanoidClipName>();
+    for (const clip of options.requestedClips) {
+      if (
+        Object.prototype.hasOwnProperty.call(clipSpecs, clip) &&
+        !seen.has(clip)
+      ) {
+        seen.add(clip);
+        uniqueValidClips.push(clip);
+      }
+    }
+  }
+
+  const clipList: HumanoidClipName[] =
+    uniqueValidClips.length >= 5
+      ? uniqueValidClips
+      : ['idle', 'walk', 'kneel', 'head_turn', 'reach', 'surge'];
 
   const compiledClips: CompiledHumanoidClip[] = [];
 

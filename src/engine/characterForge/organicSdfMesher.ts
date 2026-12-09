@@ -7,7 +7,10 @@ import {
   type ForgedOrganicMesh,
 } from './types';
 
-function clamp(v: number, lo: number, hi: number): number {
+function clamp(v: number, lo: number, hi: number, fallback = lo): number {
+  if (!Number.isFinite(v)) {
+    return fallback < lo ? lo : fallback > hi ? hi : fallback;
+  }
   return v < lo ? lo : v > hi ? hi : v;
 }
 
@@ -58,9 +61,71 @@ export function resolveCharacterSculptParams(
     base.earPointiness = 0.12;
   }
 
+  const overrides = spec.sculpt ?? {};
   return {
     ...base,
-    ...(spec.sculpt ?? {}),
+    ...overrides,
+    heightM: clamp(
+      overrides.heightM ?? base.heightM,
+      1.4268,
+      2.175,
+      base.heightM
+    ),
+    earPointiness: clamp(
+      overrides.earPointiness ?? base.earPointiness,
+      0,
+      1,
+      base.earPointiness
+    ),
+    eyeDepth: clamp(overrides.eyeDepth ?? base.eyeDepth, 0, 1, base.eyeDepth),
+    noseProminence: clamp(
+      overrides.noseProminence ?? base.noseProminence,
+      0,
+      1,
+      base.noseProminence
+    ),
+    lipFullness: clamp(
+      overrides.lipFullness ?? base.lipFullness,
+      0,
+      1,
+      base.lipFullness
+    ),
+    fingerArticulation: clamp(
+      overrides.fingerArticulation ?? base.fingerArticulation,
+      0,
+      1,
+      base.fingerArticulation
+    ),
+    gownLength: clamp(
+      overrides.gownLength ?? base.gownLength,
+      0,
+      1,
+      base.gownLength
+    ),
+    gownFlare: clamp(
+      overrides.gownFlare ?? base.gownFlare,
+      0,
+      1,
+      base.gownFlare
+    ),
+    gownFoldDepth: clamp(
+      overrides.gownFoldDepth ?? base.gownFoldDepth,
+      0,
+      1,
+      base.gownFoldDepth
+    ),
+    braidLengthM: clamp(
+      overrides.braidLengthM ?? base.braidLengthM,
+      0.3,
+      0.85,
+      base.braidLengthM
+    ),
+    backHairLengthM: clamp(
+      overrides.backHairLengthM ?? base.backHairLengthM,
+      0.35,
+      1.0,
+      base.backHairLengthM
+    ),
   };
 }
 
@@ -2208,7 +2273,7 @@ function remeshAndDecimateToBudget(
 
   // Case A: Raw triangles exceed target budget -> anisotropic curvature-weighted spatial vertex clustering
   // Only clusters low-curvature gown/torso vertices while keeping face (FaceSkin, EyeBall, Lips), hands, and braids crisp!
-  if (currentTris > targetTriangles * 1.12) {
+  if (currentTris > Math.min(targetTriangles * 1.12, 80000)) {
     const excessRatio = currentTris / targetTriangles;
     // Count protected vs clusterable triangles
     let clusterableVerts = 0;
@@ -2328,21 +2393,34 @@ function remeshAndDecimateToBudget(
       };
 
       let bestH = (lo + hi) * 0.5;
-      for (let iter = 0; iter < 5; iter++) {
+      let bestInEnvelopeH: number | null = null;
+      let bestInEnvelopeDiff = Infinity;
+      for (let iter = 0; iter < 6; iter++) {
         const mid = (lo + hi) * 0.5;
         const trial = runClusterTrial(mid, false);
         bestH = mid;
-        if (Math.abs(trial.triCount - targetTriangles) <= targetTriangles * 0.06) {
+        const inEnvelope = trial.triCount >= 40000 && trial.triCount <= 80000;
+        if (inEnvelope) {
+          const diff = Math.abs(trial.triCount - targetTriangles);
+          if (diff < bestInEnvelopeDiff) {
+            bestInEnvelopeDiff = diff;
+            bestInEnvelopeH = mid;
+          }
+        }
+        if (
+          inEnvelope &&
+          Math.abs(trial.triCount - targetTriangles) <= targetTriangles * 0.06
+        ) {
           break;
         }
-        if (trial.triCount > targetTriangles) {
+        if (trial.triCount > targetTriangles || trial.triCount > 80000) {
           lo = mid;
         } else {
           hi = mid;
         }
       }
 
-      const built = runClusterTrial(bestH, true);
+      const built = runClusterTrial(bestInEnvelopeH ?? bestH, true);
       if (built.outPos && built.outReg && built.outIdx) {
         pos = built.outPos;
         reg = built.outReg;
@@ -2621,14 +2699,17 @@ export async function forgeHighResOrganicCharacterMesh(
   const params = resolveCharacterSculptParams(spec);
   const targetTriangles = clamp(
     Math.round(spec.targetTriangles ?? 60000),
-    15000,
-    110000
+    40000,
+    80000,
+    60000
   );
-  const requestedGrid = Math.max(
+  const requestedGrid = clamp(
+    Math.round(spec.effectiveGridResolution ?? 264),
     256,
-    Math.min(384, Math.round(spec.effectiveGridResolution ?? 264))
+    384,
+    264
   );
-  const scale = clamp(params.heightM / 1.74, 0.82, 1.25);
+  const scale = clamp(params.heightM / 1.74, 0.82, 1.25, 1);
   const preferCpu = Boolean(spec.preferCpuBackend);
 
   const program = buildHeroSdfProgram(params);
