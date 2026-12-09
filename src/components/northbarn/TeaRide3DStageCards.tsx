@@ -75,7 +75,7 @@ function Live3DStageSnapTile({
         ) : (
           <div
             data-testid={`beat-3d-snap-pending-${phase}-${beatNumber}`}
-            className="w-full h-full flex items-center justify-center text-[10px] font-mono text-[#71717A]"
+            className="w-full h-full flex items-center justify-center text-[10px] font-mono text-text-muted"
           >
             Rendering 3D Stage...
           </div>

@@ -527,10 +527,10 @@ export function StudioDock({
                         ? 'Describe any 3D form or attach a sketch (e.g., mech helmet with carved visor)...'
                         : 'Describe how to evolve this sculpture (e.g., carve intake vents & swept wings)...'
                   }
-                  className={`flex-1 min-w-[180px] h-9 px-3.5 text-sm rounded-lg border focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                  className={`flex-1 min-w-[180px] h-9 px-3.5 text-sm font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder focus-visible:outline-2 focus-visible:outline-blue-600 ${
                     isDark
-                      ? 'bg-[#14171d] border-slate-700 text-slate-100 placeholder:text-slate-500'
-                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
+                      ? 'bg-[#14171d] text-slate-100'
+                      : 'bg-white text-slate-900'
                   }`}
                 />
 
@@ -1336,10 +1336,10 @@ export function StudioDock({
                     value={wireDraft}
                     onChange={(e) => setWireDraft(e.target.value)}
                     rows={5}
-                    className={`w-full rounded-xl border p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                    className={`w-full rounded-xl border border-border-control p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
                       isDark
-                        ? 'bg-[#12151b] border-slate-700 text-slate-200'
-                        : 'bg-slate-50 border-slate-200 text-slate-800'
+                        ? 'bg-[#12151b] text-slate-200'
+                        : 'bg-slate-50 text-slate-800'
                     }`}
                   />
                   <div className="flex items-center justify-between gap-2">

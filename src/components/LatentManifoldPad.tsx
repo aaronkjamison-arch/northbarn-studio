@@ -57,7 +57,7 @@ export function LatentManifoldPad({
         <span className={`font-semibold ${isDark ? 'text-slate-100' : 'text-slate-800'}`}>
           Semantic Manifold
         </span>
-        <span className={`font-mono-tabular ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+        <span className="font-mono-tabular text-text-muted">
           z = ({coords[0].toFixed(2)}, {coords[1].toFixed(2)})
         </span>
       </div>
@@ -78,10 +78,8 @@ export function LatentManifoldPad({
           if (e.key === 'ArrowUp') onChange([coords[0], Math.min(1, coords[1] + step)]);
           if (e.key === 'ArrowDown') onChange([coords[0], Math.max(-1, coords[1] - step)]);
         }}
-        className={`relative h-36 w-full rounded-xl border cursor-crosshair overflow-hidden select-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
-          isDark
-            ? 'border-slate-700 bg-[#14171d]'
-            : 'border-slate-200 bg-slate-50'
+        className={`relative h-36 w-full rounded-xl border border-border-control cursor-crosshair overflow-hidden select-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          isDark ? 'bg-[#14171d]' : 'bg-slate-50'
         }`}
         data-testid="latent-manifold-pad"
       >
@@ -133,32 +131,16 @@ export function LatentManifoldPad({
         </svg>
 
         {/* Corner quadrant micro-cues placed far from anchor nodes */}
-        <span
-          className={`absolute top-1.5 left-2 text-[9px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
-        >
+        <span className="absolute top-1.5 left-2 text-[9px] font-medium pointer-events-none text-text-muted">
           Organic · Aerial
         </span>
-        <span
-          className={`absolute top-1.5 right-2 text-[9px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
-        >
+        <span className="absolute top-1.5 right-2 text-[9px] font-medium pointer-events-none text-text-muted">
           Mechanical · Aerial
         </span>
-        <span
-          className={`absolute bottom-1.5 left-2 text-[9px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
-        >
+        <span className="absolute bottom-1.5 left-2 text-[9px] font-medium pointer-events-none text-text-muted">
           Organic · Grounded
         </span>
-        <span
-          className={`absolute bottom-1.5 right-2 text-[9px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
-        >
+        <span className="absolute bottom-1.5 right-2 text-[9px] font-medium pointer-events-none text-text-muted">
           Mechanical · Grounded
         </span>
 
@@ -219,7 +201,7 @@ export function LatentManifoldPad({
         />
       </div>
 
-      <p className={`text-xs truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+      <p className="text-xs truncate text-text-muted">
         {blendSummary}
       </p>
     </div>

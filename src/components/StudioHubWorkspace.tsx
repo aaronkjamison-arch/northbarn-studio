@@ -424,7 +424,7 @@ export function StudioHubWorkspace({
                       onChange={(e) => setChatInput(e.target.value)}
                       disabled={jarvisBusy}
                       placeholder="Tell Jarvis about your sister's song, mood, lyrics, or changes..."
-                      className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-700 bg-[#0B0E14] text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-border-control bg-[#0B0E14] text-xs font-medium text-slate-100 placeholder:font-normal placeholder:text-text-placeholder focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
                     <button
                       type="submit"
@@ -887,7 +887,7 @@ export function StudioHubWorkspace({
                       value={driveQuery}
                       onChange={(e) => setDriveQuery(e.target.value)}
                       placeholder="Search Drive by name (e.g. sister, song, vocals, .glb, storyboard, NorthBarn)..."
-                      className="flex-1 min-w-0 px-3.5 py-2 rounded-lg border border-slate-700 bg-[#111621] text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                      className="flex-1 min-w-0 px-3.5 py-2 rounded-lg border border-border-control bg-[#111621] text-xs font-medium text-slate-100 placeholder:font-normal placeholder:text-text-placeholder focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
                     <button
                       type="submit"

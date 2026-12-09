@@ -57,11 +57,7 @@ export function LatentWorldPad({
         <span className={`font-medium ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
           2D Latent Biome Manifold
         </span>
-        <span
-          className={`font-mono-tabular truncate max-w-[230px] ${
-            isDark ? 'text-slate-400' : 'text-slate-500'
-          }`}
-        >
+        <span className="font-mono-tabular truncate max-w-[230px] text-text-muted">
           {blendSummary}
         </span>
       </div>
@@ -82,10 +78,8 @@ export function LatentWorldPad({
           if (e.key === 'ArrowUp') onChange([coords[0], Math.min(1, coords[1] + step)]);
           if (e.key === 'ArrowDown') onChange([coords[0], Math.max(-1, coords[1] - step)]);
         }}
-        className={`relative w-full h-40 rounded-xl border overflow-hidden cursor-crosshair select-none touch-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
-          isDark
-            ? 'bg-[#14171d] border-slate-700'
-            : 'bg-slate-50 border-slate-200/90'
+        className={`relative w-full h-40 rounded-xl border border-border-control overflow-hidden cursor-crosshair select-none touch-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+          isDark ? 'bg-[#14171d]' : 'bg-slate-50'
         }`}
       >
         <div
@@ -104,33 +98,25 @@ export function LatentWorldPad({
         {/* Subtle corner quadrant labels */}
         <span
           aria-hidden="true"
-          className={`absolute top-1.5 left-2 text-[10px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
+          className="absolute top-1.5 left-2 text-[10px] font-medium pointer-events-none text-text-muted"
         >
           Wild · Lush
         </span>
         <span
           aria-hidden="true"
-          className={`absolute top-1.5 right-2 text-[10px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
+          className="absolute top-1.5 right-2 text-[10px] font-medium pointer-events-none text-text-muted"
         >
           Monumental · Sky
         </span>
         <span
           aria-hidden="true"
-          className={`absolute bottom-1.5 left-2 text-[10px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
+          className="absolute bottom-1.5 left-2 text-[10px] font-medium pointer-events-none text-text-muted"
         >
           Wild · Volcanic
         </span>
         <span
           aria-hidden="true"
-          className={`absolute bottom-1.5 right-2 text-[10px] font-medium pointer-events-none ${
-            isDark ? 'text-slate-500' : 'text-slate-400'
-          }`}
+          className="absolute bottom-1.5 right-2 text-[10px] font-medium pointer-events-none text-text-muted"
         >
           Monumental · Arid
         </span>

@@ -146,6 +146,7 @@ export function WorldExportModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="world-export-title"
+        data-theme="light"
         className="relative z-10 w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-900 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-start justify-between gap-4">
@@ -156,7 +157,7 @@ export function WorldExportModal({
             >
               Export Movie, Wan 2.2 Shot Pack &amp; 3D Stage
             </h2>
-            <p className="mt-0.5 text-xs font-mono-tabular text-slate-500">
+            <p className="mt-0.5 text-xs font-mono-tabular text-text-muted">
               Blender-Free Cinema Export · {compiled.totalTriangles.toLocaleString()} tris
             </p>
           </div>
@@ -165,7 +166,7 @@ export function WorldExportModal({
             disabled={recording}
             onClick={onClose}
             aria-label="Close export dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+            className="p-1.5 rounded-lg text-icon-subtle hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -178,7 +179,7 @@ export function WorldExportModal({
               <div className="text-xs font-semibold text-slate-900">
                 Wan 2.2 VACE Shot Pack + Continuous Depth/Normal control_video
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-text-muted">
                 Frame-locks Start/End PNGs + 24fps Fused Depth+Normal AOV clip along [0.02..0.98] rail
               </div>
             </div>

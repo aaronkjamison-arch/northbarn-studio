@@ -919,10 +919,10 @@ export function CloudGpuDrawer({
                 value={promptText}
                 onChange={(e) => setPromptText(e.target.value)}
                 placeholder="Describe lighting, camera lens, surface finish, or character look..."
-                className={`w-full px-3 py-2 text-xs rounded-lg border resize-none transition-colors ${
+                className={`w-full px-3 py-2 text-xs font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder resize-none transition-colors ${
                   isDarkTheme
-                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
-                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
+                    ? 'bg-[#121722] text-slate-100 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                    : 'bg-white text-slate-900 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                 }`}
               />
               {pipelineId !== 'trellis2_glb_48gb' &&
@@ -1253,10 +1253,10 @@ export function CloudGpuDrawer({
                 value={endpointUrl}
                 onChange={(e) => handleSaveEndpointInput(e.target.value)}
                 placeholder="https://<pod-id>-8188.proxy.runpod.net"
-                className={`w-full px-3 py-2 text-xs font-mono rounded-lg border transition-colors ${
+                className={`w-full px-3 py-2 text-xs font-mono font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder transition-colors ${
                   isDarkTheme
-                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
-                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
+                    ? 'bg-[#121722] text-slate-100 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                    : 'bg-white text-slate-900 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                 }`}
               />
               <p className={`text-[11px] leading-snug ${mutedText}`}>

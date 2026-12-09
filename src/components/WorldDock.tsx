@@ -729,10 +729,10 @@ export function WorldDock({
                             actorSource: e.target.value as CastActorSource,
                           })
                         }
-                        className={`h-8 px-2 text-xs rounded-lg border ${
+                        className={`h-8 px-2 text-xs rounded-lg border border-border-control ${
                           isDarkSky
-                            ? 'bg-[#11141b] border-slate-700 text-slate-100 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
-                            : 'bg-white border-slate-300 text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
+                            ? 'bg-[#11141b] text-slate-100 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                            : 'bg-white text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                         }`}
                       >
                         {ACTOR_SOURCE_OPTIONS.map((opt) => (
@@ -860,10 +860,10 @@ export function WorldDock({
                                 customGlbClipIndex: Number(e.target.value),
                               })
                             }
-                            className={`h-7 px-1.5 text-[11px] rounded border ${
+                            className={`h-7 px-1.5 text-[11px] rounded border border-border-control ${
                               isDarkSky
-                                ? 'bg-[#11141b] border-slate-700 text-slate-100'
-                                : 'bg-white border-slate-300 text-slate-900'
+                                ? 'bg-[#11141b] text-slate-100'
+                                : 'bg-white text-slate-900'
                             }`}
                           >
                             {markGlbSlots[selectedMark.id]!.clipNames.map(
@@ -1311,10 +1311,10 @@ export function WorldDock({
                       ? 'Describe an outdoor world or film location (e.g., sunken jade canyon with brass aqueducts at sunset)...'
                       : 'Describe how to evolve this world (e.g., flood the valley into a twilight archipelago)...'
                   }
-                  className={`flex-1 min-w-[200px] h-9 px-3.5 text-sm rounded-lg border focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                  className={`flex-1 min-w-[200px] h-9 px-3.5 text-sm font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder focus-visible:outline-2 focus-visible:outline-blue-600 ${
                     isDarkSky
-                      ? 'bg-[#11141b] border-slate-700 text-slate-100 placeholder:text-slate-500'
-                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
+                      ? 'bg-[#11141b] text-slate-100'
+                      : 'bg-white text-slate-900'
                   }`}
                 />
 
@@ -1725,10 +1725,10 @@ export function WorldDock({
                     value={wireDraft}
                     onChange={(e) => setWireDraft(e.target.value)}
                     rows={4}
-                    className={`w-full rounded-xl border p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                    className={`w-full rounded-xl border border-border-control p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
                       isDarkSky
-                        ? 'bg-[#11141b] border-slate-700 text-slate-200'
-                        : 'bg-slate-50 border-slate-200 text-slate-800'
+                        ? 'bg-[#11141b] text-slate-200'
+                        : 'bg-slate-50 text-slate-800'
                     }`}
                   />
                   <div className="flex items-center justify-between gap-2">

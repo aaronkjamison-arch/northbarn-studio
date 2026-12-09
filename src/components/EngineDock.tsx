@@ -821,7 +821,7 @@ export function EngineDock({
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder="Describe ANY 3D game (space fighter, sky platformer, mech dungeon, hover racer)..."
                       aria-label="Describe universal 3D ECS game to synthesize"
-                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-border-control text-sm font-medium text-white placeholder:font-normal placeholder:text-text-placeholder focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
                     <div className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
                       <button
@@ -920,7 +920,7 @@ export function EngineDock({
                         onChange={(e) => setEcsWireDraft(e.target.value)}
                         rows={4}
                         aria-label="ECS-Wire source code"
-                        className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                        className="w-full rounded-lg bg-slate-950 border border-border-control p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                       />
                     </div>
                   )}
@@ -961,7 +961,7 @@ export function EngineDock({
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder="Describe any 3D physics sport, hockey variant, or arena rule twist..."
                       aria-label="Describe physics game to synthesize"
-                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-border-control text-sm font-medium text-white placeholder:font-normal placeholder:text-text-placeholder focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
                     <div className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
                       <button
@@ -1058,7 +1058,7 @@ export function EngineDock({
                         onChange={(e) => setWireDraft(e.target.value)}
                         rows={3}
                         aria-label="SPG-Wire source code"
-                        className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                        className="w-full rounded-lg bg-slate-950 border border-border-control p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                       />
                     </div>
                   )}
@@ -1260,7 +1260,7 @@ export function EngineDock({
                       onChange={(e) =>
                         setNewRuleTrigger(e.target.value as EcsTriggerKind)
                       }
-                      className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      className="px-2 py-1 rounded bg-slate-900 border border-border-control text-xs text-slate-200"
                     >
                       <option value="ON_COLLIDE">ON_COLLIDE</option>
                       <option value="ON_DESTROY">ON_DESTROY</option>
@@ -1270,7 +1270,7 @@ export function EngineDock({
                       aria-label="New rule subject"
                       value={newRuleSubject}
                       onChange={(e) => setNewRuleSubject(e.target.value)}
-                      className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      className="px-2 py-1 rounded bg-slate-900 border border-border-control text-xs text-slate-200"
                     >
                       <option value="player">player</option>
                       <option value="projectile">projectile</option>
@@ -1282,7 +1282,7 @@ export function EngineDock({
                       aria-label="New rule target"
                       value={newRuleTarget}
                       onChange={(e) => setNewRuleTarget(e.target.value)}
-                      className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      className="px-2 py-1 rounded bg-slate-900 border border-border-control text-xs text-slate-200"
                     >
                       <option value="enemy">enemy</option>
                       <option value="pickup">pickup</option>
@@ -1297,7 +1297,7 @@ export function EngineDock({
                       onChange={(e) =>
                         setNewRuleEffect(e.target.value as EcsEffectKind)
                       }
-                      className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                      className="px-2 py-1 rounded bg-slate-900 border border-border-control text-xs text-slate-200"
                     >
                       <option value="SCORE">SCORE</option>
                       <option value="DAMAGE">DAMAGE</option>
@@ -1313,7 +1313,7 @@ export function EngineDock({
                       min={1}
                       max={1000}
                       onChange={(e) => setNewRuleAmount(Number(e.target.value))}
-                      className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs font-mono-tabular text-slate-200"
+                      className="w-16 px-2 py-1 rounded bg-slate-900 border border-border-control text-xs font-mono-tabular text-slate-200"
                     />
                     <button
                       type="button"
