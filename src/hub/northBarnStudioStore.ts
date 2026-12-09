@@ -10,12 +10,367 @@ import {
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
 } from './shotPackGuardrails';
+import type { DeterministicAntiCheatSweepReport } from '../physics-engine/aiTrainer';
+import {
+  AGE_COACHING_TIERS,
+  HBHL_CLUBS,
+  type AgeCoachingTierId,
+  type HbhlClubBlueprint,
+} from '../physics-engine/hbhlData';
+import { GAME_TEMPLATES, type PhysicsGameGenome } from '../physics-engine/spgWire';
+import {
+  ECS_GAME_CARTRIDGES,
+  type EcsGameGenome,
+} from '../ecs-engine/ecsWire';
 
 export type IsolatedStudioId = 'film' | 'game' | 'app';
 export type JarvisScopeId = 'hub' | IsolatedStudioId;
 export type SnapDockTabId = 'jarvis' | 'references' | 'research' | 'tools';
 export type DirectorMode = 'co_direct' | 'one_shot';
 export type GameDivisionRuleFence = 'standard' | 'hbhl_sim' | 'pure_beef';
+export type GameStudioAgeTier = 'U10' | 'U14' | 'U18';
+
+export interface PersistedGameAntiCheatReceipt {
+  fingerprint: string;
+  auditedAtIso: string;
+  report: DeterministicAntiCheatSweepReport;
+}
+
+export type GameAuditValidityStatus = 'unaudited' | 'stale' | 'pass' | 'flagged';
+
+export interface GameAuditEvaluation {
+  status: GameAuditValidityStatus;
+  currentFingerprint: string;
+  receipt: PersistedGameAntiCheatReceipt | null;
+  isFreshPass: boolean;
+}
+
+export interface GameStudioEngineLaunchPayload {
+  engineMode: 'hbhl' | 'ecs';
+  engineTab: 'academy' | 'play';
+  activeClub: HbhlClubBlueprint;
+  ageTierId: AgeCoachingTierId;
+  engineTimeScale: number;
+  effectiveAssistPct: number;
+  effectiveGlideFriction: number;
+  gameGenome: PhysicsGameGenome;
+  ecsGenome: EcsGameGenome;
+  activePolicyPatch: {
+    reactionDelayMs: number;
+    physicsParityLocked: boolean;
+  };
+}
+
+export const DEFAULT_GAME_ICE_FRICTION = 0.985;
+export const DEFAULT_GAME_PASS_SNAP_ASSIST = 0;
+export const DEFAULT_GAME_AGE_TIER: GameStudioAgeTier = 'U14';
+
+function clampGameNum(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function normalizeGameIceFriction(value: unknown): number {
+  const num =
+    typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : DEFAULT_GAME_ICE_FRICTION;
+  return Number(clampGameNum(num, 0.96, 0.995).toFixed(3));
+}
+
+export function normalizeGameAgeTier(value: unknown): GameStudioAgeTier {
+  return value === 'U10' || value === 'U14' || value === 'U18'
+    ? value
+    : DEFAULT_GAME_AGE_TIER;
+}
+
+/**
+ * Returns the effective hidden assist percentage for Game Studio.
+ * Hard-locked to 0% whenever `gameRuleFence === 'hbhl_sim'`.
+ */
+export function getEffectiveGameAssistPct(
+  ruleFence: GameDivisionRuleFence,
+  passSnapAssist: unknown
+): number {
+  if (ruleFence === 'hbhl_sim') return 0;
+  const num =
+    typeof passSnapAssist === 'number' && Number.isFinite(passSnapAssist)
+      ? passSnapAssist
+      : DEFAULT_GAME_PASS_SNAP_ASSIST;
+  return Math.round(clampGameNum(num, 0, 25));
+}
+
+/**
+ * Computes a deterministic parameter fingerprint for the Game Studio anti-cheat audit.
+ * Any edit to selectedCartridgeOrClub, gameRuleFence, ageTier, iceFriction, or effective assist
+ * changes the fingerprint and immediately invalidates any prior receipt.
+ */
+export function computeGameAuditFingerprint(
+  room: Pick<
+    IsolatedStudioRoomState,
+    | 'selectedCartridgeOrClub'
+    | 'gameRuleFence'
+    | 'ageTier'
+    | 'iceFriction'
+    | 'passSnapAssist'
+  >
+): string {
+  const cartridge = (room.selectedCartridgeOrClub || '').trim();
+  const fence = room.gameRuleFence;
+  const tier = normalizeGameAgeTier(room.ageTier);
+  const friction = normalizeGameIceFriction(room.iceFriction).toFixed(3);
+  const assist = getEffectiveGameAssistPct(fence, room.passSnapAssist);
+  return `v1|cartridge=${cartridge}|fence=${fence}|tier=${tier}|friction=${friction}|assist=${assist}`;
+}
+
+/**
+ * Evaluates whether the persisted anti-cheat receipt matches current room parameters.
+ */
+export function evaluateGameAuditReceipt(
+  room: Pick<
+    IsolatedStudioRoomState,
+    | 'selectedCartridgeOrClub'
+    | 'gameRuleFence'
+    | 'ageTier'
+    | 'iceFriction'
+    | 'passSnapAssist'
+    | 'gameAuditReceipt'
+  >
+): GameAuditEvaluation {
+  const currentFingerprint = computeGameAuditFingerprint(room);
+  const receipt = room.gameAuditReceipt ?? null;
+  if (!receipt) {
+    return {
+      status: 'unaudited',
+      currentFingerprint,
+      receipt: null,
+      isFreshPass: false,
+    };
+  }
+  if (receipt.fingerprint !== currentFingerprint) {
+    return {
+      status: 'stale',
+      currentFingerprint,
+      receipt,
+      isFreshPass: false,
+    };
+  }
+  if (receipt.report.passed) {
+    return {
+      status: 'pass',
+      currentFingerprint,
+      receipt,
+      isFreshPass: true,
+    };
+  }
+  return {
+    status: 'flagged',
+    currentFingerprint,
+    receipt,
+    isFreshPass: false,
+  };
+}
+
+/**
+ * Returns whether Game Studio Stage 6 build sign-off is permitted.
+ * Non-game studios are unaffected; Game Studio requires a fresh passing sweep.
+ */
+export function canApproveGameStage6(
+  room: Pick<
+    IsolatedStudioRoomState,
+    | 'studioId'
+    | 'selectedCartridgeOrClub'
+    | 'gameRuleFence'
+    | 'ageTier'
+    | 'iceFriction'
+    | 'passSnapAssist'
+    | 'gameAuditReceipt'
+  >
+): boolean {
+  if (room.studioId !== 'game') return true;
+  return evaluateGameAuditReceipt(room).isFreshPass;
+}
+
+function resolveHbhlClubFromSelection(selection: string): HbhlClubBlueprint {
+  const trimmed = selection.trim();
+  const lower = trimmed.toLowerCase();
+
+  const direct = HBHL_CLUBS.find(
+    (club) =>
+      lower === club.abbr.toLowerCase() ||
+      lower === club.name.toLowerCase() ||
+      lower.includes(club.name.toLowerCase()) ||
+      new RegExp(`\\b${club.abbr.toLowerCase()}\\b`).test(lower)
+  );
+  if (direct) return direct;
+
+  if (
+    lower.includes('huskies') ||
+    lower.includes('hbh') ||
+    lower.includes('defensive') ||
+    lower.includes('box')
+  ) {
+    return HBHL_CLUBS.find((c) => c.abbr === 'OTT') ?? HBHL_CLUBS[0];
+  }
+  if (
+    lower.includes('barnstormers') ||
+    lower.includes('bsm') ||
+    lower.includes('royal road')
+  ) {
+    return HBHL_CLUBS.find((c) => c.abbr === 'TOR') ?? HBHL_CLUBS[0];
+  }
+
+  return HBHL_CLUBS[0];
+}
+
+function resolveEcsCartridgeFromSelection(selection: string): EcsGameGenome {
+  const trimmed = selection.trim();
+  const lower = trimmed.toLowerCase();
+
+  const direct = ECS_GAME_CARTRIDGES.find(
+    (c) =>
+      c.id.toLowerCase() === lower ||
+      c.name.toLowerCase() === lower ||
+      lower.includes(c.id.toLowerCase()) ||
+      lower.includes(c.name.toLowerCase())
+  );
+  if (direct) return direct;
+
+  if (
+    lower.includes('mech') ||
+    lower.includes('iron timber') ||
+    lower.includes('crypt') ||
+    lower.includes('dungeon')
+  ) {
+    return (
+      ECS_GAME_CARTRIDGES.find((c) => c.id === 'iron_crypt_tactics') ??
+      ECS_GAME_CARTRIDGES[0]
+    );
+  }
+  if (
+    lower.includes('starfighter') ||
+    lower.includes('viper') ||
+    lower.includes('space') ||
+    lower.includes('6dof')
+  ) {
+    return (
+      ECS_GAME_CARTRIDGES.find((c) => c.id === 'nebula_viper_6dof') ??
+      ECS_GAME_CARTRIDGES[0]
+    );
+  }
+  if (lower.includes('hover') || lower.includes('canyon')) {
+    return (
+      ECS_GAME_CARTRIDGES.find((c) => c.id === 'canyon_hover_raid') ??
+      ECS_GAME_CARTRIDGES[0]
+    );
+  }
+  if (lower.includes('platform') || lower.includes('sky') || lower.includes('spire')) {
+    return (
+      ECS_GAME_CARTRIDGES.find((c) => c.id === 'skyspire_ruins') ??
+      ECS_GAME_CARTRIDGES[0]
+    );
+  }
+
+  return ECS_GAME_CARTRIDGES[0];
+}
+
+/**
+ * Deterministic mapper from Game Studio room settings to the live 60fps engine payload.
+ * Enforces 0% hidden assist whenever `gameRuleFence === 'hbhl_sim'`.
+ */
+export function resolveGameStudioEngineLaunchPayload(
+  room: Pick<
+    IsolatedStudioRoomState,
+    | 'selectedCartridgeOrClub'
+    | 'gameRuleFence'
+    | 'ageTier'
+    | 'iceFriction'
+    | 'passSnapAssist'
+  >,
+  requestedDivision?: 'hbhl_sim' | 'pure_beef'
+): GameStudioEngineLaunchPayload {
+  const division: 'hbhl_sim' | 'pure_beef' =
+    requestedDivision ??
+    (room.gameRuleFence === 'hbhl_sim' ? 'hbhl_sim' : 'pure_beef');
+  const effectiveFence: GameDivisionRuleFence =
+    division === 'hbhl_sim' ? 'hbhl_sim' : room.gameRuleFence;
+
+  const engineMode: 'hbhl' | 'ecs' = division === 'hbhl_sim' ? 'hbhl' : 'ecs';
+  const engineTab: 'academy' | 'play' =
+    division === 'hbhl_sim' ? 'academy' : 'play';
+
+  const ageTier = normalizeGameAgeTier(room.ageTier);
+  const ageTierId: AgeCoachingTierId =
+    ageTier === 'U10' ? 'u11' : ageTier === 'U18' ? 'u18' : 'u14';
+  const tierSpec = AGE_COACHING_TIERS[ageTierId];
+
+  const iceRetention = normalizeGameIceFriction(room.iceFriction);
+  const effectiveGlideFriction = Number(
+    clampGameNum((1 - iceRetention) * 12, 0.08, 2.4).toFixed(3)
+  );
+  const effectiveAssistPct = getEffectiveGameAssistPct(
+    effectiveFence,
+    room.passSnapAssist
+  );
+
+  const activeClub = resolveHbhlClubFromSelection(room.selectedCartridgeOrClub);
+  const rivalClub =
+    HBHL_CLUBS.find(
+      (c) => c.abbr !== activeClub.abbr && c.styleGroup !== activeClub.styleGroup
+    ) ?? HBHL_CLUBS[1];
+
+  const speedScale =
+    ageTier === 'U10' ? 0.82 : ageTier === 'U18' ? 1.08 : 0.96;
+
+  const gameGenome: PhysicsGameGenome = structuredClone(GAME_TEMPLATES[0]);
+  gameGenome.homeTeam = { ...activeClub.palette };
+  gameGenome.awayTeam = { ...rivalClub.palette };
+  gameGenome.physics.glideFriction = effectiveGlideFriction;
+  gameGenome.actor.maxSpeed = Number(
+    clampGameNum(gameGenome.actor.maxSpeed * speedScale, 10, 28).toFixed(2)
+  );
+  gameGenome.rules.aiSkill = tierSpec.aiSkill;
+  if (effectiveAssistPct > 0) {
+    gameGenome.ball.magneticCarry = Number(
+      clampGameNum(
+        gameGenome.ball.magneticCarry + (effectiveAssistPct / 100) * 0.4,
+        0,
+        1
+      ).toFixed(3)
+    );
+  }
+
+  const baseEcs = resolveEcsCartridgeFromSelection(room.selectedCartridgeOrClub);
+  const ecsGenome: EcsGameGenome = structuredClone(baseEcs);
+  const ecsSpeedScale =
+    ageTier === 'U10' ? 0.86 : ageTier === 'U18' ? 1.06 : 0.96;
+  const frictionDelta = effectiveGlideFriction - 0.18;
+  ecsGenome.archetypes = ecsGenome.archetypes.map((arch) => {
+    if (arch.team !== 'player') return arch;
+    return {
+      ...arch,
+      speed: Number(clampGameNum(arch.speed * ecsSpeedScale, 6, 42).toFixed(2)),
+      drag: Number(
+        clampGameNum(arch.drag + frictionDelta * 0.5, 0.2, 6).toFixed(3)
+      ),
+    };
+  });
+
+  return {
+    engineMode,
+    engineTab,
+    activeClub,
+    ageTierId,
+    engineTimeScale: tierSpec.simTimeScale,
+    effectiveAssistPct,
+    effectiveGlideFriction,
+    gameGenome,
+    ecsGenome,
+    activePolicyPatch: {
+      reactionDelayMs: tierSpec.aiReactionMs,
+      physicsParityLocked: effectiveAssistPct === 0,
+    },
+  };
+}
 
 export const STUDIO_VISUAL_ASSETS = {
   starlightClearingHero:
@@ -833,9 +1188,13 @@ export interface IsolatedStudioRoomState {
   teaLocks: TeaStemLockRule[];
   frameAnnotations: FrameAnnotationStroke[];
   selectedDopMotion: string;
-  // Game-specific division rule fence
+  // Game-specific division rule fence, physics settings & fingerprinted audit receipt
   gameRuleFence: GameDivisionRuleFence;
   selectedCartridgeOrClub: string;
+  iceFriction: number;
+  passSnapAssist: number;
+  ageTier: GameStudioAgeTier;
+  gameAuditReceipt: PersistedGameAntiCheatReceipt | null;
   // App-specific dual-theme state
   appHeadline: string;
   appPrimaryCta: string;
@@ -1140,6 +1499,9 @@ export function approveStudioStage(
   const maxStages = STUDIO_STAGE_DEFINITIONS[studioId].length;
   const target = stageToApprove ?? room.activeStage;
   if (!isStudioStageUnlocked(room, target)) {
+    return state;
+  }
+  if (studioId === 'game' && target === maxStages && !canApproveGameStage6(room)) {
     return state;
   }
 
@@ -2427,6 +2789,10 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         selectedDopMotion: 'Slow 50mm Dolly Push-In (VACE 0.62)',
         gameRuleFence: 'standard',
         selectedCartridgeOrClub: '',
+        iceFriction: DEFAULT_GAME_ICE_FRICTION,
+        passSnapAssist: DEFAULT_GAME_PASS_SNAP_ASSIST,
+        ageTier: DEFAULT_GAME_AGE_TIER,
+        gameAuditReceipt: null,
         appHeadline: '',
         appPrimaryCta: '',
         appAccentHex: '#F59E0B',
@@ -2512,6 +2878,10 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         selectedDopMotion: 'Broadcast Overhead Follow Rig',
         gameRuleFence: 'hbhl_sim',
         selectedCartridgeOrClub: 'BSM · Barnstormers U14',
+        iceFriction: DEFAULT_GAME_ICE_FRICTION,
+        passSnapAssist: DEFAULT_GAME_PASS_SNAP_ASSIST,
+        ageTier: DEFAULT_GAME_AGE_TIER,
+        gameAuditReceipt: null,
         appHeadline: '',
         appPrimaryCta: '',
         appAccentHex: '#38BDF8',
@@ -2589,6 +2959,10 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         selectedDopMotion: 'Responsive 16:9 + 9:16 Split',
         gameRuleFence: 'standard',
         selectedCartridgeOrClub: '',
+        iceFriction: DEFAULT_GAME_ICE_FRICTION,
+        passSnapAssist: DEFAULT_GAME_PASS_SNAP_ASSIST,
+        ageTier: DEFAULT_GAME_AGE_TIER,
+        gameAuditReceipt: null,
         appHeadline:
           appPreset.appHeadline ??
           'Never Miss All-Aboard: Offline Ship Time vs. Port Buffer Clock',

@@ -109,11 +109,13 @@ import {
   approveStudioStage,
   autoFinishStudioStages,
   bounceBackStudioStage,
+  canApproveGameStage6,
   createInitialNorthBarnMultiStudioState,
   generateMultiAngleVaultSuite,
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
+  resolveGameStudioEngineLaunchPayload,
   selectStudioProjectPreset,
   STUDIO_STAGE_DEFINITIONS,
   STUDIO_VISUAL_ASSETS,
@@ -1375,11 +1377,42 @@ export default function App() {
 
   const handleApproveNbStage = useCallback(
     (studioId: IsolatedStudioId) => {
-      const next = approveStudioStage(nbStateRef.current, studioId);
+      const current = nbStateRef.current;
+      const room = current.studios[studioId];
+      if (
+        studioId === 'game' &&
+        room.activeStage === STUDIO_STAGE_DEFINITIONS.game.length &&
+        !canApproveGameStage6(room)
+      ) {
+        return;
+      }
+      const next = approveStudioStage(current, studioId);
+      if (next === current) return;
+      nbStateRef.current = next;
       setNbState(next);
       if (guardSqliteWrite()) {
         void persistRoomBlueprint(next.studios[studioId]);
       }
+    },
+    [guardSqliteWrite, persistRoomBlueprint]
+  );
+
+  const handleToggleStageMagicArm = useCallback(
+    (studioId: IsolatedStudioId, trickId: string): string | null => {
+      const current = nbStateRef.current;
+      const res = toggleArmedStageMagicTrick(current, studioId, trickId);
+      if (res.conflictError) {
+        return res.conflictError;
+      }
+      if (res.nextState === current) {
+        return null;
+      }
+      nbStateRef.current = res.nextState;
+      setNbState(res.nextState);
+      if (guardSqliteWrite()) {
+        void persistRoomBlueprint(res.nextState.studios[studioId]);
+      }
+      return null;
     },
     [guardSqliteWrite, persistRoomBlueprint]
   );
@@ -4325,17 +4358,12 @@ export default function App() {
                 void persistRoomBlueprint(updatedRoom);
               }
             }}
-            onToggleStageMagicArm={(studioId, trickId) => {
-              let errOut: string | null = null;
-              setNbState((prev) => {
-                const res = toggleArmedStageMagicTrick(prev, studioId, trickId);
-                errOut = res.conflictError;
-                return res.nextState;
-              });
-              return errOut;
-            }}
+            onToggleStageMagicArm={handleToggleStageMagicArm}
             onChangeGameRuleFence={(fence: GameDivisionRuleFence) =>
-              handleUpdateStudioRoom('game', { gameRuleFence: fence })
+              handleUpdateStudioRoom('game', {
+                gameRuleFence: fence,
+                ...(fence === 'hbhl_sim' ? { passSnapAssist: 0 } : {}),
+              })
             }
             onMarkOsProofDone={() =>
               setNbState((prev) => ({
@@ -4493,7 +4521,10 @@ export default function App() {
                   handleUpdateStudioRoom('game', { directorMode: mode })
                 }
                 onChangeRuleFence={(fence) =>
-                  handleUpdateStudioRoom('game', { gameRuleFence: fence })
+                  handleUpdateStudioRoom('game', {
+                    gameRuleFence: fence,
+                    ...(fence === 'hbhl_sim' ? { passSnapAssist: 0 } : {}),
+                  })
                 }
                 onOpenSnapTab={(tab) =>
                   setNbState((prev) => ({
@@ -4513,29 +4544,41 @@ export default function App() {
                 onAddVaultEntity={(ent) =>
                   handleAddStudioVaultEntity('game', ent)
                 }
+                onRemoveVaultEntity={(id) =>
+                  handleRemoveStudioVaultEntity('game', id)
+                }
+                onTogglePinVaultEntity={(id) =>
+                  handleTogglePinVaultEntity('game', id)
+                }
                 onInspectVaultEntity={(entity) =>
                   setInspectedVaultEntityKey({
                     studioId: entity.studioId,
                     entityId: entity.id,
                   })
                 }
-                onToggleStageMagicArm={(trickId) => {
-                  let errOut: string | null = null;
-                  setNbState((prev) => {
-                    const res = toggleArmedStageMagicTrick(
-                      prev,
-                      'game',
-                      trickId
-                    );
-                    errOut = res.conflictError;
-                    return res.nextState;
-                  });
-                  return errOut;
-                }}
+                onToggleStageMagicArm={(trickId) =>
+                  handleToggleStageMagicArm('game', trickId)
+                }
                 onLaunchLive60fpsEngine={(div) => {
+                  const launch = resolveGameStudioEngineLaunchPayload(
+                    nbStateRef.current.studios.game,
+                    div
+                  );
+                  setActiveClub(launch.activeClub);
+                  setAgeTierId(launch.ageTierId);
+                  setEngineTimeScale(launch.engineTimeScale);
+                  setShowPlaybookOverlay(
+                    AGE_COACHING_TIERS[launch.ageTierId].showPlaybookOverlay
+                  );
+                  setActivePolicy((prev) => ({
+                    ...prev,
+                    ...launch.activePolicyPatch,
+                  }));
+                  setGameGenome(launch.gameGenome);
+                  setEcsGenome(launch.ecsGenome);
+                  setEngineMode(launch.engineMode);
+                  setEngineTab(launch.engineTab);
                   setWorkspace('engine');
-                  setEngineMode(div === 'hbhl_sim' ? 'hbhl' : 'ecs');
-                  setEngineTab(div === 'hbhl_sim' ? 'academy' : 'play');
                 }}
                 onOpen3DSculptor={() => {
                   setWorkspace('asset');
