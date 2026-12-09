@@ -547,11 +547,15 @@ export function verifyShotPackArtifactReceipt(pack: {
     }
   }
 
-  const vace = Number(pack.recommendedVaceStrength ?? 0);
-  if (vace < 0.55 || vace > 0.85) {
+  const vace = Number(pack.recommendedVaceStrength ?? Number.NaN);
+  if (
+    !Number.isFinite(vace) ||
+    vace < VACE_STRENGTH_MIN ||
+    vace > VACE_STRENGTH_MAX
+  ) {
     return {
       valid: false,
-      reason: `VACE strength ${vace} violated [0.55, 0.85] hard restriction.`,
+      reason: `VACE strength ${String(pack.recommendedVaceStrength)} violated [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}] hard restriction.`,
     };
   }
 

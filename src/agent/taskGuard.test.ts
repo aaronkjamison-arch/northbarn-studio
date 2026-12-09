@@ -99,6 +99,28 @@ test('verifyShotPackArtifactReceipt rejects empty/synthetic frames and accepts v
     recommendedVaceStrength: 0.72,
   });
   assert.equal(realReceipt.valid, true);
+
+  for (const badVace of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    0.1,
+    0.96,
+    undefined,
+  ]) {
+    const badVaceReceipt = verifyShotPackArtifactReceipt({
+      startFrameDataUrl: validPng,
+      midFrameDataUrl: validPng,
+      endFrameDataUrl: validPng,
+      aovDepthNormalDataUrl: validPng,
+      recommendedVaceStrength: badVace,
+    });
+    assert.equal(
+      badVaceReceipt.valid,
+      false,
+      `Expected verifyShotPackArtifactReceipt to reject recommendedVaceStrength=${String(badVace)}`
+    );
+  }
 });
 
 test('enforceTaskGuardOnPlan aligns VACE, Ruskin intensity, and BPM bounds with shared shotPackGuardrails helpers', () => {

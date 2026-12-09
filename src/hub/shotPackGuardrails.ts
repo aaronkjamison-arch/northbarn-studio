@@ -242,7 +242,9 @@ export function validateNorthBarnShotPackV2(
     const validEnd =
       typeof endSec === 'number' &&
       Number.isFinite(endSec) &&
-      (validStart ? endSec >= startSec + MIN_SCENE_DURATION_SEC : endSec >= MIN_SCENE_DURATION_SEC);
+      (validStart
+        ? Number((endSec - startSec).toFixed(6)) >= MIN_SCENE_DURATION_SEC
+        : endSec >= MIN_SCENE_DURATION_SEC);
 
     if (!validStart) {
       violations.push({

@@ -190,6 +190,25 @@ test('shared guardrail clamps enforce VACE, BPM, Ruskin luminance, focal length,
   assert.equal(resolveSilentActingAllowSinging(true, 0), 0);
   assert.equal(resolveSilentActingAllowSinging(false, 1), 1);
   assert.equal(resolveSilentActingAllowSinging(false, 0), 0);
+
+  // Regression: IEEE-754 two-decimal boundary timings (e.g. 0.14 + 1 = 1.1400000000000001)
+  // normalized by normalizeShotPackTiming must always pass validateNorthBarnShotPackV2.
+  const stateForTiming = createInitialNorthBarnMultiStudioState();
+  for (let centisec = 0; centisec <= 3000; centisec += 1) {
+    const startSec = Number((centisec / 100).toFixed(2));
+    const endSec = Number((startSec + 1).toFixed(2));
+    const pack = buildRunPodAntigravityShotPack(stateForTiming.studios.film, {
+      ...stateForTiming.studios.film.filmScenes[0],
+      startSec,
+      endSec,
+    });
+    const check = validateNorthBarnShotPackV2(pack);
+    assert.equal(
+      check.valid,
+      true,
+      `Expected normalized timing [${startSec}, ${endSec}] to pass validation, got: ${JSON.stringify(check.violations)}`
+    );
+  }
 });
 
 test('validateNorthBarnShotPackV2 and validateWan22ShotPackV2 catch all out-of-bounds and structural violations', () => {
