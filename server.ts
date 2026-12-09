@@ -33,6 +33,11 @@ import {
   type VaceMotionPresetId,
 } from './src/cloud-gpu/cloudGpuBridge';
 import {
+  MAX_CLOUD_GPU_ARTIFACT_BYTES,
+  parseStrictContentLength,
+  readBoundedResponseBody,
+} from './src/cloud-gpu/artifactDownload';
+import {
   RUNPOD_NOT_CONFIGURED_REASON,
   buildRunpodStatusReport,
   queryRunpodMyselfGraphql,
@@ -1059,36 +1064,53 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         type: cleanType,
       });
 
+      const controller = new AbortController();
       const viewRes = await fetch(`${origin}/view?${params.toString()}`, {
         method: 'GET',
         headers: buildCloudGpuHeaders(origin),
         redirect: 'error',
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
       });
 
       if (!viewRes.ok) {
+        await viewRes.body?.cancel().catch(() => {});
         res.status(502).json({
           error: `ComfyUI /view returned HTTP ${viewRes.status}.`,
         });
         return;
       }
 
-      const contentLen = Number(viewRes.headers.get('content-length') || '0');
-      const MAX_ARTIFACT_BYTES = 120 * 1024 * 1024;
-      if (contentLen > MAX_ARTIFACT_BYTES) {
+      const MAX_ARTIFACT_BYTES = MAX_CLOUD_GPU_ARTIFACT_BYTES;
+      const contentLen = parseStrictContentLength(
+        viewRes.headers.get('content-length')
+      );
+      if (contentLen !== null && contentLen > MAX_ARTIFACT_BYTES) {
+        await viewRes.body?.cancel().catch(() => {});
+        controller.abort();
         res.status(413).json({
           error: 'Output artifact exceeds 120 MB proxy limit.',
         });
         return;
       }
 
-      const arrayBuf = await viewRes.arrayBuffer();
-      if (arrayBuf.byteLength > MAX_ARTIFACT_BYTES) {
+      const bodyResult = await readBoundedResponseBody(
+        viewRes.body,
+        MAX_ARTIFACT_BYTES,
+        controller
+      );
+      if (!bodyResult.ok) {
+        if (bodyResult.reason === 'empty_body') {
+          res.status(502).json({
+            error: 'ComfyUI /view returned an empty response body.',
+          });
+          return;
+        }
         res.status(413).json({
           error: 'Output artifact exceeds 120 MB proxy limit.',
         });
         return;
       }
+
       const lower = filename.toLowerCase();
       const contentType = lower.endsWith('.glb')
         ? 'model/gltf-binary'
@@ -1106,8 +1128,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         'Content-Disposition',
         `attachment; filename="${filename.replace(/"/g, '')}"`
       );
-      res.send(Buffer.from(arrayBuf));
+      res.send(bodyResult.buffer);
     } catch (err: unknown) {
+      if (res.headersSent) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to fetch output artifact from pod.';
       res.status(400).json({ error: msg });

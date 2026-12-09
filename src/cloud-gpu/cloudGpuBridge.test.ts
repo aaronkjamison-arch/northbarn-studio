@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   build48GbComfyWorkflow,
   build48GbPodBootstrapScript,
@@ -10,6 +17,11 @@ import {
   parseComfySystemStats,
   validateCloudGpuEndpoint,
 } from './cloudGpuBridge';
+import {
+  MAX_CLOUD_GPU_ARTIFACT_BYTES,
+  parseStrictContentLength,
+  readBoundedResponseBody,
+} from './artifactDownload';
 
 test('validateCloudGpuEndpoint enforces HTTPS allowlist and blocks private/metadata IPs', () => {
   const runpod = validateCloudGpuEndpoint('https://pod98abc-8188.proxy.runpod.net/system_stats');
@@ -220,6 +232,410 @@ test('validateCloudGpuEndpoint allows trusted same-pod loopback ComfyUI only whe
     validateCloudGpuEndpoint('http://192.168.1.55:8188', 'http://127.0.0.1:8188').ok,
     false
   );
+});
+
+test('parseStrictContentLength and readBoundedResponseBody enforce strict numeric parsing and incremental streaming caps', async () => {
+  assert.equal(parseStrictContentLength(null), null);
+  assert.equal(parseStrictContentLength(undefined), null);
+  assert.equal(parseStrictContentLength(''), null);
+  assert.equal(parseStrictContentLength('   '), null);
+  assert.equal(parseStrictContentLength('0'), 0);
+  assert.equal(parseStrictContentLength('  1048576  '), 1048576);
+  assert.equal(parseStrictContentLength('-1'), null);
+  assert.equal(parseStrictContentLength('12.34'), null);
+  assert.equal(parseStrictContentLength('1e6'), null);
+  assert.equal(parseStrictContentLength('100, 100'), null);
+  assert.equal(parseStrictContentLength('NaN'), null);
+  assert.equal(
+    parseStrictContentLength('999999999999999999999999999999'),
+    Infinity
+  );
+
+  // Null body is handled cleanly and aborts controller
+  const nullController = new AbortController();
+  const nullResult = await readBoundedResponseBody(null, 1024, nullController);
+  assert.deepEqual(nullResult, {
+    ok: false,
+    reason: 'empty_body',
+    bytesRead: 0,
+  });
+  assert.equal(nullController.signal.aborted, true);
+
+  // Exact boundary succeeds
+  const exactController = new AbortController();
+  const exactStream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(new Uint8Array([1, 2, 3, 4]));
+      ctrl.enqueue(new Uint8Array([5, 6]));
+      ctrl.close();
+    },
+  });
+  const exactResult = await readBoundedResponseBody(
+    exactStream,
+    6,
+    exactController
+  );
+  assert.equal(exactResult.ok, true);
+  if (exactResult.ok) {
+    assert.equal(exactResult.byteLength, 6);
+    assert.deepEqual(exactResult.buffer, Buffer.from([1, 2, 3, 4, 5, 6]));
+  }
+  assert.equal(exactController.signal.aborted, false);
+
+  // Exceeding limit aborts controller and cancels stream immediately
+  let cancelled = false;
+  let chunksPulled = 0;
+  const overController = new AbortController();
+  const overStream = new ReadableStream<Uint8Array>({
+    pull(ctrl) {
+      chunksPulled += 1;
+      ctrl.enqueue(new Uint8Array(4));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const overResult = await readBoundedResponseBody(
+    overStream,
+    10,
+    overController
+  );
+  assert.equal(overResult.ok, false);
+  if (!overResult.ok) {
+    assert.equal(overResult.reason, 'size_limit_exceeded');
+    assert.equal(overResult.bytesRead, 12);
+  }
+  assert.equal(overController.signal.aborted, true);
+  assert.equal(cancelled, true);
+  assert.ok(chunksPulled <= 4);
+});
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+function buildIsolatedServerEnv(
+  tmpDir: string,
+  overrides: Record<string, string>
+): NodeJS.ProcessEnv {
+  const emptyDotenvPath = path.join(tmpDir, '.env.empty');
+  fs.writeFileSync(emptyDotenvPath, '', 'utf8');
+
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      key.startsWith('NORTHBARN_') ||
+      key.startsWith('RUNPOD_') ||
+      key.startsWith('CLOUD_GPU_') ||
+      key === 'HOST' ||
+      key === 'K_SERVICE' ||
+      key === 'DOTENV_CONFIG_PATH'
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+
+  return {
+    ...env,
+    DOTENV_CONFIG_PATH: emptyDotenvPath,
+    ...overrides,
+  };
+}
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') {
+        srv.close(() => reject(new Error('Could not allocate free port')));
+        return;
+      }
+      const { port } = addr;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function bindTrustedLoopbackComfyServer(
+  handler: http.RequestListener
+): Promise<{ server: http.Server; port: number }> {
+  for (const candidatePort of [8189, 8188]) {
+    const server = http.createServer(handler);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(candidatePort, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+      return { server, port: candidatePort };
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EADDRINUSE') {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Both trusted loopback ComfyUI ports (8189, 8188) are in use.');
+}
+
+async function waitForServerReady(
+  port: number,
+  child: ChildProcessWithoutNullStreams,
+  timeoutMs = 15000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`Server exited prematurely with code ${child.exitCode}`);
+    }
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/auth/status`);
+      if (res.ok) return;
+    } catch {
+      // Server still starting
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for server on port ${port}`);
+}
+
+async function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+  if (child.exitCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+    }, 3000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.kill('SIGTERM');
+  });
+}
+
+test('POST /api/cloud-gpu/download-output streams valid artifacts with headers and aborts chunked oversized streams at 120 MiB', async () => {
+  const oneMibChunk = Buffer.alloc(1024 * 1024, 0x41);
+  const validPngPayload = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03, 0x04,
+  ]);
+  const validGlbPayload = Buffer.from([
+    0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef,
+  ]);
+
+  let chunkedBytesWritten = 0;
+  let chunkedAbortedEarly = false;
+  let headerOversizedBytesWritten = 0;
+
+  const { server: mockUpstream, port: upstreamPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      const filename = reqUrl.searchParams.get('filename') || '';
+
+      if (filename === 'valid_frame.png') {
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': String(validPngPayload.length),
+        });
+        res.end(validPngPayload);
+        return;
+      }
+
+      if (filename === 'valid_mesh.glb') {
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+        });
+        res.write(validGlbPayload.subarray(0, 4));
+        res.end(validGlbPayload.subarray(4));
+        return;
+      }
+
+      if (filename === 'declared_oversized.png') {
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': String(MAX_CLOUD_GPU_ARTIFACT_BYTES + 1),
+        });
+        res.flushHeaders();
+        // Wait briefly before writing so client can cancel on headers
+        const timer = setTimeout(() => {
+          if (!res.destroyed && !res.writableEnded) {
+            headerOversizedBytesWritten += oneMibChunk.length;
+            res.write(oneMibChunk);
+          }
+        }, 200);
+        res.on('close', () => {
+          clearTimeout(timer);
+        });
+        return;
+      }
+
+      if (filename === 'chunked_oversized.png') {
+        // Chunked transfer encoding: intentionally omit Content-Length
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+        });
+        const totalChunks = 135; // 135 MiB > 120 MiB cap
+        let chunksSent = 0;
+        let stopped = false;
+
+        const markAborted = () => {
+          if (chunksSent < totalChunks) {
+            chunkedAbortedEarly = true;
+          }
+          stopped = true;
+        };
+        res.on('close', markAborted);
+        res.on('error', markAborted);
+
+        const writeNext = () => {
+          while (!stopped && !res.destroyed && chunksSent < totalChunks) {
+            chunksSent += 1;
+            chunkedBytesWritten += oneMibChunk.length;
+            const ok = res.write(oneMibChunk);
+            if (!ok) {
+              res.once('drain', writeNext);
+              return;
+            }
+          }
+          if (!stopped && !res.destroyed && chunksSent >= totalChunks) {
+            res.end();
+          }
+        };
+        writeNext();
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not found');
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'northbarn-download-cap-')
+  );
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: upstreamOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // 1. Valid PNG artifact under 120 MiB succeeds with expected headers
+    const validPngRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'valid_frame.png',
+      }),
+    });
+    assert.equal(validPngRes.status, 200);
+    assert.equal(validPngRes.headers.get('content-type'), 'image/png');
+    assert.equal(validPngRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      validPngRes.headers.get('content-disposition'),
+      'attachment; filename="valid_frame.png"'
+    );
+    assert.deepEqual(
+      Buffer.from(await validPngRes.arrayBuffer()),
+      validPngPayload
+    );
+
+    // 2. Valid chunked GLB artifact under 120 MiB succeeds with expected headers
+    const validGlbRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'valid_mesh.glb',
+      }),
+    });
+    assert.equal(validGlbRes.status, 200);
+    assert.equal(validGlbRes.headers.get('content-type'), 'model/gltf-binary');
+    assert.equal(validGlbRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      validGlbRes.headers.get('content-disposition'),
+      'attachment; filename="valid_mesh.glb"'
+    );
+    assert.deepEqual(
+      Buffer.from(await validGlbRes.arrayBuffer()),
+      validGlbPayload
+    );
+
+    // 3. Declared Content-Length > 120 MiB returns HTTP 413 immediately
+    const declaredOverRes = await fetch(
+      `${baseUrl}/api/cloud-gpu/download-output`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: upstreamOrigin,
+          filename: 'declared_oversized.png',
+        }),
+      }
+    );
+    assert.equal(declaredOverRes.status, 413);
+    const declaredOverJson = (await declaredOverRes.json()) as {
+      error?: string;
+    };
+    assert.match(declaredOverJson.error ?? '', /120 MB/i);
+    assert.equal(headerOversizedBytesWritten, 0);
+
+    // 4. Chunked oversized response (no Content-Length) is aborted at 120 MiB boundary -> HTTP 413
+    const chunkedOverRes = await fetch(
+      `${baseUrl}/api/cloud-gpu/download-output`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: upstreamOrigin,
+          filename: 'chunked_oversized.png',
+        }),
+      }
+    );
+    assert.equal(chunkedOverRes.status, 413);
+    const chunkedOverJson = (await chunkedOverRes.json()) as { error?: string };
+    assert.match(chunkedOverJson.error ?? '', /120 MB/i);
+
+    // Give the mock upstream socket a brief moment to observe close
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(
+      chunkedAbortedEarly,
+      true,
+      'Expected upstream chunked stream to abort early before sending all 135 MiB'
+    );
+    assert.ok(
+      chunkedBytesWritten <= 128 * 1024 * 1024,
+      `Expected bytesWritten (${chunkedBytesWritten}) to stay <= 128 MiB`
+    );
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 
