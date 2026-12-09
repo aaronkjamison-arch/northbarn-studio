@@ -369,7 +369,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       onClick={() => setRefCategory(cat.id)}
                       className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                         refCategory === cat.id
-                          ? 'bg-[var(--color-accent-sky)] text-white'
+                          ? 'bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)]'
                           : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                       }`}
                     >
@@ -404,7 +404,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       setRefCategory('all');
                       setSearchQuery('');
                     }}
-                    className="min-h-[38px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-white text-xs font-bold"
+                    className="min-h-[38px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] text-xs font-bold"
                   >
                     Reset Filters
                   </button>
