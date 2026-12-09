@@ -8,8 +8,10 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   ContinuityImageRejectedError,
+  MAX_ROOM_EXTRA_BYTES,
   NorthBarnSqliteHubStore,
   RUNPOD_DEFAULT_DB_PATH,
+  RoomExtraValidationError,
   resolveNorthBarnDbPath,
   validateContinuityImageUrl,
   type PersistedStudioId,
@@ -683,6 +685,165 @@ test('server.ts persists film, game, and app rooms, continuity entities, and mem
   } finally {
     if (child1) await stopChild(child1);
     if (child2) await stopChild(child2);
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('upsertStudioRoom rejects oversized (>512 KiB) roomExtra with 413 and unserializable payloads with 400 while preserving existing rows', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-extra-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    store.upsertStudioRoom({
+      studioId: 'film',
+      projectTitle: 'Original Preserved Film Room',
+      roomExtra: {
+        guideVisible: true,
+        selectedCartridgeOrClub: 'Director Cut',
+        marker: 'must_survive_rejected_write',
+      },
+    });
+
+    // 1. Oversized roomExtra (> 524,288 bytes) -> 413
+    const oversizedPayload = { blob: 'x'.repeat(MAX_ROOM_EXTRA_BYTES + 1024) };
+    assert.throws(
+      () =>
+        store.upsertStudioRoom({
+          studioId: 'film',
+          projectTitle: 'Should Not Overwrite',
+          roomExtra: oversizedPayload,
+        }),
+      (err: unknown) =>
+        err instanceof RoomExtraValidationError &&
+        err.statusCode === 413 &&
+        typeof err.byteLength === 'number' &&
+        err.byteLength > MAX_ROOM_EXTRA_BYTES
+    );
+
+    // 2. Circular / unserializable object -> 400
+    const circular: Record<string, unknown> = { name: 'loop' };
+    circular.self = circular;
+    assert.throws(
+      () =>
+        store.upsertStudioRoom({
+          studioId: 'film',
+          projectTitle: 'Should Not Overwrite Circular',
+          roomExtra: circular,
+        }),
+      (err: unknown) =>
+        err instanceof RoomExtraValidationError && err.statusCode === 400
+    );
+
+    // 3. Invalid JSON string -> 400
+    assert.throws(
+      () =>
+        store.upsertStudioRoom({
+          studioId: 'film',
+          projectTitle: 'Should Not Overwrite Bad JSON',
+          roomExtra: '{not valid json',
+        }),
+      (err: unknown) =>
+        err instanceof RoomExtraValidationError && err.statusCode === 400
+    );
+
+    // Verify existing row and room_extra_json are completely preserved
+    const snap = store.loadSnapshot();
+    assert.equal(snap.rooms.length, 1);
+    assert.equal(snap.rooms[0]?.projectTitle, 'Original Preserved Film Room');
+    assert.deepEqual(JSON.parse(snap.rooms[0]?.roomExtraJson ?? '{}'), {
+      guideVisible: true,
+      selectedCartridgeOrClub: 'Director Cut',
+      marker: 'must_survive_rejected_write',
+    });
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PUT /api/hub/rooms/:studioId returns HTTP 413 for oversized roomExtra and HTTP 400 for invalid roomExtra without wiping existing room data', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-server-413-'));
+  const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+  let child: ChildProcessWithoutNullStreams | null = null;
+
+  try {
+    const port = await getFreePort();
+    child = spawnTsxServer(
+      buildIsolatedServerEnv(tmpDir, {
+        NODE_ENV: 'production',
+        HOST: '127.0.0.1',
+        PORT: String(port),
+        NORTHBARN_DB_PATH: dbPath,
+      })
+    );
+    let logs = '';
+    child.stdout.on('data', (chunk) => {
+      logs += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      logs += chunk.toString();
+    });
+
+    await waitForServerReady(port, child, () => logs);
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const initialSave = await fetch(`${baseUrl}/api/hub/rooms/film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectTitle: 'Preserved Across 413',
+        roomExtra: {
+          guideVisible: false,
+          marker: 'intact_before_413',
+        },
+      }),
+    });
+    assert.equal(initialSave.status, 200);
+
+    // Oversized roomExtra (> 512 KiB) must return 413 and preserve existing DB row
+    const oversizedRes = await fetch(`${baseUrl}/api/hub/rooms/film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectTitle: 'Wiped Title Should Not Persist',
+        roomExtra: {
+          huge: 'A'.repeat(MAX_ROOM_EXTRA_BYTES + 2048),
+        },
+      }),
+    });
+    assert.equal(oversizedRes.status, 413);
+    const oversizedBody = (await oversizedRes.json()) as { error?: string };
+    assert.match(oversizedBody.error ?? '', /524288|512 KiB/i);
+
+    // Malformed roomExtra string must return 400 and preserve existing DB row
+    const invalidRes = await fetch(`${baseUrl}/api/hub/rooms/film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectTitle: 'Bad JSON Title Should Not Persist',
+        roomExtra: '{broken_json',
+      }),
+    });
+    assert.equal(invalidRes.status, 400);
+
+    const stateRes = await fetch(`${baseUrl}/api/hub/state`);
+    assert.equal(stateRes.status, 200);
+    const snapshot = (await stateRes.json()) as SqliteHubSnapshot;
+    const filmRoom = snapshot.rooms.find((r) => r.studioId === 'film');
+    assert.ok(filmRoom);
+    assert.equal(filmRoom.projectTitle, 'Preserved Across 413');
+    assert.deepEqual(JSON.parse(filmRoom.roomExtraJson), {
+      guideVisible: false,
+      marker: 'intact_before_413',
+    });
+  } finally {
+    if (child) await stopChild(child);
     fs.rmSync(tmpDir, {
       recursive: true,
       force: true,

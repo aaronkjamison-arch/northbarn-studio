@@ -11,6 +11,13 @@ import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { StatusRegion } from '../ui/StatusRegion';
 import type { ClientSqliteHubStatus } from '../../hub/studioSqlitePersistence';
+import type { IsolatedStudioId } from '../../hub/northBarnStudioStore';
+
+const STUDIO_LABELS: Record<IsolatedStudioId, string> = {
+  film: 'Music & Video',
+  game: 'Game Studio',
+  app: 'App & Web',
+};
 
 export interface SqliteWalLogEntry {
   id: string;
@@ -25,9 +32,12 @@ export interface SqliteSyncInspectorDrawerProps {
   onClose: () => void;
   sqliteStatus: ClientSqliteHubStatus | null;
   sqliteSaveError: string | null;
+  sqliteErrorKind?: 'boot_load' | 'save' | null;
+  unsavedRoomStudios?: IsolatedStudioId[];
   readOnlyMode: boolean;
   onToggleReadOnlyMode: () => void;
   onRefreshStatus: () => Promise<void>;
+  onRetryPersistence?: () => Promise<void>;
   onDismissSaveError: () => void;
   onExportSnapshot: () => void;
   walLog: SqliteWalLogEntry[];
@@ -40,9 +50,12 @@ export function SqliteSyncInspectorDrawer({
   onClose,
   sqliteStatus,
   sqliteSaveError,
+  sqliteErrorKind = null,
+  unsavedRoomStudios = [],
   readOnlyMode,
   onToggleReadOnlyMode,
   onRefreshStatus,
+  onRetryPersistence,
   onDismissSaveError,
   onExportSnapshot,
   walLog,
@@ -57,19 +70,25 @@ export function SqliteSyncInspectorDrawer({
   if (!open) return null;
 
   const isError = Boolean(sqliteSaveError);
+  const isBootLoadError = sqliteErrorKind === 'boot_load';
+  const hasUnsavedRooms = unsavedRoomStudios.length > 0;
   const isOffline = sqliteStatus === null;
   const statusDotClass = isError
     ? 'bg-red-400'
-    : readOnlyMode || isOffline
+    : readOnlyMode || hasUnsavedRooms || isOffline
       ? 'bg-[var(--color-accent-container)]'
       : 'bg-[var(--color-status-emerald)]';
   const statusLabel = isError
-    ? 'WAL · Save Failed'
+    ? isBootLoadError
+      ? 'WAL · Load Failed'
+      : 'WAL · Save Failed'
     : readOnlyMode
       ? 'WAL · Read-Only'
-      : isOffline
-        ? 'WAL · Syncing'
-        : 'WAL · Synced';
+      : hasUnsavedRooms
+        ? `WAL · ${unsavedRoomStudios.length} Unsaved`
+        : isOffline
+          ? 'WAL · Syncing'
+          : 'WAL · Synced';
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -77,6 +96,22 @@ export function SqliteSyncInspectorDrawer({
     try {
       await onRefreshStatus();
       setFeedback('WAL status refreshed');
+      window.setTimeout(() => setFeedback(null), 2400);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleRetryAction = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if (onRetryPersistence) {
+        await onRetryPersistence();
+      } else {
+        await onRefreshStatus();
+      }
+      setFeedback(isBootLoadError ? 'Retry load attempted' : 'Retry save attempted');
       window.setTimeout(() => setFeedback(null), 2400);
     } finally {
       setRefreshing(false);
@@ -141,7 +176,7 @@ export function SqliteSyncInspectorDrawer({
             </button>
           </div>
 
-          {/* Honest Save Failed / Read-Only Banner inside Inspector */}
+          {/* Honest Save Failed / Boot Load Failed / Unsaved Draft Banner inside Inspector */}
           {sqliteSaveError && (
             <StatusRegion
               variant="alert"
@@ -154,7 +189,9 @@ export function SqliteSyncInspectorDrawer({
                 />
                 <div className="space-y-1 min-w-0">
                   <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                    SQLite Save Failed — Write Interrupted
+                    {isBootLoadError
+                      ? 'SQLite Boot Load Failed — Studio State Not Hydrated'
+                      : 'SQLite Save Failed — Write Interrupted'}
                   </p>
                   <p className="text-xs text-[var(--color-text-muted)] break-words">
                     {sqliteSaveError}
@@ -164,20 +201,51 @@ export function SqliteSyncInspectorDrawer({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleRefresh()}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  disabled={refreshing}
+                  onClick={() => void handleRetryAction()}
+                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
                 >
-                  Retry Status Check
+                  {isBootLoadError ? 'Retry Load' : 'Retry Save'}
                 </button>
                 <button
                   type="button"
                   onClick={onDismissSaveError}
                   className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
-                  Dismiss Alert
+                  Dismiss
                 </button>
               </div>
             </StatusRegion>
+          )}
+
+          {hasUnsavedRooms && (
+            <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[#F59E0B]/40 p-4 space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="w-4 h-4 text-[var(--color-accent-container)] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                    Unsaved Room Draft{unsavedRoomStudios.length > 1 ? 's' : ''}
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    Local edits pending SQLite persistence:{' '}
+                    {unsavedRoomStudios.map((id) => STUDIO_LABELS[id]).join(', ')}.
+                  </p>
+                </div>
+              </div>
+              {!sqliteSaveError && (
+                <button
+                  type="button"
+                  disabled={refreshing}
+                  onClick={() => void handleRetryAction()}
+                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
+                >
+                  Retry Save
+                </button>
+              )}
+            </div>
           )}
 
           {readOnlyMode && !sqliteSaveError && (

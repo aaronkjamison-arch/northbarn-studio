@@ -107,6 +107,93 @@ function clampStr(val: unknown, maxLen: number, fallback = ''): string {
 }
 
 export const MAX_INLINE_IMAGE_URL_CHARS = 262144;
+export const MAX_ROOM_EXTRA_BYTES = 524_288;
+
+/**
+ * Thrown when a studio room's roomExtra payload exceeds 512 KiB (HTTP 413)
+ * or cannot be serialized / parsed as a JSON object (HTTP 400).
+ * Existing database rows are preserved untouched.
+ */
+export class RoomExtraValidationError extends Error {
+  public readonly statusCode: 400 | 413;
+  public readonly byteLength?: number;
+
+  constructor(statusCode: 400 | 413, message: string, byteLength?: number) {
+    super(message);
+    this.name = 'RoomExtraValidationError';
+    this.statusCode = statusCode;
+    this.byteLength = byteLength;
+  }
+}
+
+export function serializeAndValidateRoomExtra(roomExtra: unknown): string {
+  if (roomExtra === undefined || roomExtra === null) {
+    return '{}';
+  }
+
+  if (typeof roomExtra === 'string') {
+    const byteLength = Buffer.byteLength(roomExtra, 'utf8');
+    if (byteLength > MAX_ROOM_EXTRA_BYTES) {
+      throw new RoomExtraValidationError(
+        413,
+        `roomExtra payload is ${byteLength} bytes (max ${MAX_ROOM_EXTRA_BYTES} bytes / 512 KiB). Existing room data was preserved.`,
+        byteLength
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(roomExtra);
+    } catch {
+      throw new RoomExtraValidationError(
+        400,
+        'roomExtra string is not valid JSON. Existing room data was preserved.'
+      );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new RoomExtraValidationError(
+        400,
+        'roomExtra JSON must represent a JSON object. Existing room data was preserved.'
+      );
+    }
+    return roomExtra;
+  }
+
+  if (typeof roomExtra !== 'object' || Array.isArray(roomExtra)) {
+    throw new RoomExtraValidationError(
+      400,
+      'roomExtra must be a serializable JSON object. Existing room data was preserved.'
+    );
+  }
+
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(roomExtra);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'unserializable value';
+    throw new RoomExtraValidationError(
+      400,
+      `roomExtra could not be serialized to JSON (${reason}). Existing room data was preserved.`
+    );
+  }
+
+  if (typeof serialized !== 'string') {
+    throw new RoomExtraValidationError(
+      400,
+      'roomExtra could not be serialized to JSON. Existing room data was preserved.'
+    );
+  }
+
+  const byteLength = Buffer.byteLength(serialized, 'utf8');
+  if (byteLength > MAX_ROOM_EXTRA_BYTES) {
+    throw new RoomExtraValidationError(
+      413,
+      `roomExtra payload is ${byteLength} bytes (max ${MAX_ROOM_EXTRA_BYTES} bytes / 512 KiB). Existing room data was preserved.`,
+      byteLength
+    );
+  }
+
+  return serialized;
+}
 
 /**
  * Thrown when a continuity sheet's imageUrl can't be stored as-is.
@@ -312,19 +399,7 @@ export class NorthBarnSqliteHubStore {
       VALID_RULE_FENCES.has(fenceRaw) ? fenceRaw : 'standard'
     ) as SqliteStudioRoomRecord['gameRuleFence'];
 
-    let roomExtraJson = '{}';
-    if (input.roomExtra && typeof input.roomExtra === 'object') {
-      try {
-        const serialized = JSON.stringify(input.roomExtra);
-        if (serialized.length <= 524288) {
-          roomExtraJson = serialized;
-        }
-      } catch {
-        roomExtraJson = '{}';
-      }
-    } else if (typeof input.roomExtra === 'string' && input.roomExtra.length <= 524288) {
-      roomExtraJson = input.roomExtra;
-    }
+    const roomExtraJson = serializeAndValidateRoomExtra(input.roomExtra);
 
     const updatedAt = new Date().toISOString();
     const record: SqliteStudioRoomRecord = {

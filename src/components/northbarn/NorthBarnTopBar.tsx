@@ -28,6 +28,8 @@ export interface NorthBarnTopBarProps {
   sqliteSavedCount?: number;
   sqliteHydrated?: boolean;
   sqliteSaveError?: string | null;
+  sqliteErrorKind?: 'boot_load' | 'save' | null;
+  unsavedRoomCount?: number;
   readOnlyMode?: boolean;
   sqliteInspectorOpen?: boolean;
   onOpenSqliteInspector?: () => void;
@@ -60,6 +62,8 @@ export function NorthBarnTopBar({
   sqliteSavedCount = 0,
   sqliteHydrated = true,
   sqliteSaveError = null,
+  sqliteErrorKind = null,
+  unsavedRoomCount = 0,
   readOnlyMode = false,
   sqliteInspectorOpen = false,
   onOpenSqliteInspector,
@@ -69,19 +73,34 @@ export function NorthBarnTopBar({
   runpodOpen = false,
   onOpenRunpodGpu,
 }: NorthBarnTopBarProps) {
+  const hasUnsavedRooms = unsavedRoomCount > 0;
   const sqliteDotClass = sqliteSaveError
     ? 'bg-red-400'
-    : readOnlyMode || !sqliteHydrated
+    : readOnlyMode || hasUnsavedRooms || !sqliteHydrated
       ? 'bg-[var(--color-accent-container)]'
       : 'bg-[var(--color-status-emerald)]';
 
   const sqliteStatusText = sqliteSaveError
-    ? 'SQLite WAL · Save Failed'
+    ? sqliteErrorKind === 'boot_load'
+      ? 'SQLite WAL · Load Failed'
+      : 'SQLite WAL · Save Failed'
     : readOnlyMode
       ? 'SQLite WAL · Read-Only'
-      : sqliteHydrated
-        ? `SQLite WAL · ${sqliteSavedCount} saved`
-        : 'SQLite WAL · Syncing…';
+      : hasUnsavedRooms
+        ? `SQLite WAL · ${unsavedRoomCount} Unsaved`
+        : sqliteHydrated
+          ? `SQLite WAL · ${sqliteSavedCount} saved`
+          : 'SQLite WAL · Syncing…';
+
+  const sqliteCompactLabel = sqliteSaveError
+    ? sqliteErrorKind === 'boot_load'
+      ? 'Load Failed'
+      : 'Save Failed'
+    : readOnlyMode
+      ? 'Read-Only'
+      : hasUnsavedRooms
+        ? 'Unsaved'
+        : 'WAL';
 
   if (activeRoute === 'hub' || !activeRoom) {
     return (
@@ -166,9 +185,11 @@ export function NorthBarnTopBar({
                 className={`min-h-[44px] inline-flex items-center gap-2 px-3 rounded-full bg-[var(--color-surface-low)] border text-xs font-medium tabular-nums transition-colors ${FOCUS_RING} ${
                   sqliteSaveError
                     ? 'border-red-400/60 text-red-400'
-                    : sqliteInspectorOpen
-                      ? 'border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
-                      : 'border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
+                    : hasUnsavedRooms
+                      ? 'border-[var(--color-accent-container)]/60 text-[var(--color-accent-primary)]'
+                      : sqliteInspectorOpen
+                        ? 'border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
+                        : 'border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
                 }`}
               >
                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sqliteDotClass}`} />
@@ -401,10 +422,18 @@ export function NorthBarnTopBar({
             onClick={onOpenSqliteInspector}
             aria-label="Open SQLite Sync Inspector"
             title={sqliteStatusText}
-            className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] inline-flex items-center justify-center gap-1.5 transition-colors ${FOCUS_RING}`}
+            className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${FOCUS_RING} ${
+              sqliteSaveError
+                ? 'border-red-400/60 text-red-400'
+                : hasUnsavedRooms
+                  ? 'border-[var(--color-accent-container)]/60 text-[var(--color-accent-primary)]'
+                  : 'border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
+            }`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${sqliteDotClass}`} />
-            <span className="hidden xl:inline">WAL</span>
+            <span className={sqliteSaveError || hasUnsavedRooms ? 'inline' : 'hidden xl:inline'}>
+              {sqliteCompactLabel}
+            </span>
           </button>
         )}
 

@@ -56,6 +56,7 @@ import {
 import { evaluateFilmSceneContinuity } from './src/hub/northBarnStudioStore';
 import {
   ContinuityImageRejectedError,
+  RoomExtraValidationError,
   getSharedNorthBarnSqliteStore,
 } from './src/hub/sqliteHubDb';
 import { randomBytes } from 'node:crypto';
@@ -1955,9 +1956,11 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       });
       res.json({ ok: true, room: saved, status: sqliteStore.getStatus() });
     } catch (err: unknown) {
+      const statusCode =
+        err instanceof RoomExtraValidationError ? err.statusCode : 400;
       const msg =
         err instanceof Error ? err.message : 'Failed to save studio room.';
-      res.status(400).json({ error: msg });
+      res.status(statusCode).json({ error: msg });
     }
   });
 
