@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -7,11 +9,16 @@ import {
   AppWebStudioWorkspace,
   buildAppBrandSvgMarkup,
   buildDualThemeBundleHtml,
+  classifyWcagContrast,
+  computeAppThemeContrastAudit,
+  computeRelativeLuminance,
+  computeWcagContrastRatio,
   DEFAULT_APP_ACCENT_HEX,
   escapeHtmlSvg,
   sanitizeAccentHex,
   type SvgBadgeShape,
 } from './AppWebStudioWorkspace';
+import { GameStudioWorkspace } from './GameStudioWorkspace';
 
 test('escapeHtmlSvg escapes <, >, &, double quotes, and single quotes', () => {
   const payload = `<script>alert("xss" & 'boom')</script>`;
@@ -182,4 +189,129 @@ test('AppWebStudioWorkspace renders sanitized accent hex and escaped SVG data UR
   );
   assert.ok(!decodedSvg.includes('<script>'), 'decoded SVG data URL must not contain <script>');
   assert.equal(decodedSvg.match(/<\/svg>/g)?.length, 1, 'decoded SVG must have only one </svg>');
+});
+
+test('WCAG contrast helpers compute real luminance, ratios, and grades from appAccentHex', () => {
+  assert.equal(computeRelativeLuminance('#000000'), 0);
+  assert.equal(computeRelativeLuminance('#FFFFFF'), 1);
+  assert.equal(computeWcagContrastRatio('#FFFFFF', '#000000'), 21);
+  assert.equal(classifyWcagContrast(7.1), 'AAA');
+  assert.equal(classifyWcagContrast(4.5), 'AA');
+  assert.equal(classifyWcagContrast(3.2), 'AA Large');
+  assert.equal(classifyWcagContrast(2.1), 'Fail');
+
+  const amberAudit = computeAppThemeContrastAudit('#F59E0B');
+  assert.equal(amberAudit.accentHex, '#F59E0B');
+  assert.ok(amberAudit.obsidianDarkText.ratio > 17);
+  assert.equal(amberAudit.obsidianDarkText.grade, 'AAA');
+  assert.ok(amberAudit.sunlightPaperText.ratio > 16);
+  assert.equal(amberAudit.sunlightPaperText.grade, 'AAA');
+  assert.ok(amberAudit.accentCtaButton.ratio >= 9);
+  assert.equal(amberAudit.accentCtaButton.passesAa, true);
+
+  const darkIndigoAudit = computeAppThemeContrastAudit('#1E1B4B');
+  assert.ok(darkIndigoAudit.accentCtaButton.ratio < 3);
+  assert.equal(darkIndigoAudit.accentCtaButton.grade, 'Fail');
+  assert.equal(darkIndigoAudit.accentCtaButton.passesAa, false);
+  assert.ok(darkIndigoAudit.accentOnLight.ratio > 10);
+  assert.equal(darkIndigoAudit.accentOnLight.grade, 'AAA');
+});
+
+test('App Stage 6 renders computed WCAG ratios from appAccentHex and Stage 7 renders interactive tabs and CTA buttons', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  const stage6SkyMarkup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: {
+        ...initialState.studios.app,
+        activeStage: 6,
+        appAccentHex: '#38BDF8',
+      },
+      ...baseHandlers,
+    })
+  );
+  const skyAudit = computeAppThemeContrastAudit('#38BDF8');
+  assert.ok(
+    stage6SkyMarkup.includes(`${skyAudit.accentCtaButton.ratio.toFixed(2)}:1`),
+    'Stage 6 must display real computed CTA contrast ratio for #38BDF8'
+  );
+  assert.ok(
+    !stage6SkyMarkup.includes('15.8:1'),
+    'Stage 6 must not display stale hardcoded 15.8:1 ratio'
+  );
+
+  const stage7Markup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: {
+        ...initialState.studios.app,
+        activeStage: 7,
+      },
+      ...baseHandlers,
+    })
+  );
+  assert.ok(stage7Markup.includes('role="tablist"'));
+  assert.ok(stage7Markup.includes('role="tab"'));
+  assert.ok(stage7Markup.includes('data-testid="stage7-desktop-cta"'));
+  assert.ok(stage7Markup.includes('data-testid="stage7-mobile-cta"'));
+});
+
+test('Game and App Studios render PNG/JPEG/WEBP vault upload inputs and contain zero stock image fallbacks', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+
+  const appStage2Markup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 2 },
+      onUpdateRoom: () => {},
+      onSelectDirectorMode: () => {},
+      onOpenSnapTab: () => {},
+      onAskJarvisQuickPrompt: () => {},
+      onAutoFinishAllStages: () => {},
+      onApproveCurrentStage: () => {},
+      onBounceBackStage: () => {},
+      onAddVaultEntity: () => {},
+    })
+  );
+  assert.ok(appStage2Markup.includes('data-testid="app-vault-image-input"'));
+  assert.ok(appStage2Markup.includes('accept="image/png,image/jpeg,image/webp"'));
+
+  const gameStage2Markup = renderToStaticMarkup(
+    React.createElement(GameStudioWorkspace, {
+      room: { ...initialState.studios.game, activeStage: 2 },
+      onUpdateRoom: () => {},
+      onSelectDirectorMode: () => {},
+      onChangeRuleFence: () => {},
+      onOpenSnapTab: () => {},
+      onAskJarvisQuickPrompt: () => {},
+      onAutoFinishAllStages: () => {},
+      onApproveCurrentStage: () => {},
+      onBounceBackStage: () => {},
+      onAddVaultEntity: () => {},
+      onToggleStageMagicArm: () => null,
+      onLaunchLive60fpsEngine: () => {},
+      onOpen3DSculptor: () => {},
+    })
+  );
+  assert.ok(gameStage2Markup.includes('data-testid="game-vault-image-input"'));
+  assert.ok(gameStage2Markup.includes('accept="image/png,image/jpeg,image/webp"'));
+
+  const appSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/AppWebStudioWorkspace.tsx'),
+    'utf8'
+  );
+  const gameSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/GameStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.ok(!appSource.includes('propAmberLantern'), 'AppWebStudioWorkspace must not use propAmberLantern fallback');
+  assert.ok(!gameSource.includes('castTwilightRanger'), 'GameStudioWorkspace must not use castTwilightRanger fallback');
 });

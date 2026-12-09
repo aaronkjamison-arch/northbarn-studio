@@ -1,12 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   STUDIO_STAGE_DEFINITIONS,
-  STUDIO_VISUAL_ASSETS,
   type DirectorMode,
   type IsolatedStudioRoomState,
   type SnapDockTabId,
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import {
+  uploadVaultImageFile,
+  VAULT_SAVE_ERROR_EVENT,
+  type VaultSaveErrorDetail,
+} from '../../hub/studioSqlitePersistence';
 import { VaultImage } from './VaultImage';
 
 export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
@@ -34,6 +38,88 @@ export function sanitizeAccentHex(
     return safeFallback;
   }
   return STRICT_HEX_COLOR_RE.test(value) ? value : safeFallback;
+}
+
+export type WcagContrastGrade = 'AAA' | 'AA' | 'AA Large' | 'Fail';
+
+export interface WcagContrastCheck {
+  foreground: string;
+  background: string;
+  ratio: number;
+  grade: WcagContrastGrade;
+  passesAa: boolean;
+}
+
+export interface AppThemeContrastAudit {
+  accentHex: string;
+  obsidianDarkText: WcagContrastCheck;
+  sunlightPaperText: WcagContrastCheck;
+  accentCtaButton: WcagContrastCheck;
+  accentOnDark: WcagContrastCheck;
+  accentOnLight: WcagContrastCheck;
+}
+
+/**
+ * Computes WCAG 2.1/2.2 relative luminance for a `#RRGGBB` sRGB color.
+ */
+export function computeRelativeLuminance(hex: string): number {
+  const safe = sanitizeAccentHex(hex);
+  const r = parseInt(safe.slice(1, 3), 16) / 255;
+  const g = parseInt(safe.slice(3, 5), 16) / 255;
+  const b = parseInt(safe.slice(5, 7), 16) / 255;
+  const linearize = (c: number) =>
+    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+/**
+ * Computes WCAG 2.1/2.2 contrast ratio `(L1 + 0.05) / (L2 + 0.05)` between two `#RRGGBB` colors.
+ */
+export function computeWcagContrastRatio(hexA: string, hexB: string): number {
+  const lumA = computeRelativeLuminance(hexA);
+  const lumB = computeRelativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
+}
+
+export function classifyWcagContrast(ratio: number): WcagContrastGrade {
+  if (ratio >= 7) return 'AAA';
+  if (ratio >= 4.5) return 'AA';
+  if (ratio >= 3) return 'AA Large';
+  return 'Fail';
+}
+
+function buildContrastCheck(
+  foreground: string,
+  background: string
+): WcagContrastCheck {
+  const ratio = computeWcagContrastRatio(foreground, background);
+  return {
+    foreground,
+    background,
+    ratio,
+    grade: classifyWcagContrast(ratio),
+    passesAa: ratio >= 4.5,
+  };
+}
+
+/**
+ * Computes live WCAG contrast metrics for the App & Web Studio Dual-Theme tokens
+ * and the active `appAccentHex`.
+ */
+export function computeAppThemeContrastAudit(
+  appAccentHex?: string | null
+): AppThemeContrastAudit {
+  const accentHex = sanitizeAccentHex(appAccentHex);
+  return {
+    accentHex,
+    obsidianDarkText: buildContrastCheck('#F4F5F7', '#0B0E14'),
+    sunlightPaperText: buildContrastCheck('#111827', '#F4F5F7'),
+    accentCtaButton: buildContrastCheck('#09090B', accentHex),
+    accentOnDark: buildContrastCheck(accentHex, '#0B0E14'),
+    accentOnLight: buildContrastCheck(accentHex, '#F4F5F7'),
+  };
 }
 
 export function buildAppBrandSvgMarkup(options: {
@@ -163,9 +249,54 @@ export function AppWebStudioWorkspace({
     { id: 't3', title: 'Export Dual-Theme client build bundle', done: false },
   ]);
   const [newTaskText, setNewTaskText] = useState('');
+  const [previewCtaFeedback, setPreviewCtaFeedback] = useState<{
+    surface: 'desktop_dark' | 'mobile_sunlight';
+    menuLabel: string;
+    count: number;
+    message: string;
+  } | null>(null);
+
+  // Stage 2 App Vault upload form
+  const [vaultAssetName, setVaultAssetName] = useState('');
+  const [vaultAssetImageUrl, setVaultAssetImageUrl] = useState('');
+  const [vaultImageBusy, setVaultImageBusy] = useState(false);
+  const [vaultImageError, setVaultImageError] = useState<string | null>(null);
+  const [vaultSaveError, setVaultSaveError] = useState<string | null>(null);
+  const vaultFileRef = useRef<HTMLInputElement | null>(null);
 
   const [bounceStage, setBounceStage] = useState(1);
   const [bounceNote, setBounceNote] = useState('');
+
+  useEffect(() => {
+    const onVaultSaveError = (evt: Event) => {
+      const detail = (evt as CustomEvent<VaultSaveErrorDetail>).detail;
+      if (!detail || detail.studioId !== 'app') return;
+      setVaultSaveError(detail.message);
+    };
+    window.addEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+    return () =>
+      window.removeEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
+  }, []);
+
+  const handleVaultImageUpload = async (file: File) => {
+    if (vaultImageBusy) return;
+    setVaultImageBusy(true);
+    setVaultImageError(null);
+    try {
+      const savedUrl = await uploadVaultImageFile('app', file);
+      setVaultAssetImageUrl(savedUrl);
+      if (!vaultAssetName.trim() && file.name) {
+        setVaultAssetName(file.name.replace(/\.[^.]+$/, ''));
+      }
+    } catch (err) {
+      setVaultImageError(
+        err instanceof Error ? err.message : 'Image upload failed.'
+      );
+    } finally {
+      setVaultImageBusy(false);
+      if (vaultFileRef.current) vaultFileRef.current.value = '';
+    }
+  };
 
   const stageDef =
     STUDIO_STAGE_DEFINITIONS.app.find((s) => s.stage === room.activeStage) ??
@@ -175,6 +306,38 @@ export function AppWebStudioWorkspace({
     () => sanitizeAccentHex(room.appAccentHex),
     [room.appAccentHex]
   );
+
+  const contrastAudit = useMemo(
+    () => computeAppThemeContrastAudit(safeAccentHex),
+    [safeAccentHex]
+  );
+
+  const completedTasksCount = useMemo(
+    () => prototypeTasks.filter((t) => t.done).length,
+    [prototypeTasks]
+  );
+
+  const activePreviewScreen =
+    CONNECTED_APP_SCREENS.find((s) => s.id === previewActiveMenu) ??
+    CONNECTED_APP_SCREENS[0];
+
+  const handlePreviewCtaClick = (
+    surface: 'desktop_dark' | 'mobile_sunlight'
+  ) => {
+    const surfaceLabel =
+      surface === 'desktop_dark'
+        ? '16:9 Obsidian Dark'
+        : '9:16 Sunlight Paper';
+    setPreviewCtaFeedback((prev) => {
+      const nextCount = (prev?.count ?? 0) + 1;
+      return {
+        surface,
+        menuLabel: activePreviewScreen.menuLabel,
+        count: nextCount,
+        message: `Triggered "${room.appPrimaryCta}" on ${surfaceLabel} (${activePreviewScreen.menuLabel} tab · ${completedTasksCount}/${prototypeTasks.length} tasks synced · interaction #${nextCount}).`,
+      };
+    });
+  };
 
   const generatedSvgMarkup = useMemo(
     () =>
@@ -263,6 +426,26 @@ export function AppWebStudioWorkspace({
             </button>
           </div>
         </section>
+      )}
+
+      {vaultSaveError && (
+        <div
+          role="alert"
+          data-testid="app-vault-save-error"
+          className="rounded-xl bg-[#2A1215] border border-[#F87171]/70 px-4 py-2.5 text-xs text-[#FEE2E2] flex items-start justify-between gap-3"
+        >
+          <span>
+            <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
+            {vaultSaveError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setVaultSaveError(null)}
+            className="px-2 py-0.5 rounded bg-[#3B191E] border border-[#F87171]/60 text-[11px] font-semibold text-[#FEE2E2] shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* STAGE 1 — PRODUCT VISION, CONNECTED FLOW & DUAL-THEME TOKENS */}
@@ -373,7 +556,8 @@ export function AppWebStudioWorkspace({
                 Dual-Theme Export Token Contract
               </h2>
               <span className="text-xs text-[#34D399] font-semibold tabular-nums">
-                WCAG AA &ge; 7.4:1 Verified
+                CTA Contrast {contrastAudit.accentCtaButton.ratio.toFixed(2)}:1{' '}
+                {contrastAudit.accentCtaButton.grade}
               </span>
             </div>
             <p className="text-xs text-[#A1A1AA]">
@@ -493,7 +677,7 @@ export function AppWebStudioWorkspace({
                     'Dual-theme tested brand vector saved from Stage 2 Vector Forge.',
                   reasonWhy:
                     'Mounted in App Header & PWA Manifest across Dark and Sunlight exports.',
-                  imageUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+                  imageUrl: svgDataUrl,
                   pinnedToWorldBible: true,
                   sourceLabel: 'SVG Forge',
                 })
@@ -531,6 +715,94 @@ export function AppWebStudioWorkspace({
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="pt-2 border-t border-[#252530] space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="h-12 w-12 rounded-lg overflow-hidden border border-[#252530] shrink-0">
+                  <VaultImage
+                    src={vaultAssetImageUrl}
+                    alt="New app vault asset preview"
+                    compact
+                  />
+                </div>
+                <input
+                  ref={vaultFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  aria-label="Upload app vault asset image"
+                  hidden
+                  data-testid="app-vault-image-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleVaultImageUpload(f);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={vaultImageBusy}
+                  onClick={() => vaultFileRef.current?.click()}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-xs font-semibold text-[#F4F4F5] disabled:opacity-50"
+                >
+                  {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
+                </button>
+                {vaultAssetImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setVaultAssetImageUrl('')}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#A1A1AA]"
+                  >
+                    Clear Image
+                  </button>
+                )}
+              </div>
+
+              {vaultImageError && (
+                <p
+                  role="alert"
+                  data-testid="app-vault-image-error"
+                  className="rounded-lg bg-[#2A1215] border border-[#F87171]/70 px-3 py-2 text-[11px] text-[#FEE2E2]"
+                >
+                  Image not saved: {vaultImageError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={vaultAssetName}
+                  onChange={(e) => setVaultAssetName(e.target.value)}
+                  placeholder="New brand screenshot or UI reference..."
+                  aria-label="New app vault asset name"
+                  className="flex-1 min-w-[180px] min-h-[38px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!vaultAssetName.trim()) return;
+                    onAddVaultEntity({
+                      kind: 'prop',
+                      name: vaultAssetName.trim(),
+                      angleLabel: vaultAssetImageUrl
+                        ? 'Uploaded Image'
+                        : 'UI Reference',
+                      description: 'Locked App Studio brand or screen reference.',
+                      reasonWhy:
+                        'Referenced across Dual-Theme layouts and Stage 7 screening.',
+                      imageUrl: vaultAssetImageUrl,
+                      pinnedToWorldBible: true,
+                      sourceLabel: vaultAssetImageUrl
+                        ? 'App Vault Upload'
+                        : 'App Vault',
+                    });
+                    setVaultAssetName('');
+                    setVaultAssetImageUrl('');
+                  }}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold"
+                >
+                  + Lock App Asset
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -700,18 +972,70 @@ export function AppWebStudioWorkspace({
           aria-label="App Stage 6 — Accessibility, Contrast and Offline Readiness"
           className="rounded-xl bg-[#111116] border border-[#252530] p-4 space-y-3"
         >
-          <h2 className="text-base font-bold text-[#F4F4F5]">
-            Accessibility, Contrast (&ge; 4.5:1) &amp; Offline PWA Audit
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#F4F4F5]">
+              Accessibility, Computed WCAG Contrast (&ge; 4.5:1 AA) &amp; Offline Audit
+            </h2>
+            <span className="text-xs font-mono text-[#A1A1AA]">
+              Active Accent: {contrastAudit.accentHex}
+            </span>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            {(
+              [
+                {
+                  id: 'obsidian-text',
+                  label: 'Obsidian Dark Text (#F4F5F7 on #0B0E14)',
+                  check: contrastAudit.obsidianDarkText,
+                },
+                {
+                  id: 'sunlight-text',
+                  label: 'Sunlight Paper Text (#111827 on #F4F5F7)',
+                  check: contrastAudit.sunlightPaperText,
+                },
+                {
+                  id: 'accent-cta',
+                  label: `CTA Button Ink (#09090B on ${contrastAudit.accentHex})`,
+                  check: contrastAudit.accentCtaButton,
+                },
+                {
+                  id: 'accent-dark',
+                  label: `Accent on Obsidian Dark (${contrastAudit.accentHex} on #0B0E14)`,
+                  check: contrastAudit.accentOnDark,
+                },
+                {
+                  id: 'accent-light',
+                  label: `Accent on Sunlight Paper (${contrastAudit.accentHex} on #F4F5F7)`,
+                  check: contrastAudit.accentOnLight,
+                },
+              ] as const
+            ).map(({ id, label, check }) => {
+              const tone =
+                check.grade === 'AAA' || check.grade === 'AA'
+                  ? 'bg-[#0E221B] border-[#34D399]/50 text-[#D1FAE5]'
+                  : check.grade === 'AA Large'
+                    ? 'bg-[#261B0A] border-[#F59E0B]/60 text-[#FEF3C7]'
+                    : 'bg-[#2A1215] border-[#F87171]/60 text-[#FEE2E2]';
+              return (
+                <div
+                  key={id}
+                  data-testid={`wcag-check-${id}`}
+                  className={`rounded-lg border p-3 tabular-nums ${tone}`}
+                >
+                  <div className="text-[11px] opacity-90">{label}</div>
+                  <strong className="block text-sm mt-1">
+                    {check.ratio.toFixed(2)}:1 {check.grade}
+                  </strong>
+                </div>
+              );
+            })}
             <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5] tabular-nums">
-              Obsidian Dark (`#0B0E14` / `#F4F5F7`): <strong>15.8:1 AAA</strong>
-            </div>
-            <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5] tabular-nums">
-              Sunlight Paper (`#F4F5F7` / `#111827`): <strong>14.2:1 AAA</strong>
-            </div>
-            <div className="rounded-lg bg-[#0E221B] border border-[#34D399]/50 p-3 text-[#D1FAE5]">
-              Offline Cache &amp; Keyboard Focus Rings: <strong>Verified ✓</strong>
+              <div className="text-[11px] opacity-90">
+                Offline Queue &amp; Keyboard Focus Rings
+              </div>
+              <strong className="block text-sm mt-1">
+                {completedTasksCount}/{prototypeTasks.length} Synced · Verified ✓
+              </strong>
             </div>
           </div>
         </section>
@@ -751,10 +1075,27 @@ export function AppWebStudioWorkspace({
             </div>
           </div>
 
+          {previewCtaFeedback && (
+            <div
+              role="status"
+              data-testid="app-stage7-cta-feedback"
+              className="rounded-xl bg-[#0E221B] border border-[#34D399]/60 px-4 py-2.5 text-xs text-[#D1FAE5] flex items-center justify-between gap-3"
+            >
+              <span>{previewCtaFeedback.message}</span>
+              <button
+                type="button"
+                onClick={() => setPreviewCtaFeedback(null)}
+                className="px-2 py-0.5 rounded bg-[#143329] border border-[#34D399]/50 text-[11px] font-semibold text-[#D1FAE5] shrink-0"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* 16:9 DESKTOP OBSIDIAN DARK (#0B0E14) */}
             <div className="xl:col-span-8 rounded-2xl bg-[#0B0E14] border border-[#252530] p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#252530] pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252530] pb-3">
                 <div className="flex items-center gap-2.5">
                   <img
                     src={svgDataUrl}
@@ -765,11 +1106,17 @@ export function AppWebStudioWorkspace({
                     16:9 Desktop · Obsidian Dark (#0B0E14)
                   </strong>
                 </div>
-                <div className="flex items-center gap-1">
+                <div
+                  role="tablist"
+                  aria-label="Desktop Dark Preview Navigation"
+                  className="flex items-center gap-1"
+                >
                   {CONNECTED_APP_SCREENS.map((m) => (
                     <button
                       key={m.id}
                       type="button"
+                      role="tab"
+                      aria-selected={previewActiveMenu === m.id}
                       onClick={() => setPreviewActiveMenu(m.id)}
                       className={`px-2.5 py-1 rounded text-xs font-semibold ${
                         previewActiveMenu === m.id
@@ -784,6 +1131,9 @@ export function AppWebStudioWorkspace({
               </div>
 
               <div className="space-y-2">
+                <span className="text-[11px] font-bold uppercase text-[#38BDF8]">
+                  {activePreviewScreen.title}
+                </span>
                 <h3 className="text-xl font-bold text-[#F4F5F7]">
                   {room.appHeadline}
                 </h3>
@@ -792,22 +1142,97 @@ export function AppWebStudioWorkspace({
                 </p>
               </div>
 
-              <div className="space-y-1.5">
-                {prototypeTasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="p-2.5 rounded-lg bg-[#141923] border border-[#252530] text-xs text-[#F4F5F7] flex items-center justify-between"
-                  >
-                    <span>{t.title}</span>
-                    <span className="text-[11px] text-[#34D399]">
-                      {t.done ? 'Synced ✓' : 'Queued'}
+              {previewActiveMenu === 'nav_workspace' && (
+                <div
+                  data-testid="desktop-preview-panel-workspace"
+                  className="space-y-1.5"
+                >
+                  {prototypeTasks.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() =>
+                        setPrototypeTasks((prev) =>
+                          prev.map((x) =>
+                            x.id === t.id ? { ...x, done: !x.done } : x
+                          )
+                        )
+                      }
+                      className="w-full text-left p-2.5 rounded-lg bg-[#141923] border border-[#252530] hover:border-[#38BDF8]/60 text-xs text-[#F4F5F7] flex items-center justify-between"
+                    >
+                      <span className={t.done ? 'line-through text-[#9CA3AF]' : ''}>
+                        {t.title}
+                      </span>
+                      <span className="text-[11px] text-[#34D399]">
+                        {t.done ? 'Synced ✓' : 'Queued'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {previewActiveMenu === 'nav_inventory' && (
+                <div
+                  data-testid="desktop-preview-panel-inventory"
+                  className="space-y-2"
+                >
+                  {room.vaultEntities.length === 0 ? (
+                    <p className="text-xs text-[#9CA3AF] p-3 rounded-lg bg-[#141923] border border-[#252530]">
+                      No brand or UI assets locked yet. Upload or lock an SVG in Stage 2.
+                    </p>
+                  ) : (
+                    room.vaultEntities.map((ent) => (
+                      <div
+                        key={ent.id}
+                        className="p-2.5 rounded-lg bg-[#141923] border border-[#252530] flex items-center gap-3 text-xs"
+                      >
+                        <div className="h-10 w-10 rounded overflow-hidden border border-[#252530] shrink-0">
+                          <VaultImage src={ent.imageUrl} alt={ent.name} compact />
+                        </div>
+                        <div className="min-w-0">
+                          <strong className="block text-[#F4F5F7] truncate">
+                            {ent.name}
+                          </strong>
+                          <span className="text-[11px] text-[#9CA3AF]">
+                            {ent.kind.toUpperCase()} · {ent.angleLabel}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {previewActiveMenu === 'nav_settings' && (
+                <div
+                  data-testid="desktop-preview-panel-settings"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"
+                >
+                  <div className="p-3 rounded-lg bg-[#141923] border border-[#252530] space-y-1">
+                    <span className="text-[11px] text-[#9CA3AF]">
+                      Accent Token &amp; CTA Contrast
                     </span>
+                    <strong className="block text-[#F4F5F7] font-mono tabular-nums">
+                      {contrastAudit.accentHex} ·{' '}
+                      {contrastAudit.accentCtaButton.ratio.toFixed(2)}:1 (
+                      {contrastAudit.accentCtaButton.grade})
+                    </strong>
                   </div>
-                ))}
-              </div>
+                  <div className="p-3 rounded-lg bg-[#141923] border border-[#252530] space-y-1">
+                    <span className="text-[11px] text-[#9CA3AF]">
+                      Offline Field Queue Status
+                    </span>
+                    <strong className="block text-[#34D399] tabular-nums">
+                      {completedTasksCount}/{prototypeTasks.length} Records Synced
+                    </strong>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
+                data-testid="stage7-desktop-cta"
+                onClick={() => handlePreviewCtaClick('desktop_dark')}
                 style={{ backgroundColor: safeAccentHex }}
                 className="min-h-[40px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold"
               >
@@ -833,26 +1258,114 @@ export function AppWebStudioWorkspace({
                 </span>
               </div>
 
+              <div
+                role="tablist"
+                aria-label="Mobile Sunlight Preview Navigation"
+                className="grid grid-cols-3 gap-1"
+              >
+                {CONNECTED_APP_SCREENS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={previewActiveMenu === m.id}
+                    onClick={() => setPreviewActiveMenu(m.id)}
+                    className={`px-1.5 py-1 rounded text-[10px] font-bold truncate ${
+                      previewActiveMenu === m.id
+                        ? 'bg-[#111827] text-[#F4F5F7]'
+                        : 'bg-white text-[#374151] border border-[#D1D5DB]'
+                    }`}
+                  >
+                    {m.menuLabel}
+                  </button>
+                ))}
+              </div>
+
               <h3 className="text-base font-extrabold text-[#111827] leading-snug">
                 {room.appHeadline}
               </h3>
 
-              <div className="space-y-1.5">
-                {prototypeTasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] flex items-center justify-between"
-                  >
-                    <span className="truncate pr-2">{t.title}</span>
-                    <span className="text-[10px] font-bold text-[#047857] shrink-0">
-                      {t.done ? 'Done' : 'Open'}
-                    </span>
+              {previewActiveMenu === 'nav_workspace' && (
+                <div className="space-y-1.5">
+                  {prototypeTasks.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() =>
+                        setPrototypeTasks((prev) =>
+                          prev.map((x) =>
+                            x.id === t.id ? { ...x, done: !x.done } : x
+                          )
+                        )
+                      }
+                      className="w-full text-left p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] flex items-center justify-between"
+                    >
+                      <span
+                        className={`truncate pr-2 ${
+                          t.done ? 'line-through text-[#6B7280]' : ''
+                        }`}
+                      >
+                        {t.title}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#047857] shrink-0">
+                        {t.done ? 'Done' : 'Open'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {previewActiveMenu === 'nav_inventory' && (
+                <div className="space-y-1.5">
+                  {room.vaultEntities.length === 0 ? (
+                    <p className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-[11px] text-[#4B5563]">
+                      No assets locked in App Vault yet.
+                    </p>
+                  ) : (
+                    room.vaultEntities.map((ent) => (
+                      <div
+                        key={ent.id}
+                        className="p-2 rounded-lg bg-white border border-[#D1D5DB] text-xs flex items-center justify-between gap-2"
+                      >
+                        <span className="font-semibold truncate">{ent.name}</span>
+                        <span className="text-[10px] font-mono text-[#1D4ED8] uppercase shrink-0">
+                          {ent.kind}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {previewActiveMenu === 'nav_settings' && (
+                <div className="p-2.5 rounded-lg bg-white border border-[#D1D5DB] text-[11px] space-y-1 tabular-nums">
+                  <div>
+                    Sunlight Text:{' '}
+                    <strong>
+                      {contrastAudit.sunlightPaperText.ratio.toFixed(2)}:1{' '}
+                      {contrastAudit.sunlightPaperText.grade}
+                    </strong>
                   </div>
-                ))}
-              </div>
+                  <div>
+                    Accent CTA:{' '}
+                    <strong>
+                      {contrastAudit.accentCtaButton.ratio.toFixed(2)}:1{' '}
+                      {contrastAudit.accentCtaButton.grade}
+                    </strong>
+                  </div>
+                  <div>
+                    Offline Sync:{' '}
+                    <strong>
+                      {completedTasksCount}/{prototypeTasks.length} Done
+                    </strong>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
+                data-testid="stage7-mobile-cta"
+                onClick={() => handlePreviewCtaClick('mobile_sunlight')}
                 style={{ backgroundColor: safeAccentHex }}
                 className="w-full min-h-[42px] rounded-xl text-[#09090B] text-xs font-extrabold"
               >

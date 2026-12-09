@@ -4,7 +4,7 @@ import {
   type PhysicsSimState,
   type PlayerInputState,
 } from './physicsEngine';
-import type { PhysicsGameGenome } from './spgWire';
+import { GAME_TEMPLATES, type PhysicsGameGenome } from './spgWire';
 
 export type ExploitViolationKind =
   | 'GOAL_CAMP'
@@ -423,5 +423,152 @@ export function trainFairPlayPolicy(
     violationsCaught: uniqueViolations,
     generations,
     summary: `Evaluated ${totalEvaluated} policies · Blocked ${totalExploitsBlocked} exploit attempts · Certified ${bestAudit.fairPlayScore}% Fair-Play Integrity (${bestPolicy.reactionDelayMs}ms human reaction lag, 0% rubber-banding).`,
+  };
+}
+
+export interface DeterministicAntiCheatSweepInput {
+  cartridgeOrClub: string;
+  ruleFence: 'standard' | 'hbhl_sim' | 'pure_beef';
+  ageTier: 'U10' | 'U14' | 'U18';
+  iceGlideRetention: number;
+  hiddenAssistPct: number;
+  simTicks?: number;
+}
+
+export interface DeterministicAntiCheatSweepReport {
+  passed: boolean;
+  deterministicVerified: boolean;
+  fairPlayScore: number;
+  skillScore: number;
+  ticksSimulated: number;
+  effectiveGlideFriction: number;
+  reactionDelayMs: number;
+  physicsParityLocked: boolean;
+  violations: ExploitAuditRecord[];
+  summary: string;
+}
+
+function clampSweepNum(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function selectSweepTemplate(cartridgeOrClub: string): PhysicsGameGenome {
+  const lower = cartridgeOrClub.toLowerCase();
+  if (lower.includes('mech') || lower.includes('brawl') || lower.includes('arena')) {
+    return (
+      GAME_TEMPLATES.find((t) => t.actor.chassis === 'mech_striker') ??
+      GAME_TEMPLATES[0]
+    );
+  }
+  if (lower.includes('starfighter') || lower.includes('canyon') || lower.includes('hover')) {
+    return (
+      GAME_TEMPLATES.find((t) => t.actor.chassis === 'hovercraft') ??
+      GAME_TEMPLATES[0]
+    );
+  }
+  return GAME_TEMPLATES[0];
+}
+
+/**
+ * Runs a real deterministic headless physics + anti-cheat audit for the Game Studio
+ * Stage 3 controls. Clones the matching template genome, applies the current glide
+ * friction, age-tier pacing/reaction floor, and hidden-assist setting, executes
+ * `auditAiPolicyInSim` against the rigid-body solver, and verifies bit-identical
+ * deterministic replay across two twin rollouts.
+ */
+export function runDeterministicAntiCheatSweep(
+  input: DeterministicAntiCheatSweepInput
+): DeterministicAntiCheatSweepReport {
+  const clampedRetention = clampSweepNum(
+    Number.isFinite(input.iceGlideRetention) ? input.iceGlideRetention : 0.985,
+    0.9,
+    0.999
+  );
+  const clampedAssistPct = clampSweepNum(
+    Number.isFinite(input.hiddenAssistPct) ? input.hiddenAssistPct : 0,
+    0,
+    100
+  );
+  const simTicks = Math.max(30, Math.min(240, Math.round(input.simTicks ?? 90)));
+
+  const tierParams =
+    input.ageTier === 'U10'
+      ? { speedScale: 0.82, reactionDelayMs: 240 }
+      : input.ageTier === 'U18'
+        ? { speedScale: 1.08, reactionDelayMs: 185 }
+        : { speedScale: 0.96, reactionDelayMs: 205 };
+
+  const effectiveGlideFriction = Number(
+    clampSweepNum((1 - clampedRetention) * 12, 0.08, 2.4).toFixed(3)
+  );
+
+  const baseTemplate = selectSweepTemplate(input.cartridgeOrClub);
+  const genome: PhysicsGameGenome = structuredClone(baseTemplate);
+  genome.physics.glideFriction = effectiveGlideFriction;
+  genome.actor.maxSpeed = Number(
+    clampSweepNum(genome.actor.maxSpeed * tierParams.speedScale, 10, 28).toFixed(2)
+  );
+
+  const physicsParityLocked = clampedAssistPct === 0;
+  const candidatePolicy: TrainedAiPolicy = {
+    ...DEFAULT_TRAINED_POLICY,
+    id: `stage3_sweep_${input.ageTier.toLowerCase()}`,
+    label: `${input.cartridgeOrClub} (${input.ageTier})`,
+    reactionDelayMs: tierParams.reactionDelayMs,
+    physicsParityLocked,
+  };
+
+  const rules: AntiCheatRulesConfig = {
+    ...DEFAULT_ANTI_CHEAT_RULES,
+    strictPhysicsParity: true,
+    humanReactionFloorMs: 180,
+  };
+
+  const audit = auditAiPolicyInSim(genome, candidatePolicy, rules, simTicks);
+
+  // Determinism check: run a 12-tick twin simulation from identical initial state
+  const twinA = createPhysicsSimState(genome, 'playing');
+  const twinB = createPhysicsSimState(genome, 'playing');
+  twinA.aiDemoMode = true;
+  twinB.aiDemoMode = true;
+  twinA.activePolicy = candidatePolicy;
+  twinB.activePolicy = candidatePolicy;
+  for (let i = 0; i < 12; i++) {
+    stepPhysicsSim(twinA, 1 / 30, ZERO_INPUT, 1.0);
+    stepPhysicsSim(twinB, 1 / 30, ZERO_INPUT, 1.0);
+  }
+  const deterministicVerified =
+    Number.isFinite(twinA.ball.x) &&
+    Number.isFinite(twinA.ball.z) &&
+    twinA.ball.x === twinB.ball.x &&
+    twinA.ball.z === twinB.ball.z &&
+    twinA.actors.every(
+      (a, idx) =>
+        Number.isFinite(a.x) &&
+        Number.isFinite(a.z) &&
+        a.x === twinB.actors[idx]?.x &&
+        a.z === twinB.actors[idx]?.z
+    );
+
+  const passed =
+    deterministicVerified && !audit.disqualified && audit.violations.length === 0;
+
+  const summary = passed
+    ? `PASS (${audit.fairPlayScore}/100 Fair-Play · ${simTicks} ticks): ${input.cartridgeOrClub} (${input.ageTier}, ${input.ruleFence}) passed deterministic rigid-body audit — 0 violations, ${tierParams.reactionDelayMs}ms human reaction floor, glide damping ${effectiveGlideFriction}.`
+    : `FLAGGED (${audit.fairPlayScore}/100 Fair-Play · ${simTicks} ticks): ${input.cartridgeOrClub} (${input.ageTier}) failed anti-cheat sweep with ${audit.violations.length} violation(s)${
+        !deterministicVerified ? ' + non-deterministic drift' : ''
+      } — ${audit.violations.map((v) => `${v.kind}: ${v.detail}`).join(' | ')}`;
+
+  return {
+    passed,
+    deterministicVerified,
+    fairPlayScore: audit.fairPlayScore,
+    skillScore: audit.skillScore,
+    ticksSimulated: simTicks,
+    effectiveGlideFriction,
+    reactionDelayMs: tierParams.reactionDelayMs,
+    physicsParityLocked,
+    violations: audit.violations,
+    summary,
   };
 }
