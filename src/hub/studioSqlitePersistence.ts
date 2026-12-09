@@ -1,14 +1,22 @@
-import type {
-  FilmSceneBlockCard,
-  IsolatedStudioId,
-  IsolatedStudioRoomState,
-  JarvisScopeId,
-  NorthBarnMultiStudioState,
-  PermanentStudioNote,
-  RevisionHistoryEntry,
-  StudioChatEntry,
-  TeaStemMixLevels,
-  VaultEntitySheet,
+import {
+  getEffectiveGameAssistPct,
+  normalizeGameAgeTier,
+  normalizeGameIceFriction,
+  reconcileGameStudioRoomState,
+  sanitizeGameArmedMagicTricks,
+  type FilmSceneBlockCard,
+  type GameDivisionRuleFence,
+  type GameStudioAgeTier,
+  type IsolatedStudioId,
+  type IsolatedStudioRoomState,
+  type JarvisScopeId,
+  type NorthBarnMultiStudioState,
+  type PermanentStudioNote,
+  type PersistedGameAntiCheatReceipt,
+  type RevisionHistoryEntry,
+  type StudioChatEntry,
+  type TeaStemMixLevels,
+  type VaultEntitySheet,
 } from './northBarnStudioStore';
 
 export interface ClientSqliteHubStatus {
@@ -105,8 +113,96 @@ interface PersistedRoomExtra {
   filmScenes?: FilmSceneBlockCard[];
   historyLog?: RevisionHistoryEntry[];
   selectedCartridgeOrClub?: string;
+  iceFriction?: number;
+  passSnapAssist?: number;
+  ageTier?: GameStudioAgeTier;
+  gameAuditReceipt?: PersistedGameAntiCheatReceipt | null;
   appAccentHex?: string;
   appSvgBadgeText?: string;
+}
+
+function hydrateGameAuditReceipt(
+  val: unknown
+): PersistedGameAntiCheatReceipt | null {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return null;
+  const candidate = val as Partial<PersistedGameAntiCheatReceipt>;
+  if (
+    typeof candidate.fingerprint !== 'string' ||
+    !candidate.fingerprint.trim() ||
+    typeof candidate.auditedAtIso !== 'string' ||
+    !candidate.report ||
+    typeof candidate.report !== 'object' ||
+    Array.isArray(candidate.report)
+  ) {
+    return null;
+  }
+  const rep = candidate.report as Partial<
+    PersistedGameAntiCheatReceipt['report']
+  >;
+  if (
+    typeof rep.passed !== 'boolean' ||
+    typeof rep.deterministicVerified !== 'boolean' ||
+    typeof rep.fairPlayScore !== 'number' ||
+    !Number.isFinite(rep.fairPlayScore) ||
+    typeof rep.skillScore !== 'number' ||
+    !Number.isFinite(rep.skillScore) ||
+    typeof rep.ticksSimulated !== 'number' ||
+    !Number.isFinite(rep.ticksSimulated) ||
+    typeof rep.effectiveGlideFriction !== 'number' ||
+    !Number.isFinite(rep.effectiveGlideFriction) ||
+    typeof rep.reactionDelayMs !== 'number' ||
+    !Number.isFinite(rep.reactionDelayMs) ||
+    typeof rep.physicsParityLocked !== 'boolean' ||
+    !Array.isArray(rep.violations) ||
+    typeof rep.summary !== 'string'
+  ) {
+    return null;
+  }
+  const validatedViolations: PersistedGameAntiCheatReceipt['report']['violations'] =
+    [];
+  for (const item of rep.violations) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return null;
+    }
+    const v = item as Partial<
+      PersistedGameAntiCheatReceipt['report']['violations'][number]
+    >;
+    if (
+      typeof v.kind !== 'string' ||
+      !v.kind.trim() ||
+      typeof v.detail !== 'string' ||
+      (v.severity !== 'rejected' && v.severity !== 'penalized')
+    ) {
+      return null;
+    }
+    validatedViolations.push({
+      kind: v.kind,
+      severity: v.severity,
+      detail: v.detail,
+    });
+  }
+  if (
+    rep.passed &&
+    (!rep.deterministicVerified || validatedViolations.length > 0)
+  ) {
+    return null;
+  }
+  return {
+    fingerprint: candidate.fingerprint,
+    auditedAtIso: candidate.auditedAtIso,
+    report: {
+      passed: rep.passed,
+      deterministicVerified: rep.deterministicVerified,
+      fairPlayScore: rep.fairPlayScore,
+      skillScore: rep.skillScore,
+      ticksSimulated: rep.ticksSimulated,
+      effectiveGlideFriction: rep.effectiveGlideFriction,
+      reactionDelayMs: rep.reactionDelayMs,
+      physicsParityLocked: rep.physicsParityLocked,
+      violations: validatedViolations,
+      summary: rep.summary,
+    },
+  };
 }
 
 let sqliteReadOnlyMode = false;
@@ -245,13 +341,32 @@ export async function saveStudioRoomBlueprintToSqlite(
     return readOnlyResult();
   }
 
+  const isGameRoom = room.studioId === 'game';
+  const sanitizedMagicIds = isGameRoom
+    ? sanitizeGameArmedMagicTricks(room.gameRuleFence, room.armedMagicTrickIds)
+    : room.armedMagicTrickIds;
+
   const roomExtra: PersistedRoomExtra = {
     guideVisible: room.guideVisible,
-    armedMagicTrickIds: room.armedMagicTrickIds,
+    armedMagicTrickIds: sanitizedMagicIds,
     teaMix: room.teaMix,
     filmScenes: room.filmScenes,
     historyLog: room.historyLog,
-    selectedCartridgeOrClub: room.selectedCartridgeOrClub,
+    ...(isGameRoom
+      ? {
+          selectedCartridgeOrClub: room.selectedCartridgeOrClub,
+          iceFriction: normalizeGameIceFriction(room.iceFriction),
+          passSnapAssist:
+            room.gameRuleFence === 'hbhl_sim'
+              ? 0
+              : getEffectiveGameAssistPct(
+                  room.gameRuleFence,
+                  room.passSnapAssist
+                ),
+          ageTier: normalizeGameAgeTier(room.ageTier),
+          gameAuditReceipt: room.gameAuditReceipt ?? null,
+        }
+      : {}),
     appAccentHex: room.appAccentHex,
     appSvgBadgeText: room.appSvgBadgeText,
   };
@@ -760,8 +875,12 @@ export async function loadAllPersistedStudioStateFromSqlite(
     }
 
     const extra = parsedExtra as PersistedRoomExtra;
+    const hydratedRuleFence: GameDivisionRuleFence =
+      r.gameRuleFence === 'hbhl_sim' || r.gameRuleFence === 'pure_beef'
+        ? r.gameRuleFence
+        : 'standard';
 
-    nextStudios[sId] = {
+    const rawHydratedRoom: IsolatedStudioRoomState = {
       ...nextStudios[sId],
       projectTitle: r.projectTitle || nextStudios[sId].projectTitle,
       kindTag: r.kindTag || nextStudios[sId].kindTag,
@@ -771,10 +890,7 @@ export async function loadAllPersistedStudioStateFromSqlite(
       storyOrConceptText:
         r.storyOrConceptText || nextStudios[sId].storyOrConceptText,
       lockedStyleId: r.lockedStyleId || nextStudios[sId].lockedStyleId,
-      gameRuleFence:
-        r.gameRuleFence === 'hbhl_sim' || r.gameRuleFence === 'pure_beef'
-          ? r.gameRuleFence
-          : 'standard',
+      gameRuleFence: hydratedRuleFence,
       appHeadline: r.appHeadline ?? nextStudios[sId].appHeadline,
       appPrimaryCta: r.appPrimaryCta ?? nextStudios[sId].appPrimaryCta,
       guideVisible:
@@ -782,7 +898,12 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? extra.guideVisible
           : nextStudios[sId].guideVisible,
       armedMagicTrickIds: Array.isArray(extra.armedMagicTrickIds)
-        ? extra.armedMagicTrickIds
+        ? sId === 'game'
+          ? sanitizeGameArmedMagicTricks(
+              hydratedRuleFence,
+              extra.armedMagicTrickIds
+            )
+          : extra.armedMagicTrickIds
         : nextStudios[sId].armedMagicTrickIds,
       teaMix:
         extra.teaMix && typeof extra.teaMix === 'object'
@@ -800,6 +921,33 @@ export async function loadAllPersistedStudioStateFromSqlite(
         typeof extra.selectedCartridgeOrClub === 'string'
           ? extra.selectedCartridgeOrClub
           : nextStudios[sId].selectedCartridgeOrClub,
+      iceFriction:
+        typeof extra.iceFriction === 'number' &&
+        Number.isFinite(extra.iceFriction)
+          ? normalizeGameIceFriction(extra.iceFriction)
+          : nextStudios[sId].iceFriction,
+      passSnapAssist:
+        hydratedRuleFence === 'hbhl_sim'
+          ? 0
+          : typeof extra.passSnapAssist === 'number' &&
+              Number.isFinite(extra.passSnapAssist)
+            ? getEffectiveGameAssistPct(hydratedRuleFence, extra.passSnapAssist)
+            : getEffectiveGameAssistPct(
+                hydratedRuleFence,
+                nextStudios[sId].passSnapAssist
+              ),
+      ageTier:
+        extra.ageTier === 'U10' ||
+        extra.ageTier === 'U14' ||
+        extra.ageTier === 'U18'
+          ? extra.ageTier
+          : nextStudios[sId].ageTier,
+      gameAuditReceipt:
+        sId === 'game'
+          ? extra.gameAuditReceipt !== undefined
+            ? hydrateGameAuditReceipt(extra.gameAuditReceipt)
+            : nextStudios[sId].gameAuditReceipt
+          : null,
       appAccentHex:
         typeof extra.appAccentHex === 'string' && extra.appAccentHex.trim()
           ? extra.appAccentHex
@@ -809,6 +957,10 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? extra.appSvgBadgeText
           : nextStudios[sId].appSvgBadgeText,
     };
+    nextStudios[sId] =
+      sId === 'game'
+        ? reconcileGameStudioRoomState(rawHydratedRoom)
+        : rawHydratedRoom;
   }
 
   // Merge continuity entities per studio

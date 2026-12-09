@@ -109,11 +109,16 @@ import {
   approveStudioStage,
   autoFinishStudioStages,
   bounceBackStudioStage,
+  buildGameAntiCheatReceipt,
+  canApproveGameStage6,
   createInitialNorthBarnMultiStudioState,
   generateMultiAngleVaultSuite,
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
+  reconcileGameStudioRoomState,
+  resolveGameStudioEngineLaunchPayload,
+  sanitizeGameArmedMagicTricks,
   selectStudioProjectPreset,
   STUDIO_STAGE_DEFINITIONS,
   STUDIO_VISUAL_ASSETS,
@@ -1209,6 +1214,10 @@ export default function App() {
 
   const persistRoomBlueprint = useCallback(
     async (room: IsolatedStudioRoomState): Promise<boolean> => {
+      if (blueprintSaveTimerRef.current) {
+        window.clearTimeout(blueprintSaveTimerRef.current);
+        blueprintSaveTimerRef.current = null;
+      }
       const res = await saveStudioRoomBlueprintToSqlite(room);
       if (res.ok) {
         setUnsavedRooms((prev) =>
@@ -1358,14 +1367,24 @@ export default function App() {
       const isTransientTransportOnly =
         patchKeys.length > 0 &&
         patchKeys.every((k) => k === 'playheadSec' || k === 'activeSceneKey');
-      const nextRoom = { ...nbStateRef.current.studios[studioId], ...patch };
-      setNbState((prev) => ({
-        ...prev,
+      const current = nbStateRef.current;
+      const rawNextRoom: IsolatedStudioRoomState = {
+        ...current.studios[studioId],
+        ...patch,
+      };
+      const nextRoom =
+        studioId === 'game'
+          ? reconcileGameStudioRoomState(rawNextRoom)
+          : rawNextRoom;
+      const nextState: NorthBarnMultiStudioState = {
+        ...current,
         studios: {
-          ...prev.studios,
-          [studioId]: { ...prev.studios[studioId], ...patch },
+          ...current.studios,
+          [studioId]: nextRoom,
         },
-      }));
+      };
+      nbStateRef.current = nextState;
+      setNbState(nextState);
       if (!isTransientTransportOnly) {
         scheduleSaveRoomBlueprint(nextRoom);
       }
@@ -1375,7 +1394,18 @@ export default function App() {
 
   const handleApproveNbStage = useCallback(
     (studioId: IsolatedStudioId) => {
-      const next = approveStudioStage(nbStateRef.current, studioId);
+      const current = nbStateRef.current;
+      const room = current.studios[studioId];
+      if (
+        studioId === 'game' &&
+        room.activeStage === STUDIO_STAGE_DEFINITIONS.game.length &&
+        !canApproveGameStage6(room)
+      ) {
+        return;
+      }
+      const next = approveStudioStage(current, studioId);
+      if (next === current) return;
+      nbStateRef.current = next;
       setNbState(next);
       if (guardSqliteWrite()) {
         void persistRoomBlueprint(next.studios[studioId]);
@@ -1384,9 +1414,30 @@ export default function App() {
     [guardSqliteWrite, persistRoomBlueprint]
   );
 
+  const handleToggleStageMagicArm = useCallback(
+    (studioId: IsolatedStudioId, trickId: string): string | null => {
+      const current = nbStateRef.current;
+      const res = toggleArmedStageMagicTrick(current, studioId, trickId);
+      if (res.conflictError) {
+        return res.conflictError;
+      }
+      if (res.nextState === current) {
+        return null;
+      }
+      nbStateRef.current = res.nextState;
+      setNbState(res.nextState);
+      if (guardSqliteWrite()) {
+        void persistRoomBlueprint(res.nextState.studios[studioId]);
+      }
+      return null;
+    },
+    [guardSqliteWrite, persistRoomBlueprint]
+  );
+
   const handleAutoFinishNbStudio = useCallback(
     (studioId: IsolatedStudioId) => {
       const next = autoFinishStudioStages(nbStateRef.current, studioId);
+      nbStateRef.current = next;
       setNbState(next);
       if (guardSqliteWrite()) {
         void persistRoomBlueprint(next.studios[studioId]);
@@ -1404,6 +1455,7 @@ export default function App() {
         targetStage,
         revisionNote
       );
+      nbStateRef.current = next;
       setNbState(next);
       if (guardSqliteWrite()) {
         void persistRoomBlueprint(next.studios[studioId]);
@@ -1543,12 +1595,45 @@ export default function App() {
         studioId,
         projectId
       );
+      nbStateRef.current = next;
       setNbState(next);
       if (guardSqliteWrite()) {
         void persistRoomBlueprint(next.studios[studioId]);
       }
     },
     [guardSqliteWrite, persistRoomBlueprint]
+  );
+
+  const handleLaunchGameStudioEngine = useCallback(
+    (requestedDivision?: 'hbhl_sim' | 'pure_beef') => {
+      const launch = resolveGameStudioEngineLaunchPayload(
+        nbStateRef.current.studios.game,
+        requestedDivision
+      );
+      setActiveClub(launch.activeClub);
+      setAgeTierId(launch.ageTierId);
+      setEngineTimeScale(launch.engineTimeScale);
+      setShowPlaybookOverlay(
+        AGE_COACHING_TIERS[launch.ageTierId].showPlaybookOverlay
+      );
+      setActivePolicy((prev) => ({
+        ...prev,
+        ...launch.activePolicyPatch,
+      }));
+      setGameGenome(launch.gameGenome);
+      setLastTuneReport(null);
+      setEcsCameraOverride(null);
+      setEcsGenome(launch.ecsGenome);
+      setEcsAudit(
+        launch.engineMode === 'ecs'
+          ? auditEcsWorldPlayability(launch.ecsGenome)
+          : null
+      );
+      setEngineMode(launch.engineMode);
+      setEngineTab(launch.engineTab);
+      setWorkspace('engine');
+    },
+    []
   );
 
   const handleUpdateFilmScene = useCallback(
@@ -4058,11 +4143,7 @@ export default function App() {
             setWorkspace('asset');
             setAssetTab('synthesize');
           }}
-          onOpen3DGameEngine={() => {
-            setWorkspace('engine');
-            setEngineMode('hbhl');
-            setEngineTab('academy');
-          }}
+          onOpen3DGameEngine={() => handleLaunchGameStudioEngine()}
           driveConnected={driveConnected}
           sqliteSavedCount={sqliteSyncedCount}
           sqliteHydrated={sqliteStatus !== null}
@@ -4221,11 +4302,7 @@ export default function App() {
               setWorkspace('asset');
               setAssetTab('synthesize');
             }}
-            onOpen3DGameEngine={() => {
-              setWorkspace('engine');
-              setEngineMode('hbhl');
-              setEngineTab('academy');
-            }}
+            onOpen3DGameEngine={() => handleLaunchGameStudioEngine()}
             onGoogleSignIn={() => void handleSignInGoogleDrive()}
             onGoogleSignOut={() => void handleSignOutGoogleDrive()}
             onScanDrive={() => void handleRefreshDriveScan()}
@@ -4302,9 +4379,10 @@ export default function App() {
             onAddPermanentNote={handleAddPermanentNote}
             onDeletePermanentNote={handleDeletePermanentNote}
             onCreateOrAutoProduceProject={(params) => {
-              const baseRoom = nbStateRef.current.studios[params.studioId];
+              const current = nbStateRef.current;
+              const baseRoom = current.studios[params.studioId];
               const maxStg = STUDIO_STAGE_DEFINITIONS[params.studioId].length;
-              const updatedRoom: IsolatedStudioRoomState = {
+              let updatedRoom: IsolatedStudioRoomState = {
                 ...baseRoom,
                 projectTitle: params.title,
                 kindTag: params.kindTag,
@@ -4313,29 +4391,47 @@ export default function App() {
                 activeStage: params.autoProduce ? maxStg : 1,
                 highestApprovedStage: params.autoProduce ? maxStg : 0,
               };
-              setNbState((prev) => ({
-                ...prev,
+              if (params.studioId === 'game') {
+                const sanitized = reconcileGameStudioRoomState(updatedRoom);
+                if (params.autoProduce) {
+                  const receipt = canApproveGameStage6(sanitized)
+                    ? sanitized.gameAuditReceipt
+                    : buildGameAntiCheatReceipt(sanitized);
+                  const audited = { ...sanitized, gameAuditReceipt: receipt };
+                  updatedRoom = {
+                    ...audited,
+                    highestApprovedStage: canApproveGameStage6(audited)
+                      ? maxStg
+                      : maxStg - 1,
+                  };
+                } else {
+                  updatedRoom = sanitized;
+                }
+              }
+              const nextState: NorthBarnMultiStudioState = {
+                ...current,
                 activeRoute: params.studioId,
                 studios: {
-                  ...prev.studios,
+                  ...current.studios,
                   [params.studioId]: updatedRoom,
                 },
-              }));
+              };
+              nbStateRef.current = nextState;
+              setNbState(nextState);
               if (guardSqliteWrite()) {
                 void persistRoomBlueprint(updatedRoom);
               }
             }}
-            onToggleStageMagicArm={(studioId, trickId) => {
-              let errOut: string | null = null;
-              setNbState((prev) => {
-                const res = toggleArmedStageMagicTrick(prev, studioId, trickId);
-                errOut = res.conflictError;
-                return res.nextState;
-              });
-              return errOut;
-            }}
+            onToggleStageMagicArm={handleToggleStageMagicArm}
             onChangeGameRuleFence={(fence: GameDivisionRuleFence) =>
-              handleUpdateStudioRoom('game', { gameRuleFence: fence })
+              handleUpdateStudioRoom('game', {
+                gameRuleFence: fence,
+                armedMagicTrickIds: sanitizeGameArmedMagicTricks(
+                  fence,
+                  nbStateRef.current.studios.game.armedMagicTrickIds
+                ),
+                ...(fence === 'hbhl_sim' ? { passSnapAssist: 0 } : {}),
+              })
             }
             onMarkOsProofDone={() =>
               setNbState((prev) => ({
@@ -4493,7 +4589,14 @@ export default function App() {
                   handleUpdateStudioRoom('game', { directorMode: mode })
                 }
                 onChangeRuleFence={(fence) =>
-                  handleUpdateStudioRoom('game', { gameRuleFence: fence })
+                  handleUpdateStudioRoom('game', {
+                    gameRuleFence: fence,
+                    armedMagicTrickIds: sanitizeGameArmedMagicTricks(
+                      fence,
+                      nbStateRef.current.studios.game.armedMagicTrickIds
+                    ),
+                    ...(fence === 'hbhl_sim' ? { passSnapAssist: 0 } : {}),
+                  })
                 }
                 onOpenSnapTab={(tab) =>
                   setNbState((prev) => ({
@@ -4513,30 +4616,22 @@ export default function App() {
                 onAddVaultEntity={(ent) =>
                   handleAddStudioVaultEntity('game', ent)
                 }
+                onRemoveVaultEntity={(id) =>
+                  handleRemoveStudioVaultEntity('game', id)
+                }
+                onTogglePinVaultEntity={(id) =>
+                  handleTogglePinVaultEntity('game', id)
+                }
                 onInspectVaultEntity={(entity) =>
                   setInspectedVaultEntityKey({
                     studioId: entity.studioId,
                     entityId: entity.id,
                   })
                 }
-                onToggleStageMagicArm={(trickId) => {
-                  let errOut: string | null = null;
-                  setNbState((prev) => {
-                    const res = toggleArmedStageMagicTrick(
-                      prev,
-                      'game',
-                      trickId
-                    );
-                    errOut = res.conflictError;
-                    return res.nextState;
-                  });
-                  return errOut;
-                }}
-                onLaunchLive60fpsEngine={(div) => {
-                  setWorkspace('engine');
-                  setEngineMode(div === 'hbhl_sim' ? 'hbhl' : 'ecs');
-                  setEngineTab(div === 'hbhl_sim' ? 'academy' : 'play');
-                }}
+                onToggleStageMagicArm={(trickId) =>
+                  handleToggleStageMagicArm('game', trickId)
+                }
+                onLaunchLive60fpsEngine={handleLaunchGameStudioEngine}
                 onOpen3DSculptor={() => {
                   setWorkspace('asset');
                   setAssetTab('synthesize');
