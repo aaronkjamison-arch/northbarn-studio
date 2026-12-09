@@ -22,6 +22,7 @@ import {
 import { compileWorldScene } from '../world/terrainSolver';
 import type { WorldGenome } from '../world/worldGenome';
 import { PhysicsAudioEngine } from '../physics-engine/engineAudio';
+import { ModalDialog } from './ui/ModalDialog';
 import {
   createPhysicsSimState,
   findBestPassTarget,
@@ -551,6 +552,7 @@ export const PhysicsEngineViewport = forwardRef<
   // Unified keyboard & focus-loss hygiene
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (
         isEditableTarget(e.target) ||
         isEditableTarget(document.activeElement)
@@ -1991,54 +1993,52 @@ export const PhysicsEngineViewport = forwardRef<
       )}
 
       {/* PAUSE MODAL (hidden while Time-Travel Scrubber is inspecting the unobstructed 3D arena) */}
-      {phase === 'paused' && !timeTravelFrozen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Match paused"
-          className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-[#121826] border border-slate-700 p-6 text-white shadow-2xl">
-            <h2 className="font-display text-xl font-bold">Match Paused</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              {genome.name} · {scores.home} – {scores.away}
-            </p>
-            <div className="mt-5 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={() => syncPhase('playing')}
-                className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
-              >
-                Resume Match
-              </button>
-              <button
-                type="button"
-                onClick={restartMatch}
-                className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 cursor-pointer"
-              >
-                Restart Match
-              </button>
-              <button
-                type="button"
-                onClick={() => syncPhase('title')}
-                className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/80 cursor-pointer"
-              >
-                Return to Arena Preview
-              </button>
-            </div>
-          </div>
+      <ModalDialog
+        open={phase === 'paused' && !timeTravelFrozen}
+        onClose={() => syncPhase('playing')}
+        ariaLabel="Match paused"
+        backdropClassName="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70"
+        panelClassName="w-full max-w-sm rounded-xl bg-[#121826] border border-slate-700 p-6 text-white shadow-2xl"
+      >
+        <h2 className="font-display text-xl font-bold">Match Paused</h2>
+        <p className="mt-1 text-xs text-slate-400">
+          {genome.name} · {scores.home} – {scores.away}
+        </p>
+        <div className="mt-5 flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={() => syncPhase('playing')}
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 cursor-pointer"
+          >
+            Resume Match
+          </button>
+          <button
+            type="button"
+            onClick={restartMatch}
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 cursor-pointer"
+          >
+            Restart Match
+          </button>
+          <button
+            type="button"
+            onClick={() => syncPhase('title')}
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 rounded-lg border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/80 cursor-pointer"
+          >
+            Return to Arena Preview
+          </button>
         </div>
-      )}
+      </ModalDialog>
 
       {/* MATCH OVER MODAL */}
-      {phase === 'gameover' && finalStats && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Match finished"
-          className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/75"
-        >
-          <div className="w-full max-w-md rounded-xl bg-[#121826] border border-slate-700 p-6 text-white shadow-2xl">
+      <ModalDialog
+        open={Boolean(phase === 'gameover' && finalStats)}
+        onClose={() => syncPhase('title')}
+        ariaLabel="Match finished"
+        backdropClassName="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/75"
+        panelClassName="w-full max-w-md rounded-xl bg-[#121826] border border-slate-700 p-6 text-white shadow-2xl"
+      >
+        {finalStats && (
+          <>
             <h2 className="font-display text-2xl font-bold">
               {wonMatch ? 'Victory' : 'Final Buzzer'}
             </h2>
@@ -2094,9 +2094,9 @@ export const PhysicsEngineViewport = forwardRef<
                 Arena View
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
     </div>
   );
 });

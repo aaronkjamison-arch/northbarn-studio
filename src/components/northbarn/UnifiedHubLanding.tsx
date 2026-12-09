@@ -15,6 +15,7 @@ import {
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
 import { StatusRegion } from '../ui/StatusRegion';
+import { ModalDialog } from '../ui/ModalDialog';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
@@ -1848,14 +1849,15 @@ export function UnifiedHubLanding({
       )}
 
       {/* STAGE MAGIC 60FPS LIVE SANDBOX MODAL */}
-      {activeSandboxTrick && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="magic-modal-title"
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50"
-        >
-          <div className="max-w-2xl w-full rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4">
+      <ModalDialog
+        open={Boolean(activeSandboxTrick)}
+        onClose={() => setActiveSandboxTrick(null)}
+        ariaLabelledBy="magic-modal-title"
+        backdropClassName="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        panelClassName="max-w-2xl w-full rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4"
+      >
+        {activeSandboxTrick && (
+          <>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2
@@ -1871,7 +1873,7 @@ export function UnifiedHubLanding({
               <button
                 type="button"
                 onClick={() => setActiveSandboxTrick(null)}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Close
               </button>
@@ -1934,18 +1936,19 @@ export function UnifiedHubLanding({
                 </span>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
-      {zoomContactSheet && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="hub-contact-zoom-title"
-          className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50"
-        >
-          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4">
+      <ModalDialog
+        open={Boolean(zoomContactSheet)}
+        onClose={() => setZoomContactSheet(null)}
+        ariaLabelledBy="hub-contact-zoom-title"
+        backdropClassName="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        panelClassName="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4"
+      >
+        {zoomContactSheet && (
+          <>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2
@@ -1961,7 +1964,7 @@ export function UnifiedHubLanding({
               <button
                 type="button"
                 onClick={() => setZoomContactSheet(null)}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Close
               </button>
@@ -1985,9 +1988,9 @@ export function UnifiedHubLanding({
                 </li>
               ))}
             </ul>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
     </div>
   );
 }

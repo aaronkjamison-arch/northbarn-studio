@@ -34,6 +34,7 @@ import {
   type StudioAudioPlayerSnapshot,
 } from '../../hub/studioAudioPlayer';
 import { StudioPageShell } from './StudioPageShell';
+import { ModalDialog } from '../ui/ModalDialog';
 import type { ImportedGlbAsset } from '../../engine/importedGlbStore';
 import type { SemanticGenome } from '../../engine/semanticGenome';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
@@ -3594,15 +3595,16 @@ export function FilmStudioWorkspace({
       )}
 
       {/* Art Style Sample Preview Modal */}
-      {sampleModalStyle && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="art-style-sample-title"
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4">
-            <div className="flex items-center justify-between">
+      <ModalDialog
+        open={Boolean(sampleModalStyle)}
+        onClose={() => setSampleModalStyle(null)}
+        ariaLabelledBy="art-style-sample-title"
+        backdropClassName="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        panelClassName="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4"
+      >
+        {sampleModalStyle && (
+          <>
+            <div className="flex items-center justify-between gap-3">
               <h2
                 id="art-style-sample-title"
                 className="text-base font-bold text-[var(--color-ink-primary)]"
@@ -3612,7 +3614,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setSampleModalStyle(null)}
-                className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)]"
+                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)]"
               >
                 Close Sample
               </button>
@@ -3633,71 +3635,68 @@ export function FilmStudioWorkspace({
                   onUpdateRoom({ lockedStyleId: sampleModalStyle.id });
                   setSampleModalStyle(null);
                 }}
-                className="min-h-[38px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
               >
                 ✓ Lock This Art Style Pack
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
       {/* Pop-Out Full 12-Beat Story & Continuity Blueprint Reader Modal */}
-      {popOutReaderOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="film-popout-title"
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h2
-                id="film-popout-title"
-                className="text-base font-bold text-[var(--color-ink-primary)]"
-              >
-                Full 12-Beat Production Blueprint — {room.projectTitle}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setPopOutReaderOpen(false)}
-                className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
-              >
-                Close Reader
-              </button>
-            </div>
-            <textarea
-              rows={6}
-              value={room.storyOrConceptText}
-              onChange={(e) =>
-                onUpdateRoom({ storyOrConceptText: e.target.value })
-              }
-              aria-label="Full story and visual continuity script"
-              className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed"
-            />
-            <div className="space-y-2">
-              <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">
-                12-Beat Chronological Continuity Map (0:00 → 3:00)
-              </strong>
-              {room.filmScenes.map((sc) => (
-                <div
-                  key={sc.id}
-                  className="p-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs space-y-0.5"
-                >
-                  <strong className="text-[var(--color-accent-amber-ink)] tabular-nums">
-                    Beat {sc.beatNumber} ({formatTimecode(sc.startSec)}–
-                    {formatTimecode(sc.endSec)}) · {sc.title}
-                  </strong>
-                  <p className="text-[var(--color-ink-primary)]">{sc.directorPrompt}</p>
-                  <p className="text-[11px] text-[var(--color-status-ok-ink)]">
-                    {sc.shotScale} · {sc.cameraMove} · VACE {sc.vaceStrength}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
+      <ModalDialog
+        open={popOutReaderOpen}
+        onClose={() => setPopOutReaderOpen(false)}
+        ariaLabelledBy="film-popout-title"
+        backdropClassName="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        panelClassName="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4 max-h-[85vh] overflow-y-auto"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2
+            id="film-popout-title"
+            className="text-base font-bold text-[var(--color-ink-primary)]"
+          >
+            Full 12-Beat Production Blueprint — {room.projectTitle}
+          </h2>
+          <button
+            type="button"
+            onClick={() => setPopOutReaderOpen(false)}
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
+          >
+            Close Reader
+          </button>
         </div>
-      )}
+        <textarea
+          rows={6}
+          value={room.storyOrConceptText}
+          onChange={(e) =>
+            onUpdateRoom({ storyOrConceptText: e.target.value })
+          }
+          aria-label="Full story and visual continuity script"
+          className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed"
+        />
+        <div className="space-y-2">
+          <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">
+            12-Beat Chronological Continuity Map (0:00 → 3:00)
+          </strong>
+          {room.filmScenes.map((sc) => (
+            <div
+              key={sc.id}
+              className="p-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs space-y-0.5"
+            >
+              <strong className="text-[var(--color-accent-amber-ink)] tabular-nums">
+                Beat {sc.beatNumber} ({formatTimecode(sc.startSec)}–
+                {formatTimecode(sc.endSec)}) · {sc.title}
+              </strong>
+              <p className="text-[var(--color-ink-primary)]">{sc.directorPrompt}</p>
+              <p className="text-[11px] text-[var(--color-status-ok-ink)]">
+                {sc.shotScale} · {sc.cameraMove} · VACE {sc.vaceStrength}
+              </p>
+            </div>
+          ))}
+        </div>
+      </ModalDialog>
     </StudioPageShell>
   );
 }

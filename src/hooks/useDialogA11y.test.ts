@@ -422,3 +422,96 @@ test('interactive controls have no bare outline-none, file inputs and canvases a
     'FilmDirectorPanel audio toggle button must have an accessible aria-label'
   );
 });
+
+test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/*.tsx uses ModalDialog or full useDialogA11y contract', () => {
+  const rootFiles = [
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    ...walkTsxFiles(path.resolve(process.cwd(), 'src/components')),
+  ];
+
+  for (const file of rootFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    const matches = [...source.matchAll(/role="dialog"/g)];
+    if (matches.length === 0) continue;
+
+    if (rel === 'src/components/ui/ModalDialog.tsx') {
+      assert.match(source, /useDialogA11y\(/, `${rel} must wire useDialogA11y`);
+      assert.match(source, /aria-modal="true"/, `${rel} must set aria-modal="true"`);
+      assert.match(source, /tabIndex=\{-1\}/, `${rel} must set tabIndex={-1}`);
+      assert.match(source, /aria-labelledby=/, `${rel} must forward aria-labelledby`);
+      assert.match(source, /aria-label=/, `${rel} must forward aria-label`);
+      continue;
+    }
+
+    // TopBar.tsx renders one documented non-modal popover (#shortcuts-popover) without aria-modal
+    if (rel === 'src/components/TopBar.tsx') {
+      assert.equal(
+        matches.length,
+        1,
+        `${rel} must not add unmanaged modal role="dialog" elements beyond #shortcuts-popover`
+      );
+      assert.match(source, /id="shortcuts-popover"\s+role="dialog"\s+aria-label="Keyboard Shortcuts"/);
+      assert.doesNotMatch(source, /aria-modal="true"/);
+      assert.match(source, /e\.key === 'Escape'/);
+      assert.match(source, /shortcutsTriggerRef\.current\?\.focus\(\)/);
+      continue;
+    }
+
+    assert.match(
+      source,
+      /useDialogA11y\(/,
+      `${rel} renders role="dialog" without <ModalDialog> or useDialogA11y(`
+    );
+    assert.match(
+      source,
+      /aria-modal="true"/,
+      `${rel} renders role="dialog" without aria-modal="true"`
+    );
+    assert.match(
+      source,
+      /tabIndex=\{-1\}/,
+      `${rel} renders role="dialog" without tabIndex={-1}`
+    );
+    assert.match(
+      source,
+      /aria-label(?:ledby)?=/,
+      `${rel} renders role="dialog" without aria-labelledby or aria-label`
+    );
+  }
+
+  const migratedFiles = [
+    'src/App.tsx',
+    'src/components/StudioHubWorkspace.tsx',
+    'src/components/EcsGraphViewport.tsx',
+    'src/components/PhysicsEngineViewport.tsx',
+    'src/components/northbarn/UnifiedHubLanding.tsx',
+    'src/components/northbarn/FilmStudioWorkspace.tsx',
+    'src/components/northbarn/JarvisSideSnapDock.tsx',
+  ];
+
+  for (const rel of migratedFiles) {
+    const source = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.match(source, /<ModalDialog\b/, `${rel} must use shared <ModalDialog>`);
+    assert.doesNotMatch(
+      source,
+      /role="dialog"/,
+      `${rel} must not keep raw role="dialog" elements`
+    );
+  }
+
+  const escapeGuardedFiles = [
+    'src/components/northbarn/JarvisSideSnapDock.tsx',
+    'src/components/EcsGraphViewport.tsx',
+    'src/components/PhysicsEngineViewport.tsx',
+  ];
+
+  for (const rel of escapeGuardedFiles) {
+    const source = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.match(
+      source,
+      /if\s*\(\s*e\.defaultPrevented\s*\)\s*return;/,
+      `${rel} must guard window keydown listener with if (e.defaultPrevented) return;`
+    );
+  }
+});

@@ -48,6 +48,7 @@ import {
 import { AiXRayDrawer } from './components/AiXRayDrawer';
 import { CloudGpuDrawer } from './components/CloudGpuDrawer';
 import { StatusRegion } from './components/ui/StatusRegion';
+import { ModalDialog } from './components/ui/ModalDialog';
 import { SkipLink } from './components/a11y/SkipLink';
 import { ResponsiveAppShell } from './components/a11y/ResponsiveLayout';
 import {
@@ -4657,14 +4658,15 @@ export default function App() {
         )}
 
         {/* Why Things Changed (Stage & Revision Audit Log Modal) */}
-        {historyModalOpen && activeStudioRoom && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="history-modal-title"
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+        <ModalDialog
+          open={Boolean(historyModalOpen && activeStudioRoom)}
+          onClose={() => setHistoryModalOpen(false)}
+          ariaLabelledBy="history-modal-title"
+          backdropClassName="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          panelClassName="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4 max-h-[80vh] overflow-y-auto"
+        >
+          {activeStudioRoom && (
+            <>
               <div className="flex items-center justify-between gap-3">
                 <h2
                   id="history-modal-title"
@@ -4675,7 +4677,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setHistoryModalOpen(false)}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   Close
                 </button>
@@ -4696,19 +4698,21 @@ export default function App() {
                   </div>
                 ))}
               </div>
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </ModalDialog>
 
         {/* Explicit Google Drive Write Confirmation Modal */}
-        {pendingDriveSave && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="drive-confirm-title"
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4">
+        <ModalDialog
+          open={Boolean(pendingDriveSave)}
+          onClose={() => setPendingDriveSave(null)}
+          canClose={!driveSaveBusy}
+          ariaLabelledBy="drive-confirm-title"
+          backdropClassName="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          panelClassName="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4"
+        >
+          {pendingDriveSave && (
+            <>
               <h2
                 id="drive-confirm-title"
                 className="font-display text-base font-semibold text-[var(--color-ink-primary)]"
@@ -4731,8 +4735,9 @@ export default function App() {
               <div className="flex items-center justify-end gap-2.5 pt-1">
                 <button
                   type="button"
+                  disabled={driveSaveBusy}
                   onClick={() => setPendingDriveSave(null)}
-                  className="min-h-[44px] px-4 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -4740,14 +4745,14 @@ export default function App() {
                   type="button"
                   disabled={driveSaveBusy}
                   onClick={() => void handleConfirmSaveBeatToDrive()}
-                  className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-50"
                 >
                   {driveSaveBusy ? 'Saving to Drive...' : 'Confirm & Save to Drive'}
                 </button>
               </div>
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </ModalDialog>
 
         <StatusRegion variant="status">
           {driveSaveReceipt && (
