@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   assertSafeAudioFileName,
   assertSafeProjectId,
   assertSafeVaultImageFileName,
+  detectAudioMagicType,
   detectVaultImageType,
   inspectProjectAudioManifest,
   MediaValidationError,
@@ -16,6 +21,11 @@ import {
   saveUploadedVaultImage,
   VAULT_IMAGE_MAX_BYTES,
 } from './projectMediaStore';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 function withTempMediaRoot(fn: (rootDir: string) => void): void {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-media-test-'));
@@ -263,4 +273,252 @@ test('vault image upload rejects bad studio, empty, too-big, wrong type, and tra
     // Nothing was written by any rejected upload
     assert.equal(fs.existsSync(path.join(rootDir, 'film')), false);
   });
+});
+
+const MP3_ID3_BYTES = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00]);
+const MP3_FRAME_SYNC_BYTES = Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x00, 0x00]);
+const FLAC_BYTES = Buffer.from('fLaC\x00\x00\x00\x22', 'latin1');
+const WAV_BYTES = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1');
+const OGG_BYTES = Buffer.from('OggS\x00\x02\x00\x00', 'latin1');
+const M4A_BYTES = Buffer.from([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20,
+]);
+
+test('detectAudioMagicType and saveUploadedProjectAudio accept valid MP3 (ID3 & frame sync), FLAC, WAV, OGG, and M4A', () => {
+  assert.equal(detectAudioMagicType(MP3_ID3_BYTES)?.ext, '.mp3');
+  assert.equal(detectAudioMagicType(MP3_FRAME_SYNC_BYTES)?.ext, '.mp3');
+  assert.equal(detectAudioMagicType(FLAC_BYTES)?.ext, '.flac');
+  assert.equal(detectAudioMagicType(WAV_BYTES)?.ext, '.wav');
+  assert.equal(detectAudioMagicType(OGG_BYTES)?.ext, '.ogg');
+  assert.equal(detectAudioMagicType(M4A_BYTES)?.ext, '.m4a');
+
+  // Non-audio bytes must return null (including JPEG 0xFF 0xD8 which must not match MPEG 0xE0 mask)
+  assert.equal(detectAudioMagicType(JPEG_BYTES), null);
+  assert.equal(detectAudioMagicType(PNG_BYTES), null);
+  assert.equal(detectAudioMagicType(Buffer.from('<html>not audio</html>')), null);
+  assert.equal(detectAudioMagicType(Buffer.from('RIFF\x10\x00\x00\x00WEBP')), null);
+
+  withTempMediaRoot((rootDir) => {
+    const validCases: Array<{ fileName: string; slot: string; bytes: Buffer }> = [
+      { fileName: 'track_id3.mp3', slot: 'master', bytes: MP3_ID3_BYTES },
+      { fileName: 'drums.mp3', slot: 'drums', bytes: MP3_FRAME_SYNC_BYTES },
+      { fileName: 'bass.flac', slot: 'bass', bytes: FLAC_BYTES },
+      { fileName: 'melodics.wav', slot: 'melodics', bytes: WAV_BYTES },
+      { fileName: 'vocals.ogg', slot: 'vocals', bytes: OGG_BYTES },
+      { fileName: 'alt_master.m4a', slot: 'master', bytes: M4A_BYTES },
+    ];
+
+    for (const tc of validCases) {
+      const manifest = saveUploadedProjectAudio({
+        projectId: 'prj_magic_ok',
+        rawFileName: tc.fileName,
+        slot: tc.slot,
+        bytes: tc.bytes,
+        mediaRootDir: rootDir,
+      });
+      assert.equal(manifest.hasPlayableAudio, true);
+    }
+  });
+});
+
+test('saveUploadedProjectAudio rejects invalid or mismatched audio magic bytes with HTTP 415 and writes nothing', () => {
+  withTempMediaRoot((rootDir) => {
+    const expect415 = (fn: () => unknown) =>
+      assert.throws(
+        fn,
+        (err: unknown) =>
+          err instanceof MediaValidationError && err.statusCode === 415
+      );
+
+    expect415(() =>
+      saveUploadedProjectAudio({
+        projectId: 'prj_magic_bad',
+        rawFileName: 'spoof.mp3',
+        bytes: Buffer.from('<html><body>not mp3</body></html>'),
+        mediaRootDir: rootDir,
+      })
+    );
+    expect415(() =>
+      saveUploadedProjectAudio({
+        projectId: 'prj_magic_bad',
+        rawFileName: 'jpeg_as_mp3.mp3',
+        bytes: JPEG_BYTES,
+        mediaRootDir: rootDir,
+      })
+    );
+    expect415(() =>
+      saveUploadedProjectAudio({
+        projectId: 'prj_magic_bad',
+        rawFileName: 'wav_as_flac.flac',
+        bytes: WAV_BYTES,
+        mediaRootDir: rootDir,
+      })
+    );
+    expect415(() =>
+      saveUploadedProjectAudio({
+        projectId: 'prj_magic_bad',
+        rawFileName: 'short.m4a',
+        bytes: Buffer.from([0x00, 0x00, 0x00, 0x18]),
+        mediaRootDir: rootDir,
+      })
+    );
+
+    assert.equal(fs.existsSync(path.join(rootDir, 'prj_magic_bad')), false);
+  });
+});
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        server.close(() => reject(new Error('Could not allocate free port')));
+        return;
+      }
+      const { port } = addr;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForServerReady(
+  port: number,
+  child: ChildProcessWithoutNullStreams,
+  timeoutMs = 15000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`Server exited prematurely with code ${child.exitCode}`);
+    }
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/auth/status`);
+      if (res.ok) return;
+    } catch {
+      // Server still starting
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for server on port ${port}`);
+}
+
+async function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+  if (child.exitCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+    }, 3000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.kill('SIGTERM');
+  });
+}
+
+test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes and JSON 413 on entity.too.large', async () => {
+  const port = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-media-http-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const emptyDotenvPath = path.join(tmpDir, '.env.empty');
+  fs.writeFileSync(emptyDotenvPath, '', 'utf8');
+
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      key.startsWith('NORTHBARN_') ||
+      key.startsWith('RUNPOD_') ||
+      key.startsWith('CLOUD_GPU_') ||
+      key === 'HOST' ||
+      key === 'K_SERVICE' ||
+      key === 'DOTENV_CONFIG_PATH'
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: {
+      ...env,
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      NORTHBARN_DB_PATH: dbPath,
+      DOTENV_CONFIG_PATH: emptyDotenvPath,
+    },
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(port, child);
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Invalid magic bytes -> clean JSON 415
+    const invalidRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/upload?filename=spoof.mp3&slot=master`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/mpeg' },
+        body: Buffer.from('not-an-mp3-payload'),
+      }
+    );
+    assert.equal(invalidRes.status, 415);
+    assert.match(invalidRes.headers.get('content-type') ?? '', /application\/json/i);
+    const invalidJson = (await invalidRes.json()) as { error?: string };
+    assert.ok(typeof invalidJson.error === 'string' && invalidJson.error.length > 0);
+
+    // 2. Oversized upload (> 80 MB triggers express.raw entity.too.large) -> clean JSON 413
+    const oversized = await new Promise<{
+      statusCode: number;
+      contentType: string;
+      body: string;
+    }>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: '/api/media/prj_http_test/upload?filename=huge.mp3&slot=master',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'audio/mpeg',
+          },
+        },
+        (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            body += chunk;
+          });
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              contentType: String(res.headers['content-type'] ?? ''),
+              body,
+            });
+          });
+        }
+      );
+      req.on('error', reject);
+      const oneMb = Buffer.alloc(1024 * 1024);
+      MP3_ID3_BYTES.copy(oneMb);
+      for (let i = 0; i < 81; i += 1) {
+        req.write(oneMb);
+      }
+      req.end();
+    });
+
+    assert.equal(oversized.statusCode, 413);
+    assert.match(oversized.contentType, /application\/json/i);
+    const oversizedJson = JSON.parse(oversized.body) as { error?: string };
+    assert.match(oversizedJson.error ?? '', /too large|80 MB/i);
+  } finally {
+    await stopChild(child);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
