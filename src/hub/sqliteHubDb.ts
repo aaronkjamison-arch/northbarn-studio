@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 export type PersistedStudioId = 'film' | 'game' | 'app';
 export type PersistedScopeId = 'hub' | PersistedStudioId;
@@ -259,12 +259,135 @@ function sanitizeId(raw: unknown, prefix: string): string {
 export class NorthBarnSqliteHubStore {
   public readonly dbPath: string;
   private readonly db: DatabaseSync;
+  private readonly journalMode: string;
+  private readonly foreignKeysEnabled: boolean;
+  private readonly getStatusCountsStmt: StatementSync;
+  private readonly upsertStudioRoomStmt: StatementSync;
+  private readonly upsertContinuityEntityStmt: StatementSync;
+  private readonly deleteContinuityEntityStmt: StatementSync;
+  private readonly upsertAgentMemoryStmt: StatementSync;
+  private readonly deleteAgentMemoryStmt: StatementSync;
+  private readonly loadRoomsStmt: StatementSync;
+  private readonly loadEntitiesStmt: StatementSync;
+  private readonly loadMemoriesStmt: StatementSync;
 
   constructor(overridePath?: string) {
     this.dbPath = resolveNorthBarnDbPath(overridePath);
     fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
     this.db = new DatabaseSync(this.dbPath);
     this.initializeSchema();
+
+    const jmRow = this.db.prepare('PRAGMA journal_mode').get();
+    const fkRow = this.db.prepare('PRAGMA foreign_keys').get();
+    this.journalMode = String(jmRow?.journal_mode ?? 'wal').toLowerCase();
+    this.foreignKeysEnabled = Number(fkRow?.foreign_keys ?? 1) === 1;
+
+    this.getStatusCountsStmt = this.db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM studio_rooms) AS rooms,
+        (SELECT COUNT(*) FROM continuity_entities) AS entities,
+        (SELECT COUNT(*) FROM agent_memories) AS memories
+    `);
+
+    this.upsertStudioRoomStmt = this.db.prepare(`
+      INSERT INTO studio_rooms (
+        studio_id,
+        project_title,
+        kind_tag,
+        active_stage,
+        highest_approved_stage,
+        director_mode,
+        story_or_concept_text,
+        locked_style_id,
+        game_rule_fence,
+        app_headline,
+        app_primary_cta,
+        room_extra_json,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(studio_id) DO UPDATE SET
+        project_title = excluded.project_title,
+        kind_tag = excluded.kind_tag,
+        active_stage = excluded.active_stage,
+        highest_approved_stage = excluded.highest_approved_stage,
+        director_mode = excluded.director_mode,
+        story_or_concept_text = excluded.story_or_concept_text,
+        locked_style_id = excluded.locked_style_id,
+        game_rule_fence = excluded.game_rule_fence,
+        app_headline = excluded.app_headline,
+        app_primary_cta = excluded.app_primary_cta,
+        room_extra_json = excluded.room_extra_json,
+        updated_at = excluded.updated_at
+    `);
+
+    this.upsertContinuityEntityStmt = this.db.prepare(`
+      INSERT INTO continuity_entities (
+        id,
+        studio_id,
+        kind,
+        name,
+        angle_label,
+        description,
+        reason_why,
+        image_url,
+        pinned_to_world_bible,
+        source_label,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        studio_id = excluded.studio_id,
+        kind = excluded.kind,
+        name = excluded.name,
+        angle_label = excluded.angle_label,
+        description = excluded.description,
+        reason_why = excluded.reason_why,
+        image_url = excluded.image_url,
+        pinned_to_world_bible = excluded.pinned_to_world_bible,
+        source_label = excluded.source_label,
+        updated_at = excluded.updated_at
+    `);
+
+    this.deleteContinuityEntityStmt = this.db.prepare(
+      'DELETE FROM continuity_entities WHERE id = ?'
+    );
+
+    this.upsertAgentMemoryStmt = this.db.prepare(`
+      INSERT INTO agent_memories (
+        id,
+        target_scope,
+        kind,
+        role,
+        title,
+        text,
+        stage_context,
+        pinned,
+        created_at,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        target_scope = excluded.target_scope,
+        kind = excluded.kind,
+        role = excluded.role,
+        title = excluded.title,
+        text = excluded.text,
+        stage_context = excluded.stage_context,
+        pinned = excluded.pinned,
+        updated_at = excluded.updated_at
+    `);
+
+    this.deleteAgentMemoryStmt = this.db.prepare(
+      'DELETE FROM agent_memories WHERE id = ?'
+    );
+
+    this.loadRoomsStmt = this.db.prepare(
+      'SELECT * FROM studio_rooms ORDER BY studio_id ASC'
+    );
+    this.loadEntitiesStmt = this.db.prepare(
+      'SELECT * FROM continuity_entities ORDER BY updated_at DESC LIMIT 200'
+    );
+    this.loadMemoriesStmt = this.db.prepare(
+      'SELECT * FROM agent_memories ORDER BY updated_at ASC LIMIT 300'
+    );
   }
 
   private initializeSchema(): void {
@@ -307,6 +430,9 @@ export class NorthBarnSqliteHubStore {
       CREATE INDEX IF NOT EXISTS idx_continuity_entities_studio
         ON continuity_entities (studio_id, updated_at DESC);
 
+      CREATE INDEX IF NOT EXISTS idx_continuity_entities_updated_at
+        ON continuity_entities (updated_at DESC);
+
       CREATE TABLE IF NOT EXISTS agent_memories (
         id TEXT PRIMARY KEY,
         target_scope TEXT NOT NULL CHECK (target_scope IN ('hub', 'film', 'game', 'app')),
@@ -322,31 +448,24 @@ export class NorthBarnSqliteHubStore {
 
       CREATE INDEX IF NOT EXISTS idx_agent_memories_scope
         ON agent_memories (target_scope, updated_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_agent_memories_updated_at
+        ON agent_memories (updated_at ASC);
     `);
   }
 
   public getStatus(): SqliteHubStatus {
-    const jmRow = this.db.prepare('PRAGMA journal_mode').get();
-    const fkRow = this.db.prepare('PRAGMA foreign_keys').get();
-    const roomsCount = Number(
-      this.db.prepare('SELECT COUNT(*) AS cnt FROM studio_rooms').get()?.cnt ?? 0
-    );
-    const entitiesCount = Number(
-      this.db
-        .prepare('SELECT COUNT(*) AS cnt FROM continuity_entities')
-        .get()?.cnt ?? 0
-    );
-    const memoriesCount = Number(
-      this.db.prepare('SELECT COUNT(*) AS cnt FROM agent_memories').get()?.cnt ??
-        0
-    );
+    const countsRow = this.getStatusCountsStmt.get();
+    const roomsCount = Number(countsRow?.rooms ?? 0);
+    const entitiesCount = Number(countsRow?.entities ?? 0);
+    const memoriesCount = Number(countsRow?.memories ?? 0);
 
     return {
       engine: 'node:sqlite',
       dbPath: this.dbPath,
       runpodTargetDbPath: RUNPOD_DEFAULT_DB_PATH,
-      journalMode: String(jmRow?.journal_mode ?? 'wal').toLowerCase(),
-      foreignKeysEnabled: Number(fkRow?.foreign_keys ?? 1) === 1,
+      journalMode: this.journalMode,
+      foreignKeysEnabled: this.foreignKeysEnabled,
       strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
       counts: {
         rooms: roomsCount,
@@ -418,38 +537,7 @@ export class NorthBarnSqliteHubStore {
       updatedAt,
     };
 
-    const stmt = this.db.prepare(`
-      INSERT INTO studio_rooms (
-        studio_id,
-        project_title,
-        kind_tag,
-        active_stage,
-        highest_approved_stage,
-        director_mode,
-        story_or_concept_text,
-        locked_style_id,
-        game_rule_fence,
-        app_headline,
-        app_primary_cta,
-        room_extra_json,
-        updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(studio_id) DO UPDATE SET
-        project_title = excluded.project_title,
-        kind_tag = excluded.kind_tag,
-        active_stage = excluded.active_stage,
-        highest_approved_stage = excluded.highest_approved_stage,
-        director_mode = excluded.director_mode,
-        story_or_concept_text = excluded.story_or_concept_text,
-        locked_style_id = excluded.locked_style_id,
-        game_rule_fence = excluded.game_rule_fence,
-        app_headline = excluded.app_headline,
-        app_primary_cta = excluded.app_primary_cta,
-        room_extra_json = excluded.room_extra_json,
-        updated_at = excluded.updated_at
-    `);
-
-    stmt.run(
+    this.upsertStudioRoomStmt.run(
       record.studioId,
       record.projectTitle,
       record.kindTag,
@@ -503,34 +591,7 @@ export class NorthBarnSqliteHubStore {
       updatedAt,
     };
 
-    const stmt = this.db.prepare(`
-      INSERT INTO continuity_entities (
-        id,
-        studio_id,
-        kind,
-        name,
-        angle_label,
-        description,
-        reason_why,
-        image_url,
-        pinned_to_world_bible,
-        source_label,
-        updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        studio_id = excluded.studio_id,
-        kind = excluded.kind,
-        name = excluded.name,
-        angle_label = excluded.angle_label,
-        description = excluded.description,
-        reason_why = excluded.reason_why,
-        image_url = excluded.image_url,
-        pinned_to_world_bible = excluded.pinned_to_world_bible,
-        source_label = excluded.source_label,
-        updated_at = excluded.updated_at
-    `);
-
-    stmt.run(
+    this.upsertContinuityEntityStmt.run(
       record.id,
       record.studioId,
       record.kind,
@@ -567,9 +628,7 @@ export class NorthBarnSqliteHubStore {
 
   public deleteContinuityEntity(id: string): boolean {
     const cleanId = sanitizeId(id, 'none');
-    const res = this.db
-      .prepare('DELETE FROM continuity_entities WHERE id = ?')
-      .run(cleanId);
+    const res = this.deleteContinuityEntityStmt.run(cleanId);
     return Number(res.changes) > 0;
   }
 
@@ -615,31 +674,7 @@ export class NorthBarnSqliteHubStore {
       updatedAt: nowIso,
     };
 
-    const stmt = this.db.prepare(`
-      INSERT INTO agent_memories (
-        id,
-        target_scope,
-        kind,
-        role,
-        title,
-        text,
-        stage_context,
-        pinned,
-        created_at,
-        updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        target_scope = excluded.target_scope,
-        kind = excluded.kind,
-        role = excluded.role,
-        title = excluded.title,
-        text = excluded.text,
-        stage_context = excluded.stage_context,
-        pinned = excluded.pinned,
-        updated_at = excluded.updated_at
-    `);
-
-    stmt.run(
+    this.upsertAgentMemoryStmt.run(
       record.id,
       record.targetScope,
       record.kind,
@@ -657,24 +692,14 @@ export class NorthBarnSqliteHubStore {
 
   public deleteAgentMemory(id: string): boolean {
     const cleanId = sanitizeId(id, 'none');
-    const res = this.db
-      .prepare('DELETE FROM agent_memories WHERE id = ?')
-      .run(cleanId);
+    const res = this.deleteAgentMemoryStmt.run(cleanId);
     return Number(res.changes) > 0;
   }
 
   public loadSnapshot(): SqliteHubSnapshot {
-    const roomRows = this.db
-      .prepare('SELECT * FROM studio_rooms ORDER BY studio_id ASC')
-      .all();
-    const entityRows = this.db
-      .prepare(
-        'SELECT * FROM continuity_entities ORDER BY updated_at DESC LIMIT 200'
-      )
-      .all();
-    const memoryRows = this.db
-      .prepare('SELECT * FROM agent_memories ORDER BY updated_at ASC LIMIT 300')
-      .all();
+    const roomRows = this.loadRoomsStmt.all();
+    const entityRows = this.loadEntitiesStmt.all();
+    const memoryRows = this.loadMemoriesStmt.all();
 
     const rooms: SqliteStudioRoomRecord[] = roomRows.map((r) => ({
       studioId: String(r.studio_id) as PersistedStudioId,
