@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { detectVaultImageType } from './projectMediaStore';
 
 export class AgyCliError extends Error {
   public readonly statusCode: number;
@@ -202,7 +203,7 @@ const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
     child.stdin?.end();
   });
 
-function stageAttachmentImages(
+export function stageAttachmentImages(
   callDir: string,
   images?: AgyImageAttachmentInput[]
 ): string[] {
@@ -227,6 +228,19 @@ function stageAttachmentImages(
     }
     if (buf.byteLength > MAX_IMAGE_BYTES) {
       throw new AgyCliError('Attached image exceeds 6 MB limit.', 400);
+    }
+    const detected = detectVaultImageType(buf);
+    if (!detected) {
+      throw new AgyCliError(
+        'Attached image bytes do not match a valid PNG, JPEG, or WEBP signature.',
+        415
+      );
+    }
+    if (detected.ext !== `.${ext}`) {
+      throw new AgyCliError(
+        `Attached image bytes (${detected.mime}) do not match declared MIME type "${img.mimeType}".`,
+        415
+      );
     }
     const filePath = path.join(callDir, `attachment_${i + 1}.${ext}`);
     fs.writeFileSync(filePath, buf);

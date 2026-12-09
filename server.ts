@@ -1723,6 +1723,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   });
 
   app.post('/api/runpod/dispatch', async (req, res) => {
+    let apiKey: string | null = null;
     try {
       const { shotPack } = req.body ?? {};
       if (
@@ -1736,7 +1737,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         return;
       }
 
-      const apiKey = readRunpodApiKey();
+      apiKey = readRunpodApiKey();
       let endpointId = process.env.RUNPOD_ENDPOINT_ID?.trim() || '';
 
       if (!apiKey) {
@@ -1803,11 +1804,12 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         unknown
       >;
       if (!rpRes.ok) {
+        const rawErr = String(
+          rpJson.error ||
+            `RunPod Serverless returned HTTP ${rpRes.status}.`
+        );
         res.status(rpRes.status).json({
-          error: String(
-            rpJson.error ||
-              `RunPod Serverless returned HTTP ${rpRes.status}.`
-          ),
+          error: scrubRunpodSecret(rawErr, apiKey),
         });
         return;
       }
@@ -1820,12 +1822,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         status: String(rpJson.status || 'IN_QUEUE'),
       });
     } catch (err: unknown) {
-      const msg =
+      const rawMsg =
         err instanceof Error
           ? err.message
           : 'Failed to dispatch Shot Pack to RunPod Serverless.';
-      console.error('[Loom3D /api/runpod/dispatch error]', err);
-      res.status(502).json({ error: msg });
+      const safeMsg = scrubRunpodSecret(rawMsg, apiKey);
+      console.error('[Loom3D /api/runpod/dispatch error]', safeMsg);
+      res.status(502).json({ error: safeMsg });
     }
   });
 
@@ -2043,12 +2046,30 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   });
 
+  const mediaAudioRawParser = express.raw({
+    type: ['audio/*', 'application/octet-stream'],
+    limit: '80mb',
+  });
+
   app.post(
     '/api/media/:projectId/upload',
-    express.raw({
-      type: ['audio/*', 'application/octet-stream'],
-      limit: '80mb',
-    }),
+    (req, res, next) => {
+      mediaAudioRawParser(req, res, (err?: unknown) => {
+        if (err) {
+          const tooLarge =
+            typeof err === 'object' &&
+            err !== null &&
+            (err as { type?: string }).type === 'entity.too.large';
+          res.status(tooLarge ? 413 : 400).json({
+            error: tooLarge
+              ? 'Uploaded audio file is too large. Max is 80 MB.'
+              : 'Could not read the uploaded audio body.',
+          });
+          return;
+        }
+        next();
+      });
+    },
     (req, res) => {
       try {
         if (!Buffer.isBuffer(req.body)) {

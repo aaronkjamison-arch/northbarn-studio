@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -7,6 +8,7 @@ import {
   getAgyCliStatus,
   runAgyJsonTurn,
   runAgyTextTurn,
+  stageAttachmentImages,
   type AgySpawnRunner,
 } from './agyCliRouter';
 
@@ -324,4 +326,53 @@ test('getAgyCliStatus parses available Carbon, Hydrogen, and Neon models', async
   assert.equal(status.hasHydrogenHigh, true);
   assert.equal(status.hasHydrogenLow, true);
   assert.equal(status.hasNeonHigh, true);
+});
+
+test('stageAttachmentImages accepts valid PNG, JPEG, and WEBP magic bytes and rejects spoofed or mismatched payloads with 4xx without writing files', () => {
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  ]);
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const webpBytes = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 ', 'latin1');
+
+  const validDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-stage-ok-'));
+  try {
+    const staged = stageAttachmentImages(validDir, [
+      { mimeType: 'image/png', base64Data: `data:image/png;base64,${pngBytes.toString('base64')}` },
+      { mimeType: 'image/jpeg', base64Data: jpegBytes.toString('base64') },
+      { mimeType: 'image/webp', base64Data: webpBytes.toString('base64') },
+    ]);
+    assert.equal(staged.length, 3);
+    assert.deepEqual(fs.readFileSync(staged[0]!), pngBytes);
+    assert.deepEqual(fs.readFileSync(staged[1]!), jpegBytes);
+    assert.deepEqual(fs.readFileSync(staged[2]!), webpBytes);
+  } finally {
+    fs.rmSync(validDir, { recursive: true, force: true });
+  }
+
+  const invalidCases: Array<{ mimeType: string; bytes: Buffer }> = [
+    { mimeType: 'image/png', bytes: Buffer.from('<svg onload="alert(1)"></svg>') },
+    { mimeType: 'image/jpeg', bytes: Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1') },
+    { mimeType: 'image/webp', bytes: Buffer.from('RIFF\x10\x00\x00\x00WAVEfmt ', 'latin1') },
+    // Valid JPEG bytes declared as image/png -> mismatch
+    { mimeType: 'image/png', bytes: jpegBytes },
+  ];
+
+  for (const tc of invalidCases) {
+    const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-stage-bad-'));
+    try {
+      assert.throws(
+        () =>
+          stageAttachmentImages(badDir, [
+            { mimeType: tc.mimeType, base64Data: tc.bytes.toString('base64') },
+          ]),
+        (err: unknown) =>
+          err instanceof AgyCliError && err.statusCode >= 400 && err.statusCode < 500
+      );
+      // Fail-closed: nothing was written to temp staging
+      assert.deepEqual(fs.readdirSync(badDir), []);
+    } finally {
+      fs.rmSync(badDir, { recursive: true, force: true });
+    }
+  }
 });

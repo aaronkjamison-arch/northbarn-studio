@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   RUNPOD_NOT_CONFIGURED_REASON,
   buildRunpodStatusReport,
@@ -12,6 +14,10 @@ import {
   type RunpodMyselfSnapshot,
 } from './runpodStatus';
 import { parseWorkerHeartbeat } from '../hub/googleDriveAuth';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
 
 const FAKE_KEY = 'rp_FAKE_TEST_KEY_not_real_123';
 
@@ -229,6 +235,34 @@ test('queryRunpodMyselfGraphql: normalizes pods without inventing GPU names', as
 test('scrubRunpodSecret removes the key from text', () => {
   assert.equal(scrubRunpodSecret(`bad ${FAKE_KEY} x`, FAKE_KEY), 'bad [redacted] x');
   assert.equal(scrubRunpodSecret('plain', null), 'plain');
+});
+
+test('POST /api/runpod/dispatch in server.ts scrubs RunPod API key before logging or returning catch errors', () => {
+  const serverSource = fs.readFileSync(path.join(REPO_ROOT, 'server.ts'), 'utf8');
+  const routeStart = serverSource.indexOf("app.post('/api/runpod/dispatch'");
+  assert.ok(routeStart >= 0, 'server.ts must define POST /api/runpod/dispatch');
+  const routeEnd = serverSource.indexOf('// BUILT-IN SQLITE', routeStart);
+  assert.ok(routeEnd > routeStart, 'Could not locate end of POST /api/runpod/dispatch handler');
+  const routeBlock = serverSource.slice(routeStart, routeEnd);
+
+  // apiKey must be declared outside try so catch can scrub with it
+  assert.match(routeBlock, /let\s+apiKey\s*:\s*string\s*\|\s*null\s*=\s*null/);
+
+  const catchIdx = routeBlock.indexOf('} catch (err: unknown) {');
+  assert.ok(catchIdx >= 0, 'POST /api/runpod/dispatch must have a catch block');
+  const catchBlock = routeBlock.slice(catchIdx);
+
+  assert.match(catchBlock, /scrubRunpodSecret\([^)]*,\s*apiKey\)/);
+  assert.doesNotMatch(
+    catchBlock,
+    /console\.error\([^)]*,\s*err\s*\)/,
+    'catch block must not log raw err object without scrubbing'
+  );
+  assert.match(
+    catchBlock,
+    /console\.error\(\s*'\[Loom3D \/api\/runpod\/dispatch error\]'\s*,\s*safeMsg\s*\)/
+  );
+  assert.match(catchBlock, /res\.status\(502\)\.json\(\{\s*error:\s*safeMsg\s*\}\)/);
 });
 
 // ---------------------------------------------------------------------------

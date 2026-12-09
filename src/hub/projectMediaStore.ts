@@ -292,6 +292,71 @@ export function inspectProjectAudioManifest(
   };
 }
 
+/**
+ * Detects MP3, FLAC, WAV, OGG, or M4A from magic bytes.
+ * Returns null for unrecognized or truncated payloads.
+ */
+export function detectAudioMagicType(
+  bytes: Uint8Array
+): { ext: string; mime: string } | null {
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0x49 && // I
+    bytes[1] === 0x44 && // D
+    bytes[2] === 0x33 // 3
+  ) {
+    return { ext: '.mp3', mime: 'audio/mpeg' };
+  }
+  if (
+    bytes.length >= 2 &&
+    bytes[0] === 0xff &&
+    (bytes[1]! & 0xe0) === 0xe0
+  ) {
+    return { ext: '.mp3', mime: 'audio/mpeg' };
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x66 && // f
+    bytes[1] === 0x4c && // L
+    bytes[2] === 0x61 && // a
+    bytes[3] === 0x43 // C
+  ) {
+    return { ext: '.flac', mime: 'audio/flac' };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x41 && // A
+    bytes[10] === 0x56 && // V
+    bytes[11] === 0x45 // E
+  ) {
+    return { ext: '.wav', mime: 'audio/wav' };
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x4f && // O
+    bytes[1] === 0x67 && // g
+    bytes[2] === 0x67 && // g
+    bytes[3] === 0x53 // S
+  ) {
+    return { ext: '.ogg', mime: 'audio/ogg' };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[4] === 0x66 && // f
+    bytes[5] === 0x74 && // t
+    bytes[6] === 0x79 && // y
+    bytes[7] === 0x70 // p
+  ) {
+    return { ext: '.m4a', mime: 'audio/mp4' };
+  }
+  return null;
+}
+
 export function saveUploadedProjectAudio(params: {
   projectId: string;
   rawFileName: string;
@@ -310,6 +375,20 @@ export function saveUploadedProjectAudio(params: {
   const baseInput = path.basename(params.rawFileName.trim());
   const ext = path.extname(baseInput).toLowerCase();
   getAudioMimeType(baseInput);
+
+  const detectedAudio = detectAudioMagicType(params.bytes);
+  if (!detectedAudio) {
+    throw new MediaValidationError(
+      'Uploaded audio bytes do not match a valid MP3, FLAC, WAV, OGG, or M4A signature.',
+      415
+    );
+  }
+  if (detectedAudio.ext !== ext) {
+    throw new MediaValidationError(
+      `Uploaded audio content (${detectedAudio.ext}) does not match declared file extension "${ext}".`,
+      415
+    );
+  }
 
   const normalizedSlot = params.slot?.trim().toLowerCase() ?? 'master';
   let targetFileName: string;
