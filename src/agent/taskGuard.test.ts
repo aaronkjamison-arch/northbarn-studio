@@ -273,3 +273,89 @@ test('verifyShotPackArtifactReceipt normalizes v3, v2, and loom3d.wan22_shot_pac
     false
   );
 });
+
+test('enforceTaskGuardOnPlan validates all 7 previously unchecked live tools and records GuardInterventions on invalid enums', () => {
+  const res = enforceTaskGuardOnPlan('Run hockey and ECS checks', [
+    { tool: 'load_ecs_cartridge', args: { cartridgeId: 'fake_game' }, reason: 'Invalid cartridge' },
+    { tool: 'set_age_tier', args: { tierId: 'u15' }, reason: 'Invalid tier' },
+    { tool: 'select_hbhl_play', args: { playId: 'illegal_play' }, reason: 'Invalid play' },
+    { tool: 'select_hbhl_club', args: { clubAbbr: 'ZZZ' }, reason: 'Invalid club' },
+    { tool: 'capture_sim_burst', args: { seconds: 99 }, reason: 'Too long burst' },
+    { tool: 'train_fair_play_ai', args: { generations: 50 }, reason: 'Too many generations' },
+  ]);
+
+  assert.equal(res.steps[0].args.cartridgeId, 'nebula_viper_6dof');
+  assert.equal(res.steps[1].args.tierId, 'u11');
+  assert.equal(res.steps[2].args.playId, 'the-office');
+  assert.equal(res.steps[3].args.clubAbbr, 'VAN');
+  assert.equal(res.steps[4].args.seconds, 10);
+  assert.equal(res.steps[5].args.generations, 6);
+  assert.equal(res.interventions.length, 6);
+
+  // Cinema enum interventions: rigMode, preset, mode, roomId, formationId, workspace
+  const cinemaRes = enforceTaskGuardOnPlan('Stage indoor cinema scene', [
+    { tool: 'set_workspace', args: { workspace: 'terminal' }, reason: 'Bad workspace' },
+    {
+      tool: 'set_cinema_stage_and_cast',
+      args: { mode: 'mars_base', roomId: 'secret_vault', formationId: 'chaos_pile' },
+      reason: 'Invalid stage enums',
+    },
+    {
+      tool: 'set_cinema_beat_fx',
+      args: { preset: 'strobe_laser', bpm: 120, intensity: 0.6 },
+      reason: 'Invalid Beat-FX preset',
+    },
+    {
+      tool: 'set_cinema_rig',
+      args: { rigMode: 'teleport', playing: 'yes' },
+      reason: 'Invalid rigMode and playing flag',
+    },
+    {
+      tool: 'stage_sculpt_in_cinema',
+      args: { slotRole: 'boss_slot' },
+      reason: 'Invalid slotRole',
+    },
+  ]);
+
+  assert.equal(cinemaRes.steps[0].args.workspace, 'world');
+  assert.equal(cinemaRes.steps[1].args.mode, 'indoor_room');
+  assert.equal(cinemaRes.steps[1].args.roomId, 'recording_loft');
+  assert.equal(cinemaRes.steps[1].args.formationId, 'band_triangle');
+  assert.equal(cinemaRes.steps[2].args.preset, 'starlight_motes');
+  assert.equal(cinemaRes.steps[3].args.rigMode, 'crane');
+  assert.equal(cinemaRes.steps[3].args.playing, true);
+  assert.equal(cinemaRes.steps[4].args.slotRole, 'lead');
+
+  const titles = cinemaRes.interventions.map((i) => i.title);
+  assert.ok(titles.includes('Blocked Unapproved Workspace'));
+  assert.ok(titles.includes('Blocked Unapproved Stage Mode'));
+  assert.ok(titles.includes('Blocked Unapproved Indoor Room'));
+  assert.ok(titles.includes('Blocked Unapproved Cast Formation'));
+  assert.ok(titles.includes('Blocked Unapproved Beat-FX Preset'));
+  assert.ok(titles.includes('Blocked Unapproved Cinema Rig Mode'));
+  assert.ok(titles.includes('Blocked Unapproved Stage Slot Role'));
+});
+
+test('enforceTaskGuardOnPlan caps model-proposed steps before corrective appends so auto-appended corrective steps never truncate', () => {
+  const prompt =
+    'Set up the Recording Loft indoor stage with a 3-piece band cast, add 60fps rain Beat-FX, and build a Wan 2.2 Shot Pack for 48 GB GPU.';
+  // Model proposes 7 valid Cinema rig/stage steps that omit stage setup, Beat-FX, and Shot Pack
+  const sevenModelSteps = Array.from({ length: 7 }, (_, i) => ({
+    tool: 'set_cinema_rig',
+    args: { rigMode: 'crane', playing: true },
+    reason: `Model filler step ${i + 1}`,
+  }));
+
+  const res = enforceTaskGuardOnPlan(prompt, sevenModelSteps);
+
+  // Model-proposed set_cinema_rig steps capped at 6
+  const rigSteps = res.steps.filter((s) => s.tool === 'set_cinema_rig');
+  assert.equal(rigSteps.length, 6);
+
+  // ALL auto-prepended/appended corrective steps are preserved (never truncated)
+  assert.equal(res.steps[0].tool, 'set_workspace');
+  assert.equal(res.steps.some((s) => s.tool === 'set_cinema_stage_and_cast'), true);
+  assert.equal(res.steps.some((s) => s.tool === 'set_cinema_beat_fx'), true);
+  assert.equal(res.steps.some((s) => s.tool === 'build_wan22_shot_pack'), true);
+  assert.equal(res.steps.length, 10);
+});

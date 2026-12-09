@@ -64,6 +64,16 @@ import {
   RoomExtraValidationError,
   getSharedNorthBarnSqliteStore,
 } from './src/hub/sqliteHubDb';
+import {
+  DomainValidationError,
+  parseBeatNumber,
+  parseCloudGpuCardId,
+  parseCloudGpuFolderType,
+  parseCloudGpuSubfolder,
+  parseCloudPipelineId,
+  parseStudioScope,
+  parseVaceMotionPresetId,
+} from './src/hub/studioValidators';
 import { randomBytes } from 'node:crypto';
 import {
   LocalAiError,
@@ -116,6 +126,10 @@ function sendAiRouteError(
   routeLabel: string,
   err: unknown
 ): void {
+  if (err instanceof DomainValidationError) {
+    res.status(err.statusCode).json(err.toHttpErrorBody());
+    return;
+  }
   const msg =
     err instanceof Error ? err.message : `${routeLabel} failed without fallback.`;
   const status =
@@ -268,15 +282,6 @@ G:id|trigger|subjectTag|targetTag|effect|amount|spawnArchetypeId
 - subjectTag / targetTag: team tag (player, enemy, projectile, pickup, hazard, goal, neutral), specific archetypeId, or any
 - effect: DAMAGE | SCORE | HEAL | BOUNCE_IMPULSE | DESTROY_SUBJECT | DESTROY_TARGET | SPAWN_BURST | WIN_MATCH
 - spawnArchetypeId: archetypeId to drop on effect (e.g. pickup drop on ON_DESTROY enemy) or none`;
-
-const VALID_CLOUD_PIPELINES = new Set<CloudPipelineId>([
-  'wan22_vace_48gb',
-  'trellis2_glb_48gb',
-  'wan22_s2v_48gb',
-  'seedvr2_4k_48gb',
-  'qwen_image_edit_style_48gb',
-  'flux_kontext_style_48gb',
-]);
 
 async function resolveSafeCloudGpuOrigin(
   rawUrl?: unknown
@@ -712,7 +717,19 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         temperature: 0.1,
       });
 
-      const steps = parseAgentToolPlan(aiRes.rawText);
+      let steps;
+      try {
+        steps = parseAgentToolPlan(aiRes.rawText);
+      } catch (parseErr: unknown) {
+        if (parseErr instanceof DomainValidationError) {
+          res.status(422).json({
+            error: parseErr.message,
+            field: parseErr.field,
+          });
+          return;
+        }
+        throw parseErr;
+      }
       if (steps.length === 0) {
         res.status(422).json({
           error:
@@ -896,8 +913,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       const {
         endpointUrl,
         pipelineId,
+        cardId,
         prompt = '',
-        vacePresetId = 'balanced_stage',
+        vacePresetId,
         enableTorchCompile = false,
         frameCount = 81,
         slug = 'northbarn_shot',
@@ -922,17 +940,19 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         canonicalShotPack = norm.shotPack;
       }
 
-      const effectivePipelineId =
-        typeof pipelineId === 'string' && pipelineId.trim().length > 0
-          ? pipelineId
-          : canonicalShotPack?.pipelineId;
-
-      if (
-        typeof effectivePipelineId !== 'string' ||
-        !VALID_CLOUD_PIPELINES.has(effectivePipelineId as CloudPipelineId)
-      ) {
-        res.status(400).json({ error: 'Unsupported 48 GB Cloud GPU pipeline.' });
-        return;
+      const rawEffectivePipelineId =
+        pipelineId !== undefined ? pipelineId : canonicalShotPack?.pipelineId;
+      const effectivePipelineId: CloudPipelineId = parseCloudPipelineId(
+        rawEffectivePipelineId,
+        'pipelineId'
+      );
+      const validVacePresetId: VaceMotionPresetId = parseVaceMotionPresetId(
+        vacePresetId,
+        'vacePresetId',
+        { defaultValue: 'balanced_stage' }
+      );
+      if (cardId !== undefined) {
+        parseCloudGpuCardId(cardId, 'cardId');
       }
 
       const target = await resolveSafeCloudGpuOrigin(endpointUrl);
@@ -1053,7 +1073,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           {
             inputImageName: uploadedImageName,
             controlVideoName: uploadedControlVideoName,
-            vacePresetId: vacePresetId as VaceMotionPresetId,
+            vacePresetId: validVacePresetId,
             enableTorchCompile: Boolean(enableTorchCompile),
             slug: typeof slug === 'string' ? slug : undefined,
             seed: baseSeed,
@@ -1122,9 +1142,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       }
 
       const bundle = build48GbComfyWorkflow({
-        pipelineId: effectivePipelineId as CloudPipelineId,
+        pipelineId: effectivePipelineId,
         prompt: typeof prompt === 'string' ? prompt.slice(0, 600) : '',
-        vacePresetId: vacePresetId as VaceMotionPresetId,
+        vacePresetId: validVacePresetId,
         enableTorchCompile: Boolean(enableTorchCompile),
         frameCount: Number(frameCount) || 81,
         inputImageName: uploadedImageName,
@@ -1170,6 +1190,10 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         torchCompileApplied: bundle.torchCompileApplied,
       });
     } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'Failed to queue job on 48 GB Cloud GPU.';
       res.status(400).json({ error: msg });
@@ -1261,8 +1285,8 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       const {
         endpointUrl,
         filename,
-        subfolder = '',
-        folderType = 'output',
+        subfolder,
+        folderType,
       } = req.body ?? {};
 
       if (
@@ -1273,13 +1297,10 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         res.status(400).json({ error: 'Invalid artifact filename.' });
         return;
       }
-      const cleanSub =
-        typeof subfolder === 'string' &&
-        !subfolder.includes('..') &&
-        /^[a-zA-Z0-9/_-]{0,80}$/.test(subfolder)
-          ? subfolder
-          : '';
-      const cleanType = folderType === 'temp' ? 'temp' : 'output';
+      const cleanSub = parseCloudGpuSubfolder(subfolder, 'subfolder');
+      const cleanType = parseCloudGpuFolderType(folderType, 'folderType', {
+        defaultValue: 'output',
+      });
 
       const target = await resolveSafeCloudGpuOrigin(endpointUrl);
       const origin = target.normalizedOrigin;
@@ -1341,6 +1362,10 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       res.send(buf);
     } catch (err: unknown) {
       if (res.headersSent) return;
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'Failed to fetch output artifact from pod.';
       res.status(400).json({ error: msg });
@@ -1599,18 +1624,16 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
   app.post('/api/jarvis/studio-chat', async (req, res) => {
     try {
       const {
-        studioScope = 'film',
+        studioScope,
         activeStage = 1,
         message = '',
         attachments = [],
         studioSnapshot = {},
       } = req.body ?? {};
 
-      const cleanScope = ['hub', 'film', 'game', 'app'].includes(
-        String(studioScope)
-      )
-        ? String(studioScope)
-        : 'film';
+      const cleanScope = parseStudioScope(studioScope, 'studioScope', {
+        defaultValue: 'film',
+      });
       const trimmedMessage =
         typeof message === 'string' ? message.trim().slice(0, 2000) : '';
       const cleanAttachments = Array.isArray(attachments)
@@ -1816,7 +1839,7 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
   app.post('/api/jarvis/critic-scene', async (req, res) => {
     try {
       const {
-        beatNumber = 1,
+        beatNumber,
         title = '',
         startSec = 0,
         endSec = 15,
@@ -1826,7 +1849,7 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
         silentActingLocked = true,
       } = req.body ?? {};
 
-      const cleanBeat = Math.max(1, Math.min(12, Number(beatNumber) || 1));
+      const cleanBeat = parseBeatNumber(beatNumber, 'beatNumber');
       const cleanPrompt = String(directorPrompt || '').trim().slice(0, 1200);
 
       const deterministic = evaluateFilmSceneContinuity(
@@ -2140,6 +2163,10 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       });
       res.json({ ok: true, room: saved, status: sqliteStore.getStatus() });
     } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const statusCode =
         err instanceof RoomExtraValidationError ? err.statusCode : 400;
       const msg =
@@ -2165,6 +2192,10 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       });
       res.json({ ok: true, entity: saved, status: sqliteStore.getStatus() });
     } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -2210,6 +2241,14 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       );
       res.json({ ok: true, entities: saved, status: sqliteStore.getStatus() });
     } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        const body = err.toHttpErrorBody();
+        res.status(err.statusCode).json({
+          ...body,
+          error: `${body.error} Nothing in this batch was saved.`,
+        });
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -2252,6 +2291,10 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       });
       res.json({ ok: true, memory: saved, status: sqliteStore.getStatus() });
     } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'Failed to save agent memory.';
       res.status(400).json({ error: msg });

@@ -129,3 +129,48 @@ test('computeContextBreakdown and summarizeToolStats aggregate turns accurately'
   assert.equal(stats[0].tool, 'fork_12_futures');
   assert.equal(stats[0].avgMs, 280);
 });
+
+test('parseAgentToolPlan throws DomainValidationError on malformed JSON and invalid argument shapes instead of silently returning []', async () => {
+  const { DomainValidationError } = await import('../hub/studioValidators');
+
+  // Malformed JSON string
+  assert.throws(
+    () => parseAgentToolPlan('{ "steps": [ { "tool": "set_workspace" '),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.field === 'raw' &&
+      /malformed JSON/i.test(err.message)
+  );
+
+  // Empty string
+  assert.throws(
+    () => parseAgentToolPlan('   '),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'raw'
+  );
+
+  // Non-array / missing steps property
+  assert.throws(
+    () => parseAgentToolPlan({ wrongKey: [] }),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'steps'
+  );
+
+  // Step item is not a plain object
+  assert.throws(
+    () => parseAgentToolPlan({ steps: ['not_an_object'] }),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'steps[0]'
+  );
+
+  // Invalid args shape (array, null, or primitive)
+  for (const badArgs of [null, ['array'], 'string_args', 42]) {
+    assert.throws(
+      () =>
+        parseAgentToolPlan({
+          steps: [{ tool: 'set_workspace', args: badArgs, reason: 'Bad args' }],
+        }),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.field === 'steps[0].args' &&
+        /args/i.test(err.message)
+    );
+  }
+});

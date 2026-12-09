@@ -1891,5 +1891,47 @@ test('POST /api/cloud-gpu/free-vram returns telemetry: null with warning on /sys
   assert.match(routeBlock, /warning/);
 });
 
+test('estimate48GbJobRun and build48GbComfyWorkflow fail closed with DomainValidationError on unknown cardId, pipelineId, or vacePresetId', async () => {
+  const { DomainValidationError } = await import('../hub/studioValidators');
+
+  assert.throws(
+    () =>
+      estimate48GbJobRun(
+        'rtx4090_24gb' as unknown as Parameters<typeof estimate48GbJobRun>[0],
+        'wan22_vace_48gb'
+      ),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'cardId'
+  );
+  assert.throws(
+    () =>
+      estimate48GbJobRun(
+        'a40_48gb',
+        'unknown_pipeline' as unknown as Parameters<typeof estimate48GbJobRun>[1]
+      ),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'pipelineId'
+  );
+  assert.throws(
+    () =>
+      build48GbComfyWorkflow({
+        pipelineId: 'bogus_pipeline' as unknown as Parameters<
+          typeof build48GbComfyWorkflow
+        >[0]['pipelineId'],
+        prompt: 'Test prompt',
+      }),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'pipelineId'
+  );
+  assert.throws(
+    () =>
+      build48GbComfyWorkflow({
+        pipelineId: 'wan22_vace_48gb',
+        prompt: 'Test prompt',
+        vacePresetId: 'stiff_096' as unknown as Parameters<
+          typeof build48GbComfyWorkflow
+        >[0]['vacePresetId'],
+      }),
+    (err: unknown) => err instanceof DomainValidationError && err.field === 'vacePresetId'
+  );
+});
+
 
 

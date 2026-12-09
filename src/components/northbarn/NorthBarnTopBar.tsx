@@ -184,7 +184,7 @@ export function NorthBarnTopBar({
                 title="Inspect Built-in Node 22 SQLite (WAL + STRICT tables)"
                 className={`min-h-[44px] inline-flex items-center gap-2 px-3 rounded-full bg-[var(--color-surface-low)] border text-xs font-medium tabular-nums transition-colors ${FOCUS_RING} ${
                   sqliteSaveError
-                    ? 'border-red-400/60 text-red-400'
+                    ? 'border-[var(--color-status-danger)] text-[var(--color-status-danger)]'
                     : hasUnsavedRooms
                       ? 'border-[var(--color-accent-container)]/60 text-[var(--color-accent-primary)]'
                       : sqliteInspectorOpen
@@ -424,7 +424,7 @@ export function NorthBarnTopBar({
             title={sqliteStatusText}
             className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${FOCUS_RING} ${
               sqliteSaveError
-                ? 'border-red-400/60 text-red-400'
+                ? 'border-[var(--color-status-danger)] text-[var(--color-status-danger)]'
                 : hasUnsavedRooms
                   ? 'border-[var(--color-accent-container)]/60 text-[var(--color-accent-primary)]'
                   : 'border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
