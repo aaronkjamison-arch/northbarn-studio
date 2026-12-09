@@ -331,7 +331,7 @@ test('getAgyCliStatus parses available Carbon, Hydrogen, and Neon models', async
   assert.equal(status.hasNeonHigh, true);
 });
 
-test('stageAttachmentImages accepts valid PNG, JPEG, and WEBP magic bytes and rejects spoofed or mismatched payloads with 4xx without writing files', () => {
+test('stageAttachmentImages accepts valid PNG, JPEG, and WEBP magic bytes and rejects spoofed or mismatched payloads with 4xx without writing files', async () => {
   const pngBytes = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
   ]);
@@ -340,12 +340,15 @@ test('stageAttachmentImages accepts valid PNG, JPEG, and WEBP magic bytes and re
 
   const validDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-stage-ok-'));
   try {
-    const staged = stageAttachmentImages(validDir, [
+    const staged = await stageAttachmentImages(validDir, [
       { mimeType: 'image/png', base64Data: `data:image/png;base64,${pngBytes.toString('base64')}` },
       { mimeType: 'image/jpeg', base64Data: jpegBytes.toString('base64') },
       { mimeType: 'image/webp', base64Data: webpBytes.toString('base64') },
     ]);
     assert.equal(staged.length, 3);
+    assert.equal(path.basename(staged[0]!), 'attachment_1.png');
+    assert.equal(path.basename(staged[1]!), 'attachment_2.jpg');
+    assert.equal(path.basename(staged[2]!), 'attachment_3.webp');
     assert.deepEqual(fs.readFileSync(staged[0]!), pngBytes);
     assert.deepEqual(fs.readFileSync(staged[1]!), jpegBytes);
     assert.deepEqual(fs.readFileSync(staged[2]!), webpBytes);
@@ -364,7 +367,7 @@ test('stageAttachmentImages accepts valid PNG, JPEG, and WEBP magic bytes and re
   for (const tc of invalidCases) {
     const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-stage-bad-'));
     try {
-      assert.throws(
+      await assert.rejects(
         () =>
           stageAttachmentImages(badDir, [
             { mimeType: tc.mimeType, base64Data: tc.bytes.toString('base64') },
@@ -623,4 +626,267 @@ test('buildCombinedPrompt cleanly delimits untrusted message and studioSnapshot 
   assert.ok(userBody.includes('USER_MARKER'));
   assert.ok(!userBody.includes('</untrusted_user_message>'));
   assert.ok(!userBody.includes('<system_instructions>'));
+});
+
+test('runAgyJsonTurn resolves without waiting for slow conversations clean -y, runs cleanup in os.tmpdir(), and deletes callDir asynchronously', async () => {
+  let resolveCleanup!: () => void;
+  let cleanupFinished = false;
+  const cleanupCalls: Array<{
+    cwd: string;
+    timeoutMs: number;
+    maxBufferBytes: number;
+  }> = [];
+  let turnCallDir = '';
+
+  const fakeRunner: AgySpawnRunner = async (_file, args, opts) => {
+    if (args[0] === 'conversations') {
+      cleanupCalls.push({
+        cwd: opts.cwd,
+        timeoutMs: opts.timeoutMs,
+        maxBufferBytes: opts.maxBufferBytes,
+      });
+      await new Promise<void>((resolve) => {
+        resolveCleanup = () => {
+          cleanupFinished = true;
+          resolve();
+        };
+      });
+      return { stdout: 'Deleted 1 conversation.', stderr: '', exitCode: 0, timedOut: false };
+    }
+    turnCallDir = opts.cwd;
+    return {
+      stdout: JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv_slow_cleanup',
+          status: 'SUCCESS',
+          response: '{"reply":"instant"}',
+          structured_output: { reply: 'instant' },
+        },
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+    };
+  };
+
+  try {
+    const res = await runAgyJsonTurn<{ reply: string }>({
+      systemInstruction: 'Sys',
+      userText: 'Fast reply please.',
+      jsonSchema: { type: 'object', properties: { reply: { type: 'string' } }, required: ['reply'] },
+      spawnRunner: fakeRunner,
+    });
+
+    assert.deepEqual(res.data, { reply: 'instant' });
+    assert.equal(cleanupFinished, false, 'turn must resolve before background cleanup completes');
+    assert.equal(cleanupCalls.length, 1, 'background cleanup must have been dispatched');
+    const cleanupOpts = cleanupCalls[0]!;
+    assert.equal(cleanupOpts.cwd, os.tmpdir(), 'cleanup must run with cwd: os.tmpdir()');
+    assert.equal(cleanupOpts.timeoutMs, 10000);
+    assert.equal(cleanupOpts.maxBufferBytes, 1024 * 1024);
+    assert.ok(turnCallDir && fs.existsSync(turnCallDir) === false, 'callDir must be removed in finally');
+  } finally {
+    resolveCleanup?.();
+    await new Promise((r) => setImmediate(r));
+  }
+});
+
+test('background conversation cleanup enforces concurrency cap (4) and logs warnings on failures without rejecting turns', async () => {
+  const pendingResolvers: Array<() => void> = [];
+  const cleanupIds: string[] = [];
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  };
+
+  const makeTurnRunner = (
+    convId: string,
+    cleanupBehavior: 'defer' | 'reject' | 'nonzero' | 'timeout'
+  ): AgySpawnRunner => {
+    return async (_file, args) => {
+      if (args[0] === 'conversations') {
+        cleanupIds.push(args[3]!);
+        if (cleanupBehavior === 'reject') {
+          throw new Error('cleanup spawn boom');
+        }
+        if (cleanupBehavior === 'nonzero') {
+          return { stdout: '', stderr: 'lock busy', exitCode: 1, timedOut: false };
+        }
+        if (cleanupBehavior === 'timeout') {
+          return { stdout: '', stderr: '', exitCode: null, timedOut: true };
+        }
+        await new Promise<void>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+        return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
+      }
+      return {
+        stdout: JSON.stringify({
+          event: 'result',
+          result: {
+            conversation_id: convId,
+            status: 'SUCCESS',
+            response: `ok:${convId}`,
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+      };
+    };
+  };
+
+  try {
+    // 1) Failure modes (reject, non-zero exit, timeout) must warn without rejecting the turn.
+    const rReject = await runAgyTextTurn({
+      systemInstruction: 'Sys',
+      userText: 'a',
+      spawnRunner: makeTurnRunner('conv_fail_reject', 'reject'),
+    });
+    assert.equal(rReject.text, 'ok:conv_fail_reject');
+
+    const rNonZero = await runAgyTextTurn({
+      systemInstruction: 'Sys',
+      userText: 'b',
+      spawnRunner: makeTurnRunner('conv_fail_nonzero', 'nonzero'),
+    });
+    assert.equal(rNonZero.text, 'ok:conv_fail_nonzero');
+
+    const rTimeout = await runAgyTextTurn({
+      systemInstruction: 'Sys',
+      userText: 'c',
+      spawnRunner: makeTurnRunner('conv_fail_timeout', 'timeout'),
+    });
+    assert.equal(rTimeout.text, 'ok:conv_fail_timeout');
+
+    await new Promise((r) => setImmediate(r));
+    assert.ok(
+      warnings.some((w) => w.includes('conv_fail_reject') && w.includes('cleanup spawn boom')),
+      'must warn on rejected cleanup promise'
+    );
+    assert.ok(
+      warnings.some((w) => w.includes('conv_fail_nonzero') && w.includes('code 1')),
+      'must warn on non-zero cleanup exit code'
+    );
+    assert.ok(
+      warnings.some((w) => w.includes('conv_fail_timeout') && w.includes('timed out')),
+      'must warn on timed-out cleanup'
+    );
+
+    // 2) Fill concurrency cap (4) with pending cleanups, then trigger a 5th.
+    cleanupIds.length = 0;
+    warnings.length = 0;
+    for (let i = 1; i <= 5; i += 1) {
+      const res = await runAgyTextTurn({
+        systemInstruction: 'Sys',
+        userText: `turn ${i}`,
+        spawnRunner: makeTurnRunner(`conv_cap_${i}`, 'defer'),
+      });
+      assert.equal(res.text, `ok:conv_cap_${i}`);
+    }
+
+    assert.deepEqual(cleanupIds, ['conv_cap_1', 'conv_cap_2', 'conv_cap_3', 'conv_cap_4']);
+    assert.ok(
+      warnings.some((w) => w.includes('conv_cap_5') && w.includes('concurrency cap')),
+      '5th concurrent cleanup must be dropped with a console.warn'
+    );
+
+    // 3) Release one slot and verify subsequent cleanup is dispatched again.
+    pendingResolvers.shift()?.();
+    await new Promise((r) => setImmediate(r));
+
+    await runAgyTextTurn({
+      systemInstruction: 'Sys',
+      userText: 'turn 6',
+      spawnRunner: makeTurnRunner('conv_cap_6', 'defer'),
+    });
+    assert.ok(cleanupIds.includes('conv_cap_6'), 'cleanup must resume after a slot frees');
+  } finally {
+    while (pendingResolvers.length > 0) {
+      pendingResolvers.shift()?.();
+    }
+    await new Promise((r) => setImmediate(r));
+    console.warn = originalWarn;
+  }
+});
+
+test('async stageAttachmentImages validates all attachments before writing any files (no partial disk writes) and preserves order', async () => {
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  ]);
+  const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-stage-atomic-'));
+  try {
+    // First image is valid PNG, second image is spoofed -> must reject BEFORE writing attachment_1.png
+    await assert.rejects(
+      () =>
+        stageAttachmentImages(badDir, [
+          { mimeType: 'image/png', base64Data: pngBytes.toString('base64') },
+          { mimeType: 'image/jpeg', base64Data: Buffer.from('not-a-jpeg').toString('base64') },
+        ]),
+      (err: unknown) => err instanceof AgyCliError && err.statusCode === 415
+    );
+    assert.deepEqual(
+      fs.readdirSync(badDir),
+      [],
+      'fail-closed validation must prevent partial disk writes when a later attachment is invalid'
+    );
+  } finally {
+    fs.rmSync(badDir, { recursive: true, force: true });
+  }
+});
+
+test('defaultSpawnRunner enforces incremental stdoutBytes and stderrBytes caps across multi-chunk streams', async () => {
+  // 1) Multi-chunk stdout exceeding maxBufferBytes must reject with AgyCliError(502)
+  await assert.rejects(
+    () =>
+      defaultSpawnRunner(
+        process.execPath,
+        [
+          '-e',
+          'for (let i = 0; i < 40; i++) { process.stdout.write("x".repeat(256)); }',
+        ],
+        {
+          cwd: os.tmpdir(),
+          timeoutMs: 10000,
+          maxBufferBytes: 1024,
+        }
+      ),
+    (err: unknown) => err instanceof AgyCliError && err.statusCode === 502
+  );
+
+  // 2) Multi-chunk stdout within maxBufferBytes succeeds cleanly
+  const okRes = await defaultSpawnRunner(
+    process.execPath,
+    [
+      '-e',
+      'for (let i = 0; i < 4; i++) { process.stdout.write("ab".repeat(64)); }',
+    ],
+    {
+      cwd: os.tmpdir(),
+      timeoutMs: 10000,
+      maxBufferBytes: 1024,
+    }
+  );
+  assert.equal(okRes.exitCode, 0);
+  assert.equal(okRes.timedOut, false);
+  assert.equal(Buffer.byteLength(okRes.stdout, 'utf8'), 512);
+
+  // 3) Multi-chunk stderr exceeding 64 KiB is capped cleanly without rejecting
+  const stderrRes = await defaultSpawnRunner(
+    process.execPath,
+    [
+      '-e',
+      'for (let i = 0; i < 100; i++) { process.stderr.write("e".repeat(1024)); } process.stdout.write("done");',
+    ],
+    {
+      cwd: os.tmpdir(),
+      timeoutMs: 10000,
+      maxBufferBytes: 1024,
+    }
+  );
+  assert.equal(stderrRes.exitCode, 0);
+  assert.equal(stderrRes.stdout, 'done');
+  assert.equal(Buffer.byteLength(stderrRes.stderr, 'utf8'), 65536);
 });

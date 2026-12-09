@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { detectVaultImageType } from './projectMediaStore';
@@ -109,7 +110,74 @@ const ALLOWED_IMAGE_MIMES: Record<string, string> = {
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 24000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+const MAX_STDERR_BYTES = 65536;
 const MAX_SNAPSHOT_CHARS = 6500;
+const MAX_CONCURRENT_CONVERSATION_CLEANUPS = 4;
+const CONVERSATION_CLEANUP_TIMEOUT_MS = 10000;
+const CONVERSATION_CLEANUP_MAX_BUFFER_BYTES = 1024 * 1024;
+
+let activeConversationCleanups = 0;
+
+function scheduleConversationCleanup(params: {
+  runner: AgySpawnRunner;
+  agyBin: string;
+  conversationId: string;
+  env: NodeJS.ProcessEnv;
+}): boolean {
+  if (activeConversationCleanups >= MAX_CONCURRENT_CONVERSATION_CLEANUPS) {
+    console.warn(
+      `[agyCliRouter] Skipping background conversation cleanup for "${params.conversationId}": concurrency cap (${MAX_CONCURRENT_CONVERSATION_CLEANUPS}) reached.`
+    );
+    return false;
+  }
+
+  activeConversationCleanups += 1;
+  let cleanupPromise: Promise<AgySpawnRunResult>;
+  try {
+    cleanupPromise = params.runner(
+      params.agyBin,
+      ['conversations', 'clean', '-y', params.conversationId],
+      {
+        cwd: os.tmpdir(),
+        env: params.env,
+        timeoutMs: CONVERSATION_CLEANUP_TIMEOUT_MS,
+        maxBufferBytes: CONVERSATION_CLEANUP_MAX_BUFFER_BYTES,
+      }
+    );
+  } catch (err) {
+    activeConversationCleanups = Math.max(0, activeConversationCleanups - 1);
+    console.warn(
+      `[agyCliRouter] Background conversation cleanup failed for "${params.conversationId}":`,
+      err instanceof Error ? err.message : String(err)
+    );
+    return true;
+  }
+
+  void cleanupPromise
+    .then((res) => {
+      if (res.timedOut) {
+        console.warn(
+          `[agyCliRouter] Background conversation cleanup timed out for "${params.conversationId}".`
+        );
+      } else if (res.exitCode !== 0) {
+        const detail = res.stderr.trim().slice(0, 200);
+        console.warn(
+          `[agyCliRouter] Background conversation cleanup exited with code ${String(res.exitCode)} for "${params.conversationId}"${detail ? `: ${detail}` : ''}.`
+        );
+      }
+    })
+    .catch((err) => {
+      console.warn(
+        `[agyCliRouter] Background conversation cleanup failed for "${params.conversationId}":`,
+        err instanceof Error ? err.message : String(err)
+      );
+    })
+    .finally(() => {
+      activeConversationCleanups = Math.max(0, activeConversationCleanups - 1);
+    });
+
+  return true;
+}
 
 const ALLOWED_AGY_ENV_KEYS = [
   'PATH',
@@ -179,6 +247,8 @@ export const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
   new Promise((resolve, reject) => {
     let stdout = '';
     let stderr = '';
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
     let bufferExceeded = false;
@@ -225,8 +295,12 @@ export const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
     child.on('error', (err) => finishReject(err));
 
     child.stdout?.on('data', (chunk: Buffer | string) => {
-      stdout += chunk.toString();
-      if (Buffer.byteLength(stdout, 'utf8') > options.maxBufferBytes) {
+      if (bufferExceeded || settled) return;
+      const chunkBytes =
+        typeof chunk === 'string'
+          ? Buffer.byteLength(chunk, 'utf8')
+          : chunk.byteLength;
+      if (stdoutBytes + chunkBytes > options.maxBufferBytes) {
         bufferExceeded = true;
         killChild();
         finishReject(
@@ -235,12 +309,29 @@ export const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
             502
           )
         );
+        return;
       }
+      stdoutBytes += chunkBytes;
+      stdout += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
     });
 
     child.stderr?.on('data', (chunk: Buffer | string) => {
-      if (Buffer.byteLength(stderr, 'utf8') < 65536) {
-        stderr += chunk.toString();
+      if (stderrBytes >= MAX_STDERR_BYTES) return;
+      const chunkBytes =
+        typeof chunk === 'string'
+          ? Buffer.byteLength(chunk, 'utf8')
+          : chunk.byteLength;
+      if (stderrBytes + chunkBytes <= MAX_STDERR_BYTES) {
+        stderrBytes += chunkBytes;
+        stderr += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      } else {
+        const remaining = MAX_STDERR_BYTES - stderrBytes;
+        if (remaining > 0) {
+          const buf =
+            typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+          stderr += buf.subarray(0, remaining).toString('utf8');
+          stderrBytes = MAX_STDERR_BYTES;
+        }
       }
     });
 
@@ -258,12 +349,12 @@ export const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
     child.stdin?.end();
   });
 
-export function stageAttachmentImages(
+export async function stageAttachmentImages(
   callDir: string,
   images?: AgyImageAttachmentInput[]
-): string[] {
+): Promise<string[]> {
   if (!Array.isArray(images) || images.length === 0) return [];
-  const staged: string[] = [];
+  const validated: Array<{ filePath: string; buf: Buffer }> = [];
   for (let i = 0; i < Math.min(3, images.length); i += 1) {
     const img = images[i];
     if (!img || typeof img.base64Data !== 'string') continue;
@@ -298,10 +389,12 @@ export function stageAttachmentImages(
       );
     }
     const filePath = path.join(callDir, `attachment_${i + 1}.${ext}`);
-    fs.writeFileSync(filePath, buf);
-    staged.push(filePath);
+    validated.push({ filePath, buf });
   }
-  return staged;
+  await Promise.all(
+    validated.map(({ filePath, buf }) => fsPromises.writeFile(filePath, buf))
+  );
+  return validated.map(({ filePath }) => filePath);
 }
 
 function neutralizePromptBoundaryTags(text: string): string {
@@ -504,12 +597,13 @@ async function executeAgyTurn(
       ? Math.round(rawTimeoutMs)
       : 95000;
   const childEnv = buildMinimalAgyEnv();
-  const callDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-turn-'));
+  let callDir: string | null = null;
   let conversationId: string | null = null;
   const t0 = Date.now();
 
   try {
-    const stagedImagePaths = stageAttachmentImages(callDir, options.images);
+    callDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'nb-agy-turn-'));
+    const stagedImagePaths = await stageAttachmentImages(callDir, options.images);
     const args: string[] = [
       '--sandbox',
       '--disable-slash-commands',
@@ -525,7 +619,11 @@ async function executeAgyTurn(
 
     if (options.jsonSchema) {
       const schemaPath = path.join(callDir, 'schema.json');
-      fs.writeFileSync(schemaPath, JSON.stringify(options.jsonSchema), 'utf8');
+      await fsPromises.writeFile(
+        schemaPath,
+        JSON.stringify(options.jsonSchema),
+        'utf8'
+      );
       args.push('--json-schema', schemaPath);
     }
 
@@ -593,21 +691,19 @@ async function executeAgyTurn(
     throw mapExecErrorToAgyError(err, agyBin);
   } finally {
     if (conversationId) {
-      try {
-        await runner(agyBin, ['conversations', 'clean', '-y', conversationId], {
-          cwd: callDir,
-          env: childEnv,
-          timeoutMs: 10000,
-          maxBufferBytes: 1024 * 1024,
-        });
-      } catch {
-        // Best-effort temp conversation cleanup
-      }
+      scheduleConversationCleanup({
+        runner,
+        agyBin,
+        conversationId,
+        env: childEnv,
+      });
     }
-    try {
-      fs.rmSync(callDir, { recursive: true, force: true });
-    } catch {
-      // Best-effort temp directory cleanup
+    if (callDir) {
+      try {
+        await fsPromises.rm(callDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort temp directory cleanup
+      }
     }
   }
 }
