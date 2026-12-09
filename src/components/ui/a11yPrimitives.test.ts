@@ -20,8 +20,31 @@ import { AgentManualModal } from '../northbarn/AgentManualModal';
 import { GameStudioWorkspace } from '../northbarn/GameStudioWorkspace';
 import { AppWebStudioWorkspace } from '../northbarn/AppWebStudioWorkspace';
 import { StudioPageShell } from '../northbarn/StudioPageShell';
-import { clampFloatPosition } from '../northbarn/JarvisSideSnapDock';
+import {
+  clampFloatPosition,
+  nudgeFloatPosition,
+} from '../northbarn/JarvisSideSnapDock';
 import { SkipLink } from '../a11y/SkipLink';
+import {
+  Accessible2DPad,
+  resolveAccessible2DPadKey,
+} from '../a11y/Accessible2DPad';
+import {
+  KeyboardResizableSplitter,
+  resolveSplitterKey,
+} from '../a11y/KeyboardResizableSplitter';
+import { LatentManifoldPad } from '../LatentManifoldPad';
+import { LatentWorldPad } from '../LatentWorldPad';
+import { TopBar } from '../TopBar';
+import {
+  formatShortcutBinding,
+  isEditableTarget,
+  isInteractiveControlTarget,
+  KEYBOARD_SHORTCUT_MODE_STORAGE_KEY,
+  matchesShortcutKey,
+  readStoredShortcutMode,
+  writeStoredShortcutMode,
+} from '../../hooks/useKeyboardShortcuts';
 import {
   ResponsiveAppShell,
   ResponsiveTopBar,
@@ -494,4 +517,319 @@ test('index.html and src/index.css enforce reflow and prefers-reduced-motion rul
   assert.match(rmMatch[1], /scroll-behavior:\s*auto\s*!important/);
   assert.match(rmMatch[1], /studio-slider::-webkit-slider-thumb:hover/);
   assert.match(rmMatch[1], /transform:\s*none/);
+});
+
+function extractSliderInnerHtml(html: string): string {
+  const startMatch = /<div\b[^>]*role="slider"[^>]*>/.exec(html);
+  assert.ok(startMatch, 'Expected role="slider" element in markup');
+  const startIdx = startMatch.index + startMatch[0].length;
+  let depth = 1;
+  let idx = startIdx;
+  const tagRe = /<\/?div\b[^>]*>/g;
+  tagRe.lastIndex = startIdx;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html)) !== null) {
+    if (m[0].startsWith('</div')) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(startIdx, m.index);
+      }
+    } else if (!m[0].endsWith('/>')) {
+      depth += 1;
+    }
+    idx = tagRe.lastIndex;
+  }
+  return html.slice(startIdx, idx);
+}
+
+test('Accessible2DPad keyboard helper supports Arrow, Shift fine step, Home, End, PageUp, PageDown, and commit', () => {
+  const baseOpts = {
+    value: [0, 0] as [number, number],
+    xRange: [-1, 1] as [number, number],
+    yRange: [-1, 1] as [number, number],
+    step: 0.1,
+    fineStep: 0.02,
+    largeStep: 0.25,
+    invertY: true,
+    precision: 2,
+    hasCommit: true,
+  };
+
+  assert.deepEqual(
+    resolveAccessible2DPadKey('ArrowRight', false, baseOpts).nextValue,
+    [0.1, 0]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('ArrowLeft', true, baseOpts).nextValue,
+    [-0.02, 0]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('ArrowUp', false, baseOpts).nextValue,
+    [0, 0.1]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('ArrowDown', false, baseOpts).nextValue,
+    [0, -0.1]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('PageUp', false, baseOpts).nextValue,
+    [0, 0.25]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('PageDown', false, baseOpts).nextValue,
+    [0, -0.25]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('Home', false, baseOpts).nextValue,
+    [-1, 0]
+  );
+  assert.deepEqual(
+    resolveAccessible2DPadKey('End', false, baseOpts).nextValue,
+    [1, 0]
+  );
+  assert.equal(resolveAccessible2DPadKey('Enter', false, baseOpts).committed, true);
+  assert.equal(resolveAccessible2DPadKey(' ', false, baseOpts).committed, true);
+
+  // Screen-space (invertY: false) moves Y toward min on ArrowUp
+  assert.deepEqual(
+    resolveAccessible2DPadKey('ArrowUp', false, {
+      ...baseOpts,
+      value: [0.5, 0.5],
+      xRange: [0.05, 0.92],
+      yRange: [0.08, 0.9],
+      invertY: false,
+    }).nextValue,
+    [0.5, 0.4]
+  );
+});
+
+test('Accessible2DPad, LatentManifoldPad, and LatentWorldPad expose valid ARIA slider attributes with zero nested buttons', () => {
+  const padHtml = renderToStaticMarkup(
+    React.createElement(
+      Accessible2DPad,
+      {
+        groupLabel: 'Test 2D Pad',
+        padLabel: 'Test 2D Pad Surface',
+        value: [0.24, -0.12],
+        onChange: () => {},
+        onCommit: () => {},
+        defaultCoordinatesExpanded: true,
+        presets: [
+          { id: 'a', label: 'Alpha', coords: [0.5, 0.5], active: true },
+          { id: 'b', label: 'Beta', coords: [-0.5, -0.5] },
+        ],
+      },
+      React.createElement('div', { 'aria-hidden': 'true' }, 'Crosshair')
+    )
+  );
+  assert.match(padHtml, /role="group"/);
+  assert.match(padHtml, /role="slider"/);
+  assert.match(padHtml, /aria-valuemin="-1"/);
+  assert.match(padHtml, /aria-valuemax="1"/);
+  assert.match(padHtml, /aria-valuenow="0\.24"/);
+  assert.match(padHtml, /aria-valuetext="X 0\.24, Y -0\.12"/);
+  assert.match(padHtml, /aria-live="polite"/);
+  assert.match(padHtml, /type="number"/);
+  assert.match(padHtml, /aria-label="Decrease X"/);
+  assert.match(padHtml, /aria-label="Increase Y"/);
+  assert.doesNotMatch(extractSliderInnerHtml(padHtml), /<button\b/i);
+
+  const manifoldHtml = renderToStaticMarkup(
+    React.createElement(LatentManifoldPad, {
+      coords: [0.24, -0.12],
+      onChange: () => {},
+      blendSummary: 'Dragon 60% / Mech 40%',
+      isDark: true,
+    })
+  );
+  assert.match(manifoldHtml, /role="slider"/);
+  assert.match(manifoldHtml, /aria-valuenow="0\.24"/);
+  assert.match(manifoldHtml, /aria-valuemin="-1"/);
+  assert.match(manifoldHtml, /aria-valuemax="1"/);
+  assert.match(manifoldHtml, /aria-label="Snap latent space to /);
+  assert.doesNotMatch(
+    extractSliderInnerHtml(manifoldHtml),
+    /<button\b/i,
+    'LatentManifoldPad must not nest focusable buttons inside role="slider"'
+  );
+
+  const worldHtml = renderToStaticMarkup(
+    React.createElement(LatentWorldPad, {
+      coords: [-0.3, 0.4],
+      onChange: () => {},
+      blendSummary: 'Emerald Canyon 70%',
+      isDark: true,
+    })
+  );
+  assert.match(worldHtml, /role="slider"/);
+  assert.match(worldHtml, /aria-valuenow="-0\.3"/);
+  assert.match(worldHtml, /aria-valuemin="-1"/);
+  assert.match(worldHtml, /aria-valuemax="1"/);
+  assert.match(worldHtml, /aria-label="Snap world manifold to /);
+  assert.doesNotMatch(
+    extractSliderInnerHtml(worldHtml),
+    /<button\b/i,
+    'LatentWorldPad must not nest focusable buttons inside role="slider"'
+  );
+});
+
+test('KeyboardResizableSplitter and nudgeFloatPosition support keyboard/single-pointer resize and floating dock nudging', () => {
+  assert.equal(
+    resolveSplitterKey('ArrowLeft', false, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+      growDirection: 'left',
+    }).nextValue,
+    360
+  );
+  assert.equal(
+    resolveSplitterKey('ArrowRight', false, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+      growDirection: 'left',
+    }).nextValue,
+    320
+  );
+  assert.equal(
+    resolveSplitterKey('Home', false, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+    }).nextValue,
+    300
+  );
+  assert.equal(
+    resolveSplitterKey('End', false, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+    }).nextValue,
+    560
+  );
+
+  const splitterHtml = renderToStaticMarkup(
+    React.createElement(KeyboardResizableSplitter, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+      label: 'Resize Jarvis Side Snap Dock',
+      onChange: () => {},
+    })
+  );
+  assert.match(splitterHtml, /role="separator"/);
+  assert.match(splitterHtml, /aria-orientation="vertical"/);
+  assert.match(splitterHtml, /aria-valuenow="340"/);
+  assert.match(splitterHtml, /aria-valuemin="300"/);
+  assert.match(splitterHtml, /aria-valuemax="560"/);
+  assert.match(splitterHtml, /aria-label="Decrease dock width"/);
+  assert.match(splitterHtml, /aria-label="Increase dock width"/);
+
+  const nudgedRight = nudgeFloatPosition({ x: 100, y: 100 }, 'right', 40, 1280, 800, 380);
+  assert.deepEqual(nudgedRight, { x: 140, y: 100 });
+  const nudgedUp = nudgeFloatPosition({ x: 100, y: 20 }, 'up', 40, 1280, 800, 380);
+  assert.deepEqual(nudgedUp, { x: 100, y: 8 });
+});
+
+test('useKeyboardShortcuts helpers enforce single-key, alt-shift, and off modes with localStorage persistence', () => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  assert.equal(readStoredShortcutMode(mockStorage), 'single-key');
+  writeStoredShortcutMode('alt-shift', mockStorage);
+  assert.equal(store.get(KEYBOARD_SHORTCUT_MODE_STORAGE_KEY), 'alt-shift');
+  assert.equal(readStoredShortcutMode(mockStorage), 'alt-shift');
+  writeStoredShortcutMode('off', mockStorage);
+  assert.equal(readStoredShortcutMode(mockStorage), 'off');
+
+  assert.equal(matchesShortcutKey({ key: 'h', code: 'KeyH' }, 'h', 'single-key'), true);
+  assert.equal(matchesShortcutKey({ key: 'h', code: 'KeyH', ctrlKey: true }, 'h', 'single-key'), false);
+  assert.equal(matchesShortcutKey({ key: 'h', code: 'KeyH' }, 'h', 'alt-shift'), false);
+  assert.equal(
+    matchesShortcutKey({ key: 'H', code: 'KeyH', altKey: true, shiftKey: true }, 'h', 'alt-shift'),
+    true
+  );
+  assert.equal(matchesShortcutKey({ key: 'h', code: 'KeyH' }, 'h', 'off'), false);
+  assert.equal(
+    matchesShortcutKey({ key: 'H', code: 'KeyH', altKey: true, shiftKey: true }, 'h', 'off'),
+    false
+  );
+
+  assert.equal(formatShortcutBinding('h', 'single-key'), 'H');
+  assert.equal(formatShortcutBinding('h', 'alt-shift'), 'Alt+Shift+H');
+  assert.equal(formatShortcutBinding('h', 'off'), 'Off');
+
+  assert.equal(isEditableTarget({ tagName: 'INPUT' } as unknown as EventTarget), true);
+  assert.equal(isEditableTarget({ tagName: 'BUTTON' } as unknown as EventTarget), false);
+  assert.equal(isInteractiveControlTarget({ tagName: 'BUTTON' } as unknown as EventTarget), true);
+  assert.equal(
+    isInteractiveControlTarget({
+      tagName: 'DIV',
+      getAttribute: (n: string) => (n === 'role' ? 'slider' : null),
+    } as unknown as EventTarget),
+    true
+  );
+
+  const topBarHtml = renderToStaticMarkup(
+    React.createElement(TopBar, {
+      workspace: 'world',
+      onSelectWorkspace: () => {},
+      hubTab: 'planner',
+      onSelectHubTab: () => {},
+      assetTab: 'synthesize',
+      onSelectAssetTab: () => {},
+      worldTab: 'director',
+      onSelectWorldTab: () => {},
+      engineTab: 'play',
+      onSelectEngineTab: () => {},
+      onOpenExport: () => {},
+      cloudGpuOpen: false,
+      onToggleCloudGpu: () => {},
+      xrayOpen: false,
+      xrayPaired: true,
+      xrayDriving: false,
+      onToggleXRay: () => {},
+      isDarkTheme: true,
+    })
+  );
+  assert.match(topBarHtml, /aria-controls="shortcuts-popover"/);
+  assert.match(topBarHtml, /aria-haspopup="dialog"/);
+  assert.match(topBarHtml, /Shortcuts/);
+});
+
+test('PhysicsEngineViewport and EcsGraphViewport HUD buttons are keyboard reachable without tabIndex=-1 or blur()', () => {
+  const physicsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/PhysicsEngineViewport.tsx'),
+    'utf8'
+  );
+  assert.match(physicsSrc, /role="toolbar"/);
+  assert.match(physicsSrc, /isInteractiveControlTarget/);
+  const physicsToolbar = physicsSrc.slice(physicsSrc.indexOf('role="toolbar"'));
+  assert.doesNotMatch(
+    physicsToolbar.slice(0, 3500),
+    /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)/
+  );
+
+  const ecsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/EcsGraphViewport.tsx'),
+    'utf8'
+  );
+  assert.match(ecsSrc, /role="toolbar"/);
+  assert.match(ecsSrc, /isInteractiveControlTarget/);
+  const ecsToolbar = ecsSrc.slice(ecsSrc.indexOf('role="toolbar"'));
+  assert.doesNotMatch(
+    ecsToolbar.slice(0, 3000),
+    /tabIndex=\{-1\}|e\.currentTarget\.blur\(\)/
+  );
 });

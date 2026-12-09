@@ -27,6 +27,12 @@ import {
   type EcsSimState,
 } from '../ecs-engine/ecsSim';
 import type { EcsCameraRig, EcsGameGenome } from '../ecs-engine/ecsWire';
+import {
+  formatShortcutBinding,
+  isInteractiveControlTarget,
+  matchesShortcutKey,
+  useKeyboardShortcuts,
+} from '../hooks/useKeyboardShortcuts';
 
 export interface EcsGraphViewportHandle {
   startGame: () => void;
@@ -189,6 +195,9 @@ export const EcsGraphViewport = forwardRef<
   onPhaseChangeRef.current = onPhaseChange;
   const onAuditResultRef = useRef(onAuditResult);
   onAuditResultRef.current = onAuditResult;
+  const { mode: shortcutMode } = useKeyboardShortcuts();
+  const shortcutModeRef = useRef(shortcutMode);
+  shortcutModeRef.current = shortcutMode;
 
   const customMountRef = useRef({
     mountCustomHero,
@@ -595,24 +604,37 @@ export const EcsGraphViewport = forwardRef<
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+      // Never hijack Space/Enter when focus is on an active HUD button or interactive control
+      if (
+        (e.code === 'Space' || e.code === 'Enter') &&
+        (isInteractiveControlTarget(e.target) ||
+          isInteractiveControlTarget(document.activeElement))
+      ) {
+        return;
+      }
+
       const phase = simRef.current.phase;
       if (phase === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         startOrRestartGame('playing');
         return;
       }
-      if (e.code === 'Escape' || e.code === 'KeyP') {
+      const mode = shortcutModeRef.current;
+      if (e.code === 'Escape' || matchesShortcutKey(e, 'p', mode)) {
         if (phase === 'playing' || phase === 'paused') {
           e.preventDefault();
           togglePause();
           return;
         }
       }
-      if (e.code === 'KeyM') {
+      if (matchesShortcutKey(e, 'm', mode)) {
         toggleMute();
         return;
       }
-      if (e.code === 'KeyR' && (phase === 'playing' || phase === 'gameover')) {
+      if (
+        matchesShortcutKey(e, 'r', mode) &&
+        (phase === 'playing' || phase === 'gameover')
+      ) {
         startOrRestartGame('playing');
         return;
       }
@@ -1301,20 +1323,23 @@ export const EcsGraphViewport = forwardRef<
             </div>
           </div>
 
-          {/* Cluster 3 (Top-Right): Square SVG Utility Controls (Mute [M], Pause [P], Restart [R]) */}
-          <div className="flex items-center gap-1.5 pointer-events-auto">
+          {/* Cluster 3 (Top-Right): Square SVG Utility Controls (Mute, Pause, Restart) */}
+          <div
+            role="toolbar"
+            aria-label="ECS viewport controls"
+            className="flex items-center gap-1.5 pointer-events-auto"
+          >
             <button
               type="button"
-              tabIndex={-1}
-              aria-label={muted ? 'Unmute audio [M]' : 'Mute audio [M]'}
-              onClick={(e) => {
-                e.currentTarget.blur();
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              aria-pressed={muted}
+              onClick={() => {
                 toggleMute();
               }}
-              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer"
-              title="Mute / Unmute [M]"
+              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              title={`Mute / Unmute (${formatShortcutBinding('m', shortcutMode)})`}
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                 <path d="M11 5L6 9H2v6h4l5 4V5z" />
                 {muted ? (
                   <path d="M22 9l-6 6M16 9l6 6" />
@@ -1326,16 +1351,15 @@ export const EcsGraphViewport = forwardRef<
 
             <button
               type="button"
-              tabIndex={-1}
-              aria-label={hud.phase === 'paused' ? 'Resume game [P]' : 'Pause game [P]'}
-              onClick={(e) => {
-                e.currentTarget.blur();
+              aria-label={hud.phase === 'paused' ? 'Resume game' : 'Pause game'}
+              aria-pressed={hud.phase === 'paused'}
+              onClick={() => {
                 togglePause();
               }}
-              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer"
-              title="Pause / Resume [P]"
+              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              title={`Pause / Resume (${formatShortcutBinding('p', shortcutMode)})`}
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor" aria-hidden="true">
                 {hud.phase === 'paused' ? (
                   <polygon points="7,5 19,12 7,19" />
                 ) : (
@@ -1349,16 +1373,14 @@ export const EcsGraphViewport = forwardRef<
 
             <button
               type="button"
-              tabIndex={-1}
-              aria-label="Restart game [R]"
-              onClick={(e) => {
-                e.currentTarget.blur();
+              aria-label="Restart game"
+              onClick={() => {
                 startOrRestartGame('playing');
               }}
-              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer"
-              title="Restart Run [R]"
+              className="w-9 h-9 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 text-slate-200 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+              title={`Restart Run (${formatShortcutBinding('r', shortcutMode)})`}
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                 <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8" />
                 <path d="M3 3v5h5" />
               </svg>

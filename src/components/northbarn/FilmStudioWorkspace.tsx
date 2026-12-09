@@ -48,6 +48,7 @@ import { VaultImage } from './VaultImage';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ToggleButton } from '../ui/ToggleButton';
 import { StatusRegion } from '../ui/StatusRegion';
+import { Accessible2DPad } from '../a11y/Accessible2DPad';
 import {
   uploadVaultImageFile,
   VAULT_SAVE_ERROR_EVENT,
@@ -311,6 +312,10 @@ export function FilmStudioWorkspace({
   const [drawNoteText, setDrawNoteText] = useState(
     'Keep Crystal Teardrop birch-amber glow <= 80% Ruskin (zero torches)'
   );
+  const [annotationCursor, setAnnotationCursor] = useState<[number, number]>([
+    0.5, 0.5,
+  ]);
+  const [annotationLiveMessage, setAnnotationLiveMessage] = useState<string>('');
   const [showDraftWipeOverlay, setShowDraftWipeOverlay] = useState(false);
 
   // Stage 6 & 7 Screening controls
@@ -769,18 +774,9 @@ export function FilmStudioWorkspace({
     });
   };
 
-  const handleCanvasAnnotationClick = (
-    e: React.MouseEvent<HTMLCanvasElement>
-  ) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = Math.max(
-      0.05,
-      Math.min(0.92, (e.clientX - rect.left) / rect.width)
-    );
-    const ny = Math.max(
-      0.08,
-      Math.min(0.9, (e.clientY - rect.top) / rect.height)
-    );
+  const commitFrameAnnotationAt = ([rawX, rawY]: [number, number]) => {
+    const nx = Math.max(0.05, Math.min(0.92, Number(rawX.toFixed(2))));
+    const ny = Math.max(0.08, Math.min(0.9, Number(rawY.toFixed(2))));
     const newStroke: FrameAnnotationStroke = {
       id: `stroke_${Date.now()}`,
       kind: drawTool,
@@ -799,6 +795,9 @@ export function FilmStudioWorkspace({
     onUpdateRoom({
       frameAnnotations: [...room.frameAnnotations, newStroke],
     });
+    setAnnotationLiveMessage(
+      `Placed ${drawTool} annotation at X ${Math.round(nx * 100)}%, Y ${Math.round(ny * 100)}%. Total annotations: ${room.frameAnnotations.length + 1}.`
+    );
   };
 
   const handleExportOrQueueShotPack = async (
@@ -2937,7 +2936,33 @@ export function FilmStudioWorkspace({
                   </div>
                 </div>
 
-                <div className="relative aspect-video rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[#09090B]">
+                <Accessible2DPad
+                  groupLabel="Stage 3 draw-over-frame blocking annotation pad"
+                  padLabel="Stage 3 draw-over-frame blocking annotation canvas — use Arrow keys to move crosshair and Enter or Space to place annotation"
+                  value={annotationCursor}
+                  onChange={(next) => {
+                    setAnnotationCursor(next);
+                    setAnnotationLiveMessage(
+                      `Annotation crosshair X ${Math.round(next[0] * 100)}%, Y ${Math.round(next[1] * 100)}%. Press Enter or Space to place ${drawTool}.`
+                    );
+                  }}
+                  onCommit={commitFrameAnnotationAt}
+                  commitLabel={`Place ${drawTool === 'circle' ? 'Circle' : drawTool === 'arrow' ? 'Arrow' : 'Note'}`}
+                  commitOnPointerClick
+                  xRange={[0.05, 0.92]}
+                  yRange={[0.08, 0.9]}
+                  xLabel="X"
+                  yLabel="Y"
+                  step={0.05}
+                  fineStep={0.01}
+                  largeStep={0.15}
+                  invertY={false}
+                  isDark
+                  padTestId="film-studio-annotation-pad"
+                  valueText={`Crosshair X ${Math.round(annotationCursor[0] * 100)}%, Y ${Math.round(annotationCursor[1] * 100)}% — ${room.frameAnnotations.length} annotations`}
+                  liveAnnouncement={annotationLiveMessage || undefined}
+                  padClassName="relative aspect-video w-full rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[#09090B] cursor-crosshair select-none touch-none"
+                >
                   <img
                     src={
                       currentBeatFromPlayhead?.paintedPreviewUrl ??
@@ -2945,7 +2970,7 @@ export function FilmStudioWorkspace({
                     }
                     alt="Stage 3 Draw-Over-Frame Blocking Canvas"
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover pointer-events-none"
                   />
                   <canvas
                     ref={drawCanvasRef}
@@ -2953,10 +2978,23 @@ export function FilmStudioWorkspace({
                     aria-label="Stage 3 draw-over-frame blocking annotation canvas"
                     width={800}
                     height={450}
-                    onClick={handleCanvasAnnotationClick}
-                    className="absolute inset-0 w-full h-full cursor-crosshair"
+                    className="absolute inset-0 w-full h-full pointer-events-none"
                   />
-                </div>
+                  {/* Visible keyboard/pointer annotation crosshair */}
+                  <div
+                    aria-hidden="true"
+                    data-testid="film-studio-annotation-crosshair"
+                    style={{
+                      left: `${annotationCursor[0] * 100}%`,
+                      top: `${annotationCursor[1] * 100}%`,
+                    }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                  >
+                    <div className="w-7 h-7 rounded-full border-2 border-sky-400 bg-sky-400/15 shadow-lg flex items-center justify-center">
+                      <div className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    </div>
+                  </div>
+                </Accessible2DPad>
 
                 {drawTool === 'note' && (
                   <input

@@ -55,6 +55,11 @@ import {
   useDocumentTitle,
 } from './hooks/useDocumentTitle';
 import {
+  isEditableTarget,
+  matchesShortcutKey,
+  useKeyboardShortcuts,
+} from './hooks/useKeyboardShortcuts';
+import {
   computeContextBreakdown,
   estimateTokens,
   formatArgsSummary,
@@ -653,39 +658,42 @@ export default function App() {
         ? 'cinema'
         : 'orbit';
 
-  // Keyboard shortcuts ('H' toggle dock, 'X' toggle 3D skeleton drag in Sculpt mode)
+  const { mode: shortcutMode } = useKeyboardShortcuts();
+
+  // Keyboard shortcuts ('H' toggle dock, 'I' AI X-Ray, 'G' Cloud GPU, 'X' 3D skeleton in Sculpt)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
+      if (isEditableTarget(e.target)) {
         return;
       }
-      if (e.key === 'h' || e.key === 'H') {
+      if (matchesShortcutKey(e, 'h', shortcutMode)) {
+        e.preventDefault();
         setDockCollapsed((prev) => !prev);
-      } else if (e.key === 'i' || e.key === 'I') {
+      } else if (matchesShortcutKey(e, 'i', shortcutMode)) {
+        e.preventDefault();
         setXrayOpen((prev) => {
           const next = !prev;
           if (next) setCloudGpuOpen(false);
           return next;
         });
-      } else if (e.key === 'g' || e.key === 'G') {
+      } else if (matchesShortcutKey(e, 'g', shortcutMode)) {
+        e.preventDefault();
         setCloudGpuOpen((prev) => {
           const next = !prev;
           if (next) setXrayOpen(false);
           return next;
         });
-      } else if ((e.key === 'x' || e.key === 'X') && workspace === 'asset') {
+      } else if (
+        matchesShortcutKey(e, 'x', shortcutMode) &&
+        workspace === 'asset'
+      ) {
+        e.preventDefault();
         setShowSkeleton((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [workspace]);
+  }, [workspace, shortcutMode]);
 
   // =========================================================================
   // ASSET SCULPT HANDLERS

@@ -1,5 +1,11 @@
-import { Cloud } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Cloud, Keyboard } from 'lucide-react';
 import { ResponsiveTopBar } from './a11y/ResponsiveLayout';
+import {
+  formatShortcutBinding,
+  useKeyboardShortcuts,
+  type KeyboardShortcutMode,
+} from '../hooks/useKeyboardShortcuts';
 import type { EngineDockTab } from './EngineDock';
 import type { WorldDockTab } from './WorldTopBar';
 
@@ -84,6 +90,72 @@ export function TopBar({
   returnToStudioLabel,
   onReturnToStudio,
 }: TopBarProps) {
+  const { mode: shortcutMode, setMode: setShortcutMode } =
+    useKeyboardShortcuts();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shortcutsPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!shortcutsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        shortcutsTriggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !shortcutsPopoverRef.current?.contains(target) &&
+        !shortcutsTriggerRef.current?.contains(target)
+      ) {
+        setShortcutsOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [shortcutsOpen]);
+
+  const shortcutModeOptions: { id: KeyboardShortcutMode; label: string }[] = [
+    { id: 'single-key', label: 'Single Key' },
+    { id: 'alt-shift', label: 'Alt+Shift' },
+    { id: 'off', label: 'Off' },
+  ];
+
+  const shortcutBindings: { label: string; key: string }[] = [
+    { label: 'Dock', key: 'H' },
+    { label: 'AI X-Ray', key: 'I' },
+    { label: 'Cloud GPU', key: 'G' },
+    { label: 'Skeleton', key: 'X' },
+    { label: 'Time-Travel', key: 'T' },
+    { label: 'Mute', key: 'M' },
+    { label: 'Pause', key: 'P' },
+    { label: 'Restart', key: 'R' },
+  ];
+
+  const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = shortcutModeOptions.findIndex((opt) => opt.id === shortcutMode);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next =
+        shortcutModeOptions[(idx + 1) % shortcutModeOptions.length]!.id;
+      setShortcutMode(next);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next =
+        shortcutModeOptions[
+          (idx - 1 + shortcutModeOptions.length) % shortcutModeOptions.length
+        ]!.id;
+      setShortcutMode(next);
+    }
+  };
   const workspaceButtons: { id: StudioWorkspace; label: string }[] = [
     { id: 'hub', label: 'Hub & Jarvis' },
     { id: 'world', label: 'Cinema' },
@@ -208,13 +280,125 @@ export function TopBar({
         ))}
       </nav>
 
-      {/* Zone 3: 48 GB Cloud GPU Bridge + AI X-Ray + Primary Export Action */}
+      {/* Zone 3: Shortcuts Popover + 48 GB Cloud GPU Bridge + AI X-Ray + Primary Export Action */}
       <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="relative">
+          <button
+            ref={shortcutsTriggerRef}
+            type="button"
+            onClick={() => setShortcutsOpen((prev) => !prev)}
+            aria-expanded={shortcutsOpen}
+            aria-controls="shortcuts-popover"
+            aria-haspopup="dialog"
+            title="Configure keyboard shortcut mode (Single Key, Alt+Shift, or Off)"
+            className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+              shortcutsOpen
+                ? isDarkTheme
+                  ? 'bg-sky-400/15 border-sky-400/60 text-sky-200'
+                  : 'bg-slate-100 border-slate-400 text-slate-950'
+                : isDarkTheme
+                  ? 'bg-[#151a26] border-slate-700/90 text-slate-200 hover:bg-[#1d2434]'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Keyboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Shortcuts</span>
+          </button>
+
+          {shortcutsOpen && (
+            <div
+              ref={shortcutsPopoverRef}
+              id="shortcuts-popover"
+              role="dialog"
+              aria-label="Keyboard Shortcuts"
+              className={`absolute left-0 top-11 w-64 rounded-xl border p-3 shadow-2xl z-50 ${
+                isDarkTheme
+                  ? 'bg-[#1a1f2b] border-slate-700 text-slate-100'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold">Keyboard Shortcuts</span>
+                <span
+                  className={`text-[10px] font-semibold uppercase tracking-wide ${
+                    shortcutMode === 'off'
+                      ? 'text-amber-400'
+                      : isDarkTheme
+                        ? 'text-sky-300'
+                        : 'text-blue-700'
+                  }`}
+                >
+                  {shortcutMode === 'off'
+                    ? 'Off'
+                    : shortcutMode === 'alt-shift'
+                      ? 'Alt+Shift'
+                      : 'Active'}
+                </span>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Keyboard shortcut mode"
+                onKeyDown={handleRadioGroupKeyDown}
+                className={`grid grid-cols-3 gap-1 p-1 rounded-lg border mb-3 ${
+                  isDarkTheme
+                    ? 'bg-[#0c0e11] border-slate-700'
+                    : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                {shortcutModeOptions.map((opt) => {
+                  const checked = shortcutMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={checked}
+                      onClick={() => setShortcutMode(opt.id)}
+                      className={`py-1 px-1.5 rounded text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
+                        checked
+                          ? 'bg-sky-400 text-slate-950 font-semibold'
+                          : isDarkTheme
+                            ? 'text-slate-300 hover:text-white'
+                            : 'text-slate-600 hover:text-slate-950'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1">
+                {shortcutBindings.map((item) => (
+                  <div
+                    key={item.key}
+                    className={`flex items-center justify-between py-1 px-2 rounded text-xs ${
+                      isDarkTheme ? 'bg-[#11151e]' : 'bg-slate-50'
+                    }`}
+                  >
+                    <span className="text-text-muted">{item.label}</span>
+                    <kbd
+                      className={`px-1.5 py-0.5 rounded border font-mono text-[10px] ${
+                        isDarkTheme
+                          ? 'bg-[#0c0e11] border-slate-700 text-slate-100'
+                          : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                    >
+                      {formatShortcutBinding(item.key, shortcutMode)}
+                    </kbd>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={onToggleCloudGpu}
           aria-expanded={cloudGpuOpen}
-          title="Toggle 48 GB Cloud GPU & ComfyUI Bridge (G)"
+          title={`Toggle 48 GB Cloud GPU & ComfyUI Bridge (${formatShortcutBinding('g', shortcutMode)})`}
           className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             cloudGpuOpen
               ? isDarkTheme
@@ -233,7 +417,7 @@ export function TopBar({
           type="button"
           onClick={onToggleXRay}
           aria-expanded={xrayOpen}
-          title="Toggle AI X-Ray & Live Pair (I)"
+          title={`Toggle AI X-Ray & Live Pair (${formatShortcutBinding('i', shortcutMode)})`}
           className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors break-words cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
             xrayOpen
               ? isDarkTheme
