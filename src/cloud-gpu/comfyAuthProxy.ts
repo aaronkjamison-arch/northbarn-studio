@@ -133,6 +133,9 @@ export function createComfyAuthProxyServer(
         headers: forwardHeaders,
       },
       (proxyRes) => {
+        proxyRes.on('error', () => {
+          res.destroy();
+        });
         res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
         proxyRes.pipe(res);
       }

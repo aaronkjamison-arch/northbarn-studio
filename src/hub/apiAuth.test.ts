@@ -37,6 +37,7 @@ function buildIsolatedServerEnv(
     if (
       key.startsWith('NORTHBARN_') ||
       key.startsWith('RUNPOD_') ||
+      key.startsWith('CLOUD_GPU_') ||
       key === 'HOST' ||
       key === 'K_SERVICE' ||
       key === 'DOTENV_CONFIG_PATH'
