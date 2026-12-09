@@ -129,8 +129,13 @@ test('parseComfySystemStats and estimate48GbJobRun classify T4 vs 48 GB Sweet Sp
 
   const bootScript = build48GbPodBootstrapScript();
   assert.equal(bootScript.includes('44000'), true);
-  assert.equal(bootScript.includes('main.py" \\\n  --listen 0.0.0.0'), true);
+  assert.equal(bootScript.includes('CLOUD_GPU_AUTH_TOKEN'), true);
+  assert.equal(bootScript.includes('NORTHBARN_API_TOKEN'), true);
+  assert.equal(bootScript.includes('main.py" \\\n  --listen 127.0.0.1 \\\n  --port 8189'), true);
+  assert.equal(bootScript.includes('--listen 0.0.0.0'), false);
   assert.equal(bootScript.includes('--highvram \\\n'), false);
+  assert.equal(bootScript.includes('comfyAuthProxy.ts'), true);
+  assert.equal(bootScript.includes('hmac.compare_digest'), true);
 });
 
 test('Zero-API ComfyUI Automatic Style Switch compiles Qwen-Image-Edit 2511 and FLUX.1 Kontext Dev within 48 GB', () => {
@@ -972,5 +977,313 @@ test('createPinnedLookup and fetchPinnedCloudGpu enforce pinned IP, reject misma
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+async function allocateEphemeralLoopbackPort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') {
+        srv.close(() => reject(new Error('Failed to allocate loopback port')));
+        return;
+      }
+      const port = addr.port;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+async function runProcessToCompletion(
+  cmd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs = 10_000
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`Process timed out: ${cmd} ${args.join(' ')}`));
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+
+test('build48GbPodBootstrapScript fails closed when auth tokens are unset or whitespace-only', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Offline bash execution test requires POSIX bash');
+    return;
+  }
+
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-boot-failclosed-'));
+  const binDir = path.join(runDir, 'bin');
+  const workspaceDir = path.join(runDir, 'workspace');
+  const comfyDir = path.join(workspaceDir, 'ComfyUI');
+  const invokedMarker = path.join(runDir, 'comfy_invoked.txt');
+
+  try {
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(comfyDir, 'custom_nodes', 'ComfyUI-VideoHelperSuite'), { recursive: true });
+    fs.mkdirSync(path.join(comfyDir, 'custom_nodes', 'ComfyUI-KJNodes'), { recursive: true });
+    fs.mkdirSync(path.join(comfyDir, 'custom_nodes', 'ComfyUI-SeedVR2_VideoUpscaler'), { recursive: true });
+
+    const scriptPath = path.join(runDir, 'northbarn_48gb_boot.sh');
+    fs.writeFileSync(scriptPath, build48GbPodBootstrapScript(), { mode: 0o755 });
+
+    // Stub nvidia-smi reporting a 48 GB GPU so only auth gating stops execution
+    fs.writeFileSync(
+      path.join(binDir, 'nvidia-smi'),
+      '#!/usr/bin/env bash\nif [[ "$*" == *"memory.total"* ]]; then echo "49140"; else echo "NVIDIA L40S"; fi\n',
+      { mode: 0o755 }
+    );
+
+    // Fake ComfyUI/main.py that leaves a marker if ever launched
+    fs.writeFileSync(
+      path.join(comfyDir, 'main.py'),
+      `import pathlib, sys\npathlib.Path(${JSON.stringify(invokedMarker)}).write_text(" ".join(sys.argv[1:]))\n`
+    );
+
+    // Verify bash syntax first
+    const syntax = await runProcessToCompletion('bash', ['-n', scriptPath], { ...process.env });
+    assert.equal(syntax.code, 0, `bash -n failed: ${syntax.stderr}`);
+
+    // Unset both CLOUD_GPU_AUTH_TOKEN and NORTHBARN_API_TOKEN
+    const envUnset: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: workspaceDir,
+    };
+    delete envUnset.CLOUD_GPU_AUTH_TOKEN;
+    delete envUnset.NORTHBARN_API_TOKEN;
+
+    const unsetRes = await runProcessToCompletion('bash', [scriptPath], envUnset);
+    assert.notEqual(unsetRes.code, 0);
+    assert.match(unsetRes.stderr, /CLOUD_GPU_AUTH_TOKEN/i);
+    assert.equal(fs.existsSync(invokedMarker), false);
+
+    // Whitespace-only tokens must also fail closed
+    const envWhitespace: NodeJS.ProcessEnv = {
+      ...envUnset,
+      CLOUD_GPU_AUTH_TOKEN: '   \t  ',
+      NORTHBARN_API_TOKEN: '  ',
+    };
+    const wsRes = await runProcessToCompletion('bash', [scriptPath], envWhitespace);
+    assert.notEqual(wsRes.code, 0);
+    assert.match(wsRes.stderr, /CLOUD_GPU_AUTH_TOKEN/i);
+    assert.equal(fs.existsSync(invokedMarker), false);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('build48GbPodBootstrapScript binds ComfyUI to 127.0.0.1:8189 behind constant-time Bearer proxy', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Offline bash execution test requires POSIX bash');
+    return;
+  }
+
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-boot-authed-'));
+  const binDir = path.join(runDir, 'bin');
+  const workspaceDir = path.join(runDir, 'workspace');
+  const comfyDir = path.join(workspaceDir, 'ComfyUI');
+  const argsFile = path.join(runDir, 'comfy_args.json');
+  const proxyPort = await allocateEphemeralLoopbackPort();
+  const secretToken = 'standalone-pod-bearer-token-998877';
+
+  let child: ChildProcessWithoutNullStreams | null = null;
+  let combinedOutput = '';
+
+  try {
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(comfyDir, 'custom_nodes', 'ComfyUI-VideoHelperSuite'), { recursive: true });
+    fs.mkdirSync(path.join(comfyDir, 'custom_nodes', 'ComfyUI-KJNodes'), { recursive: true });
+    fs.mkdirSync(path.join(comfyDir, 'custom_nodes', 'ComfyUI-SeedVR2_VideoUpscaler'), { recursive: true });
+
+    const scriptPath = path.join(runDir, 'northbarn_48gb_boot.sh');
+    fs.writeFileSync(scriptPath, build48GbPodBootstrapScript(), { mode: 0o755 });
+
+    fs.writeFileSync(
+      path.join(binDir, 'nvidia-smi'),
+      '#!/usr/bin/env bash\nif [[ "$*" == *"memory.total"* ]]; then echo "49140"; else echo "NVIDIA L40S"; fi\n',
+      { mode: 0o755 }
+    );
+
+    // Fake ComfyUI/main.py: records CLI args and serves loopback HTTP on the passed --listen / --port
+    const fakeComfyPy = `
+import http.server, json, pathlib, sys
+args = sys.argv[1:]
+pathlib.Path(${JSON.stringify(argsFile)}).write_text(json.dumps(args))
+listen_host = args[args.index("--listen") + 1]
+listen_port = int(args[args.index("--port") + 1])
+
+class FakeComfy(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *a): return
+    def do_GET(self):
+        payload = json.dumps({
+            "path": self.path,
+            "hasAuthHeader": self.headers.get("Authorization") is not None,
+            "hostHeader": self.headers.get("Host"),
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+    def do_POST(self):
+        cl = int(self.headers.get("Content-Length") or "0")
+        body = self.rfile.read(cl).decode("utf-8") if cl > 0 else ""
+        payload = json.dumps({
+            "path": self.path,
+            "hasAuthHeader": self.headers.get("Authorization") is not None,
+            "body": body,
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+class ReusableServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+
+ReusableServer((listen_host, listen_port), FakeComfy).serve_forever()
+`;
+    fs.writeFileSync(path.join(comfyDir, 'main.py'), fakeComfyPy);
+
+    const envAuthed: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: workspaceDir,
+      CLOUD_GPU_AUTH_TOKEN: secretToken,
+      COMFY_PROXY_HOST: '127.0.0.1',
+      COMFY_PROXY_PORT: String(proxyPort),
+      // Force the embedded Python fallback proxy path (standalone pod without North Barn repo)
+      NORTHBARN_HUB_DIR: path.join(runDir, 'no-repo-here'),
+    };
+    delete envAuthed.NORTHBARN_API_TOKEN;
+
+    child = spawn('bash', [scriptPath], { env: envAuthed, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdout.on('data', (chunk: Buffer) => {
+      combinedOutput += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      combinedOutput += chunk.toString('utf8');
+    });
+
+    const baseUrl = `http://127.0.0.1:${proxyPort}`;
+    // Wait until both the proxy and fake ComfyUI are accepting requests
+    const deadline = Date.now() + 8_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(argsFile)) {
+        try {
+          const probe = await fetch(`${baseUrl}/system_stats`, {
+            headers: { Authorization: `Bearer ${secretToken}` },
+          });
+          if (probe.status === 200) {
+            ready = true;
+            break;
+          }
+        } catch {
+          // Proxy or fake ComfyUI still starting
+        }
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(ready, true, `Bootstrap proxy did not become ready. Output:\n${combinedOutput}`);
+
+    // Verify ComfyUI/main.py received --listen 127.0.0.1 --port 8189 and never 0.0.0.0
+    const recordedArgs = JSON.parse(fs.readFileSync(argsFile, 'utf8')) as string[];
+    const listenIdx = recordedArgs.indexOf('--listen');
+    const portIdx = recordedArgs.indexOf('--port');
+    assert.notEqual(listenIdx, -1);
+    assert.notEqual(portIdx, -1);
+    assert.equal(recordedArgs[listenIdx + 1], '127.0.0.1');
+    assert.equal(recordedArgs[portIdx + 1], '8189');
+    assert.equal(recordedArgs.includes('0.0.0.0'), false);
+    assert.equal(recordedArgs.includes('--highvram'), false);
+
+    // Unauthenticated request -> 401
+    const unauthRes = await fetch(`${baseUrl}/system_stats`);
+    assert.equal(unauthRes.status, 401);
+    assert.match(unauthRes.headers.get('www-authenticate') ?? '', /Bearer/i);
+    const unauthText = await unauthRes.text();
+    assert.equal(unauthText.includes(secretToken), false);
+
+    // Wrong token -> 401
+    const wrongRes = await fetch(`${baseUrl}/system_stats`, {
+      headers: { Authorization: 'Bearer wrong-token' },
+    });
+    assert.equal(wrongRes.status, 401);
+    const wrongText = await wrongRes.text();
+    assert.equal(wrongText.includes(secretToken), false);
+
+    // Valid Bearer token GET -> 200 with Authorization stripped upstream
+    const okGet = await fetch(`${baseUrl}/system_stats`, {
+      headers: { Authorization: `Bearer ${secretToken}` },
+    });
+    assert.equal(okGet.status, 200);
+    const getBody = (await okGet.json()) as {
+      path: string;
+      hasAuthHeader: boolean;
+      hostHeader: string;
+    };
+    assert.equal(getBody.path, '/system_stats');
+    assert.equal(getBody.hasAuthHeader, false);
+    assert.equal(getBody.hostHeader, '127.0.0.1:8189');
+
+    // Valid Bearer token POST -> 200 with body preserved and Authorization stripped
+    const okPost = await fetch(`${baseUrl}/prompt`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secretToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prompt: { node: 'ok' } }),
+    });
+    assert.equal(okPost.status, 200);
+    const postBody = (await okPost.json()) as {
+      path: string;
+      hasAuthHeader: boolean;
+      body: string;
+    };
+    assert.equal(postBody.path, '/prompt');
+    assert.equal(postBody.hasAuthHeader, false);
+    assert.deepEqual(JSON.parse(postBody.body), { prompt: { node: 'ok' } });
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          child?.kill('SIGKILL');
+          resolve();
+        }, 3000);
+        child?.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
 
 

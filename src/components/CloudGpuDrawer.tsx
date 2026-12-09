@@ -1429,6 +1429,31 @@ export function CloudGpuDrawer({
               </ul>
             </div>
 
+            <div
+              className={`p-2.5 rounded-lg border text-[11px] space-y-1.5 ${surfaceBg}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={mutedText}>Required Pod env variable:</span>
+                <code
+                  className={`font-mono font-semibold px-1.5 py-0.5 rounded ${
+                    isDarkTheme
+                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      : 'bg-amber-50 text-amber-900 border border-amber-300'
+                  }`}
+                >
+                  CLOUD_GPU_AUTH_TOKEN
+                </code>
+              </div>
+              <p className={`leading-snug ${mutedText}`}>
+                The exported script fails closed unless{' '}
+                <code className="font-mono">CLOUD_GPU_AUTH_TOKEN</code> (or{' '}
+                <code className="font-mono">NORTHBARN_API_TOKEN</code>) is set.
+                ComfyUI binds to <code className="font-mono">127.0.0.1:8189</code>{' '}
+                behind a Bearer-token proxy on{' '}
+                <code className="font-mono">TCP 8188</code>.
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"

@@ -1485,21 +1485,47 @@ export function buildAutoStyleSwitchWorkflow(
 /**
  * Generates a ready-to-run 48 GB RunPod / Vast.ai startup script (A40, L40S, RTX 6000 Ada)
  * configured without --highvram so dual-14B Wan 2.2 VACE & SeedVR2 4K never OOM.
+ * Fails closed unless CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN is set, binds ComfyUI
+ * strictly to 127.0.0.1:8189, and fronts 0.0.0.0:8188 with a constant-time Bearer proxy.
  */
 export function build48GbPodBootstrapScript(): string {
   return `#!/usr/bin/env bash
 # North Barn Studio — 48 GB Creative Sweet Spot Worker (A40 / L40S / RTX 6000 Ada)
 # Persistent Volume layout: /workspace/models & /workspace/cache
+# Security: Fails closed without CLOUD_GPU_AUTH_TOKEN (or NORTHBARN_API_TOKEN),
+# binds ComfyUI strictly to 127.0.0.1:8189, and fronts 0.0.0.0:8188 with Bearer auth.
 set -euo pipefail
 
-echo "==> Checking GPU memory floor (>= 44,000 MiB required for 14B BF16 + 4K pipelines)..."
-VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d ' ')
-GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1)
-echo "Detected GPU: \${GPU_NAME} (\${VRAM_MIB} MiB)"
+trim_ws() {
+  local val="$1"
+  val="\${val#"\${val%%[![:space:]]*}"}"
+  val="\${val%"\${val##*[![:space:]]}"}"
+  printf '%s' "\${val}"
+}
 
-if [ "\${VRAM_MIB}" -lt 44000 ]; then
-  echo "ERROR: Pod has only \${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)."
+COMFY_AUTH_TOKEN="$(trim_ws "\${CLOUD_GPU_AUTH_TOKEN:-}")"
+if [ -z "\${COMFY_AUTH_TOKEN}" ]; then
+  COMFY_AUTH_TOKEN="$(trim_ws "\${NORTHBARN_API_TOKEN:-}")"
+fi
+
+if [ -z "\${COMFY_AUTH_TOKEN}" ]; then
+  echo "ERROR: CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN must be set before launching ComfyUI." >&2
+  echo "Set CLOUD_GPU_AUTH_TOKEN (or NORTHBARN_API_TOKEN) in your Pod Environment Variables and restart the pod." >&2
   exit 1
+fi
+
+echo "==> Checking GPU memory floor (>= 44,000 MiB required for 14B BF16 + 4K pipelines)..."
+if command -v nvidia-smi >/dev/null 2>&1; then
+  VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d '[:space:]')"
+  GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1)"
+  echo "Detected GPU: \${GPU_NAME} (\${VRAM_MIB} MiB)"
+
+  if [ -n "\${VRAM_MIB}" ] && [ "\${VRAM_MIB}" -lt 44000 ]; then
+    echo "ERROR: Pod has only \${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)." >&2
+    exit 1
+  fi
+else
+  echo "WARNING: nvidia-smi not found; continuing without GPU VRAM verification." >&2
 fi
 
 export WORKSPACE_DIR="\${WORKSPACE_DIR:-/workspace}"
@@ -1519,7 +1545,7 @@ for repo in \\
   "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git" \\
   "https://github.com/kijai/ComfyUI-KJNodes.git" \\
   "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"; do
-  name=$(basename "\${repo}" .git)
+  name="$(basename "\${repo}" .git)"
   if [ ! -d "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/\${name}" ]; then
     git clone "\${repo}" "\${WORKSPACE_DIR}/ComfyUI/custom_nodes/\${name}"
   fi
@@ -1530,14 +1556,284 @@ if python3 -c "import sageattention" >/dev/null 2>&1; then
   SAGE_FLAG="--use-sage-attention"
 fi
 
+COMFY_PID=""
+PROXY_PID=""
+cleanup() {
+  if [ -n "\${PROXY_PID}" ]; then
+    kill "\${PROXY_PID}" 2>/dev/null || true
+  fi
+  if [ -n "\${COMFY_PID}" ]; then
+    kill "\${COMFY_PID}" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
 # NOTE: --highvram is intentionally OMITTED on 48 GB cards so ComfyUI smart-swaps
 # Wan 2.2 VACE High-Noise 14B (28 GB) -> Low-Noise 14B (28 GB) -> SeedVR2 7B cleanly in system RAM.
-echo "==> Starting Headless ComfyUI (:8188) in 48 GB Smart-Swap Mode..."
-exec python3 "\${WORKSPACE_DIR}/ComfyUI/main.py" \\
-  --listen 0.0.0.0 \\
-  --port 8188 \\
+echo "==> Starting Headless ComfyUI (127.0.0.1:8189) in 48 GB Smart-Swap Mode..."
+python3 "\${WORKSPACE_DIR}/ComfyUI/main.py" \\
+  --listen 127.0.0.1 \\
+  --port 8189 \\
   --disable-auto-launch \\
   --fast \\
-  \${SAGE_FLAG}
+  \${SAGE_FLAG} \\
+  > "\${WORKSPACE_DIR}/comfyui.log" 2>&1 &
+COMFY_PID=$!
+
+export COMFY_PROXY_HOST="\${COMFY_PROXY_HOST:-0.0.0.0}"
+export COMFY_PROXY_PORT="\${COMFY_PROXY_PORT:-8188}"
+export COMFY_UPSTREAM_HOST="127.0.0.1"
+export COMFY_UPSTREAM_PORT="8189"
+
+HUB_DIR="\${NORTHBARN_HUB_DIR:-\${WORKSPACE_DIR}/northbarn-studio}"
+USE_NODE_PROXY=0
+if [ -f "\${HUB_DIR}/src/cloud-gpu/comfyAuthProxy.ts" ] && [ -f "\${HUB_DIR}/node_modules/tsx/dist/cli.mjs" ] && command -v node >/dev/null 2>&1; then
+  NODE_MAJOR="$(node -p "parseInt(process.versions.node.split('.')[0], 10)" 2>/dev/null || echo 0)"
+  if [ "\${NODE_MAJOR}" -ge 22 ]; then
+    USE_NODE_PROXY=1
+  fi
+fi
+
+if [ "\${USE_NODE_PROXY}" -eq 1 ]; then
+  echo "==> Launching ComfyUI Bearer-token reverse proxy (\${COMFY_PROXY_HOST}:\${COMFY_PROXY_PORT} -> 127.0.0.1:8189 via comfyAuthProxy.ts)..."
+  node "\${HUB_DIR}/node_modules/tsx/dist/cli.mjs" "\${HUB_DIR}/src/cloud-gpu/comfyAuthProxy.ts" &
+  PROXY_PID=$!
+else
+  echo "==> Launching ComfyUI Bearer-token reverse proxy (\${COMFY_PROXY_HOST}:\${COMFY_PROXY_PORT} -> 127.0.0.1:8189 via embedded Python proxy)..."
+  python3 - <<'PYEOF' &
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import os
+import re
+import select
+import socket
+import sys
+
+def resolve_token():
+    for key in ("CLOUD_GPU_AUTH_TOKEN", "NORTHBARN_API_TOKEN"):
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val, key
+    sys.stderr.write(
+        "ERROR: Refusing to start ComfyUI Bearer-token reverse proxy without CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN.\\n"
+    )
+    sys.exit(1)
+
+EXPECTED_TOKEN, TOKEN_SOURCE = resolve_token()
+EXPECTED_DIGEST = hashlib.sha256(EXPECTED_TOKEN.encode("utf-8")).digest()
+LISTEN_HOST = (os.environ.get("COMFY_PROXY_HOST") or "0.0.0.0").strip() or "0.0.0.0"
+LISTEN_PORT = int((os.environ.get("COMFY_PROXY_PORT") or "8188").strip() or "8188")
+UPSTREAM_HOST = "127.0.0.1"
+UPSTREAM_PORT = 8189
+
+BEARER_RE = re.compile(r"^\\s*Bearer\\s+(.+?)\\s*$", re.IGNORECASE)
+HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+}
+
+def is_authorized(auth_header):
+    if not auth_header:
+        return False
+    m = BEARER_RE.match(auth_header)
+    if not m or not m.group(1):
+        return False
+    provided_digest = hashlib.sha256(m.group(1).encode("utf-8")).digest()
+    return hmac.compare_digest(provided_digest, EXPECTED_DIGEST)
+
+class ComfyBearerProxyHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _drain_request_body(self):
+        cl = self.headers.get("Content-Length")
+        if cl and cl.isdigit():
+            remaining = int(cl)
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+
+    def _send_json_error(self, status, payload, extra_headers=None):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        self.close_connection = True
+
+    def _read_chunked_body(self):
+        chunks = []
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                break
+            size_hex = line.split(b";", 1)[0].strip()
+            size = int(size_hex, 16)
+            if size == 0:
+                while True:
+                    trailer = self.rfile.readline()
+                    if not trailer or trailer in (b"\\r\\n", b"\\n"):
+                        break
+                break
+            data = self.rfile.read(size)
+            chunks.append(data)
+            self.rfile.read(2)
+        return b"".join(chunks)
+
+    def _handle_websocket_upgrade(self):
+        upstream = None
+        try:
+            upstream = socket.create_connection((UPSTREAM_HOST, UPSTREAM_PORT), timeout=15)
+            upstream.settimeout(None)
+            lines = [f"{self.command} {self.path} HTTP/1.1"]
+            for k, v in self.headers.items():
+                lk = k.lower()
+                if lk in ("authorization", "host"):
+                    continue
+                lines.append(f"{k}: {v}")
+            lines.append(f"Host: {UPSTREAM_HOST}:{UPSTREAM_PORT}")
+            raw_req = ("\\r\\n".join(lines) + "\\r\\n\\r\\n").encode("latin-1")
+            upstream.sendall(raw_req)
+
+            client_sock = self.connection
+            sockets = [client_sock, upstream]
+            while True:
+                readable, _, exceptional = select.select(sockets, [], sockets, 60)
+                if exceptional or not readable:
+                    if exceptional:
+                        break
+                    continue
+                for sock in readable:
+                    data = sock.recv(65536)
+                    if not data:
+                        return
+                    target = upstream if sock is client_sock else client_sock
+                    target.sendall(data)
+        except OSError:
+            self._send_json_error(
+                502, {"error": "Upstream ComfyUI service is unavailable."}
+            )
+        finally:
+            self.close_connection = True
+            if upstream is not None:
+                try:
+                    upstream.close()
+                except OSError:
+                    pass
+
+    def _proxy_request(self):
+        if not is_authorized(self.headers.get("Authorization")):
+            self._drain_request_body()
+            self._send_json_error(
+                401,
+                {
+                    "error": "Authentication required. Provide a valid Authorization: Bearer token."
+                },
+                {
+                    "WWW-Authenticate": 'Bearer realm="NorthBarn ComfyUI Proxy"',
+                    "Cache-Control": "no-store",
+                },
+            )
+            return
+
+        if (self.headers.get("Upgrade") or "").strip().lower() == "websocket":
+            self._handle_websocket_upgrade()
+            return
+
+        forward_headers = {}
+        for k, v in self.headers.items():
+            lk = k.lower()
+            if lk in HOP_BY_HOP or lk in ("authorization", "host"):
+                continue
+            forward_headers[k] = v
+        forward_headers["Host"] = f"{UPSTREAM_HOST}:{UPSTREAM_PORT}"
+        forward_headers["Connection"] = "close"
+
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        body = None
+        if "chunked" in te:
+            body = self._read_chunked_body()
+            forward_headers["Content-Length"] = str(len(body))
+        elif self.headers.get("Content-Length"):
+            cl = int(self.headers["Content-Length"])
+            body = self.rfile.read(cl) if cl > 0 else b""
+
+        conn = http.client.HTTPConnection(UPSTREAM_HOST, UPSTREAM_PORT, timeout=600)
+        try:
+            conn.request(self.command, self.path, body=body, headers=forward_headers)
+            resp = conn.getresponse()
+            self.send_response(resp.status, resp.reason)
+            has_content_length = False
+            for k, v in resp.getheaders():
+                lk = k.lower()
+                if lk in HOP_BY_HOP:
+                    continue
+                if lk == "content-length":
+                    has_content_length = True
+                self.send_header(k, v)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            self.close_connection = True
+        except (OSError, http.client.HTTPException):
+            self._send_json_error(
+                502, {"error": "Upstream ComfyUI service is unavailable."}
+            )
+        finally:
+            conn.close()
+
+    def do_GET(self): self._proxy_request()
+    def do_POST(self): self._proxy_request()
+    def do_PUT(self): self._proxy_request()
+    def do_DELETE(self): self._proxy_request()
+    def do_PATCH(self): self._proxy_request()
+    def do_HEAD(self): self._proxy_request()
+    def do_OPTIONS(self): self._proxy_request()
+
+class ThreadingProxyServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+server = ThreadingProxyServer((LISTEN_HOST, LISTEN_PORT), ComfyBearerProxyHandler)
+sys.stdout.write(
+    f"ComfyUI Bearer-token proxy listening on http://{LISTEN_HOST}:{LISTEN_PORT} -> http://{UPSTREAM_HOST}:{UPSTREAM_PORT} (token source: {TOKEN_SOURCE})\\n"
+)
+sys.stdout.flush()
+try:
+    server.serve_forever()
+except KeyboardInterrupt:
+    pass
+finally:
+    server.server_close()
+PYEOF
+  PROXY_PID=$!
+fi
+
+wait "\${PROXY_PID}"
 `;
 }
