@@ -16,6 +16,8 @@ import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { KeyboardResizableSplitter } from '../a11y/KeyboardResizableSplitter';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ModalDialog } from '../ui/ModalDialog';
+import { IconButton } from '../ui/IconButton';
+import { CompactPillButton } from '../ui/CompactPillButton';
 import {
   VAULT_SAVE_ERROR_EVENT,
   type VaultSaveErrorDetail,
@@ -783,18 +785,17 @@ export function JarvisSideSnapDock({
                         referrerPolicy="no-referrer"
                         className="h-12 w-16 object-cover rounded border border-[var(--color-accent-sky)]/50"
                       />
-                      <button
-                        type="button"
+                      <IconButton
                         aria-label={`Remove ${att.name}`}
                         onClick={() =>
                           setAttachments((prev) =>
                             prev.filter((x) => x.id !== att.id)
                           )
                         }
-                        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[10px] text-[var(--color-status-danger-ink)] flex items-center justify-center"
+                        className="absolute -top-1.5 -right-1.5 h-6 w-6 rounded-full bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[10px] text-[var(--color-status-danger-ink)]"
                       >
                         ×
-                      </button>
+                      </IconButton>
                     </div>
                   ))}
                 </div>
@@ -944,27 +945,25 @@ export function JarvisSideSnapDock({
                       <strong className="text-xs text-[var(--color-ink-primary)] truncate">
                         {ent.name}
                       </strong>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {onInspectVaultEntity && (
-                          <button
-                            type="button"
+                          <CompactPillButton
                             onClick={() => onInspectVaultEntity(ent)}
-                            className="px-2 py-0.5 rounded text-[10px] font-bold border bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                            className="rounded text-[10px] font-bold border bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                           >
                             Inspect
-                          </button>
+                          </CompactPillButton>
                         )}
-                        <button
-                          type="button"
+                        <CompactPillButton
                           onClick={() => onTogglePinVaultEntity(ent.id)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          className={`rounded text-[10px] font-bold border ${
                             ent.pinnedToWorldBible
                               ? 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/60 text-[var(--color-accent-amber-ink)]'
                               : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
                           }`}
                         >
                           {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
-                        </button>
+                        </CompactPillButton>
                       </div>
                     </div>
                     <p className="text-[11px] text-[var(--color-accent-sky)]">
@@ -1184,8 +1183,7 @@ export function JarvisSideSnapDock({
                   <span className="text-[11px] text-[var(--color-accent-sky)] font-semibold tabular-nums">
                     {room.teaMix.lookAheadMs}ms Wind-Up
                   </span>
-                  <button
-                    type="button"
+                  <CompactPillButton
                     onClick={() =>
                       onUpdateTeaMix({
                         drumsDb: 0,
@@ -1195,10 +1193,10 @@ export function JarvisSideSnapDock({
                         soloLane: 'all',
                       })
                     }
-                    className="px-2 py-0.5 rounded bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[10px] font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
+                    className="rounded bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[10px] font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
                   >
                     Reset Mix
-                  </button>
+                  </CompactPillButton>
                 </div>
               </div>
 

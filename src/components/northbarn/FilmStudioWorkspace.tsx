@@ -66,6 +66,8 @@ import { VaultImage } from './VaultImage';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ToggleButton } from '../ui/ToggleButton';
 import { StatusRegion } from '../ui/StatusRegion';
+import { CompactPillButton } from '../ui/CompactPillButton';
+import { WaveformScrubberSlider } from '../ui/WaveformScrubberSlider';
 import { Accessible2DPad } from '../a11y/Accessible2DPad';
 import {
   uploadVaultImageFile,
@@ -259,41 +261,33 @@ function FilmWaveformScrubber({
   onJumpPlayhead: (sec: number) => void;
 }) {
   const playheadSec = useFilmPlayheadSec();
+  if (audioCanPlay && waveformBars64.length > 0) {
+    return (
+      <WaveformScrubberSlider
+        bars={waveformBars64}
+        min={0}
+        max={Math.max(1, Math.round(displayDurationSec))}
+        step={1}
+        value={Math.round(playheadSec)}
+        onChange={onJumpPlayhead}
+        ariaLabel="Song Beat Waveform Scrubber"
+        formatValueText={(sec, maxSec) =>
+          `${formatTimecode(sec)} of ${formatTimecode(maxSec)}`
+        }
+      />
+    );
+  }
   return (
     <div
       role="group"
       aria-label="Song Beat Waveform Scrubber"
       className="h-14 rounded-xl bg-[#09090B] border border-[var(--border-hairline)] px-3 flex items-center justify-between gap-0.5"
     >
-      {audioCanPlay && waveformBars64.length > 0 ? (
-        waveformBars64.map((amp, idx) => {
-          const barSec = Math.round(
-            (idx / waveformBars64.length) * displayDurationSec
-          );
-          const passed = barSec <= playheadSec;
-          const heightPct = Math.max(12, Math.round(amp * 88));
-          return (
-            <button
-              key={idx}
-              type="button"
-              aria-label={`Jump to ${formatTimecode(barSec)}`}
-              onClick={() => onJumpPlayhead(barSec)}
-              style={{ height: `${heightPct}%` }}
-              className={`flex-1 rounded-full transition-colors ${
-                passed
-                  ? 'bg-[#F59E0B]'
-                  : 'bg-[var(--border-hairline)] hover:bg-[#38BDF8]'
-              }`}
-            />
-          );
-        })
-      ) : (
-        <div className="w-full text-center text-xs text-[var(--color-text-muted)]">
-          {audioIsLoading
-            ? 'Decoding project audio buffers...'
-            : 'No audio loaded for this project — click "Upload Song" (.mp3, .flac, .wav) to add a real track.'}
-        </div>
-      )}
+      <div className="w-full text-center text-xs text-[var(--color-text-muted)]">
+        {audioIsLoading
+          ? 'Decoding project audio buffers...'
+          : 'No audio loaded for this project — click "Upload Song" (.mp3, .flac, .wav) to add a real track.'}
+      </div>
     </div>
   );
 }
@@ -1755,13 +1749,12 @@ export function FilmStudioWorkspace({
                                 <span className="text-[10px] font-extrabold text-[var(--color-accent-amber-ink)] tracking-wide tabular-nums">
                                   {idea.timecode} · {idea.sectionTag}
                                 </span>
-                                <button
-                                  type="button"
+                                <CompactPillButton
                                   onClick={() => handleApplyVisualIdea(idea)}
-                                  className="px-2 py-0.5 rounded bg-[var(--color-surface-container)] hover:bg-[#F59E0B] text-[var(--color-accent-amber-ink)] hover:text-[#09090B] border border-[#F59E0B]/50 text-[10px] font-bold transition-colors"
+                                  className="rounded bg-[var(--color-surface-container)] hover:bg-[#F59E0B] text-[var(--color-accent-amber-ink)] hover:text-[#09090B] border border-[#F59E0B]/50 text-[10px] font-bold transition-colors"
                                 >
                                   Apply
-                                </button>
+                                </CompactPillButton>
                               </div>
                               <strong className="block text-xs font-bold text-[var(--color-ink-primary)]">
                                 {idea.title}
@@ -2864,20 +2857,19 @@ export function FilmStudioWorkspace({
                           src={ent.imageUrl}
                           alt={`${ent.name} ${ent.angleLabel}`}
                         />
-                        <button
-                          type="button"
+                        <CompactPillButton
                           onClick={() => onTogglePinVaultEntity(ent.id)}
                           aria-label={`${
                             ent.pinnedToWorldBible ? 'Unpin' : 'Pin'
                           } ${ent.name} (${ent.angleLabel})`}
-                          className={`absolute top-2 right-2 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          className={`absolute top-2 right-2 rounded text-[10px] font-bold border ${
                             ent.pinnedToWorldBible
                               ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                               : 'bg-[#09090B]/85 border-[#252530] text-[#F4F4F5]'
                           }`}
                         >
                           {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
-                        </button>
+                        </CompactPillButton>
                       </div>
 
                       <div>

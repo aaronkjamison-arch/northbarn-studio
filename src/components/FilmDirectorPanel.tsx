@@ -15,6 +15,8 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Accessible2DPad } from './a11y/Accessible2DPad';
+import { IconButton } from './ui/IconButton';
+import { CompactPillButton } from './ui/CompactPillButton';
 import type { ImportedGlbAsset } from '../engine/importedGlbStore';
 import {
   BEAT_FX_PRESETS,
@@ -232,36 +234,34 @@ export function FilmDirectorPanel({
             <span className="text-xs font-semibold truncate">{project.title}</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
+            <CompactPillButton
               onClick={() => {
                 const next = createDefaultMusicVideoFilmProject();
                 onChangeProject(next);
                 onSeekPlayhead(0);
               }}
-              className={`px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer ${
+              className={`rounded text-[11px] font-medium border ${
                 project.templateId === 'ai_pop_music_video'
                   ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
                   : subtleSurface
               }`}
             >
               Music Video
-            </button>
-            <button
-              type="button"
+            </CompactPillButton>
+            <CompactPillButton
               onClick={() => {
                 const next = createDialogueSceneFilmProject();
                 onChangeProject(next);
                 onSeekPlayhead(0);
               }}
-              className={`px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer ${
+              className={`rounded text-[11px] font-medium border ${
                 project.templateId === 'narrative_dialogue'
                   ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
                   : subtleSurface
               }`}
             >
               Dialogue Cut
-            </button>
+            </CompactPillButton>
           </div>
         </div>
 
@@ -304,8 +304,7 @@ export function FilmDirectorPanel({
             />
           </div>
 
-          <button
-            type="button"
+          <IconButton
             onClick={() =>
               onChangeProject({
                 ...project,
@@ -319,7 +318,7 @@ export function FilmDirectorPanel({
                 : 'Enable synthesized vocal formant and beat audio guide'
             }
             title="Toggle synthesized vocal formant & beat audio guide"
-            className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
+            className={`p-1.5 rounded-lg border ${
               project.vocalGuideAudio
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                 : subtleSurface
@@ -330,7 +329,7 @@ export function FilmDirectorPanel({
             ) : (
               <VolumeX className="w-3.5 h-3.5" />
             )}
-          </button>
+          </IconButton>
         </div>
 
         <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -366,29 +365,27 @@ export function FilmDirectorPanel({
             Scene Sequencer ({project.scenes.length} Cuts)
           </span>
           <div className="flex items-center gap-1">
-            <button
-              type="button"
+            <CompactPillButton
               onClick={() => {
                 const next = duplicateFilmScene(project, activeScene.id);
                 onChangeProject(next);
                 onSeekPlayhead(getSceneStartOffsetSec(next, next.selectedSceneId) + 0.05);
               }}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer ${subtleSurface}`}
+              className={`rounded-md text-[11px] font-medium border ${subtleSurface}`}
               title="Add new scene cut after current scene"
             >
               <Plus className="w-3 h-3" />
               <span>Add Cut</span>
-            </button>
+            </CompactPillButton>
             {project.scenes.length > 1 && (
-              <button
-                type="button"
+              <IconButton
                 onClick={() => handleDeleteScene(activeScene.id)}
                 aria-label="Delete active scene"
-                className={`p-1 rounded-md border cursor-pointer text-rose-400 ${subtleSurface}`}
+                className={`rounded-md border text-rose-400 ${subtleSurface}`}
                 title="Delete current scene"
               >
                 <Trash2 className="w-3 h-3" />
-              </button>
+              </IconButton>
             )}
           </div>
         </div>
@@ -540,13 +537,12 @@ export function FilmDirectorPanel({
             </span>
           </div>
           {onOpenCharacterForge && (
-            <button
-              type="button"
+            <CompactPillButton
               onClick={() => onOpenCharacterForge(selectedActorDir.markId)}
-              className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[10px] font-semibold cursor-pointer hover:bg-amber-400/25"
+              className="rounded-md bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[10px] font-semibold hover:bg-amber-400/25"
             >
               Forge Rigged .GLB
-            </button>
+            </CompactPillButton>
           )}
         </div>
 
@@ -864,18 +860,17 @@ export function FilmDirectorPanel({
             </span>
             <div className="flex items-center gap-1">
               {(['silent', 'talking', 'singing'] as FilmVocalMode[]).map((vm) => (
-                <button
+                <CompactPillButton
                   key={vm}
-                  type="button"
                   onClick={() => updateSelectedActor({ vocalMode: vm })}
-                  className={`px-2 py-0.5 rounded text-[10px] font-medium capitalize cursor-pointer ${
+                  className={`rounded text-[10px] font-medium capitalize ${
                     selectedActorDir.vocalMode === vm
                       ? 'bg-sky-400 text-slate-950 font-semibold'
                       : 'opacity-75 hover:opacity-100'
                   }`}
                 >
                   {vm}
-                </button>
+                </CompactPillButton>
               ))}
             </div>
           </div>
