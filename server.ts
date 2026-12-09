@@ -1478,12 +1478,14 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
       const aiRes = await runAgyJsonTurn<Record<string, unknown>>({
         model: 'gemini-4-carbon-high',
         systemInstruction,
-        userText: `Active Studio Scope: ${cleanScope} (Stage ${Number(activeStage) || 1})
-Isolated Studio Continuity & Persistent Memory Snapshot:
-${JSON.stringify(studioSnapshot).slice(0, 6500)}
-
-Director Aaron says:
-${trimmedMessage || 'Inspect the attached reference frame and tell me how to lock its style and continuity into this stage.'}`,
+        studioSnapshot: {
+          activeStudioScope: cleanScope,
+          activeStage: Number(activeStage) || 1,
+          snapshot: studioSnapshot,
+        },
+        userText:
+          trimmedMessage ||
+          'Inspect the attached reference frame and tell me how to lock its style and continuity into this stage.',
         images: parsedImages.length > 0 ? parsedImages : undefined,
         jsonSchema: studioChatSchema,
         timeoutMs: 95000,
