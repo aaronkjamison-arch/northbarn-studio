@@ -82,7 +82,10 @@ export function areAudioSnapshotMetaFieldsEqual(
     prev.errorMessage === next.errorMessage &&
     prev.waveformBars64 === next.waveformBars64 &&
     prev.stemEnvelopes44 === next.stemEnvelopes44 &&
-    prev.activeGains === next.activeGains &&
+    prev.activeGains.drums === next.activeGains.drums &&
+    prev.activeGains.bass === next.activeGains.bass &&
+    prev.activeGains.melodics === next.activeGains.melodics &&
+    prev.activeGains.vocals === next.activeGains.vocals &&
     prev.activeFileLabel === next.activeFileLabel
   );
 }

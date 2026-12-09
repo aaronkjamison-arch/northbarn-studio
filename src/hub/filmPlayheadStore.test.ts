@@ -132,7 +132,7 @@ test('createAudioSnapshotPlayheadHandler decouples 100ms active ticks and commit
     isPlaying: false,
     currentTimeSec: 0,
     waveformBars64: baseBars,
-    activeGains: baseGains,
+    activeGains: { ...baseGains },
   });
   handleSnap(readySnap);
   assert.equal(metaSnapshots.length, 1);
@@ -143,21 +143,23 @@ test('createAudioSnapshotPlayheadHandler decouples 100ms active ticks and commit
     isPlaying: true,
     currentTimeSec: 0.1,
     waveformBars64: baseBars,
-    activeGains: baseGains,
+    activeGains: { ...baseGains },
   });
   handleSnap(startSnap);
   assert.equal(metaSnapshots.length, 2);
   assert.equal(store.getPlayheadSec(), 0.1);
   assert.deepEqual(committed, []);
 
-  // Simulate 100 active 100ms ticks (10 seconds of playback)
+  // Simulate 100 active 100ms ticks (10 seconds of playback), cloning activeGains
+  // on every tick just like StudioAudioPlayer.getSnapshot()
   for (let i = 2; i <= 101; i += 1) {
     const tickSnap = makeAudioSnapshot({
       isPlaying: true,
       currentTimeSec: i * 0.1,
       waveformBars64: baseBars,
-      activeGains: baseGains,
+      activeGains: { ...baseGains },
     });
+    assert.notEqual(tickSnap.activeGains, startSnap.activeGains);
     assert.equal(areAudioSnapshotMetaFieldsEqual(startSnap, tickSnap), true);
     handleSnap(tickSnap);
   }
@@ -167,18 +169,49 @@ test('createAudioSnapshotPlayheadHandler decouples 100ms active ticks and commit
   assert.deepEqual(committed, []);
   assert.equal(store.getPlayheadSec(), 10.1);
 
+  // Changing any individual stem lane gain must trigger a meta snapshot update
+  const lanes = ['drums', 'bass', 'melodics', 'vocals'] as const;
+  let currentGains = { ...baseGains };
+  let prevMetaSnap = startSnap;
+  for (let idx = 0; idx < lanes.length; idx += 1) {
+    const lane = lanes[idx]!;
+    currentGains = { ...currentGains, [lane]: 0.5 };
+    const gainSnap = makeAudioSnapshot({
+      isPlaying: true,
+      currentTimeSec: 10.2 + idx * 0.1,
+      waveformBars64: baseBars,
+      activeGains: { ...currentGains },
+    });
+    assert.equal(areAudioSnapshotMetaFieldsEqual(prevMetaSnap, gainSnap), false);
+    handleSnap(gainSnap);
+    assert.equal(metaSnapshots.length, 3 + idx);
+    prevMetaSnap = gainSnap;
+  }
+  assert.deepEqual(committed, []);
+
+  // Subsequent active tick with the same updated gains (freshly cloned) is a meta no-op
+  const postGainTickSnap = makeAudioSnapshot({
+    isPlaying: true,
+    currentTimeSec: 10.6,
+    waveformBars64: baseBars,
+    activeGains: { ...currentGains },
+  });
+  assert.equal(areAudioSnapshotMetaFieldsEqual(prevMetaSnap, postGainTickSnap), true);
+  handleSnap(postGainTickSnap);
+  assert.equal(metaSnapshots.length, 6);
+
   // Pause -> updates meta for isPlaying=false AND commits settled playheadSec once
   handleSnap(
     makeAudioSnapshot({
       isPlaying: false,
-      currentTimeSec: 10.14,
+      currentTimeSec: 10.64,
       waveformBars64: baseBars,
-      activeGains: baseGains,
+      activeGains: { ...currentGains },
     })
   );
-  assert.equal(metaSnapshots.length, 3);
-  assert.deepEqual(committed, [10.14]);
-  assert.equal(store.getPlayheadSec(), 10.14);
+  assert.equal(metaSnapshots.length, 7);
+  assert.deepEqual(committed, [10.64]);
+  assert.equal(store.getPlayheadSec(), 10.64);
 
   // Seeking while paused emits isPlaying=false with wasPlaying=false -> no duplicate commit
   handleSnap(
@@ -186,10 +219,10 @@ test('createAudioSnapshotPlayheadHandler decouples 100ms active ticks and commit
       isPlaying: false,
       currentTimeSec: 45,
       waveformBars64: baseBars,
-      activeGains: baseGains,
+      activeGains: { ...currentGains },
     })
   );
-  assert.deepEqual(committed, [10.14]);
+  assert.deepEqual(committed, [10.64]);
 
   // Resume then hit playback end (onended emits isPlaying=false, currentTimeSec=0)
   handleSnap(
@@ -197,19 +230,19 @@ test('createAudioSnapshotPlayheadHandler decouples 100ms active ticks and commit
       isPlaying: true,
       currentTimeSec: 179.9,
       waveformBars64: baseBars,
-      activeGains: baseGains,
+      activeGains: { ...currentGains },
     })
   );
-  assert.deepEqual(committed, [10.14]);
+  assert.deepEqual(committed, [10.64]);
   handleSnap(
     makeAudioSnapshot({
       isPlaying: false,
       currentTimeSec: 0,
       waveformBars64: baseBars,
-      activeGains: baseGains,
+      activeGains: { ...currentGains },
     })
   );
-  assert.deepEqual(committed, [10.14, 0]);
+  assert.deepEqual(committed, [10.64, 0]);
   assert.equal(store.getPlayheadSec(), 0);
 });
 
