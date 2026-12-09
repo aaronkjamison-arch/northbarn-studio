@@ -156,3 +156,70 @@ test('Zero-API ComfyUI Automatic Style Switch compiles Qwen-Image-Edit 2511 and 
   );
 });
 
+test('validateCloudGpuEndpoint allows trusted same-pod loopback ComfyUI only when explicitly configured and keeps SSRF blocks intact', () => {
+  const trustedFromEnv = validateCloudGpuEndpoint('', 'http://127.0.0.1:8188');
+  assert.equal(trustedFromEnv.ok, true);
+  assert.equal(trustedFromEnv.normalizedOrigin, 'http://127.0.0.1:8188');
+  assert.equal(trustedFromEnv.isTrustedLoopbackComfy, true);
+
+  const trustedExplicitMatch = validateCloudGpuEndpoint(
+    'http://127.0.0.1:8188/system_stats',
+    'http://127.0.0.1:8188'
+  );
+  assert.equal(trustedExplicitMatch.ok, true);
+  assert.equal(trustedExplicitMatch.normalizedOrigin, 'http://127.0.0.1:8188');
+  assert.equal(trustedExplicitMatch.isTrustedLoopbackComfy, true);
+
+  const trusted8189FromEnv = validateCloudGpuEndpoint('', 'http://127.0.0.1:8189');
+  assert.equal(trusted8189FromEnv.ok, true);
+  assert.equal(trusted8189FromEnv.normalizedOrigin, 'http://127.0.0.1:8189');
+  assert.equal(trusted8189FromEnv.isTrustedLoopbackComfy, true);
+
+  // Cross-port mismatch between :8188 and :8189 must stay blocked
+  assert.equal(
+    validateCloudGpuEndpoint('http://127.0.0.1:8188', 'http://127.0.0.1:8189').ok,
+    false
+  );
+  assert.equal(
+    validateCloudGpuEndpoint('http://127.0.0.1:8189', 'http://127.0.0.1:8188').ok,
+    false
+  );
+  assert.equal(validateCloudGpuEndpoint('http://127.0.0.1:8189').ok, false);
+
+  // Without CLOUD_GPU_COMFY_URL=http://127.0.0.1:8188, loopback HTTP must remain blocked
+  assert.equal(validateCloudGpuEndpoint('http://127.0.0.1:8188').ok, false);
+  assert.equal(
+    validateCloudGpuEndpoint(
+      'http://127.0.0.1:8188',
+      'https://pod98abc-8188.proxy.runpod.net'
+    ).ok,
+    false
+  );
+
+  // Even when CLOUD_GPU_COMFY_URL=http://127.0.0.1:8188, all other local/private/metadata targets stay blocked
+  assert.equal(
+    validateCloudGpuEndpoint('http://127.0.0.1:3000', 'http://127.0.0.1:8188').ok,
+    false
+  );
+  assert.equal(
+    validateCloudGpuEndpoint('http://127.0.0.1:11434', 'http://127.0.0.1:8188').ok,
+    false
+  );
+  assert.equal(
+    validateCloudGpuEndpoint('http://localhost:8188', 'http://127.0.0.1:8188').ok,
+    false
+  );
+  assert.equal(
+    validateCloudGpuEndpoint(
+      'http://169.254.169.254/latest/meta-data',
+      'http://127.0.0.1:8188'
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateCloudGpuEndpoint('http://192.168.1.55:8188', 'http://127.0.0.1:8188').ok,
+    false
+  );
+});
+
+
