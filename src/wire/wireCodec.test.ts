@@ -1,0 +1,572 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  escapeWireField,
+  fmtWireNumber,
+  parseStrictFiniteNumber,
+  parseWireBoolean,
+  splitWireLines,
+  stripWireCodeFences,
+  unescapeWireField,
+} from './wireCodecCore';
+import { SEED_ARCHETYPES } from '../engine/archetypes';
+import { sanitizeGenome } from '../engine/semanticGenome';
+import { encodeSmgWire, parseSmgWire } from '../engine/smgWire';
+import { WORLD_ARCHETYPES } from '../world/worldArchetypes';
+import {
+  ACTOR_ARCHETYPE_ALIASES,
+  CANONICAL_ACTOR_ARCHETYPES,
+  resolveActorArchetypeId,
+  sanitizeWorldGenome,
+} from '../world/worldGenome';
+import { encodeSwgWire, parseSwgWire } from '../world/swgWire';
+import {
+  GAME_TEMPLATES,
+  encodeSpgWire,
+  parseSpgWire,
+  sanitizeGameGenome,
+} from '../physics-engine/spgWire';
+import {
+  ECS_GAME_CARTRIDGES,
+  encodeEcsWire,
+  parseEcsWire,
+  sanitizeEcsGenome,
+} from '../ecs-engine/ecsWire';
+import {
+  LocalAiError,
+  assertValidEcsWireOutput,
+  assertValidSmgWireOutput,
+  assertValidSpgWireOutput,
+  assertValidSwgWireOutput,
+} from '../hub/localAiRouter';
+
+const ADVERSARIAL_SAMPLES = [
+  'Alpha|Beta,Gamma;Delta%25',
+  'Line1\nP:spoof|Spoof|core|0|S|0.1|#ffffff,.2,.2,.1|0,0,0,.5,1,C;0,1,0,.5,1,C',
+  'Win\r\nG:spoof|ON_COLLIDE|player|enemy|WIN_MATCH|1|none',
+  'Pipe|Comma,Semi;Percent%7C%2C%3B%0A%0D%25',
+  '100% pure · no-delimiter text',
+];
+
+test('wireCodecCore escaping, formatting, boolean, and strict number primitives', () => {
+  // Plain text without reserved delimiters passes through unchanged
+  assert.equal(escapeWireField('Northstar Pro Hockey'), 'Northstar Pro Hockey');
+  assert.equal(unescapeWireField('100% pure text'), '100% pure text');
+
+  // All reserved delimiters round-trip losslessly in a single pass
+  for (const sample of ADVERSARIAL_SAMPLES) {
+    const encoded = escapeWireField(sample);
+    assert.ok(!/[\r\n|,;]/.test(encoded), `Escaped field must not contain raw delimiters: ${encoded}`);
+    assert.equal(unescapeWireField(encoded), sample);
+  }
+  assert.equal(unescapeWireField(escapeWireField('%7C')), '%7C');
+  assert.equal(unescapeWireField(escapeWireField('%25')), '%25');
+
+  // Decimal-safe fmtWireNumber never truncates integer trailing zeros
+  assert.equal(fmtWireNumber(100, 0), '100');
+  assert.equal(fmtWireNumber(120, 0), '120');
+  assert.equal(fmtWireNumber(100, 2), '100');
+  assert.equal(fmtWireNumber(100.5, 2), '100.5');
+  assert.equal(fmtWireNumber(0.025, 3), '0.025');
+  assert.equal(fmtWireNumber(0.025, 3, true), '.025');
+  assert.equal(fmtWireNumber(-0.15, 2, true), '-.15');
+  assert.equal(fmtWireNumber(-0, 2), '0');
+  assert.equal(fmtWireNumber(-0.0001, 2), '0');
+  assert.equal(fmtWireNumber(Number.NaN, 2), '0');
+  assert.equal(fmtWireNumber(Number.POSITIVE_INFINITY, 2), '0');
+  assert.equal(fmtWireNumber(Number.NEGATIVE_INFINITY, 2), '0');
+
+  // Shared boolean parser
+  assert.equal(parseWireBoolean('false', true), false);
+  assert.equal(parseWireBoolean('FALSE', true), false);
+  assert.equal(parseWireBoolean('0', true), false);
+  assert.equal(parseWireBoolean('no', true), false);
+  assert.equal(parseWireBoolean('off', true), false);
+  assert.equal(parseWireBoolean('true', false), true);
+  assert.equal(parseWireBoolean('1', false), true);
+  assert.equal(parseWireBoolean(undefined, true), true);
+  assert.equal(parseWireBoolean('', false), false);
+
+  // Strict finite number parser rejects empty/whitespace strings
+  assert.equal(parseStrictFiniteNumber(''), null);
+  assert.equal(parseStrictFiniteNumber('   '), null);
+  assert.equal(parseStrictFiniteNumber(undefined), null);
+  assert.equal(parseStrictFiniteNumber('NaN'), null);
+  assert.equal(parseStrictFiniteNumber('Infinity'), null);
+  assert.equal(parseStrictFiniteNumber('abc'), null);
+  assert.equal(parseStrictFiniteNumber('0'), 0);
+  assert.equal(parseStrictFiniteNumber('.15'), 0.15);
+  assert.equal(parseStrictFiniteNumber('-120.5'), -120.5);
+
+  // Fence stripping
+  assert.equal(stripWireCodeFences('```smg-wire\n#A|B|0,0|C\n```'), '#A|B|0,0|C');
+  assert.deepEqual(splitWireLines('```\n#A\n\n  P:1  \n```'), ['#A', 'P:1']);
+});
+
+test('SMG-Wire round-trips all SEED_ARCHETYPES with zero drift on sharpness and 3-decimal radii', () => {
+  for (const arch of SEED_ARCHETYPES) {
+    const expected = sanitizeGenome(arch, arch.name);
+    const wire = encodeSmgWire(arch);
+    assert.ok(assertValidSmgWireOutput(wire).startsWith('#'));
+
+    const parsed = parseSmgWire(wire, arch.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.category, expected.category);
+    assert.equal(parsed.description, expected.description);
+    assert.deepEqual(parsed.latentCoords, expected.latentCoords);
+    assert.equal(parsed.parts.length, expected.parts.length);
+
+    for (let pi = 0; pi < expected.parts.length; pi++) {
+      const ep = expected.parts[pi];
+      const pp = parsed.parts[pi];
+      assert.equal(pp.id, ep.id);
+      assert.equal(pp.name, ep.name);
+      assert.equal(pp.role, ep.role);
+      assert.equal(pp.mirrorX, ep.mirrorX);
+      assert.equal(pp.topology, ep.topology);
+      assert.equal(pp.booleanOp, ep.booleanOp);
+      assert.equal(pp.blendSmoothness, ep.blendSmoothness);
+      assert.deepEqual(pp.material, ep.material);
+      assert.equal(pp.nodes.length, ep.nodes.length);
+
+      for (let ni = 0; ni < ep.nodes.length; ni++) {
+        const en = ep.nodes[ni];
+        const pn = pp.nodes[ni];
+        assert.deepEqual(pn.pos, en.pos, `${arch.id}.${ep.id}[${ni}].pos`);
+        assert.equal(pn.radius, en.radius, `${arch.id}.${ep.id}[${ni}].radius`);
+        assert.equal(pn.aspect, en.aspect, `${arch.id}.${ep.id}[${ni}].aspect`);
+        assert.equal(pn.profile, en.profile, `${arch.id}.${ep.id}[${ni}].profile`);
+        assert.equal(pn.sharpness, en.sharpness, `${arch.id}.${ep.id}[${ni}].sharpness`);
+        assert.equal(pn.roll, en.roll, `${arch.id}.${ep.id}[${ni}].roll`);
+      }
+    }
+  }
+});
+
+test('SWG-Wire round-trips all WORLD_ARCHETYPES with zero unintended diffs and canonical actor IDs', () => {
+  for (const world of WORLD_ARCHETYPES) {
+    const expected = sanitizeWorldGenome(world, world.name);
+    const wire = encodeSwgWire(world);
+    assert.ok(assertValidSwgWireOutput(wire).startsWith('#'));
+
+    const parsed = parseSwgWire(wire, world.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.genre, expected.genre);
+    assert.equal(parsed.description, expected.description);
+    assert.deepEqual(parsed.latentCoords, expected.latentCoords);
+    assert.deepEqual(parsed.terrain, expected.terrain);
+    assert.deepEqual(parsed.atmosphere, expected.atmosphere);
+    assert.deepEqual(parsed.biome, expected.biome);
+    assert.deepEqual(parsed.landmarks, expected.landmarks);
+    assert.deepEqual(parsed.actors, expected.actors);
+  }
+});
+
+test('SPG-Wire round-trips all GAME_TEMPLATES with zero unintended diffs and derived IDs', () => {
+  const derivedIds = new Set<string>();
+  for (const tmpl of GAME_TEMPLATES) {
+    const expected = sanitizeGameGenome(tmpl, tmpl.name);
+    const wire = encodeSpgWire(tmpl);
+    assert.ok(assertValidSpgWireOutput(wire).startsWith('#'));
+
+    const parsed = parseSpgWire(wire, tmpl.name);
+    assert.notEqual(
+      parsed.id,
+      'pro_ice_hockey',
+      `parseSpgWire must not hardcode pro_ice_hockey for ${tmpl.id}`
+    );
+    assert.equal(
+      parsed.id,
+      `spg_${expected.rules.mode}_${Math.round(expected.arena.length)}`
+    );
+    derivedIds.add(parsed.id);
+
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.genre, expected.genre);
+    assert.equal(parsed.pitch, expected.pitch);
+    assert.deepEqual(parsed.arena, expected.arena);
+    assert.deepEqual(parsed.physics, expected.physics);
+    assert.deepEqual(parsed.actor, expected.actor);
+    assert.deepEqual(parsed.ball, expected.ball);
+    assert.deepEqual(parsed.rules, expected.rules);
+    assert.equal(parsed.props.length, expected.props.length);
+    for (let i = 0; i < expected.props.length; i++) {
+      const ep = expected.props[i];
+      const pp = parsed.props[i];
+      assert.equal(pp.id, ep.id);
+      assert.equal(pp.kind, ep.kind);
+      assert.equal(pp.x, ep.x);
+      assert.equal(pp.z, ep.z);
+      assert.equal(pp.radius, ep.radius);
+      assert.equal(pp.height, ep.height);
+      assert.ok(
+        Math.abs(pp.angle - ep.angle) <= 0.005,
+        `${tmpl.id}.${ep.id}.angle drift: ${pp.angle} vs ${ep.angle}`
+      );
+      assert.equal(pp.strength, ep.strength);
+    }
+    // Second round-trip must be strictly identical (idempotent)
+    assert.deepEqual(parseSpgWire(encodeSpgWire(parsed), parsed.name), parsed);
+    assert.deepEqual(parsed.homeTeam, expected.homeTeam);
+    assert.deepEqual(parsed.awayTeam, expected.awayTeam);
+  }
+  assert.equal(derivedIds.size, GAME_TEMPLATES.length);
+});
+
+test('ECS-Wire round-trips all ECS_GAME_CARTRIDGES with zero unintended diffs (including boundZ=120)', () => {
+  for (const cart of ECS_GAME_CARTRIDGES) {
+    const expected = sanitizeEcsGenome(cart, cart.name);
+    const wire = encodeEcsWire(cart);
+    assert.ok(assertValidEcsWireOutput(wire).startsWith('#'));
+
+    const parsed = parseEcsWire(wire, cart.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.genre, expected.genre);
+    assert.equal(parsed.pitch, expected.pitch);
+    assert.equal(parsed.controlsHint, expected.controlsHint);
+    assert.deepEqual(parsed.world, expected.world);
+    assert.deepEqual(parsed.archetypes, expected.archetypes);
+    assert.deepEqual(parsed.spawners, expected.spawners);
+    assert.deepEqual(parsed.rules, expected.rules);
+  }
+
+  // Explicit check for Canyon Hover-Raid boundZ = 120 (regression for trailing-zero truncation)
+  const canyon = ECS_GAME_CARTRIDGES.find((c) => c.id === 'canyon_hover_raid')!;
+  const parsedCanyon = parseEcsWire(encodeEcsWire(canyon), canyon.name);
+  assert.equal(parsedCanyon.world.boundZ, 120);
+});
+
+test('ECS-Wire preserves disabled rules, empty rule sets, and useGravity=false without nebula_viper_6dof fallback', () => {
+  const platformer = structuredClone(ECS_GAME_CARTRIDGES[1]);
+
+  // 1. Disable some rules
+  platformer.rules[0].enabled = false;
+  platformer.rules[2].enabled = false;
+  const partialWire = encodeEcsWire(platformer);
+  const partialParsed = parseEcsWire(partialWire, platformer.name);
+  assert.equal(partialParsed.rules.length, platformer.rules.length);
+  assert.deepEqual(
+    partialParsed.rules.map((r) => r.enabled),
+    platformer.rules.map((r) => r.enabled)
+  );
+
+  // 2. Disable ALL rules
+  for (const rule of platformer.rules) {
+    rule.enabled = false;
+  }
+  const allDisabledParsed = parseEcsWire(encodeEcsWire(platformer), platformer.name);
+  assert.equal(allDisabledParsed.rules.length, platformer.rules.length);
+  assert.ok(allDisabledParsed.rules.every((r) => r.enabled === false));
+
+  // 3. Empty rule set must stay empty (never inject nebula_viper_6dof's 7 rules)
+  platformer.rules = [];
+  const emptyRulesWire = encodeEcsWire(platformer);
+  assert.ok(!emptyRulesWire.split('\n').some((l) => l.startsWith('G:')));
+  const emptyRulesParsed = parseEcsWire(emptyRulesWire, platformer.name);
+  assert.equal(emptyRulesParsed.rules.length, 0);
+
+  // 4. Backward-compatible 7-column G: defaults to enabled: true; 'false' for useGravity and enabled parses as false
+  const explicitFalseWire = [
+    '#Bool Test|Sci-Fi|Testing booleans|WASD',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,false|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe',
+    'S:s_hero|hero|origin|1|0|0|0',
+    'G:r_legacy|ON_DESTROY|enemy|any|SCORE|50|none',
+    'G:r_off|ON_DESTROY|enemy|any|SCORE|25|none|false',
+  ].join('\n');
+  const boolParsed = parseEcsWire(explicitFalseWire);
+  assert.equal(boolParsed.archetypes[0].useGravity, false);
+  assert.equal(boolParsed.rules.length, 2);
+  assert.equal(boolParsed.rules[0].enabled, true);
+  assert.equal(boolParsed.rules[1].enabled, false);
+});
+
+test('SPG-Wire treats false and 0 as false for includeKeepers', () => {
+  const wireWithFalse = [
+    '#No Keepers|Hockey|Test false flag',
+    'A:stadium_rink|ice|54|26|6|1.4|4.3|2.65|1.25|1.38|#121a28|#38bdf8',
+    'W:9.81|0.32|7.6|0.22|0.8|0.38',
+    'C:skater|1|15.5|32|1.32|9.4|38|24|16',
+    'B:puck|0.34|0.22|0.86|0.24',
+    'R:goals|3|false|120|5|0.74|0.62|balanced_122',
+  ].join('\n');
+  assert.equal(parseSpgWire(wireWithFalse).rules.includeKeepers, false);
+  assert.equal(
+    parseSpgWire(wireWithFalse.replace('|false|', '|0|')).rules.includeKeepers,
+    false
+  );
+});
+
+test('SWG actor archetype aliases resolve both canonical SEED_ARCHETYPES IDs and legacy aliases', () => {
+  const seedIds = new Set(SEED_ARCHETYPES.map((a) => a.id));
+  for (const canonical of CANONICAL_ACTOR_ARCHETYPES) {
+    assert.ok(seedIds.has(canonical), `Canonical archetype ${canonical} must exist in SEED_ARCHETYPES`);
+  }
+  assert.equal(ACTOR_ARCHETYPE_ALIASES.kestrel_mech, 'kestrel_walker');
+  assert.equal(ACTOR_ARCHETYPE_ALIASES.monolith_sentinel, 'monolith_vessel');
+
+  assert.equal(resolveActorArchetypeId('kestrel_walker'), 'kestrel_walker');
+  assert.equal(resolveActorArchetypeId('kestrel_mech'), 'kestrel_walker');
+  assert.equal(resolveActorArchetypeId('monolith_vessel'), 'monolith_vessel');
+  assert.equal(resolveActorArchetypeId('monolith_sentinel'), 'monolith_vessel');
+  assert.equal(resolveActorArchetypeId('unknown_actor'), 'valkyrie_vtol');
+
+  const sanitized = sanitizeWorldGenome({
+    name: 'Alias Test',
+    actors: [
+      { id: 'a1', archetypeId: 'kestrel_walker', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.2 },
+      { id: 'a2', archetypeId: 'kestrel_mech', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.2 },
+      { id: 'a3', archetypeId: 'monolith_sentinel', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 10, scale: 1.4 },
+    ],
+  });
+  assert.deepEqual(
+    sanitized.actors.map((a) => a.archetypeId),
+    ['kestrel_walker', 'kestrel_walker', 'monolith_vessel']
+  );
+
+  const sanitizedCanonicalVessel = sanitizeWorldGenome({
+    name: 'Canonical Vessel Test',
+    actors: [
+      { id: 'a4', archetypeId: 'monolith_vessel', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 10, scale: 1.4 },
+    ],
+  });
+  assert.equal(sanitizedCanonicalVessel.actors[0].archetypeId, 'monolith_vessel');
+});
+
+test('Deterministic fuzz test: reserved delimiters in string fields never inject records or shift columns across all 4 engines', () => {
+  // 1. SMG
+  for (const payload of ADVERSARIAL_SAMPLES) {
+    const smg = structuredClone(SEED_ARCHETYPES[0]);
+    smg.name = payload;
+    smg.category = payload;
+    smg.description = payload;
+    smg.parts[0].id = payload;
+    smg.parts[0].name = payload;
+    const expected = sanitizeGenome(smg, smg.name);
+    const wire = encodeSmgWire(smg);
+    const lines = wire.split('\n');
+    assert.equal(lines.length, 1 + expected.parts.length, 'SMG must not inject extra lines');
+    assert.equal(lines[0].split('|').length, 4, 'SMG header must keep exact 4 columns');
+    for (let i = 1; i < lines.length; i++) {
+      assert.equal(lines[i].split('|').length, 8, 'SMG P: line must keep exact 8 columns');
+    }
+    const parsed = parseSmgWire(wire, expected.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.category, expected.category);
+    assert.equal(parsed.description, expected.description);
+    assert.equal(parsed.parts.length, expected.parts.length);
+    assert.equal(parsed.parts[0].id, expected.parts[0].id);
+    assert.equal(parsed.parts[0].name, expected.parts[0].name);
+  }
+
+  // 2. SWG
+  for (const payload of ADVERSARIAL_SAMPLES) {
+    const swg = structuredClone(WORLD_ARCHETYPES[0]);
+    swg.name = payload;
+    swg.description = payload;
+    swg.landmarks[0].id = payload;
+    swg.landmarks[0].name = payload;
+    swg.actors[0].id = payload;
+    const expected = sanitizeWorldGenome(swg, swg.name);
+    const wire = encodeSwgWire(swg);
+    const lines = wire.split('\n');
+    assert.equal(
+      lines.length,
+      4 + expected.landmarks.length + expected.actors.length,
+      'SWG must not inject extra lines'
+    );
+    assert.equal(lines[0].split('|').length, 4, 'SWG header must keep exact 4 columns');
+    const parsed = parseSwgWire(wire, expected.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.description, expected.description);
+    assert.equal(parsed.landmarks.length, expected.landmarks.length);
+    assert.equal(parsed.landmarks[0].id, expected.landmarks[0].id);
+    assert.equal(parsed.landmarks[0].name, expected.landmarks[0].name);
+    assert.equal(parsed.actors.length, expected.actors.length);
+    assert.equal(parsed.actors[0].id, expected.actors[0].id);
+  }
+
+  // 3. SPG
+  for (const payload of ADVERSARIAL_SAMPLES) {
+    const spg = structuredClone(GAME_TEMPLATES[1]); // has props
+    spg.name = payload;
+    spg.genre = payload;
+    spg.pitch = payload;
+    spg.homeTeam.name = payload;
+    spg.awayTeam.name = payload;
+    spg.props[0].id = payload;
+    const expected = sanitizeGameGenome(spg, spg.name);
+    const wire = encodeSpgWire(spg);
+    const lines = wire.split('\n');
+    assert.equal(lines.length, 8 + expected.props.length, 'SPG must not inject extra lines');
+    assert.equal(lines[0].split('|').length, 3, 'SPG header must keep exact 3 columns');
+    const parsed = parseSpgWire(wire, expected.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.genre, expected.genre);
+    assert.equal(parsed.pitch, expected.pitch);
+    assert.equal(parsed.homeTeam.name, expected.homeTeam.name);
+    assert.equal(parsed.awayTeam.name, expected.awayTeam.name);
+    assert.equal(parsed.props.length, expected.props.length);
+    assert.equal(parsed.props[0].id, expected.props[0].id);
+  }
+
+  // 4. ECS
+  for (const payload of ADVERSARIAL_SAMPLES) {
+    const ecs = structuredClone(ECS_GAME_CARTRIDGES[0]);
+    ecs.name = payload;
+    ecs.genre = payload;
+    ecs.pitch = payload;
+    ecs.controlsHint = payload;
+    ecs.archetypes[0].name = payload;
+    ecs.spawners[0].id = payload;
+    ecs.rules[0].id = payload;
+    ecs.rules[0].subjectTag = payload;
+    const expected = sanitizeEcsGenome(ecs, ecs.name);
+    const wire = encodeEcsWire(ecs);
+    const lines = wire.split('\n');
+    assert.equal(
+      lines.length,
+      2 + expected.archetypes.length + expected.spawners.length + expected.rules.length,
+      'ECS must not inject extra lines'
+    );
+    assert.equal(lines[0].split('|').length, 4, 'ECS header must keep exact 4 columns');
+    const parsed = parseEcsWire(wire, expected.name);
+    assert.equal(parsed.name, expected.name);
+    assert.equal(parsed.genre, expected.genre);
+    assert.equal(parsed.pitch, expected.pitch);
+    assert.equal(parsed.controlsHint, expected.controlsHint);
+    assert.equal(parsed.archetypes.length, expected.archetypes.length);
+    assert.equal(parsed.archetypes[0].name, expected.archetypes[0].name);
+    assert.equal(parsed.spawners.length, expected.spawners.length);
+    assert.equal(parsed.spawners[0].id, expected.spawners[0].id);
+    assert.equal(parsed.rules.length, expected.rules.length);
+    assert.equal(parsed.rules[0].id, expected.rules[0].id);
+    assert.equal(parsed.rules[0].subjectTag, expected.rules[0].subjectTag);
+  }
+});
+
+test('localAiRouter Wire validators fail closed with LocalAiError(422) on empty delimiters and non-numeric subfields', () => {
+  const is422 = (err: unknown) => err instanceof LocalAiError && err.statusCode === 422;
+
+  // SMG: empty coordinate subfields (,,,1) and non-numeric blend/material
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#EmptyCoords|Prop|0,0|Bad\nP:core|Core|core|0|S|0.1|#ffffff,.4,.2,.1|,,,0.5,1,C;,,,0.4,1,C'
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#BadBlend|Prop|0,0|Bad\nP:core|Core|core|0|S|NaN|#ffffff,.4,.2,.1|0,0,0,0.5,1,C;0,1,0,0.4,1,C'
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#BadMat|Prop|0,0|Bad\nP:core|Core|core|0|S|0.1|#ffffff,rough,.2,.1|0,0,0,0.5,1,C;0,1,0,0.4,1,C'
+      ),
+    is422
+  );
+
+  // SWG: empty terrain delimiters T:,,,,,,, and non-numeric A:/B:/L: fields
+  assert.throws(
+    () =>
+      assertValidSwgWireOutput(
+        [
+          '#EmptyTerrain|Mythic|0,0|Bad terrain',
+          'T:,,,,,,,',
+          'A:16.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+          'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+          'L:arch_1|Mirror Arch|MA|0,-16,1.3,0',
+        ].join('\n')
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSwgWireOutput(
+        [
+          '#BadLandmarkCoords|Mythic|0,0|Bad landmark',
+          'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+          'A:16.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+          'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+          'L:arch_1|Mirror Arch|MA|x,y,z,w',
+        ].join('\n')
+      ),
+    is422
+  );
+
+  // SPG: empty physics delimiters W:||||| and non-numeric arena fields
+  assert.throws(
+    () =>
+      assertValidSpgWireOutput(
+        [
+          '#EmptyPhysics|Hockey|Bad W',
+          'A:stadium_rink|ice|54|26|6|1.4|22|3.2|1.2|1.8|#0b1020|#38bdf8',
+          'W:|||||',
+          'C:skater|78|14|32|1.35|7.5|16|10|18',
+          'B:puck|0.28|0.32|0.4|0.2',
+          'R:goals|3|1|180|5|0.7|0.6|balanced_122',
+        ].join('\n')
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSpgWireOutput(
+        [
+          '#BadArena|Hockey|Non-numeric arena',
+          'A:stadium_rink|ice|wide|26|6|1.4|22|3.2|1.2|1.8|#0b1020|#38bdf8',
+          'W:9.8|0.18|7.5|0.12|0.82|0.76',
+          'C:skater|78|14|32|1.35|7.5|16|10|18',
+          'B:puck|0.28|0.32|0.4|0.2',
+          'R:goals|3|1|180|5|0.7|0.6|balanced_122',
+        ].join('\n')
+      ),
+    is422
+  );
+
+  // ECS: non-numeric W: bounds, A: physics, S: count, G: amount
+  assert.throws(
+    () =>
+      assertValidEcsWireOutput(
+        [
+          '#BadBounds|Space|Non-numeric bounds|WASD',
+          'W:void_space|0|x,y,z|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+          'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+          'S:s_hero|hero|origin|1|0|0|0',
+          'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
+        ].join('\n')
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidEcsWireOutput(
+        [
+          '#BadArchPhys|Space|Non-numeric physics|WASD',
+          'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+          'A:hero|Viper|player|starfighter|dynamic|bad,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+          'S:s_hero|hero|origin|1|0|0|0',
+          'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
+        ].join('\n')
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidEcsWireOutput(
+        [
+          '#BadRuleAmount|Space|Non-numeric rule amount|WASD',
+          'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+          'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+          'S:s_hero|hero|origin|1|0|0|0',
+          'G:g_score|ON_DESTROY|enemy|any|SCORE|fifty|none',
+        ].join('\n')
+      ),
+    is422
+  );
+});

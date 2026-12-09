@@ -10,9 +10,10 @@ import {
 } from '../engine/importedGlbStore';
 import { compileSemanticGenome } from '../engine/meshCompiler';
 import type { SemanticGenome } from '../engine/semanticGenome';
-import type {
-  BiomePalette,
-  LandmarkKind,
+import {
+  resolveActorArchetypeId,
+  type BiomePalette,
+  type LandmarkKind,
 } from './worldGenome';
 import type {
   CompiledActorInstance,
@@ -604,17 +605,21 @@ export function buildLivingWorldActors(
       continue;
     }
 
+    const resolvedArchetypeId =
+      spec.archetypeId === 'custom_asset'
+        ? 'custom_asset'
+        : resolveActorArchetypeId(spec.archetypeId);
     const cacheKey =
-      spec.archetypeId === 'custom_asset' && customActorGenome
+      resolvedArchetypeId === 'custom_asset' && customActorGenome
         ? `custom_${customActorGenome.id}`
-        : spec.archetypeId;
+        : resolvedArchetypeId;
 
     let assembly = compiledCache.get(cacheKey);
     if (!assembly) {
       const arch =
-        spec.archetypeId === 'custom_asset' && customActorGenome
+        resolvedArchetypeId === 'custom_asset' && customActorGenome
           ? customActorGenome
-          : SEED_ARCHETYPES.find((a) => a.id === spec.archetypeId) ?? SEED_ARCHETYPES[0];
+          : SEED_ARCHETYPES.find((a) => a.id === resolvedArchetypeId) ?? SEED_ARCHETYPES[0];
       assembly = compileSemanticGenome(arch, undefined, 'hybrid');
       compiledCache.set(cacheKey, assembly);
     }

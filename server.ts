@@ -195,7 +195,7 @@ L:id|LandmarkName|kindCode|x,z,scale,rotY
 
 Lines 9..10 (1 to 3 Living Auto-Rigged Actors, '|' separated):
 E:id|archetypeId|motionMode|count,patrolRadius,altitudeOffset,scale
-- archetypeId: mantis_automaton | valkyrie_vtol | alpine_stag | kestrel_mech | abyssal_manta | monolith_vessel
+- archetypeId: mantis_automaton | valkyrie_vtol | alpine_stag | kestrel_walker | abyssal_manta | monolith_vessel
 - motionMode: walk | flight | surge
 - count: 1..3, patrolRadius: 12..38, altitudeOffset: 0 (walkers) or 8..18 (fliers), scale: 0.9..1.8`;
 
