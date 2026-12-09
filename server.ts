@@ -83,6 +83,10 @@ import {
   registerApiAuthRoutes,
   resolveApiAuthConfig,
 } from './src/hub/apiAuth';
+import {
+  createApiHostOriginMiddleware,
+  resolveApiHostOriginConfig,
+} from './src/hub/apiHostOrigin';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -373,7 +377,10 @@ async function startServer() {
     throw err;
   }
 
+  const hostOriginConfig = resolveApiHostOriginConfig(process.env, PORT);
+
   const app = express();
+  app.use('/api', createApiHostOriginMiddleware(hostOriginConfig));
   app.use(express.json({ limit: '8mb' }));
   app.use('/api', createApiAuthMiddleware(authConfig));
   registerApiAuthRoutes(app, authConfig);
@@ -2107,11 +2114,35 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   // Stored at <dirname(active DB)>/media/vault/<studioId>/ with server-generated names.
   // =========================================================================
   const vaultImageRootDir = resolveVaultImageRootDir(sqliteStore.dbPath);
-  const vaultImageRawParser = express.raw({ type: () => true, limit: '25mb' });
+  const VAULT_IMAGE_ALLOWED_CONTENT_TYPES = [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ] as const;
+  const vaultImageRawParser = express.raw({
+    type: [...VAULT_IMAGE_ALLOWED_CONTENT_TYPES],
+    limit: '25mb',
+  });
 
   app.post(
     '/api/vault/images/upload',
     (req, res, next) => {
+      const rawContentType = req.headers['content-type'];
+      const mimeType =
+        typeof rawContentType === 'string'
+          ? rawContentType.split(';')[0]?.trim().toLowerCase() ?? ''
+          : '';
+      if (
+        !VAULT_IMAGE_ALLOWED_CONTENT_TYPES.includes(
+          mimeType as (typeof VAULT_IMAGE_ALLOWED_CONTENT_TYPES)[number]
+        )
+      ) {
+        res.status(415).json({
+          error:
+            'Unsupported Media Type. Vault image uploads require Content-Type: image/png, image/jpeg, or image/webp.',
+        });
+        return;
+      }
       vaultImageRawParser(req, res, (err?: unknown) => {
         if (err) {
           const tooLarge =

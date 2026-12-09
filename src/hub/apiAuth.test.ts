@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,12 @@ import {
   resolveApiAuthConfig,
   SESSION_COOKIE_NAME,
 } from './apiAuth';
+import {
+  isHostAllowed,
+  parseHostHeader,
+  resolveApiHostOriginConfig,
+  validateApiRequestHostAndOrigin,
+} from './apiHostOrigin';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -481,4 +488,433 @@ test('start-pod.sh validates NORTHBARN_API_TOKEN fail-fast, binds ComfyUI to 127
   // Starts the :8188 -> :8189 Bearer-token reverse proxy
   assert.equal(script.includes('src/cloud-gpu/comfyAuthProxy.ts'), true);
   assert.equal(script.includes('0.0.0.0:8188 -> 127.0.0.1:8189'), true);
+});
+
+async function rawHttpRequest(options: {
+  port: number;
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  body?: Buffer | string;
+}): Promise<{
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  bodyText: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: options.port,
+        method: options.method,
+        path: options.path,
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            bodyText: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (options.body !== undefined) {
+      req.write(options.body);
+    }
+    req.end();
+  });
+}
+
+test('resolveApiHostOriginConfig and validateApiRequestHostAndOrigin enforce loopback, NORTHBARN_ALLOWED_HOSTS, RunPod/Cloud Run, Origin, Sec-Fetch-Site, and Referer rules', () => {
+  const localConfig = resolveApiHostOriginConfig({}, 3000);
+
+  // Allowed loopback hosts on active port
+  assert.equal(
+    isHostAllowed(parseHostHeader('127.0.0.1:3000')!, localConfig),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('localhost:3000')!, localConfig),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('[::1]:3000')!, localConfig),
+    true
+  );
+
+  // Wrong port or foreign host rejected
+  assert.equal(
+    isHostAllowed(parseHostHeader('127.0.0.1:4000')!, localConfig),
+    false
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('rebind.example:3000')!, localConfig),
+    false
+  );
+  assert.equal(parseHostHeader('evil.example/path'), null);
+  assert.equal(parseHostHeader('evil.example:99999'), null);
+  assert.equal(parseHostHeader('*'), null);
+
+  // NORTHBARN_ALLOWED_HOSTS supports comma-separated hosts/URLs and ignores wildcards
+  const customConfig = resolveApiHostOriginConfig(
+    {
+      NORTHBARN_ALLOWED_HOSTS:
+        'studio.internal:3000, https://hub.northbarn.example, *, bad host',
+    },
+    3000
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('studio.internal:3000')!, customConfig),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('studio.internal:4000')!, customConfig),
+    false
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('hub.northbarn.example')!, customConfig),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('hub.northbarn.example:443')!, customConfig),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('unlisted.example')!, customConfig),
+    false
+  );
+
+  // RunPod & Cloud Run proxy hosts allowed without allowing foreign hosts
+  const runpodConfig = resolveApiHostOriginConfig(
+    { RUNPOD_POD_ID: 'podAbc123' },
+    3000
+  );
+  assert.equal(
+    isHostAllowed(
+      parseHostHeader('podabc123-3000.proxy.runpod.net')!,
+      runpodConfig
+    ),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('rebind.example:3000')!, runpodConfig),
+    false
+  );
+
+  const cloudRunConfig = resolveApiHostOriginConfig(
+    {
+      K_SERVICE: 'northbarn-studio',
+      APP_URL: 'https://custom-hub.example.com',
+    },
+    8080
+  );
+  assert.equal(
+    isHostAllowed(
+      parseHostHeader('northbarn-studio-abc123-uc.a.run.app')!,
+      cloudRunConfig
+    ),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('custom-hub.example.com')!, cloudRunConfig),
+    true
+  );
+  assert.equal(
+    isHostAllowed(parseHostHeader('rebind.example:8080')!, cloudRunConfig),
+    false
+  );
+
+  // Non-browser request (allowed Host, no Origin / Sec-Fetch-Site / Referer) is preserved
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      { method: 'POST', headers: { host: '127.0.0.1:3000' } },
+      localConfig
+    ).ok,
+    true
+  );
+
+  // Same-origin browser request succeeds
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'POST',
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'http://127.0.0.1:3000',
+          'sec-fetch-site': 'same-origin',
+        },
+      },
+      localConfig
+    ).ok,
+    true
+  );
+
+  // Reverse-proxied HTTPS request matches Origin via x-forwarded-proto
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'POST',
+        headers: {
+          host: 'podabc123-3000.proxy.runpod.net',
+          origin: 'https://podabc123-3000.proxy.runpod.net',
+          'x-forwarded-proto': 'https',
+          'sec-fetch-site': 'same-origin',
+        },
+      },
+      runpodConfig
+    ).ok,
+    true
+  );
+
+  // Mismatched Origin (host or scheme) or Origin: null rejected with 403
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'GET',
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'https://untrusted.example',
+        },
+      },
+      localConfig
+    ).status,
+    403
+  );
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'POST',
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'https://127.0.0.1:3000',
+        },
+      },
+      localConfig
+    ).status,
+    403
+  );
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'POST',
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'null',
+        },
+      },
+      localConfig
+    ).status,
+    403
+  );
+
+  // State-changing Sec-Fetch-Site: cross-site rejected with 403
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'DELETE',
+        headers: {
+          host: '127.0.0.1:3000',
+          'sec-fetch-site': 'cross-site',
+        },
+      },
+      localConfig
+    ).status,
+    403
+  );
+
+  // State-changing request without Origin but with cross-origin Referer rejected with 403
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'PUT',
+        headers: {
+          host: '127.0.0.1:3000',
+          referer: 'https://evil.example/page',
+        },
+      },
+      localConfig
+    ).status,
+    403
+  );
+
+  // State-changing request without Origin but with same-origin Referer allowed
+  assert.equal(
+    validateApiRequestHostAndOrigin(
+      {
+        method: 'PUT',
+        headers: {
+          host: '127.0.0.1:3000',
+          referer: 'http://127.0.0.1:3000/studio',
+        },
+      },
+      localConfig
+    ).ok,
+    true
+  );
+});
+
+test('server.ts enforces Host/Origin/CSRF validation on /api/* and returns HTTP 415 for non-image vault uploads', async () => {
+  const port = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-host-origin-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const vaultFilmDir = path.join(tmpDir, 'media', 'vault', 'film');
+
+  const child = spawnTsxServer(
+    buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      NORTHBARN_DB_PATH: dbPath,
+      NORTHBARN_ALLOWED_HOSTS: `studio.internal:${port},proxy.example.com`,
+    })
+  );
+
+  try {
+    await waitForServerReady(port, child);
+
+    // 1. Allowed loopback hosts (127.0.0.1, localhost, [::1]) and NORTHBARN_ALLOWED_HOSTS succeed for non-browser CLI requests
+    for (const allowedHost of [
+      `127.0.0.1:${port}`,
+      `localhost:${port}`,
+      `[::1]:${port}`,
+      `studio.internal:${port}`,
+      'proxy.example.com',
+    ]) {
+      const res = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/api/hub/sqlite-status',
+        headers: { Host: allowedHost },
+      });
+      assert.equal(res.status, 200, `Expected 200 for allowed Host ${allowedHost}`);
+      assert.notEqual(res.headers['access-control-allow-origin'], '*');
+    }
+
+    // 2. Foreign Host header rejected with HTTP 403 JSON on GET and POST
+    const foreignGet = await rawHttpRequest({
+      port,
+      method: 'GET',
+      path: '/api/hub/sqlite-status',
+      headers: { Host: `rebind.example:${port}` },
+    });
+    assert.equal(foreignGet.status, 403);
+    assert.match(foreignGet.headers['content-type'] ?? '', /application\/json/);
+
+    const pngMarker = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const foreignUpload = await rawHttpRequest({
+      port,
+      method: 'POST',
+      path: '/api/vault/images/upload?studioId=film',
+      headers: {
+        Host: `rebind.example:${port}`,
+        Origin: 'https://untrusted.example',
+        'Content-Type': 'text/plain',
+      },
+      body: pngMarker,
+    });
+    assert.equal(foreignUpload.status, 403);
+    assert.equal(fs.existsSync(vaultFilmDir), false);
+
+    // 3. Cross-origin Origin header rejected with HTTP 403 JSON
+    const crossOriginGet = await rawHttpRequest({
+      port,
+      method: 'GET',
+      path: '/api/hub/sqlite-status',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: 'https://untrusted.example',
+      },
+    });
+    assert.equal(crossOriginGet.status, 403);
+
+    const crossOriginPost = await rawHttpRequest({
+      port,
+      method: 'POST',
+      path: '/api/vault/images/upload?studioId=film',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: 'https://untrusted.example',
+        'Content-Type': 'text/plain',
+      },
+      body: pngMarker,
+    });
+    assert.equal(crossOriginPost.status, 403);
+    assert.equal(fs.existsSync(vaultFilmDir), false);
+
+    // 4. Sec-Fetch-Site: cross-site and absent-Origin mismatched Referer rejected with HTTP 403 on state-changing requests
+    const crossSitePut = await rawHttpRequest({
+      port,
+      method: 'PUT',
+      path: '/api/hub/rooms/film',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        'Sec-Fetch-Site': 'cross-site',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ projectTitle: 'CSRF_BLOCKED' }),
+    });
+    assert.equal(crossSitePut.status, 403);
+
+    const foreignRefererPut = await rawHttpRequest({
+      port,
+      method: 'PUT',
+      path: '/api/hub/rooms/film',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Referer: 'https://evil.example/form',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ projectTitle: 'REFERER_BLOCKED' }),
+    });
+    assert.equal(foreignRefererPut.status, 403);
+
+    // 5. text/plain on POST /api/vault/images/upload rejected with HTTP 415 and writes no file
+    const textPlainUpload = await rawHttpRequest({
+      port,
+      method: 'POST',
+      path: '/api/vault/images/upload?studioId=film',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: `http://127.0.0.1:${port}`,
+        'Content-Type': 'text/plain',
+      },
+      body: pngMarker,
+    });
+    assert.equal(textPlainUpload.status, 415);
+    assert.match(textPlainUpload.headers['content-type'] ?? '', /application\/json/);
+    assert.equal(fs.existsSync(vaultFilmDir), false);
+
+    // 6. Same-origin image/png upload succeeds with HTTP 200 and saves the PNG file
+    const validPngUpload = await rawHttpRequest({
+      port,
+      method: 'POST',
+      path: '/api/vault/images/upload?studioId=film',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: `http://127.0.0.1:${port}`,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'image/png',
+      },
+      body: pngMarker,
+    });
+    assert.equal(validPngUpload.status, 200);
+    const uploadJson = JSON.parse(validPngUpload.bodyText) as {
+      ok: boolean;
+      image?: { url?: string; fileName?: string };
+    };
+    assert.equal(uploadJson.ok, true);
+    assert.ok(uploadJson.image?.fileName);
+    assert.equal(
+      fs.existsSync(path.join(vaultFilmDir, uploadJson.image!.fileName!)),
+      true
+    );
+  } finally {
+    await stopChild(child);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
