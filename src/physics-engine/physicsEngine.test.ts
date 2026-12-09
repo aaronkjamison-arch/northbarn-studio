@@ -358,3 +358,148 @@ test('Cinema world transfer atmosphere helper handles all world archetypes clean
     assert.ok(atmo.sunIntensity > 0.5);
   }
 });
+
+import {
+  forkParallelFutures,
+  IDLE_AI_INPUT,
+  restoreSimSnapshot,
+  TimelineRecorder,
+} from './timeTravelRuntime';
+
+test('60Hz hoisted AI intent preserves bit-identical Mulberry32 deterministic snapshot replay and 12-branch forks', () => {
+  const hockey = structuredClone(GAME_TEMPLATES[0]);
+  const recorder = new TimelineRecorder();
+  const snap = recorder.seedWithLiveBurst(
+    hockey,
+    DEFAULT_TRAINED_POLICY,
+    'u14',
+    2.5
+  );
+
+  const simA = createPhysicsSimState(hockey, 'playing');
+  const simB = createPhysicsSimState(hockey, 'playing');
+  simA.aiDemoMode = true;
+  simB.aiDemoMode = true;
+  restoreSimSnapshot(simA, snap);
+  restoreSimSnapshot(simB, snap);
+
+  for (let t = 0; t < 180; t++) {
+    stepPhysicsSim(simA, 1 / 60, IDLE_AI_INPUT, 1.0);
+    stepPhysicsSim(simB, 1 / 60, IDLE_AI_INPUT, 1.0);
+  }
+
+  assert.equal(simA.rngState, simB.rngState, 'Mulberry32 rngState must be bit-identical');
+  assert.equal(simA.elapsed, simB.elapsed);
+  assert.deepEqual(simA.stats, simB.stats);
+  assert.equal(simA.ball.x, simB.ball.x);
+  assert.equal(simA.ball.z, simB.ball.z);
+  assert.equal(simA.ball.vx, simB.ball.vx);
+  assert.equal(simA.ball.vz, simB.ball.vz);
+  assert.equal(simA.ball.carrierId, simB.ball.carrierId);
+  assert.equal(simA.actors.length, simB.actors.length);
+  for (let i = 0; i < simA.actors.length; i++) {
+    assert.equal(simA.actors[i].x, simB.actors[i].x);
+    assert.equal(simA.actors[i].z, simB.actors[i].z);
+    assert.equal(simA.actors[i].vx, simB.actors[i].vx);
+    assert.equal(simA.actors[i].vz, simB.actors[i].vz);
+    assert.equal(simA.actors[i].heading, simB.actors[i].heading);
+    assert.equal(simA.actors[i].stamina, simB.actors[i].stamina);
+  }
+
+  const originIdx = recorder.getMeta().currentIndex;
+  const forkA = forkParallelFutures(snap, originIdx, hockey, DEFAULT_TRAINED_POLICY, 'u14', 2.0);
+  const forkB = forkParallelFutures(snap, originIdx, hockey, DEFAULT_TRAINED_POLICY, 'u14', 2.0);
+
+  assert.equal(forkA.recommendedId, forkB.recommendedId);
+  assert.equal(forkA.branches.length, 12);
+  for (let i = 0; i < forkA.branches.length; i++) {
+    assert.equal(forkA.branches[i].id, forkB.branches[i].id);
+    assert.equal(forkA.branches[i].fitnessScore, forkB.branches[i].fitnessScore);
+    assert.deepEqual(forkA.branches[i].outcome, forkB.branches[i].outcome);
+    assert.deepEqual(forkA.branches[i].ballPath, forkB.branches[i].ballPath);
+  }
+});
+
+test('Zero-allocation SDF preserves puck anti-tunneling on corners and exported arenaSignedDistance parity', () => {
+  const hockey = GAME_TEMPLATES[0];
+  const halfL = hockey.arena.length * 0.5;
+  const halfW = hockey.arena.width * 0.5;
+  const cornerR = hockey.arena.cornerRadius;
+
+  // Verify exported arenaSignedDistance contract (inside, wall, corner)
+  const centerSdf = arenaSignedDistance(0, 0, halfL, halfW, cornerR);
+  assert.ok(centerSdf.dist < 0, 'Center of arena must have negative SDF');
+  const wallSdf = arenaSignedDistance(halfL + 1, 0, halfL, halfW, cornerR);
+  assert.ok(Math.abs(wallSdf.dist - 1) < 1e-6);
+  assert.equal(wallSdf.nx, 1);
+  assert.equal(wallSdf.nz, 0);
+  const cornerSdf = arenaSignedDistance(halfL, halfW, halfL, halfW, cornerR);
+  assert.ok(cornerSdf.dist > 0);
+  assert.ok(Math.abs(Math.hypot(cornerSdf.nx, cornerSdf.nz) - 1) < 1e-6);
+
+  // Fire a 198 km/h diagonal slapshot straight into the rounded corner boards
+  const sim = createPhysicsSimState(hockey, 'playing');
+  for (const a of sim.actors) {
+    a.x = -18;
+    a.z = -8;
+  }
+  sim.ball.x = halfL - 5;
+  sim.ball.z = halfW - 5;
+  sim.ball.vx = 42;
+  sim.ball.vz = 36;
+  sim.ball.carrierId = null;
+
+  for (let i = 0; i < 30; i++) {
+    stepPhysicsSim(sim, 1 / 60, IDLE_INPUT);
+    const sdf = arenaSignedDistance(sim.ball.x, sim.ball.z, halfL, halfW, cornerR);
+    assert.ok(
+      Number.isFinite(sim.ball.x) && Number.isFinite(sim.ball.z),
+      'Ball coordinates must remain finite'
+    );
+    assert.ok(
+      sdf.dist <= 0.05,
+      `High-speed puck tunneled through corner boards on tick ${i}! dist=${sdf.dist}`
+    );
+  }
+});
+
+test('60Hz AI intent preserves anti-cheat parity and allocation-free prop collisions across templates', () => {
+  const hockey = GAME_TEMPLATES[0];
+  const fairAudit = auditAiPolicyInSim(hockey, DEFAULT_TRAINED_POLICY, DEFAULT_ANTI_CHEAT_RULES, 90);
+  assert.equal(fairAudit.disqualified, false, 'Certified fair-play policy must pass audit');
+  assert.ok(fairAudit.fairPlayScore >= 90, `Expected >= 90 fair-play score, got ${fairAudit.fairPlayScore}`);
+
+  const illegalPolicy = {
+    ...DEFAULT_TRAINED_POLICY,
+    reactionDelayMs: 25,
+    physicsParityLocked: false,
+    creaseClearance: 0.4,
+  };
+  const cheatAudit = auditAiPolicyInSim(hockey, illegalPolicy, DEFAULT_ANTI_CHEAT_RULES, 90);
+  assert.equal(cheatAudit.disqualified, true, 'Illegal policy must remain disqualified after 60Hz AI hoisting');
+  const violationKinds = new Set(cheatAudit.violations.map((v) => v.kind));
+  assert.ok(violationKinds.has('PHYSICS_PARITY_BREACH'));
+  assert.ok(violationKinds.has('SUPERHUMAN_REFLEX'));
+  assert.ok(violationKinds.has('GOAL_CAMP'));
+
+  // Simulate templates with spinners, bumpers, boost pads, and ramps in aiDemoMode
+  for (const tmpl of GAME_TEMPLATES) {
+    const sim = createPhysicsSimState(tmpl, 'playing');
+    sim.aiDemoMode = true;
+    for (let t = 0; t < 90; t++) {
+      stepPhysicsSim(sim, 1 / 60, IDLE_AI_INPUT, 1.0);
+    }
+    for (const actor of sim.actors) {
+      assert.ok(
+        Number.isFinite(actor.x) && Number.isFinite(actor.z) && Number.isFinite(actor.vx) && Number.isFinite(actor.vz),
+        `Actor ${actor.id} in ${tmpl.id} must remain finite`
+      );
+    }
+    if (sim.ball.active) {
+      assert.ok(
+        Number.isFinite(sim.ball.x) && Number.isFinite(sim.ball.z),
+        `Ball in ${tmpl.id} must remain finite`
+      );
+    }
+  }
+});
