@@ -54,6 +54,95 @@ export const ELVEN_QUEEN_SAMPLE_SPEC: CharacterForgeSpec = {
   },
 };
 
+const UNSUPPORTED_SPEC_GUIDANCE =
+  'Procedural Character Forge only supports its built-in humanoid/elven silk-gown archetype and will not silently fall back to ELVEN_QUEEN_SAMPLE_SPEC. ' +
+  'For other characters, creatures, props, or silhouettes, import an external .glb asset or generate one with TRELLIS.2 (.glb).';
+
+const SUPPORTED_ARCHETYPE_PATTERN =
+  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|starlight|queen|princess|empress|monarch|sovereign|duchess|lady|maiden|noblewoman|sorceress|enchantress|priestess|oracle|valkyrie|ranger|mage|wizard|mystic|druid|healer|gown|dress|robe|robes|silk|circlet|tiara|braid|braids|pointed ears)\b/i;
+
+const INCOMPATIBLE_ARCHETYPE_PATTERN =
+  /\b(mech|mecha|robot|robots|robotic|android|cyborg|automaton|droid|drone|cyberpunk|sci fi|scifi|futuristic|spaceship|starship|starfighter|aircraft|vehicle|car|truck|tank|motorcycle|hovercraft|spacesuit|astronaut|exosuit|exo suit|power armor|space marine|dragon|wyvern|griffin|phoenix|wolf|dog|cat|horse|bear|lion|tiger|shark|eagle|bird|snake|serpent|spider|insect|fish|whale|dino|dinosaur|monster|beast|creature|alien|demon|devil|gargoyle|golem|zombie|skeleton|ghoul|orc|goblin|troll|ogre|dwarf|dwarven|minotaur|centaur|werewolf|hockey|goalie|skater|football|basketball|baseball|soccer|boxer|athlete|soldier|marine|trooper|commando|sniper|pilot|firefighter|police|cop|detective|cowboy|pirate|viking|samurai|ninja|knight|paladin|barbarian|gladiator|blacksmith|lumberjack|fisherman|chef|doctor|surgeon|skateboarder|guitarist|drummer|rockstar|rapper|business|businessman|tuxedo|suit|jeans|hoodie|jacket|sneakers|tactical|helmet|armor|armour|armored|armoured|plate mail|chainmail|shield|rifle|gun|blaster|weapon|beard|bearded|mustache|moustache|building|castle|house|barn|stadium|arena|chair|table|tree)\b/i;
+
+function normalizeSpecText(text: string): string {
+  return text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Validates that a CharacterForgeSpec matches the procedural humanoid/elven
+ * silk-gown archetype supported by the built-in SDF mesher.
+ * Fails closed with actionable guidance to use imported or TRELLIS.2 .glb
+ * assets instead of silently falling back to ELVEN_QUEEN_SAMPLE_SPEC.
+ */
+export function validateCharacterForgeSpec(
+  inputSpec?: Partial<CharacterForgeSpec>
+): CharacterForgeSpec {
+  const hasExplicitPrompt =
+    inputSpec !== undefined &&
+    Object.prototype.hasOwnProperty.call(inputSpec, 'prompt') &&
+    inputSpec.prompt !== undefined;
+
+  const rawId = inputSpec?.id?.trim() ?? '';
+  const rawName = inputSpec?.name?.trim() ?? '';
+  const rawPrompt = inputSpec?.prompt?.trim() ?? '';
+
+  const normalizedId = normalizeSpecText(rawId);
+  const normalizedName = normalizeSpecText(rawName);
+  const normalizedPrompt = normalizeSpecText(rawPrompt);
+
+  const label = rawName || rawPrompt || rawId || '(blank spec)';
+
+  if (hasExplicitPrompt && normalizedPrompt.length === 0) {
+    throw new Error(
+      `Unsupported Character Forge spec ("${label}"): prompt cannot be blank. ${UNSUPPORTED_SPEC_GUIDANCE}`
+    );
+  }
+
+  for (const fieldText of [normalizedId, normalizedName, normalizedPrompt]) {
+    if (!fieldText) continue;
+    const incompatible = fieldText.match(INCOMPATIBLE_ARCHETYPE_PATTERN);
+    if (incompatible) {
+      throw new Error(
+        `Unsupported Character Forge spec ("${label}"): "${incompatible[0]}" is outside the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
+      );
+    }
+  }
+
+  const defaultNameLower = ELVEN_QUEEN_SAMPLE_SPEC.name.toLowerCase();
+  const defaultPromptLower = ELVEN_QUEEN_SAMPLE_SPEC.prompt.toLowerCase();
+  const hasCustomName =
+    rawName.length > 0 && rawName.toLowerCase() !== defaultNameLower;
+  const hasCustomPrompt =
+    rawPrompt.length > 0 && rawPrompt.toLowerCase() !== defaultPromptLower;
+
+  if (hasCustomPrompt && !SUPPORTED_ARCHETYPE_PATTERN.test(normalizedPrompt)) {
+    throw new Error(
+      `Unsupported Character Forge spec ("${label}"): prompt does not match the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
+    );
+  }
+
+  if (
+    !rawPrompt &&
+    hasCustomName &&
+    !SUPPORTED_ARCHETYPE_PATTERN.test(normalizedName)
+  ) {
+    throw new Error(
+      `Unsupported Character Forge spec ("${label}"): character name does not match the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
+    );
+  }
+
+  return {
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    ...(inputSpec ?? {}),
+    name: rawName || ELVEN_QUEEN_SAMPLE_SPEC.name,
+    prompt: rawPrompt || ELVEN_QUEEN_SAMPLE_SPEC.prompt,
+    sculpt: {
+      ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
+      ...(inputSpec?.sculpt ?? {}),
+    },
+  };
+}
+
 /**
  * End-to-end Organic Hero Character Forge pipeline:
  * 1. Adaptive 256^3+ WebGPU/CPU sparse SDF meshing + facial/hand/pleat sculpt layer + decimation to targetTriangles (default 60k)
@@ -67,16 +156,7 @@ export async function buildCharacterForgeGlb(
 ): Promise<CharacterForgeBuildResult> {
   const t0 = performance.now();
 
-  const spec: CharacterForgeSpec = {
-    ...ELVEN_QUEEN_SAMPLE_SPEC,
-    ...(inputSpec ?? {}),
-    name: inputSpec?.name?.trim() || ELVEN_QUEEN_SAMPLE_SPEC.name,
-    prompt: inputSpec?.prompt?.trim() || ELVEN_QUEEN_SAMPLE_SPEC.prompt,
-    sculpt: {
-      ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
-      ...(inputSpec?.sculpt ?? {}),
-    },
-  };
+  const spec = validateCharacterForgeSpec(inputSpec);
 
   const sculptParams = resolveCharacterSculptParams(spec);
   const forgedMesh = await forgeHighResOrganicCharacterMesh(spec);
