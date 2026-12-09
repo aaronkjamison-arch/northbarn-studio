@@ -94,6 +94,11 @@ import {
   createApiHostOriginMiddleware,
   resolveApiHostOriginConfig,
 } from './src/hub/apiHostOrigin';
+import {
+  createPreVitePathGuardMiddleware,
+  FrontendStartupGuardError,
+  resolveFrontendServingMode,
+} from './src/hub/viteSecurityGuard';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -369,6 +374,28 @@ async function startServer() {
       process.exit(1);
     }
     throw err;
+  }
+
+  const distPath = process.env.NORTHBARN_DIST_DIR?.trim()
+    ? path.resolve(process.env.NORTHBARN_DIST_DIR.trim())
+    : path.resolve(__dirname, 'dist');
+  let frontendServing;
+  try {
+    frontendServing = resolveFrontendServingMode({
+      env: process.env,
+      argv: process.argv,
+      authConfig,
+      distDir: distPath,
+    });
+  } catch (err: unknown) {
+    if (err instanceof FrontendStartupGuardError) {
+      console.error(`[NorthBarn Startup] ${err.message}`);
+      process.exit(1);
+    }
+    throw err;
+  }
+  if (frontendServing.isProduction && !process.env.NODE_ENV) {
+    process.env.NODE_ENV = 'production';
   }
 
   const hostOriginConfig = resolveApiHostOriginConfig(process.env, PORT);
@@ -2200,22 +2227,18 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   });
 
-  const distPath = path.resolve(__dirname, 'dist');
-  const isProdStatic =
-    process.env.NODE_ENV === 'production' &&
-    fs.existsSync(path.join(distPath, 'index.html'));
-
-  if (!isProdStatic) {
+  if (frontendServing.mode === 'vite-dev') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.use(createPreVitePathGuardMiddleware(__dirname));
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distPath));
+    app.use(express.static(frontendServing.distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(frontendServing.distIndexPath);
     });
   }
 

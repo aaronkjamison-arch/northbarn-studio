@@ -348,9 +348,18 @@ function buildIsolatedServerEnv(
     env[key] = value;
   }
 
+  const fixtureDistDir = path.join(tmpDir, 'dist');
+  fs.mkdirSync(fixtureDistDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(fixtureDistDir, 'index.html'),
+    '<!doctype html><html><body>NorthBarn Test Dist</body></html>',
+    'utf8'
+  );
+
   return {
     ...env,
     DOTENV_CONFIG_PATH: emptyDotenvPath,
+    NORTHBARN_DIST_DIR: fixtureDistDir,
     ...overrides,
   };
 }
