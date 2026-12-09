@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { EcsPlayabilityAudit } from '../ecs-engine/ecsSim';
 import {
   computeEcsTokenEconomy,
@@ -62,6 +63,9 @@ export function EngineExportModal({
   onExportGLB,
 }: EngineExportModalProps) {
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ open, onClose, containerRef: dialogRef });
 
   if (!open) return null;
 
@@ -150,15 +154,17 @@ export function EngineExportModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="Export 3D Game"
+      aria-labelledby="engine-export-modal-title"
       className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-4"
     >
       <div className="w-full max-w-lg rounded-xl bg-[#141a28] border border-slate-700 p-6 text-slate-100 shadow-2xl">
         <div className="flex items-start justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold">
+            <h2 id="engine-export-modal-title" className="font-display text-lg font-bold">
               Export 3D Game, ECS Graph &amp; HBHL Data
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">

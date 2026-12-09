@@ -824,7 +824,7 @@ export function EngineDock({
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder="Describe ANY 3D game (space fighter, sky platformer, mech dungeon, hover racer)..."
                       aria-label="Describe universal 3D ECS game to synthesize"
-                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
                     <div className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
                       <button
@@ -923,7 +923,7 @@ export function EngineDock({
                         onChange={(e) => setEcsWireDraft(e.target.value)}
                         rows={4}
                         aria-label="ECS-Wire source code"
-                        className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 font-mono-tabular text-[11px] text-sky-200 focus:outline-none focus:border-sky-400"
+                        className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                       />
                     </div>
                   )}
@@ -954,7 +954,7 @@ export function EngineDock({
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder="Describe any 3D physics sport, hockey variant, or arena rule twist..."
                       aria-label="Describe physics game to synthesize"
-                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                      className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
                     <div className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
                       <button
@@ -1051,7 +1051,7 @@ export function EngineDock({
                         onChange={(e) => setWireDraft(e.target.value)}
                         rows={3}
                         aria-label="SPG-Wire source code"
-                        className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 font-mono-tabular text-[11px] text-sky-200 focus:outline-none focus:border-sky-400"
+                        className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                       />
                     </div>
                   )}

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import {
   Camera,
   Check,
@@ -152,6 +153,10 @@ export function CloudGpuDrawer({
   const [copiedBootScript, setCopiedBootScript] = useState(false);
 
   // Sync default prompt seed when user switches workspaces if no Shot Pack is actively mounted
+  const drawerRef = useRef<HTMLElement | null>(null);
+
+  useDialogA11y({ open, onClose, containerRef: drawerRef });
+
   useEffect(() => {
     if (injectedShotPack && workspace === 'world') return;
     setPromptText(defaultPromptSeed);
@@ -619,7 +624,11 @@ export function CloudGpuDrawer({
 
   return (
     <aside
-      aria-label="48 GB Cloud GPU Render Bridge"
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cloud-gpu-drawer-title"
       className={
         docked
           ? `h-full w-full md:w-[376px] xl:w-[392px] shrink-0 border-t md:border-t-0 md:border-l flex flex-col overflow-hidden ${panelBg}`
@@ -633,7 +642,10 @@ export function CloudGpuDrawer({
         }`}
       >
         <div className="min-w-0">
-          <h2 className="text-xs font-semibold tracking-tight truncate">
+          <h2
+            id="cloud-gpu-drawer-title"
+            className="text-xs font-semibold tracking-tight truncate"
+          >
             48 GB Cloud GPU · ComfyUI Bridge
           </h2>
           <p className={`text-[11px] font-mono-tabular truncate ${mutedText}`}>
@@ -909,10 +921,10 @@ export function CloudGpuDrawer({
                 value={promptText}
                 onChange={(e) => setPromptText(e.target.value)}
                 placeholder="Describe lighting, camera lens, surface finish, or character look..."
-                className={`w-full px-3 py-2 text-xs rounded-lg border outline-none resize-none transition-colors ${
+                className={`w-full px-3 py-2 text-xs rounded-lg border resize-none transition-colors ${
                   isDarkTheme
-                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
-                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900'
+                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                 }`}
               />
               {pipelineId !== 'trellis2_glb_48gb' &&
@@ -1206,10 +1218,10 @@ export function CloudGpuDrawer({
                 value={endpointUrl}
                 onChange={(e) => handleSaveEndpointInput(e.target.value)}
                 placeholder="https://<pod-id>-8188.proxy.runpod.net"
-                className={`w-full px-3 py-2 text-xs font-mono rounded-lg border outline-none transition-colors ${
+                className={`w-full px-3 py-2 text-xs font-mono rounded-lg border transition-colors ${
                   isDarkTheme
-                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400'
-                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900'
+                    ? 'bg-[#121722] border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                 }`}
               />
               <p className={`text-[11px] leading-snug ${mutedText}`}>
