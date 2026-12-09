@@ -31,9 +31,12 @@ import {
   type CloudPipelineId,
   type VaceMotionPresetId,
 } from './src/cloud-gpu/cloudGpuBridge';
+import { MAX_CLOUD_GPU_ARTIFACT_BYTES } from './src/cloud-gpu/artifactDownload';
 import {
+  PinnedCloudGpuResponseTooLargeError,
   fetchPinnedCloudGpu,
   resolveSafeCloudGpuOriginWithLookup,
+  type PinnedCloudGpuResponse,
   type ResolvedCloudGpuTarget,
 } from './src/cloud-gpu/pinnedCloudGpuClient';
 import {
@@ -1047,13 +1050,28 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         type: cleanType,
       });
 
-      const MAX_ARTIFACT_BYTES = 120 * 1024 * 1024;
-      const viewRes = await fetchPinnedCloudGpu(target, `/view?${params.toString()}`, {
-        method: 'GET',
-        headers: buildCloudGpuHeaders(origin),
-        timeoutMs: 30000,
-        maxResponseBytes: MAX_ARTIFACT_BYTES + 1024 * 1024,
-      });
+      const MAX_ARTIFACT_BYTES = MAX_CLOUD_GPU_ARTIFACT_BYTES;
+      let viewRes: PinnedCloudGpuResponse;
+      try {
+        viewRes = await fetchPinnedCloudGpu(
+          target,
+          `/view?${params.toString()}`,
+          {
+            method: 'GET',
+            headers: buildCloudGpuHeaders(origin),
+            timeoutMs: 30000,
+            maxResponseBytes: MAX_ARTIFACT_BYTES,
+          }
+        );
+      } catch (err: unknown) {
+        if (err instanceof PinnedCloudGpuResponseTooLargeError) {
+          res.status(413).json({
+            error: 'Output artifact exceeds 120 MB proxy limit.',
+          });
+          return;
+        }
+        throw err;
+      }
 
       if (!viewRes.ok) {
         res.status(502).json({
@@ -1062,21 +1080,8 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         return;
       }
 
-      const contentLen = Number(viewRes.headers.get('content-length') || '0');
-      if (contentLen > MAX_ARTIFACT_BYTES) {
-        res.status(413).json({
-          error: 'Output artifact exceeds 120 MB proxy limit.',
-        });
-        return;
-      }
+      const buf = await viewRes.buffer();
 
-      const arrayBuf = await viewRes.arrayBuffer();
-      if (arrayBuf.byteLength > MAX_ARTIFACT_BYTES) {
-        res.status(413).json({
-          error: 'Output artifact exceeds 120 MB proxy limit.',
-        });
-        return;
-      }
       const lower = filename.toLowerCase();
       const contentType = lower.endsWith('.glb')
         ? 'model/gltf-binary'
@@ -1094,8 +1099,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         'Content-Disposition',
         `attachment; filename="${filename.replace(/"/g, '')}"`
       );
-      res.send(Buffer.from(arrayBuf));
+      res.send(buf);
     } catch (err: unknown) {
+      if (res.headersSent) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to fetch output artifact from pod.';
       res.status(400).json({ error: msg });

@@ -14,6 +14,19 @@ import {
   isPrivateOrReservedIp,
   validateCloudGpuEndpoint,
 } from './cloudGpuBridge';
+import { parseStrictContentLength } from './artifactDownload';
+
+export class PinnedCloudGpuResponseTooLargeError extends Error {
+  readonly maxResponseBytes: number;
+  readonly source: 'content-length' | 'stream';
+
+  constructor(maxResponseBytes: number, source: 'content-length' | 'stream') {
+    super(`Cloud GPU response exceeded ${maxResponseBytes} byte limit.`);
+    this.name = 'PinnedCloudGpuResponseTooLargeError';
+    this.maxResponseBytes = maxResponseBytes;
+    this.source = source;
+  }
+}
 
 export interface PinnedIpAddress {
   address: string;
@@ -136,6 +149,7 @@ export interface PinnedCloudGpuResponse {
   headers: Headers;
   json: <T = unknown>() => Promise<T>;
   text: () => Promise<string>;
+  buffer: () => Promise<Buffer>;
   arrayBuffer: () => Promise<ArrayBuffer>;
 }
 
@@ -271,19 +285,33 @@ export async function fetchPinnedCloudGpu(
         }
       }
 
+      const declaredLength = parseStrictContentLength(
+        responseHeaders.get('content-length')
+      );
+      if (declaredLength !== null && declaredLength > maxResponseBytes) {
+        res.destroy();
+        req.destroy();
+        fail(
+          new PinnedCloudGpuResponseTooLargeError(
+            maxResponseBytes,
+            'content-length'
+          )
+        );
+        return;
+      }
+
       const chunks: Buffer[] = [];
       let totalBytes = 0;
 
       res.on('data', (chunk: Buffer | string) => {
+        if (settled) return;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         totalBytes += buf.byteLength;
         if (totalBytes > maxResponseBytes) {
           res.destroy();
           req.destroy();
           fail(
-            new Error(
-              `Cloud GPU response exceeded ${maxResponseBytes} byte limit.`
-            )
+            new PinnedCloudGpuResponseTooLargeError(maxResponseBytes, 'stream')
           );
           return;
         }
@@ -295,6 +323,7 @@ export async function fetchPinnedCloudGpu(
       });
 
       res.on('end', () => {
+        if (settled) return;
         const payload = Buffer.concat(chunks, totalBytes);
         finish({
           ok: status >= 200 && status < 300,
@@ -302,6 +331,7 @@ export async function fetchPinnedCloudGpu(
           headers: responseHeaders,
           json: async <T = unknown>() => JSON.parse(payload.toString('utf8')) as T,
           text: async () => payload.toString('utf8'),
+          buffer: async () => payload,
           arrayBuffer: async () => {
             const copy = new Uint8Array(payload.byteLength);
             copy.set(payload);
