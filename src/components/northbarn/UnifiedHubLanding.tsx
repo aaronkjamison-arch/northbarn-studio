@@ -397,7 +397,7 @@ export function UnifiedHubLanding({
     driveSearchResults ?? driveScan?.recentStudioFiles ?? [];
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] transition-colors duration-200">
+    <div className="flex-1 min-h-0 overflow-y-auto scroll-pb-28 bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] transition-colors duration-200">
       <main
         id="studio-main"
         tabIndex={-1}
