@@ -6,6 +6,7 @@ import {
   buildCharacterForgeGlb,
   ELVEN_QUEEN_SAMPLE_SPEC,
   installHeadlessCharacterForgeApi,
+  validateCharacterForgeSpec,
 } from './characterForgeApi';
 import { buildHumanoidRigDefinition } from './humanoidRigAndPhysics';
 import {
@@ -334,5 +335,190 @@ test('Multi-view reference projection (1-4 views with camera alignment), clip re
   assert.ok(
     dstHipsY > srcHipsY * 1.08,
     `Expected retargeted Hips Y (${dstHipsY}) to scale up from source (${srcHipsY})`
+  );
+});
+
+test('validateCharacterForgeSpec accepts valid matching specs and preserves overrides', () => {
+  const defaultSpec = validateCharacterForgeSpec();
+  assert.equal(defaultSpec.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
+  assert.equal(defaultSpec.prompt, ELVEN_QUEEN_SAMPLE_SPEC.prompt);
+
+  const emptyObjSpec = validateCharacterForgeSpec({});
+  assert.equal(emptyObjSpec.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
+  assert.equal(emptyObjSpec.prompt, ELVEN_QUEEN_SAMPLE_SPEC.prompt);
+
+  const sampleSpec = validateCharacterForgeSpec(ELVEN_QUEEN_SAMPLE_SPEC);
+  assert.equal(sampleSpec.id, ELVEN_QUEEN_SAMPLE_SPEC.id);
+  assert.equal(sampleSpec.targetTriangles, 60000);
+
+  const namedElvenSpec = validateCharacterForgeSpec({
+    name: 'Projected Elven Ranger',
+    targetTriangles: 44000,
+    sculpt: { gownSilkHex: '#195443' },
+  });
+  assert.equal(namedElvenSpec.name, 'Projected Elven Ranger');
+  assert.equal(namedElvenSpec.targetTriangles, 44000);
+  assert.equal(namedElvenSpec.sculpt?.gownSilkHex, '#195443');
+
+  const humanPrincessSpec = validateCharacterForgeSpec({
+    name: 'Aria',
+    prompt:
+      'Human princess in an emerald silk gown with auburn hair and golden circlet',
+  });
+  assert.equal(humanPrincessSpec.name, 'Aria');
+  assert.match(humanPrincessSpec.prompt, /emerald silk gown/i);
+
+  const crimsonPromptOnly = validateCharacterForgeSpec({
+    prompt: 'Regal maiden in a crimson dress with raven black hair and braids',
+  });
+  assert.equal(crimsonPromptOnly.name, ELVEN_QUEEN_SAMPLE_SPEC.name);
+  assert.match(crimsonPromptOnly.prompt, /crimson dress/i);
+
+  const goldenShieldmaidenSpec = validateCharacterForgeSpec({
+    name: 'Golden Shieldmaiden',
+  });
+  assert.equal(goldenShieldmaidenSpec.name, 'Golden Shieldmaiden');
+});
+
+test('validateCharacterForgeSpec fails closed on non-matching prompts/specs with imported and TRELLIS.2 .glb guidance', () => {
+  const assertRejectsWithGuidance = (
+    spec: Parameters<typeof validateCharacterForgeSpec>[0],
+    description: string
+  ) => {
+    assert.throws(
+      () => validateCharacterForgeSpec(spec),
+      (err: unknown) => {
+        assert.ok(
+          err instanceof Error,
+          `${description}: expected Error instance`
+        );
+        assert.match(
+          err.message,
+          /import/i,
+          `${description}: error should direct users to imported .glb assets`
+        );
+        assert.match(
+          err.message,
+          /TRELLIS\.2/i,
+          `${description}: error should mention TRELLIS.2 .glb assets`
+        );
+        assert.match(
+          err.message,
+          /\.glb/i,
+          `${description}: error should reference .glb assets`
+        );
+        return true;
+      },
+      `${description}: expected validateCharacterForgeSpec to throw`
+    );
+  };
+
+  assertRejectsWithGuidance(
+    {
+      name: 'Cyberpunk Mech',
+      prompt: 'Heavy bipedal cyberpunk mech with twin plasma cannons',
+    },
+    'cyberpunk mech'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'HBHL Goalie',
+      prompt: 'Ice hockey goalie wearing goalie pads and helmet',
+    },
+    'hockey goalie'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'Crimson Wyrm',
+      prompt: 'Ancient fire-breathing red dragon perched on a volcano',
+    },
+    'dragon creature'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'Elven Queen',
+      prompt: 'Elven queen in tactical power armor carrying a laser rifle',
+    },
+    'hybrid matching word + incompatible armor/weapon'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'Cyberpunk Mech',
+      prompt: ELVEN_QUEEN_SAMPLE_SPEC.prompt,
+    },
+    'incompatible name paired with default prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      id: 'hero_cyberpunk_mech',
+    },
+    'incompatible id'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'John Doe',
+    },
+    'unrelated name without prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'John Doe',
+      prompt: ELVEN_QUEEN_SAMPLE_SPEC.prompt,
+    },
+    'unrelated name paired with default sample prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'Golden Shieldmaiden',
+      prompt: 'Golden Shieldmaiden in plate armor and helmet',
+    },
+    'canon shieldmaiden name paired with incompatible armored/helmeted prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: 'Dusty Traveler',
+      prompt: 'A stoic wanderer walking down a quiet gravel road at sunset',
+    },
+    'generic non-matching prompt'
+  );
+  assertRejectsWithGuidance(
+    {
+      name: ELVEN_QUEEN_SAMPLE_SPEC.name,
+      prompt: '   ',
+    },
+    'explicitly blank prompt'
+  );
+});
+
+test('buildCharacterForgeGlb and headless API fail closed instead of falling back to ELVEN_QUEEN_SAMPLE_SPEC', async () => {
+  await assert.rejects(
+    () =>
+      buildCharacterForgeGlb({
+        name: 'Space Marine',
+        prompt: 'Armored space marine in futuristic exo-suit',
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /import/i);
+      assert.match(err.message, /TRELLIS\.2/i);
+      assert.match(err.message, /\.glb/i);
+      return true;
+    }
+  );
+
+  const headless = installHeadlessCharacterForgeApi();
+  await assert.rejects(
+    () =>
+      headless.build({
+        name: 'Bearded Dwarf Blacksmith',
+        prompt: 'Dwarf blacksmith forging an axe at an anvil',
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /import/i);
+      assert.match(err.message, /TRELLIS\.2/i);
+      assert.match(err.message, /\.glb/i);
+      return true;
+    }
   );
 });

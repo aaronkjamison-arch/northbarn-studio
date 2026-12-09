@@ -499,5 +499,6 @@ export {
   buildCharacterForgeGlb,
   ELVEN_QUEEN_SAMPLE_SPEC,
   installHeadlessCharacterForgeApi,
+  validateCharacterForgeSpec,
 } from './characterForge/characterForgeApi';
 
