@@ -1,8 +1,93 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
-interface AuthStatusResponse {
+export interface AuthStatusResponse {
   authEnabled: boolean;
   authenticated: boolean;
+}
+
+export interface LoginResponseResult {
+  authenticated: boolean;
+  error?: string;
+}
+
+export function parseAuthStatusResponse(payload: unknown): AuthStatusResponse {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Malformed auth status response from NorthBarn Studio Hub.');
+  }
+
+  const record = payload as Record<string, unknown>;
+  if (
+    typeof record.authEnabled !== 'boolean' ||
+    typeof record.authenticated !== 'boolean'
+  ) {
+    throw new Error('Malformed auth status response from NorthBarn Studio Hub.');
+  }
+
+  return {
+    authEnabled: record.authEnabled,
+    authenticated: record.authenticated,
+  };
+}
+
+export async function parseLoginResponse(
+  res: Pick<Response, 'ok' | 'status' | 'text'>
+): Promise<LoginResponseResult> {
+  const bodyText = await res.text();
+  let parsed: unknown = null;
+  let isJson = false;
+
+  if (bodyText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(bodyText);
+      isJson = true;
+    } catch {
+      isJson = false;
+    }
+  }
+
+  const record =
+    isJson && parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+
+  const serverError =
+    record && typeof record.error === 'string' && record.error.trim().length > 0
+      ? record.error.trim()
+      : null;
+
+  if (!res.ok) {
+    if (serverError) {
+      return { authenticated: false, error: serverError };
+    }
+    if (!isJson) {
+      return {
+        authenticated: false,
+        error: `Sign-in failed with non-JSON response (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      authenticated: false,
+      error: `Sign-in failed (HTTP ${res.status}).`,
+    };
+  }
+
+  if (!record || typeof record.authenticated !== 'boolean') {
+    return {
+      authenticated: false,
+      error: isJson
+        ? `Sign-in returned a malformed response (HTTP ${res.status}).`
+        : `Sign-in returned a non-JSON response (HTTP ${res.status}).`,
+    };
+  }
+
+  if (!record.authenticated) {
+    return {
+      authenticated: false,
+      error: serverError || 'Invalid access token.',
+    };
+  }
+
+  return { authenticated: true };
 }
 
 export interface StudioAuthGateProps {
@@ -31,10 +116,20 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
       if (!res.ok) {
         throw new Error(`Auth status check failed (HTTP ${res.status}).`);
       }
-      const data = (await res.json()) as AuthStatusResponse;
-      setAuthEnabled(Boolean(data.authEnabled));
-      setAuthenticated(Boolean(data.authenticated) || !data.authEnabled);
+      const rawText = await res.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          `Auth status check returned a non-JSON response (HTTP ${res.status}).`
+        );
+      }
+      const data = parseAuthStatusResponse(payload);
+      setAuthEnabled(data.authEnabled);
+      setAuthenticated(data.authenticated || !data.authEnabled);
     } catch (err: unknown) {
+      setAuthenticated(false);
       setStatusError(
         err instanceof Error
           ? err.message
@@ -66,13 +161,9 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
         credentials: 'same-origin',
         body: JSON.stringify({ token: trimmed }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        authenticated?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !data.authenticated) {
-        setLoginError(data.error || 'Invalid access token.');
+      const result = await parseLoginResponse(res);
+      if (!result.authenticated) {
+        setLoginError(result.error || 'Invalid access token.');
         return;
       }
       setTokenInput('');
