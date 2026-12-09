@@ -158,7 +158,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="Paste NORTHBARN_API_TOKEN"
                   disabled={submitting}
-                  className="w-full h-11 rounded-lg bg-[#09090B] border border-[#252530] focus:border-[#F59E0B] focus:outline-none px-3 pr-16 text-sm text-[#F4F4F5] placeholder:text-[#52525B]"
+                  className="w-full h-11 rounded-lg bg-[#09090B] border border-[#252530] focus:border-[#F59E0B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] px-3 pr-16 text-sm text-[#F4F4F5] placeholder:text-[#52525B]"
                 />
                 <button
                   type="button"

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Camera, Cloud, Download, Film, X } from 'lucide-react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { Wan22ShotPack } from '../world/cinemaStageStudio';
 import type { CompiledWorld } from '../world/terrainSolver';
 import { computeWorldTokenEconomy } from '../world/swgWire';
@@ -62,6 +63,14 @@ export function WorldExportModal({
   const [durationSec, setDurationSec] = useState<number>(4);
   const [recordNote, setRecordNote] = useState<string | null>(null);
   const [recordError, setRecordError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({
+    open,
+    onClose,
+    canClose: !recording,
+    containerRef: dialogRef,
+  });
 
   if (!open) return null;
 
@@ -120,18 +129,24 @@ export function WorldExportModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="world-export-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4"
-      onClick={() => {
-        if (!recording) onClose();
-      }}
-    >
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-4">
+      <button
+        type="button"
+        tabIndex={-1}
+        disabled={recording}
+        aria-label="Close export dialog backdrop"
+        className="fixed inset-0 bg-slate-950/65 cursor-default"
+        onClick={() => {
+          if (!recording) onClose();
+        }}
+      />
       <div
-        className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-900 max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="world-export-title"
+        className="relative z-10 w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-900 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-start justify-between gap-4">
           <div>

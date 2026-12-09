@@ -728,10 +728,10 @@ export function WorldDock({
                             actorSource: e.target.value as CastActorSource,
                           })
                         }
-                        className={`h-8 px-2 text-xs rounded-lg border outline-none ${
+                        className={`h-8 px-2 text-xs rounded-lg border ${
                           isDarkSky
-                            ? 'bg-[#11141b] border-slate-700 text-slate-100'
-                            : 'bg-white border-slate-300 text-slate-900'
+                            ? 'bg-[#11141b] border-slate-700 text-slate-100 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                            : 'bg-white border-slate-300 text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                         }`}
                       >
                         {ACTOR_SOURCE_OPTIONS.map((opt) => (

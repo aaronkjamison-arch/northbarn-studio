@@ -587,6 +587,8 @@ export function TeaRide3DStageCards({
           <div>
             <canvas
               ref={masterCanvasRef}
+              role="img"
+              aria-label="Three.js 3D cinema stage preview"
               data-testid="tea-ride-3d-master-canvas"
               width={920}
               height={420}

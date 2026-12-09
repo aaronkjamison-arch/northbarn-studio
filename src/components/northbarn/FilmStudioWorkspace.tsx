@@ -1932,6 +1932,7 @@ export function FilmStudioWorkspace({
                         ref={songUploadInputRef}
                         type="file"
                         accept=".mp3,.flac,.wav,.ogg,.m4a,audio/*"
+                        aria-label="Upload song audio file"
                         hidden
                         onChange={(e) => {
                           const file = e.target.files?.[0];
@@ -2187,6 +2188,8 @@ export function FilmStudioWorkspace({
               <div className="pt-3 space-y-3">
                 <canvas
                   ref={teaCanvasRef}
+                  role="img"
+                  aria-label="Tea Ride 4-stem audio highway beat visualization"
                   width={720}
                   height={138}
                   className="w-full h-32 rounded-lg border border-[#252530] bg-[#09090B]"
@@ -2486,6 +2489,7 @@ export function FilmStudioWorkspace({
                   ref={vaultFileRef}
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
+                  aria-label="Upload reference sheet image to vault"
                   hidden
                   data-testid="film-vault-image-input"
                   onChange={(e) => {
@@ -2902,6 +2906,8 @@ export function FilmStudioWorkspace({
                   />
                   <canvas
                     ref={drawCanvasRef}
+                    role="img"
+                    aria-label="Stage 3 draw-over-frame blocking annotation canvas"
                     width={800}
                     height={450}
                     onClick={handleCanvasAnnotationClick}

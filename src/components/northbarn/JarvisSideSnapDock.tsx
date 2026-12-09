@@ -725,6 +725,7 @@ export function JarvisSideSnapDock({
                     ref={fileInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp,video/mp4,video/webm"
+                    aria-label="Attach reference images or short videos for Jarvis"
                     multiple
                     hidden
                     onChange={(e) => {
