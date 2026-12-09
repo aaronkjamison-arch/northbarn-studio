@@ -9,8 +9,10 @@ import {
   createAudioSnapshotPlayheadHandler,
   createFilmPlayheadStore,
   getPlayheadSec,
+  resolveActiveBeatNumberForPlayhead,
   setPlayheadSec,
   subscribe,
+  useFilmActiveBeatNumber,
   useFilmPlayheadSec,
 } from './filmPlayheadStore';
 import {
@@ -375,7 +377,65 @@ test('TeaRide3DStageCards renders locked style titles without Shot Pack builds a
     'FilmStudioWorkspace must route StudioAudioPlayer snapshots through createAudioSnapshotPlayheadHandler'
   );
   assert.ok(
+    filmWorkspaceSource.includes('useFilmActiveBeatNumber(room.filmScenes)'),
+    'FilmStudioWorkspace must derive currentBeatFromPlayhead via quantized useFilmActiveBeatNumber'
+  );
+  assert.ok(
     filmWorkspaceSource.includes('buildRunPodAntigravityShotPack(room,'),
     'FilmStudioWorkspace must keep buildRunPodAntigravityShotPack for explicit Shot Pack export/queue actions'
   );
+});
+
+test('resolveActiveBeatNumberForPlayhead and useFilmActiveBeatNumber quantize 12-beat transitions and guard stale-project audio commits', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+  const scenes = initial.studios.film.filmScenes;
+
+  assert.equal(resolveActiveBeatNumberForPlayhead(scenes, -2), 1);
+  assert.equal(resolveActiveBeatNumberForPlayhead(scenes, 0), 1);
+  assert.equal(resolveActiveBeatNumberForPlayhead(scenes, 14.99), 1);
+  assert.equal(resolveActiveBeatNumberForPlayhead(scenes, 15.0), 2);
+  assert.equal(resolveActiveBeatNumberForPlayhead(scenes, 120.5), 9);
+  assert.equal(resolveActiveBeatNumberForPlayhead(scenes, 179.9), 12);
+
+  const customStore = createFilmPlayheadStore(31.2);
+  function BeatProbe() {
+    const beatNum = useFilmActiveBeatNumber(scenes, customStore);
+    return React.createElement('span', null, `beat=${beatNum}`);
+  }
+  assert.equal(
+    renderToStaticMarkup(React.createElement(BeatProbe)),
+    '<span>beat=3</span>'
+  );
+
+  // Stale-project audio snapshots after a project switch must never clobber the new project's playhead or commit
+  let activeProjectId = 'where_starlight_falls';
+  const playheadStore = createFilmPlayheadStore(0);
+  const commits: number[] = [];
+  const handler = createAudioSnapshotPlayheadHandler({
+    setPlayhead: playheadStore.setPlayheadSec,
+    getActiveProjectId: () => activeProjectId,
+    onCommitPlayhead: (sec) => commits.push(sec),
+  });
+
+  handler(
+    makeAudioSnapshot({
+      projectId: 'where_starlight_falls',
+      isPlaying: true,
+      currentTimeSec: 48.2,
+    })
+  );
+  assert.equal(playheadStore.getPlayheadSec(), 48.2);
+
+  // Simulate switching projects to Harmonic Frequencies (playhead = 6s) before old player pauses
+  activeProjectId = 'harmonic_frequencies';
+  playheadStore.setPlayheadSec(6);
+  handler(
+    makeAudioSnapshot({
+      projectId: 'where_starlight_falls',
+      isPlaying: false,
+      currentTimeSec: 48.2,
+    })
+  );
+  assert.equal(playheadStore.getPlayheadSec(), 6);
+  assert.deepEqual(commits, []);
 });

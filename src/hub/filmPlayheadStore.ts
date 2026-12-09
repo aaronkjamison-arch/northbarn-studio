@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import type { StudioAudioPlayerSnapshot } from './studioAudioPlayer';
 
 export type PlayheadListener = () => void;
@@ -65,6 +65,45 @@ export function useFilmPlayheadSec(): number {
   return useSyncExternalStore(subscribe, getPlayheadSec, getPlayheadSec);
 }
 
+export interface PlayheadBeatWindow {
+  beatNumber: number;
+  startSec: number;
+  endSec: number;
+}
+
+export function resolveActiveBeatNumberForPlayhead(
+  filmScenes: readonly PlayheadBeatWindow[],
+  playheadSec: number
+): number {
+  const cleanSec = sanitizePlayheadSec(playheadSec) ?? 0;
+  const match =
+    filmScenes.find(
+      (sc) => cleanSec >= sc.startSec && cleanSec < sc.endSec
+    ) ?? filmScenes[0];
+  return match?.beatNumber ?? 1;
+}
+
+/**
+ * Quantized beat-number selector over filmPlayheadStore.
+ * Returns a primitive integer beatNumber so components that display the active
+ * 15s scene card only re-render on beat boundaries (zero 10 Hz / 8 Hz churn).
+ */
+export function useFilmActiveBeatNumber(
+  filmScenes: readonly PlayheadBeatWindow[],
+  store: FilmPlayheadStore = defaultFilmPlayheadStore
+): number {
+  const getBeatSnapshot = useCallback(
+    () =>
+      resolveActiveBeatNumberForPlayhead(filmScenes, store.getPlayheadSec()),
+    [filmScenes, store]
+  );
+  return useSyncExternalStore(
+    store.subscribe,
+    getBeatSnapshot,
+    getBeatSnapshot
+  );
+}
+
 /**
  * Compares all non-playhead metadata fields on StudioAudioPlayerSnapshot so
  * 100ms currentTimeSec ticks do not trigger React state updates on parent components.
@@ -97,19 +136,33 @@ export function areAudioSnapshotMetaFieldsEqual(
  */
 export function createAudioSnapshotPlayheadHandler(options: {
   setPlayhead: (sec: number) => void;
-  onCommitPlayhead: (sec: number) => void;
+  onCommitPlayhead: (sec: number, snap: StudioAudioPlayerSnapshot) => void;
   onMetaSnapshot?: (snap: StudioAudioPlayerSnapshot) => void;
+  getActiveProjectId?: () => string;
 }): (snap: StudioAudioPlayerSnapshot) => void {
   let wasPlaying = false;
   let lastMetaSnap: StudioAudioPlayerSnapshot | null = null;
 
   return (snap: StudioAudioPlayerSnapshot) => {
+    const activeProjectId = options.getActiveProjectId?.();
+    const isStaleProject = Boolean(
+      activeProjectId && snap.projectId && snap.projectId !== activeProjectId
+    );
+
     if (
+      !isStaleProject &&
       options.onMetaSnapshot &&
       (!lastMetaSnap || !areAudioSnapshotMetaFieldsEqual(lastMetaSnap, snap))
     ) {
       lastMetaSnap = snap;
       options.onMetaSnapshot(snap);
+    }
+
+    if (isStaleProject) {
+      if (!snap.isPlaying) {
+        wasPlaying = false;
+      }
+      return;
     }
 
     const nextPlayheadSec = Number(snap.currentTimeSec.toFixed(2));
@@ -119,7 +172,7 @@ export function createAudioSnapshotPlayheadHandler(options: {
     } else if (wasPlaying) {
       wasPlaying = false;
       options.setPlayhead(nextPlayheadSec);
-      options.onCommitPlayhead(nextPlayheadSec);
+      options.onCommitPlayhead(nextPlayheadSec, snap);
     }
   };
 }

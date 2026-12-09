@@ -309,11 +309,29 @@ export function TeaRide3DStageCards({
   bpmRef.current = room.bpm;
   const durationSecRef = useRef<number>(room.durationSec);
   durationSecRef.current = room.durationSec;
+  const activeProjectIdRef = useRef<string>(room.activeProjectId);
+  activeProjectIdRef.current = room.activeProjectId;
+  const roomPlayheadSecRef = useRef<number>(room.playheadSec);
+  roomPlayheadSecRef.current = room.playheadSec;
+  const expectedRoomPlayheadRef = useRef<number>(room.playheadSec);
   const onSeekPlayheadRef = useRef(onSeekPlayhead);
   onSeekPlayheadRef.current = onSeekPlayhead;
 
   const [stagePlaying, setStagePlaying] = useState(false);
   const [recordingWebm, setRecordingWebm] = useState(false);
+
+  const prevProjectIdRef = useRef<string>(room.activeProjectId);
+  useEffect(() => {
+    if (prevProjectIdRef.current !== room.activeProjectId) {
+      prevProjectIdRef.current = room.activeProjectId;
+      setStagePlaying(false);
+    }
+  }, [room.activeProjectId]);
+
+  const handleStageSeek = useCallback((sec: number) => {
+    expectedRoomPlayheadRef.current = sec;
+    onSeekPlayheadRef.current(sec);
+  }, []);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [busyCriticBeat, setBusyCriticBeat] = useState<number | null>(null);
   const [busyDispatchBeat, setBusyDispatchBeat] = useState<number | null>(null);
@@ -428,16 +446,24 @@ export function TeaRide3DStageCards({
   const isStageAdvancing = stagePlaying || recordingWebm;
   useEffect(() => {
     if (!isStageAdvancing) return;
+    const startedProjectId = activeProjectIdRef.current;
+    expectedRoomPlayheadRef.current = roomPlayheadSecRef.current;
     const timer = window.setInterval(() => {
+      if (activeProjectIdRef.current !== startedProjectId) return;
       const durationSec = Math.max(1, durationSecRef.current);
       const next = Number(((getPlayheadSec() + 0.25) % durationSec).toFixed(2));
       setPlayheadSec(next);
     }, 125);
     return () => {
       window.clearInterval(timer);
-      onSeekPlayheadRef.current(getPlayheadSec());
+      if (
+        activeProjectIdRef.current === startedProjectId &&
+        Object.is(roomPlayheadSecRef.current, expectedRoomPlayheadRef.current)
+      ) {
+        onSeekPlayheadRef.current(getPlayheadSec());
+      }
     };
-  }, [isStageAdvancing]);
+  }, [isStageAdvancing, room.activeProjectId]);
 
   const handleResnapSingleBeat = (scene: FilmSceneBlockCard) => {
     const ctrl = controllerRef.current;
@@ -512,6 +538,9 @@ export function TeaRide3DStageCards({
     }
 
     try {
+      const startBeatNumber =
+        findActiveSceneForPlayhead(scenesRef.current, getPlayheadSec())
+          ?.beatNumber ?? 1;
       const stream = canvas.captureStream(24);
       const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
         ? 'video/webm;codecs=vp9'
@@ -523,21 +552,18 @@ export function TeaRide3DStageCards({
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
       recorder.onstop = () => {
-        const activeBeat =
-          findActiveSceneForPlayhead(scenesRef.current, getPlayheadSec())
-            ?.beatNumber ?? 1;
         const blob = new Blob(chunks, { type: 'video/webm' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `where-starlight-falls-tea-ride-3d-beat-${activeBeat}.webm`;
+        a.download = `where-starlight-falls-tea-ride-3d-beat-${startBeatNumber}.webm`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1500);
         setRecordingWebm(false);
         setStatusBanner(
-          `Downloaded Video #1 Tea-Ride 3D Music Video clip (.WebM) for Beat ${activeBeat}.`
+          `Downloaded Video #1 Tea-Ride 3D Music Video clip (.WebM) for Beat ${startBeatNumber}.`
         );
       };
 
@@ -790,7 +816,7 @@ export function TeaRide3DStageCards({
 
           <TeaRideBeatJumpStrip
             filmScenes={room.filmScenes}
-            onSeekPlayhead={onSeekPlayhead}
+            onSeekPlayhead={handleStageSeek}
           />
         </div>
 
@@ -867,7 +893,7 @@ export function TeaRide3DStageCards({
                 <button
                   type="button"
                   onClick={() => {
-                    onSeekPlayhead(scene.startSec + 0.2);
+                    handleStageSeek(scene.startSec + 0.2);
                     setStagePlaying(true);
                   }}
                   className="absolute bottom-2.5 right-2.5 min-h-[32px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors"

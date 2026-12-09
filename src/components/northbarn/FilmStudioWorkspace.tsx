@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   buildRunPodAntigravityShotPack,
   createInitialNorthBarnMultiStudioState,
@@ -41,6 +47,7 @@ import {
   createAudioSnapshotPlayheadHandler,
   getPlayheadSec,
   setPlayheadSec,
+  useFilmActiveBeatNumber,
   useFilmPlayheadSec,
 } from '../../hub/filmPlayheadStore';
 import { StudioPageShell } from './StudioPageShell';
@@ -197,6 +204,9 @@ const STAGE2_QUICK_ANGLES = [
   'Reverse Angle',
   '3-View Turnaround Sheet',
 ] as const;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function formatTimecode(sec: number): string {
   const clean = Math.max(0, Math.round(sec));
@@ -539,6 +549,8 @@ export function FilmStudioWorkspace({
   const audioPlayerRef = useRef<StudioAudioPlayer | null>(null);
   const onUpdateRoomRef = useRef(onUpdateRoom);
   onUpdateRoomRef.current = onUpdateRoom;
+  const activeProjectIdRef = useRef(room.activeProjectId);
+  activeProjectIdRef.current = room.activeProjectId;
 
   const stageDef =
     STUDIO_STAGE_DEFINITIONS.film.find((s) => s.stage === room.activeStage) ??
@@ -551,10 +563,10 @@ export function FilmStudioWorkspace({
     .filter((v) => v.pinnedToWorldBible)
     .slice(0, 4);
 
+  const activeBeatNumber = useFilmActiveBeatNumber(room.filmScenes);
   const currentBeatFromPlayhead =
-    room.filmScenes.find(
-      (sc) => room.playheadSec >= sc.startSec && room.playheadSec < sc.endSec
-    ) ?? room.filmScenes[0];
+    room.filmScenes.find((sc) => sc.beatNumber === activeBeatNumber) ??
+    room.filmScenes[0];
 
   // Check RunPod state (not_configured / unreachable / connected) with the real reason.
   // No secret keys are exposed to the client.
@@ -609,10 +621,10 @@ export function FilmStudioWorkspace({
     };
   }, []);
 
-  // Keep external playhead store synced with external room.playheadSec updates (mount, project switch, seek)
-  useEffect(() => {
+  // Keep external playhead store synced before child mount effects on mount, project switch, and external seeks
+  useIsomorphicLayoutEffect(() => {
     setPlayheadSec(room.playheadSec);
-  }, [room.playheadSec]);
+  }, [room.activeProjectId, room.playheadSec]);
 
   // Real Web Audio 4-stem & master playback controller (zero fake oscillators)
   useEffect(() => {
@@ -620,6 +632,7 @@ export function FilmStudioWorkspace({
     audioPlayerRef.current = player;
     const handleAudioSnapshot = createAudioSnapshotPlayheadHandler({
       setPlayhead: setPlayheadSec,
+      getActiveProjectId: () => activeProjectIdRef.current,
       onCommitPlayhead: (playheadSec) => {
         onUpdateRoomRef.current({ playheadSec });
       },
@@ -629,9 +642,18 @@ export function FilmStudioWorkspace({
     });
     const unsubscribe = player.subscribe(handleAudioSnapshot);
     return () => {
+      const lastSnap = player.getSnapshot();
       unsubscribe();
       player.dispose();
       audioPlayerRef.current = null;
+      if (
+        lastSnap.isPlaying &&
+        (!lastSnap.projectId || lastSnap.projectId === activeProjectIdRef.current)
+      ) {
+        const settledSec = Number(lastSnap.currentTimeSec.toFixed(2));
+        setPlayheadSec(settledSec);
+        onUpdateRoomRef.current({ playheadSec: settledSec });
+      }
     };
   }, []);
 
@@ -641,6 +663,10 @@ export function FilmStudioWorkspace({
     if (!player) return;
     let cancelled = false;
     setAudioErrorBanner(null);
+    if (player.getSnapshot().isPlaying) {
+      player.pause();
+    }
+    setPlayheadSec(room.playheadSec);
 
     fetch(`/api/media/${encodeURIComponent(room.activeProjectId)}/manifest`)
       .then(async (r) => {
