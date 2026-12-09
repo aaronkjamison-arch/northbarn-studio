@@ -83,15 +83,22 @@ Emit ordered `{ tool, args, reason }` steps via `POST /api/agent-drive`:
 - `PUT /api/hub/entities/:id` & `POST /api/hub/entities/batch` & `DELETE /api/hub/entities/:id` — Upsert/delete Continuity Vault sheets.
 - `PUT /api/hub/memories/:id` & `DELETE /api/hub/memories/:id` — Upsert/delete permanent Jarvis rules, notes, and chat turns.
 
-### 3D Synthesis, Pair Runtime & Jarvis Crew (Zero-Fallback Local Ollama)
-- **Strict Zero-Fallback Policy:** All AI synthesis, driver, and Jarvis endpoints run exclusively against local Ollama (`OLLAMA_TEXT_MODEL=qwen3:14b`, `OLLAMA_VISION_MODEL=qwen3-vl:8b` on `127.0.0.1:11434`). If Ollama is unreachable, a model is missing, JSON is malformed, or a Wire payload fails structural validation, endpoints stop and return an explicit `4xx`/`5xx` error without silent fallbacks.
-- `GET /api/ai/status` — Probe local Ollama reachability, required models (`qwen3:14b`, `qwen3-vl:8b`), and currently loaded VRAM models (`200` ready / `503` missing or offline).
-- `POST /api/ai/unload` — Unload active local Ollama models from VRAM (`keep_alive: 0`) and return remaining loaded models.
-- `POST /api/agent-drive` — Compile director prompt + Ground-Truth Bus state into guarded `LiveToolName` steps (`422` if zero valid steps).
-- `POST /api/synthesize` (`SMG-Wire`, supports vision trace via `qwen3-vl:8b`), `POST /api/synthesize-world` (`SWG-Wire`), `POST /api/synthesize-game` (`SPG-Wire`), `POST /api/synthesize-ecs` (`ECS-Wire`, fails closed `422` on failed 3-second playability audit).
-- `POST /api/jarvis/plan-video` — 12-Beat / 4-Act video blueprint synced to BPM.
-- `POST /api/jarvis/studio-chat` — Scoped co-director chat with isolated permanent rules (supports vision via `qwen3-vl:8b`).
-- `POST /api/jarvis/critic-scene` — Blind Continuity Critic (`qwen3:14b` calibrated rubric + deterministic 5-Lock audit).
+### 3D Synthesis, Pair Runtime & Jarvis Crew
+- **Jarvis Co-Director Chat (`POST /api/jarvis/studio-chat`) — Signed-In Antigravity CLI (`agy` / `agy.exe`) Carbon + Propose-then-Apply:**
+  - Routed exclusively through `src/hub/agyCliRouter.ts` (`runAgyJsonTurn`, default model `gemini-4-carbon-high`, `0 MB` local GPU VRAM) — **NOT** local Ollama `qwen3-vl:8b`.
+  - Spawns `agy` / `agy.exe` via `child_process.spawn(..., { shell: false })` with NDJSON over stdin/stdout (`--disable-slash-commands --model gemini-4-carbon-high --input-format stream-json --output-format stream-json`), isolated temp directory `--json-schema`, magic-byte validated PNG/JPEG/WEBP image staging (`<= 6 MB`) via `--add-dir`, hard timeout kill (`504`), fail-closed `422`/`502`/`503`/`504` errors (zero silent fallbacks), and temp conversation cleanup (`agy conversations clean -y <id>`).
+  - **Propose-then-Apply Board Gate (`src/App.tsx` + `src/components/northbarn/JarvisSideSnapDock.tsx`):** `POST /api/jarvis/studio-chat` never silently mutates studio state. Structured outputs (`updatedConceptText`, `memoryToSave`, `newContinuityEntity`, `scenePatch`) appear in a `Pending Board Proposal (Not Saved Yet)` card with explicit **Apply Proposal** / **Dismiss** buttons; `studio_rooms`, `continuity_entities`, and pinned `rule`/`note` rows only write to SQLite when Aaron clicks **Apply Proposal**.
+- **Antigravity CLI (`agy.exe --help`) Lock Flags:**
+  - Verified lock/isolation flags supported by `agy.exe`: `--sandbox`, `--mode plan`, `--agent research`, `--print-timeout`.
+  - **CRITICAL:** `agy.exe` has **NO `--allowed-tools` flag**. Never pass `--allowed-tools` to `agy` / `agy.exe`; use the supported lock flags above together with isolated temp working directories and `--json-schema`.
+- **Remaining Synthesis, Driver & Critic Routes (Zero-Fallback Local Ollama):**
+  - `GET /api/ai/status` — Probe local Ollama reachability, required models (`OLLAMA_TEXT_MODEL=qwen3:14b`, `OLLAMA_VISION_MODEL=qwen3-vl:8b` on `127.0.0.1:11434`), and currently loaded VRAM models (`200` ready / `503` missing or offline).
+  - `POST /api/ai/unload` — Unload active local Ollama models from VRAM (`keep_alive: 0`) and return remaining loaded models.
+  - `POST /api/agent-drive` — Compile director prompt + Ground-Truth Bus state into guarded `LiveToolName` steps (`422` if zero valid steps).
+  - `POST /api/synthesize` (`SMG-Wire`, supports vision trace via `qwen3-vl:8b`), `POST /api/synthesize-world` (`SWG-Wire`), `POST /api/synthesize-game` (`SPG-Wire`), `POST /api/synthesize-ecs` (`ECS-Wire`, fails closed `422` on failed 3-second playability audit).
+  - `POST /api/jarvis/plan-video` — 12-Beat / 4-Act video blueprint synced to BPM.
+  - `POST /api/jarvis/critic-scene` — Blind Continuity Critic (`qwen3:14b` calibrated rubric + deterministic 5-Lock audit).
+  - If Ollama is unreachable, a model is missing, JSON is malformed, or a Wire payload fails structural validation, endpoints stop and return an explicit `4xx`/`5xx` error without silent fallbacks.
 
 ### RunPod 48 GB & Headless ComfyUI (`:8188`) Bridge
 - `GET /api/cloud-gpu/config`, `POST /api/cloud-gpu/probe`, `POST /api/cloud-gpu/free-vram`, `POST /api/cloud-gpu/submit`, `POST /api/cloud-gpu/status`, `POST /api/cloud-gpu/download-output`.
@@ -113,10 +120,32 @@ Emit ordered `{ tool, args, reason }` steps via `POST /api/agent-drive`:
 
 ---
 
-## 7. Verification Commands Before Committing Changes
+## 7. World Bible Protection, Asset Integrity & 3D/Sim Quality Floors
+
+### *Where Starlight Falls* World Bible Protection (Enforced in CI)
+- **Never edit or delete *Where Starlight Falls* World Bible files or canonical rules.** Protected artifacts include:
+  - The 6 canonical visual assets in `src/assets/images/`: `cast_aiyla_singer_1796693438851.jpg`, `cast_twilight_ranger_1796693442353.jpg`, `misty_shoreline_chorus_1796693438790.jpg`, `prop_amber_lantern_1796693440487.jpg`, `starlight_clearing_hero_1796693436652.jpg`, and `starlight_crown_bridge_1796693438004.jpg`.
+  - The 6 Hard World Bible Rules in `server.ts` (`Hard World Bible Rules:`) and the 12-beat canon (`WHERE_STARLIGHT_FALLS_12_BEATS`) in `src/hub/northBarnStudioStore.ts`.
+  - Any repository file matching `world-bible` / `world_bible` / `where-starlight-falls`.
+  - `.github/workflows/ci.yml` enforces a World Bible diff gate on `pull_request` and `push` that fails CI if any protected World Bible file or canonical block is modified or deleted.
+- **Never recreate missing catalog or asset files:** If an expected catalog entry, reference image, or disk media file is missing, surface an honest empty/missing state or explicit error (`No Audio on Disk`, `404`/`503`) instead of fabricating, regenerating, or stubbing placeholder files.
+
+### 3D & Simulation Performance Quality Floors
+- **Never shrink the `256³` SDF grid** (`effectiveGridResolution >= 256` in `src/engine/characterForge/organicSdfMesher.ts`).
+- **Never drop the `~60k` triangle budget** (`targetTriangles: 60000` default / `40k–80k` hero envelope in `src/engine/characterForge/characterForgeApi.ts`).
+- **Never cut PBD cloth simulation steps or iterations** (`src/engine/characterForge/humanoidRigAndPhysics.ts`).
+- **Zero-Regression Verification:** Every performance optimization must preserve **`0` Khronos `glTF-Validator` errors** (`numErrors === 0`) and **identical deterministic simulation outcomes** (60Hz HBHL rigid-body physics, 12-future time-travel ring buffer, and ECS playability audit), verified via `npm test` and `npm run bench`.
+
+### UI & Accessibility Design System
+- Follow root **[`DESIGN.md`](./DESIGN.md)** for all UI, theme, and accessibility work — Dual-Theme tokens (`#0B0E14` dark, `#F4F5F7` light, `#F59E0B` amber accent), `>= 44×44px` tap targets, `>= 40%` breathing room, Ruskin luminance `<= 0.84`, flash rate `<= 3.0 Hz`, `prefers-reduced-motion`, high-contrast `focus-visible` rings (never bare `outline-none`), and `useDialogA11y` for all modals/drawers.
+
+---
+
+## 8. Verification Commands Before Committing Changes
 
 ```bash
 npm run lint
 npm test
 npm run build
+npm run bench
 ```
