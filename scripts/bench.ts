@@ -1,0 +1,174 @@
+import {
+  buildCharacterForgeGlb,
+  ELVEN_QUEEN_SAMPLE_SPEC,
+} from '../src/engine/characterForge/characterForgeApi';
+import { SEED_ARCHETYPES } from '../src/engine/archetypes';
+import { compileSemanticGenome } from '../src/engine/meshCompiler';
+import { DEFAULT_LATENT_MODULATORS } from '../src/engine/semanticGenome';
+import { DEFAULT_TRAINED_POLICY } from '../src/physics-engine/aiTrainer';
+import { GAME_TEMPLATES } from '../src/physics-engine/spgWire';
+import {
+  forkParallelFutures,
+  TimelineRecorder,
+} from '../src/physics-engine/timeTravelRuntime';
+
+interface BenchmarkResult {
+  name: string;
+  metricLabel: string;
+  measuredMs: number;
+  targetMs: number;
+  withinTarget: boolean;
+  details: string;
+  samplesMs?: number[];
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]!
+    : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+function formatMs(ms: number): string {
+  return `${ms.toFixed(2)} ms`;
+}
+
+async function benchHeroCharacterForge(): Promise<BenchmarkResult> {
+  const targetMs = 5000;
+  const t0 = performance.now();
+  const built = await buildCharacterForgeGlb({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    preferCpuBackend: true,
+  });
+  const elapsedMs = performance.now() - t0;
+
+  if (!built.report.gltfValidation.valid || built.glbBytes.byteLength === 0) {
+    throw new Error('Hero Character Forge benchmark produced an invalid GLB');
+  }
+
+  return {
+    name: 'Hero Character Forge Build Time',
+    metricLabel: 'build',
+    measuredMs: elapsedMs,
+    targetMs,
+    withinTarget: elapsedMs <= targetMs,
+    details: `${built.report.triangleCount.toLocaleString()} tris, ${built.report.boneCount} bones, ${built.report.clipCount} clips, ${(built.glbBytes.byteLength / (1024 * 1024)).toFixed(2)} MB GLB (0 glTF errors)`,
+  };
+}
+
+function benchLoom3dSeedArchetypes(): BenchmarkResult {
+  const targetMs = 80;
+  const iterations = 5;
+  const samplesMs: number[] = [];
+  let totalTriangles = 0;
+
+  for (let i = 0; i < iterations; i++) {
+    let iterTriangles = 0;
+    const t0 = performance.now();
+    for (const arch of SEED_ARCHETYPES) {
+      const compiled = compileSemanticGenome(
+        arch,
+        DEFAULT_LATENT_MODULATORS,
+        'hybrid'
+      );
+      iterTriangles += compiled.totalTriangles;
+    }
+    const elapsedMs = performance.now() - t0;
+    samplesMs.push(elapsedMs);
+    totalTriangles = iterTriangles;
+  }
+
+  if (totalTriangles <= 0) {
+    throw new Error('Loom 3D Seed Archetypes benchmark compiled 0 triangles');
+  }
+
+  const medianMs = median(samplesMs);
+  return {
+    name: 'Loom 3D Seed Archetypes Compile Time',
+    metricLabel: `median of ${iterations}x`,
+    measuredMs: medianMs,
+    targetMs,
+    withinTarget: medianMs <= targetMs,
+    samplesMs,
+    details: `${SEED_ARCHETYPES.length} archetypes (${totalTriangles.toLocaleString()} total tris/iter), runs: [${samplesMs.map((v) => v.toFixed(2)).join(', ')}] ms`,
+  };
+}
+
+function benchGameStudioForkLatency(): BenchmarkResult {
+  const targetMs = 35;
+  const iterations = 5;
+  const hockey = structuredClone(GAME_TEMPLATES[0]);
+  const recorder = new TimelineRecorder();
+  const snap = recorder.seedWithLiveBurst(
+    hockey,
+    DEFAULT_TRAINED_POLICY,
+    'u14',
+    2.5
+  );
+  const currentIndex = recorder.getMeta().currentIndex;
+
+  const samplesMs: number[] = [];
+  let branchCount = 0;
+  let totalSimulatedTicks = 0;
+
+  for (let i = 0; i < iterations; i++) {
+    const t0 = performance.now();
+    const report = forkParallelFutures(
+      snap,
+      currentIndex,
+      hockey,
+      DEFAULT_TRAINED_POLICY,
+      'u14',
+      2.5
+    );
+    const elapsedMs = performance.now() - t0;
+    samplesMs.push(elapsedMs);
+    branchCount = report.branches.length;
+    totalSimulatedTicks = report.totalSimulatedTicks;
+  }
+
+  if (branchCount !== 12) {
+    throw new Error(
+      `Game Studio 12-Future Fork benchmark expected 12 branches, got ${branchCount}`
+    );
+  }
+
+  const medianMs = median(samplesMs);
+  return {
+    name: 'Game Studio 12-Future Fork Latency',
+    metricLabel: `median of ${iterations}x`,
+    measuredMs: medianMs,
+    targetMs,
+    withinTarget: medianMs <= targetMs,
+    samplesMs,
+    details: `${branchCount} branches (${totalSimulatedTicks.toLocaleString()} sim ticks/fork), runs: [${samplesMs.map((v) => v.toFixed(2)).join(', ')}] ms`,
+  };
+}
+
+async function main(): Promise<void> {
+  console.log('=== NorthBarn Studio — Optimize System Performance Benchmarks ===\n');
+
+  const results: BenchmarkResult[] = [
+    await benchHeroCharacterForge(),
+    benchLoom3dSeedArchetypes(),
+    benchGameStudioForkLatency(),
+  ];
+
+  for (const r of results) {
+    const status = r.withinTarget ? 'PASS' : 'OVER TARGET';
+    console.log(`[${status}] ${r.name}`);
+    console.log(
+      `  Measured (${r.metricLabel}): ${formatMs(r.measuredMs)}  |  Target: <= ${r.targetMs} ms`
+    );
+    console.log(`  Details: ${r.details}\n`);
+  }
+
+  const passCount = results.filter((r) => r.withinTarget).length;
+  console.log(
+    `Summary: ${passCount}/${results.length} benchmarks within target threshold.`
+  );
+}
+
+await main();
