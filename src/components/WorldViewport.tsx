@@ -78,6 +78,69 @@ import {
   type RendererBackendPreference,
   type WebGpuProbeReport,
 } from '../engine/webgpuEngine';
+import {
+  isEditableTarget,
+  isInteractiveControlTarget,
+  useKeyboardShortcuts,
+  type KeyboardShortcutMode,
+} from '../hooks/useKeyboardShortcuts';
+
+const PLAYTEST_LETTER_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const PLAYTEST_ARROW_CODES = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+]);
+const PLAYTEST_MODIFIER_CODES = new Set(['ShiftLeft', 'ShiftRight']);
+
+export interface PlaytestKeyEventLike {
+  code: string;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  defaultPrevented?: boolean;
+  target?: EventTarget | null;
+}
+
+export function shouldAcceptPlaytestKeyDown(
+  event: PlaytestKeyEventLike,
+  shortcutMode: KeyboardShortcutMode,
+  activeElement?: EventTarget | null
+): boolean {
+  if (event.defaultPrevented) return false;
+  if (
+    isEditableTarget(event.target ?? null) ||
+    isEditableTarget(activeElement ?? null)
+  ) {
+    return false;
+  }
+  if (
+    isInteractiveControlTarget(event.target ?? null) ||
+    isInteractiveControlTarget(activeElement ?? null)
+  ) {
+    return false;
+  }
+
+  if (PLAYTEST_LETTER_CODES.has(event.code)) {
+    if (event.ctrlKey || event.metaKey) return false;
+    if (shortcutMode === 'off') return false;
+    if (shortcutMode === 'alt-shift') {
+      return Boolean(event.altKey && event.shiftKey);
+    }
+    return !event.altKey;
+  }
+
+  if (
+    PLAYTEST_ARROW_CODES.has(event.code) ||
+    PLAYTEST_MODIFIER_CODES.has(event.code)
+  ) {
+    return true;
+  }
+
+  return false;
+}
 
 export type WorldCameraMode = 'orbit' | 'cinema' | 'playtest';
 export type BlockingPassMode =
@@ -388,6 +451,9 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
     filmPlayingRef.current = filmPlaying;
     const cameraModeRef = useRef(cameraMode);
     cameraModeRef.current = cameraMode;
+    const { mode: shortcutMode } = useKeyboardShortcuts();
+    const shortcutModeRef = useRef(shortcutMode);
+    shortcutModeRef.current = shortcutMode;
     const cinemaRef = useRef(cinema);
     cinemaRef.current = cinema;
     const liveActorsRef = useRef(liveActors);
@@ -1066,12 +1132,12 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
 
       const onKeyDown = (e: KeyboardEvent) => {
         if (cameraModeRef.current !== 'playtest') return;
-        const target = e.target as HTMLElement | null;
         if (
-          target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT')
+          !shouldAcceptPlaytestKeyDown(
+            e,
+            shortcutModeRef.current,
+            typeof document !== 'undefined' ? document.activeElement : null
+          )
         ) {
           return;
         }
@@ -1083,11 +1149,17 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         ctxRef.current?.keys.delete(e.code);
       };
 
+      const clearPlaytestKeys = () => {
+        ctxRef.current?.keys.clear();
+      };
+
       renderer.domElement.addEventListener('pointerdown', onPointerDown);
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onPointerUp);
       window.addEventListener('keydown', onKeyDown);
       window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', clearPlaytestKeys);
+      document.addEventListener('visibilitychange', clearPlaytestKeys);
 
       const onContextLost = (e: Event) => {
         e.preventDefault();
@@ -1189,6 +1261,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         window.removeEventListener('pointerup', onPointerUp);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', clearPlaytestKeys);
+        document.removeEventListener('visibilitychange', clearPlaytestKeys);
         renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
         renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
         controls.dispose();

@@ -52,6 +52,7 @@ import type {
 } from '../world/worldGenome';
 import { evolveWorldVariants, type WorldVariant } from '../world/worldLatent';
 import { LatentWorldPad } from './LatentWorldPad';
+import { Accessible2DPad } from './a11y/Accessible2DPad';
 import { FilmDirectorPanel } from './FilmDirectorPanel';
 import type { FilmDirectorProject } from '../world/filmDirectorStudio';
 import type { BlockingPassMode } from './WorldViewport';
@@ -184,9 +185,7 @@ export function WorldDock({
   const [wireDraft, setWireDraft] = useState('');
   const [wireCopied, setWireCopied] = useState(false);
   const [busyMarkGlbId, setBusyMarkGlbId] = useState<string | null>(null);
-  const floorSvgRef = useRef<SVGSVGElement | null>(null);
   const markGlbInputRef = useRef<HTMLInputElement | null>(null);
-  const draggingFloorRef = useRef(false);
 
   const econ = computeWorldTokenEconomy(world, compiled.totalTriangles);
 
@@ -267,18 +266,6 @@ export function WorldDock({
         : m
     );
     onChangeStageConfig({ ...stageConfig, marks: nextMarks });
-  };
-
-  const handleFloorPointer = (clientX: number, clientY: number) => {
-    const svg = floorSvgRef.current;
-    if (!svg || !selectedMark) return;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const nz = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-    const worldX = (nx * 2 - 1) * halfWidthM;
-    const worldZ = (nz * 2 - 1) * halfDepthM;
-    updateSelectedMark({ enabled: true, x: worldX, z: worldZ });
   };
 
   const sidebarTabs: { id: WorldDockTab; label: string }[] = [
@@ -508,133 +495,138 @@ export function WorldDock({
               {/* Interactive Top-Down (x, z) Floor-Plan Map + Selected Cast Mark Inspector */}
               <div className="flex flex-col gap-3.5">
                 {/* Interactive 2D Top-Down Architectural Floor Plan */}
-                <div className="flex items-center gap-3">
-                  <div className="shrink-0">
-                    <svg
-                      ref={floorSvgRef}
-                      viewBox="0 0 160 112"
-                      role="application"
-                      aria-label="Top-down architectural floor plan mark editor"
-                      onPointerDown={(e) => {
-                        draggingFloorRef.current = true;
-                        (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-                        handleFloorPointer(e.clientX, e.clientY);
-                      }}
-                      onPointerMove={(e) => {
-                        if (draggingFloorRef.current) {
-                          handleFloorPointer(e.clientX, e.clientY);
-                        }
-                      }}
-                      onPointerUp={() => {
-                        draggingFloorRef.current = false;
-                      }}
-                      className={`w-[160px] h-[112px] rounded-xl border cursor-crosshair select-none touch-none ${
-                        isDarkSky
-                          ? 'bg-[#0d1118] border-slate-700'
-                          : 'bg-slate-100 border-slate-300'
+                <div className="flex items-start gap-3">
+                  <div className="w-[160px] shrink-0">
+                    <Accessible2DPad
+                      groupLabel="Top-down architectural floor plan mark editor"
+                      padLabel={`Floor plan position for ${selectedMark.roleLabel}`}
+                      value={[selectedMark.x, selectedMark.z]}
+                      onChange={([x, z]) =>
+                        updateSelectedMark({ enabled: true, x, z })
+                      }
+                      xRange={[-halfWidthM, halfWidthM]}
+                      yRange={[-halfDepthM, halfDepthM]}
+                      xLabel="X (m)"
+                      yLabel="Z (m)"
+                      step={0.5}
+                      fineStep={0.1}
+                      largeStep={1.5}
+                      precision={1}
+                      invertY={false}
+                      isDark={isDarkSky}
+                      padTestId="world-dock-floor-plan-pad"
+                      valueText={`${selectedMark.roleLabel} floor position: X ${selectedMark.x.toFixed(1)} meters, Z ${selectedMark.z.toFixed(1)} meters`}
+                      padClassName={`w-[160px] h-[112px] rounded-xl border border-border-control cursor-crosshair select-none touch-none overflow-hidden ${
+                        isDarkSky ? 'bg-[#0d1118]' : 'bg-slate-100'
                       }`}
                     >
-                      {/* Room Walls (3 solid walls + open +Z camera fourth wall) */}
-                      <line
-                        x1="8"
-                        y1="8"
-                        x2="152"
-                        y2="8"
-                        stroke={isDarkSky ? '#64748b' : '#475569'}
-                        strokeWidth="2.5"
-                      />
-                      <line
-                        x1="8"
-                        y1="8"
-                        x2="8"
-                        y2="102"
-                        stroke={isDarkSky ? '#64748b' : '#475569'}
-                        strokeWidth="2.5"
-                      />
-                      <line
-                        x1="152"
-                        y1="8"
-                        x2="152"
-                        y2="102"
-                        stroke={isDarkSky ? '#64748b' : '#475569'}
-                        strokeWidth="2.5"
-                      />
-                      {/* Subtle center crosshairs */}
-                      <line
-                        x1="80"
-                        y1="10"
-                        x2="80"
-                        y2="100"
-                        stroke={isDarkSky ? '#1e293b' : '#cbd5e1'}
-                        strokeDasharray="3 3"
-                      />
-                      <line
-                        x1="10"
-                        y1="56"
-                        x2="150"
-                        y2="56"
-                        stroke={isDarkSky ? '#1e293b' : '#cbd5e1'}
-                        strokeDasharray="3 3"
-                      />
-                      <text
-                        x="80"
-                        y="106"
-                        textAnchor="middle"
-                        fill={isDarkSky ? '#94a3b8' : '#475569'}
-                        fontSize="8"
-                        fontFamily="monospace"
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 160 112"
+                        className="w-full h-full pointer-events-none"
                       >
-                        ▲ CAMERA (+Z)
-                      </text>
+                        {/* Room Walls (3 solid walls + open +Z camera fourth wall) */}
+                        <line
+                          x1="8"
+                          y1="8"
+                          x2="152"
+                          y2="8"
+                          stroke={isDarkSky ? '#64748b' : '#475569'}
+                          strokeWidth="2.5"
+                        />
+                        <line
+                          x1="8"
+                          y1="8"
+                          x2="8"
+                          y2="102"
+                          stroke={isDarkSky ? '#64748b' : '#475569'}
+                          strokeWidth="2.5"
+                        />
+                        <line
+                          x1="152"
+                          y1="8"
+                          x2="152"
+                          y2="102"
+                          stroke={isDarkSky ? '#64748b' : '#475569'}
+                          strokeWidth="2.5"
+                        />
+                        {/* Subtle center crosshairs */}
+                        <line
+                          x1="80"
+                          y1="10"
+                          x2="80"
+                          y2="100"
+                          stroke={isDarkSky ? '#1e293b' : '#cbd5e1'}
+                          strokeDasharray="3 3"
+                        />
+                        <line
+                          x1="10"
+                          y1="56"
+                          x2="150"
+                          y2="56"
+                          stroke={isDarkSky ? '#1e293b' : '#cbd5e1'}
+                          strokeDasharray="3 3"
+                        />
+                        <text
+                          x="80"
+                          y="106"
+                          textAnchor="middle"
+                          fill={isDarkSky ? '#94a3b8' : '#475569'}
+                          fontSize="8"
+                          fontFamily="monospace"
+                        >
+                          ▲ CAMERA (+Z)
+                        </text>
 
-                      {/* Cast Marks + Facing Direction Vectors */}
-                      {stageConfig.marks.map((mark) => {
-                        const px = 14 + ((mark.x / halfWidthM + 1) * 0.5) * 132;
-                        const py = 12 + ((mark.z / halfDepthM + 1) * 0.5) * 84;
-                        const yawRad = (mark.yawDeg * Math.PI) / 180;
-                        // +Z faces down in top-down SVG (+Y)
-                        const tipX = px + Math.sin(yawRad) * 11;
-                        const tipY = py + Math.cos(yawRad) * 11;
-                        const isSelected = mark.id === selectedMark.id;
-                        return (
-                          <g key={mark.id} opacity={mark.enabled ? 1 : 0.28}>
-                            {isSelected && (
+                        {/* Cast Marks + Facing Direction Vectors */}
+                        {stageConfig.marks.map((mark) => {
+                          const px = 14 + ((mark.x / halfWidthM + 1) * 0.5) * 132;
+                          const py = 12 + ((mark.z / halfDepthM + 1) * 0.5) * 84;
+                          const yawRad = (mark.yawDeg * Math.PI) / 180;
+                          // +Z faces down in top-down SVG (+Y)
+                          const tipX = px + Math.sin(yawRad) * 11;
+                          const tipY = py + Math.cos(yawRad) * 11;
+                          const isSelected = mark.id === selectedMark.id;
+                          return (
+                            <g key={mark.id} opacity={mark.enabled ? 1 : 0.28}>
+                              {isSelected && (
+                                <circle
+                                  cx={px}
+                                  cy={py}
+                                  r="10"
+                                  fill="none"
+                                  stroke={mark.badgeColorHex}
+                                  strokeWidth="1.5"
+                                />
+                              )}
+                              <line
+                                x1={px}
+                                y1={py}
+                                x2={tipX}
+                                y2={tipY}
+                                stroke={mark.badgeColorHex}
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                              />
                               <circle
                                 cx={px}
                                 cy={py}
-                                r="10"
-                                fill="none"
-                                stroke={mark.badgeColorHex}
-                                strokeWidth="1.5"
+                                r="5.2"
+                                fill={mark.badgeColorHex}
+                                stroke="#0b0e14"
+                                strokeWidth="1.2"
                               />
-                            )}
-                            <line
-                              x1={px}
-                              y1={py}
-                              x2={tipX}
-                              y2={tipY}
-                              stroke={mark.badgeColorHex}
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                            />
-                            <circle
-                              cx={px}
-                              cy={py}
-                              r="5.2"
-                              fill={mark.badgeColorHex}
-                              stroke="#0b0e14"
-                              strokeWidth="1.2"
-                            />
-                          </g>
-                        );
-                      })}
-                    </svg>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </Accessible2DPad>
                   </div>
 
                   <div className="flex flex-col gap-1 min-w-0">
                     <span className="text-xs font-semibold">Floor-Plan Map</span>
                     <span className={`text-[11px] leading-snug ${mutedText}`}>
-                      Click or drag map to place {selectedMark.roleLabel} in (x, z) space.
+                      Click, drag, or use arrow keys on the map to place {selectedMark.roleLabel} in (x, z) space.
                     </span>
                     <span className="text-[11px] font-mono-tabular text-[var(--color-accent-sky)]">
                       x={selectedMark.x.toFixed(1)}m · z={selectedMark.z.toFixed(1)}m

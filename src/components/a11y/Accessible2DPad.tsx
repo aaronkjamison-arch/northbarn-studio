@@ -111,6 +111,47 @@ export function resolveAccessible2DPadKey(
   }
 }
 
+export interface PointerRectLike {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function isClientPointInsideRect(
+  rect: PointerRectLike,
+  clientX: number,
+  clientY: number
+): boolean {
+  return (
+    clientX >= rect.left &&
+    clientX <= rect.right &&
+    clientY >= rect.top &&
+    clientY <= rect.bottom
+  );
+}
+
+export function resolveAccessible2DPadPointerUp(options: {
+  commitOnPointerClick: boolean;
+  pendingCommit: [number, number] | null;
+  rect: PointerRectLike | null;
+  clientX: number;
+  clientY: number;
+  upCoords: [number, number] | null;
+}): [number, number] | null {
+  const {
+    commitOnPointerClick,
+    pendingCommit,
+    rect,
+    clientX,
+    clientY,
+    upCoords,
+  } = options;
+  if (!commitOnPointerClick || !pendingCommit || !rect) return null;
+  if (!isClientPointInsideRect(rect, clientX, clientY)) return null;
+  return upCoords ?? pendingCommit;
+}
+
 export interface Accessible2DPadPreset {
   id: string;
   label: string;
@@ -184,6 +225,7 @@ export function Accessible2DPad({
 }: Accessible2DPadProps) {
   const padRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const pendingCommitRef = useRef<[number, number] | null>(null);
   const [coordsExpanded, setCoordsExpanded] = useState(
     defaultCoordinatesExpanded
   );
@@ -235,11 +277,13 @@ export function Accessible2DPad({
     draggingRef.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const next = mapPointerToCoords(e.clientX, e.clientY);
+    if (commitOnPointerClick) {
+      pendingCommitRef.current = next;
+      return;
+    }
+    pendingCommitRef.current = null;
     if (next) {
       onChange(next);
-      if (commitOnPointerClick && onCommit) {
-        onCommit(next);
-      }
     }
   };
 
@@ -250,6 +294,32 @@ export function Accessible2DPad({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pendingCommit = pendingCommitRef.current;
+    pendingCommitRef.current = null;
+    draggingRef.current = false;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    }
+    if (commitOnPointerClick && pendingCommit) {
+      const el = padRef.current;
+      const rect = el ? el.getBoundingClientRect() : null;
+      const commitCoords = resolveAccessible2DPadPointerUp({
+        commitOnPointerClick,
+        pendingCommit,
+        rect,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        upCoords: mapPointerToCoords(e.clientX, e.clientY),
+      });
+      if (commitCoords) {
+        onChange(commitCoords);
+        onCommit?.(commitCoords);
+      }
+    }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    pendingCommitRef.current = null;
     draggingRef.current = false;
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       e.currentTarget.releasePointerCapture?.(e.pointerId);
@@ -257,6 +327,7 @@ export function Accessible2DPad({
   };
 
   const handleLostPointerCapture = () => {
+    pendingCommitRef.current = null;
     draggingRef.current = false;
   };
 
@@ -322,7 +393,7 @@ export function Accessible2DPad({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onLostPointerCapture={handleLostPointerCapture}
         onKeyDown={handleKeyDown}
         className={`${padClassName} ${focusOutline2Class}`}
