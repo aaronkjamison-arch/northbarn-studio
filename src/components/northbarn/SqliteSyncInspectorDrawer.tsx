@@ -201,7 +201,7 @@ export function SqliteSyncInspectorDrawer({
                     type="button"
                     disabled={refreshing}
                     onClick={() => void handleRetryAction()}
-                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
                   >
                     {isBootLoadError ? 'Retry Load' : 'Retry Save'}
                   </button>
@@ -240,7 +240,7 @@ export function SqliteSyncInspectorDrawer({
                     type="button"
                     disabled={refreshing}
                     onClick={() => void handleRetryAction()}
-                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
                   >
                     Retry Save
                   </button>
@@ -448,7 +448,7 @@ export function SqliteSyncInspectorDrawer({
               type="button"
               disabled={refreshing}
               onClick={() => void handleRefresh()}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all inline-flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] text-xs font-semibold hover:brightness-105 transition-all inline-flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin motion-reduce:animate-none' : ''}`}

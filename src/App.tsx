@@ -5192,7 +5192,7 @@ export default function App() {
               </h1>
               <p
                 className={`mt-1 text-xs font-mono-tabular ${
-                  isDarkBackdrop ? 'text-slate-400' : 'text-slate-500'
+                  isDarkBackdrop ? 'text-slate-400' : 'text-slate-600'
                 }`}
               >
                 {importedGlb ? (

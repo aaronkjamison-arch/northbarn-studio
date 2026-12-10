@@ -23,6 +23,7 @@
   --color-accent-primary: #ffc174;
   --color-accent-container: #f59e0b;
   --color-accent-amber-ink: #fef3c7;
+  --color-accent-amber-on-fill: #09090b;
   --color-accent-sky: #38bdf8;
   --color-accent-sky-ink: #e0f2fe;
   --color-accent-sky-on-fill: #0e0e10;
@@ -62,6 +63,7 @@
     --color-accent-primary: #ffc174;
     --color-accent-container: #f59e0b;
     --color-accent-amber-ink: #fef3c7;
+    --color-accent-amber-on-fill: #09090b;
     --color-accent-amber-bg: rgba(245, 158, 11, 0.14);
     --color-accent-sky: #38bdf8;
     --color-accent-sky-ink: #e0f2fe;
@@ -102,8 +104,9 @@
     --color-ink-primary: #111827;
     --color-ink-soft: #1f2937;
     --color-accent-primary: #92400e;
-    --color-accent-container: #f59e0b;
+    --color-accent-container: #b45309;
     --color-accent-amber-ink: #78350f;
+    --color-accent-amber-on-fill: #ffffff;
     --color-accent-amber-bg: rgba(217, 119, 6, 0.12);
     --color-accent-sky: #0369a1;
     --color-accent-sky-ink: #0c4a6e;
@@ -322,5 +325,10 @@ input[type='range'].studio-slider:focus-visible::-moz-range-thumb {
 
   [class*='border-border-control'] {
     border-color: ButtonBorder;
+  }
+
+  .studio-splitter-grip {
+    background-color: ButtonBorder;
+    forced-color-adjust: none;
   }
 }

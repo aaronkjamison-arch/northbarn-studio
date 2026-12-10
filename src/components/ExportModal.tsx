@@ -149,7 +149,7 @@ export function ExportModal({
             <h2 id="export-modal-title" className="font-display text-lg font-semibold">
               Export 3D Asset
             </h2>
-            <p className="mt-1 text-xs text-slate-500 font-mono-tabular">
+            <p className="mt-1 text-xs text-slate-600 font-mono-tabular">
               {genome.name} · {assembly.parts.length} parts ·{' '}
               {assembly.totalVertices.toLocaleString()} verts ·{' '}
               {assembly.totalTriangles.toLocaleString()} tris
@@ -186,7 +186,7 @@ export function ExportModal({
               {gamePack.lods[2].reductionPct}%)
             </div>
           </div>
-          <div className="text-[11px] font-mono-tabular text-slate-500">
+          <div className="text-[11px] font-mono-tabular text-slate-600">
             Root Capsule r={gamePack.colliders.rootCapsule.radius}m · h=
             {gamePack.colliders.rootCapsule.height}m ·{' '}
             {gamePack.colliders.compoundCapsules.length} compound limb capsules
@@ -197,7 +197,7 @@ export function ExportModal({
           <button
             type="button"
             onClick={handleGameReadyPack}
-            className="flex items-center justify-between px-4 py-3 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 transition-colors text-left cursor-pointer"
+            className="flex items-center justify-between px-4 py-3 rounded-xl bg-emerald-700 text-white hover:bg-emerald-800 transition-colors text-left cursor-pointer"
           >
             <div>
               <div className="text-sm font-medium">
@@ -250,11 +250,11 @@ export function ExportModal({
           >
             <div>
               <div className="text-sm font-medium text-slate-900">Download Wavefront OBJ</div>
-              <div className="text-xs text-slate-500">
+              <div className="text-xs text-slate-600">
                 Multi-group quad-derived geometry with normals &amp; UVs
               </div>
             </div>
-            <Download className="w-4 h-4 text-slate-500 shrink-0" />
+            <Download className="w-4 h-4 text-slate-600 shrink-0" />
           </button>
 
           <button
@@ -264,11 +264,11 @@ export function ExportModal({
           >
             <div>
               <div className="text-sm font-medium text-slate-900">Download STL</div>
-              <div className="text-xs text-slate-500">
+              <div className="text-xs text-slate-600">
                 Watertight faceted surface for 3D printing &amp; CAD slicers
               </div>
             </div>
-            <Download className="w-4 h-4 text-slate-500 shrink-0" />
+            <Download className="w-4 h-4 text-slate-600 shrink-0" />
           </button>
 
           <button
@@ -280,11 +280,11 @@ export function ExportModal({
               <div className="text-sm font-medium text-slate-900">
                 Download Semantic Genome (.smg.json)
               </div>
-              <div className="text-xs text-slate-500">
+              <div className="text-xs text-slate-600">
                 AI-native node-and-bone latent representation
               </div>
             </div>
-            <Download className="w-4 h-4 text-slate-500 shrink-0" />
+            <Download className="w-4 h-4 text-slate-600 shrink-0" />
           </button>
         </div>
 

@@ -131,7 +131,7 @@ export function KeyboardResizableSplitter({
           aria-hidden="true"
           className="w-2 h-full bg-[var(--color-surface-canvas)] group-hover:bg-[var(--color-accent-container)]/40 flex items-center justify-center transition-colors"
         >
-          <span className="w-0.5 h-12 rounded-full bg-slate-500/70 group-hover:bg-sky-400 transition-colors" />
+          <span className="studio-splitter-grip w-0.5 h-12 rounded-full bg-[var(--color-border-control)] group-hover:bg-[var(--color-accent-sky)] transition-colors" />
         </span>
       </div>
 

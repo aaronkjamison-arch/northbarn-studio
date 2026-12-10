@@ -158,7 +158,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 value={t.id}
                 className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap studio-focus-ring ${
                   activeTab === t.id
-                    ? 'bg-[var(--color-accent-container)] text-[#09090B]'
+                    ? 'bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)]'
                     : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
                 }`}
               >
