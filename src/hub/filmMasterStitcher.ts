@@ -14,6 +14,9 @@ import {
 } from './projectMediaStore';
 import { RUSKIN_MAX_LUMINANCE } from './shotPackGuardrails';
 import {
+  MAX_STITCH_CLIP_DURATION_SEC,
+  MAX_STITCH_TOTAL_DURATION_SEC,
+  MIN_CLIP_DURATION_SEC,
   normalizeColorLook,
   type ValidFilmColorLook,
 } from './aiTimelineEditor';
@@ -22,6 +25,8 @@ import {
   parseMasterAspect,
   type ValidMasterAspect,
 } from './studioValidators';
+
+export { MAX_STITCH_CLIP_DURATION_SEC, MAX_STITCH_TOTAL_DURATION_SEC };
 
 export const ALLOWED_STITCH_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm']);
 export const ALLOWED_MASTER_FILENAMES = new Set([
@@ -299,14 +304,41 @@ export function buildFfmpegStitchArgs(params: {
 
   const filterParts: string[] = [];
   const concatInputs: string[] = [];
+  let totalDurationSec = 0;
 
   for (let i = 0; i < clips.length; i += 1) {
-    const dur = Math.max(1.0, Number(clips[i]!.durationSec.toFixed(3)));
+    const rawDurationSec = clips[i]!.durationSec;
+    if (
+      typeof rawDurationSec !== 'number' ||
+      !Number.isFinite(rawDurationSec) ||
+      rawDurationSec <= 0 ||
+      rawDurationSec > MAX_STITCH_CLIP_DURATION_SEC
+    ) {
+      throw new FilmStitchError(
+        `Invalid clip duration at index ${i}: expected finite duration in (0, ${MAX_STITCH_CLIP_DURATION_SEC}] seconds.`,
+        400
+      );
+    }
+    const dur = Math.max(
+      MIN_CLIP_DURATION_SEC,
+      Number(rawDurationSec.toFixed(3))
+    );
+    totalDurationSec += dur;
     const label = `v${i}`;
     filterParts.push(
       `[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=${dur},trim=duration=${dur},setpts=PTS-STARTPTS[${label}]`
     );
     concatInputs.push(`[${label}]`);
+  }
+
+  if (
+    !Number.isFinite(totalDurationSec) ||
+    totalDurationSec > MAX_STITCH_TOTAL_DURATION_SEC
+  ) {
+    throw new FilmStitchError(
+      `Cannot stitch master video: total timeline duration (${totalDurationSec.toFixed(2)}s) exceeds maximum ${MAX_STITCH_TOTAL_DURATION_SEC}s.`,
+      400
+    );
   }
 
   const colorFilter = buildRuskinSafeColorFilter(colorLook);
@@ -618,6 +650,7 @@ export async function stitchFilmMasterMp4(params: {
       400
     );
   }
+  let totalPlannedDurationSec = 0;
   for (let i = 0; i < params.scenes.length; i += 1) {
     const sc = params.scenes[i];
     if (
@@ -630,15 +663,36 @@ export async function stitchFilmMasterMp4(params: {
       sc.beatNumber > MAX_BEAT_NUMBER ||
       typeof sc.startSec !== 'number' ||
       !Number.isFinite(sc.startSec) ||
+      sc.startSec < 0 ||
       typeof sc.endSec !== 'number' ||
       !Number.isFinite(sc.endSec) ||
       sc.endSec <= sc.startSec
     ) {
       throw new FilmStitchError(
-        `Invalid scene entry at index ${i}: expected finite startSec < endSec and integer beatNumber in 1..${MAX_BEAT_NUMBER}.`,
+        `Invalid scene entry at index ${i}: expected finite non-negative startSec < endSec and integer beatNumber in 1..${MAX_BEAT_NUMBER}.`,
         400
       );
     }
+    const clipDurationSec = sc.endSec - sc.startSec;
+    if (
+      !Number.isFinite(clipDurationSec) ||
+      clipDurationSec > MAX_STITCH_CLIP_DURATION_SEC
+    ) {
+      throw new FilmStitchError(
+        `Cannot stitch master video: scene at index ${i} duration (${clipDurationSec.toFixed(2)}s) exceeds maximum ${MAX_STITCH_CLIP_DURATION_SEC}s per clip.`,
+        400
+      );
+    }
+    totalPlannedDurationSec += Math.max(MIN_CLIP_DURATION_SEC, clipDurationSec);
+  }
+  if (
+    !Number.isFinite(totalPlannedDurationSec) ||
+    totalPlannedDurationSec > MAX_STITCH_TOTAL_DURATION_SEC
+  ) {
+    throw new FilmStitchError(
+      `Cannot stitch master video: total timeline duration (${totalPlannedDurationSec.toFixed(2)}s) exceeds maximum ${MAX_STITCH_TOTAL_DURATION_SEC}s.`,
+      400
+    );
   }
 
   const colorLook = normalizeColorLook(params.colorLook);
