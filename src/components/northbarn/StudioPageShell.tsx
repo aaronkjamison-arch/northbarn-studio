@@ -1,4 +1,63 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+
+export function resolveMainLandmarkId(
+  workspace: string
+): 'studio-main' | 'loom-main' {
+  return workspace === 'hub' ? 'studio-main' : 'loom-main';
+}
+
+export function focusMainLandmark(
+  targetId: string,
+  doc:
+    | {
+        getElementById: (id: string) => {
+          focus?: () => void;
+          hasAttribute?: (name: string) => boolean;
+          setAttribute?: (name: string, value: string) => void;
+        } | null;
+        activeElement?: unknown;
+      }
+    | undefined = typeof document !== 'undefined' ? document : undefined
+): boolean {
+  if (!doc) return false;
+  const target = doc.getElementById(targetId);
+  if (!target || typeof target.focus !== 'function') return false;
+  if (
+    typeof target.hasAttribute === 'function' &&
+    typeof target.setAttribute === 'function' &&
+    !target.hasAttribute('tabindex')
+  ) {
+    target.setAttribute('tabindex', '-1');
+  }
+  if (doc.activeElement !== target) {
+    target.focus();
+  }
+  return true;
+}
+
+/**
+ * Moves keyboard focus to the active `<main>` landmark whenever a route or
+ * studio stage changes, while skipping the initial page load so mount never
+ * steals focus unexpectedly (WCAG 2.2 SC 2.4.3 / Technique G59).
+ */
+export function useRouteMainFocus(
+  transitionKey: string,
+  targetId: string
+): void {
+  const previousKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (previousKeyRef.current === null) {
+      previousKeyRef.current = transitionKey;
+      return;
+    }
+    if (previousKeyRef.current === transitionKey) {
+      return;
+    }
+    previousKeyRef.current = transitionKey;
+    focusMainLandmark(targetId);
+  }, [transitionKey, targetId]);
+}
 
 export interface StudioPageShellProps {
   studioName: string;
@@ -24,6 +83,8 @@ export function StudioPageShell({
   children,
   className = '',
 }: StudioPageShellProps) {
+  useRouteMainFocus(`${studioName}:${activeStage}`, 'studio-main');
+
   return (
     <main
       id="studio-main"

@@ -52,6 +52,10 @@ import { ModalDialog } from './components/ui/ModalDialog';
 import { SkipLink } from './components/a11y/SkipLink';
 import { ResponsiveAppShell } from './components/a11y/ResponsiveLayout';
 import {
+  resolveMainLandmarkId,
+  useRouteMainFocus,
+} from './components/northbarn/StudioPageShell';
+import {
   formatStudioDocumentTitle,
   useDocumentTitle,
 } from './hooks/useDocumentTitle';
@@ -4128,6 +4132,11 @@ export default function App() {
   );
 
   useDocumentTitle(documentTitle);
+
+  useRouteMainFocus(
+    `${workspace}:${nbState.activeRoute}:${activeStudioRoom?.activeStage ?? ''}`,
+    resolveMainLandmarkId(workspace)
+  );
 
   const returnToStudioLabel =
     nbState.activeRoute === 'film'

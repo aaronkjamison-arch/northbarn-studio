@@ -50,6 +50,62 @@ export function resolveSplitterKey(
   return { handled: false };
 }
 
+export interface SplitterStepControlsProps {
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  label: string;
+  onChange: (nextValue: number) => void;
+  className?: string;
+}
+
+export function SplitterStepControls({
+  value,
+  min = 300,
+  max = 560,
+  step = 20,
+  label,
+  onChange,
+  className = '',
+}: SplitterStepControlsProps) {
+  const clampedValue = Math.max(min, Math.min(max, Math.round(value)));
+  const decrement = () => onChange(Math.max(min, clampedValue - step));
+  const increment = () => onChange(Math.min(max, clampedValue + step));
+
+  return (
+    <div
+      role="group"
+      aria-label={`${label} step controls`}
+      className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-[var(--color-surface-container)] border border-[var(--border-hairline)] ${className}`.trim()}
+    >
+      <button
+        type="button"
+        onClick={decrement}
+        disabled={clampedValue <= min}
+        aria-label="Decrease dock width"
+        title={`Decrease width by ${step}px`}
+        className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer studio-focus-ring focus-visible:outline-offset-1"
+      >
+        -
+      </button>
+      <span className="px-1 text-[10px] font-mono tabular-nums text-[var(--color-accent-sky-ink)] select-none">
+        {clampedValue}px
+      </span>
+      <button
+        type="button"
+        onClick={increment}
+        disabled={clampedValue >= max}
+        aria-label="Increase dock width"
+        title={`Increase width by ${step}px`}
+        className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer studio-focus-ring focus-visible:outline-offset-1"
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
 export interface KeyboardResizableSplitterProps {
   value: number;
   min?: number;
@@ -59,6 +115,7 @@ export interface KeyboardResizableSplitterProps {
   growDirection?: 'left' | 'right';
   label: string;
   onChange: (nextValue: number) => void;
+  showStepControls?: boolean;
   className?: string;
 }
 
@@ -71,6 +128,7 @@ export function KeyboardResizableSplitter({
   growDirection = 'left',
   label,
   onChange,
+  showStepControls = true,
   className = '',
 }: KeyboardResizableSplitterProps) {
   const clampedValue = Math.max(min, Math.min(max, Math.round(value)));
@@ -106,12 +164,9 @@ export function KeyboardResizableSplitter({
     onChange(result.nextValue);
   };
 
-  const decrement = () => onChange(Math.max(min, clampedValue - step));
-  const increment = () => onChange(Math.min(max, clampedValue + step));
-
   return (
     <div
-      className={`hidden md:flex relative shrink-0 self-stretch items-center group ${className}`}
+      className={`hidden md:flex relative shrink-0 self-stretch items-center gap-1 group ${className}`.trim()}
     >
       {/* Interactive separator handle (>= 44x44px hit target with slim 8px layout footprint; no nested focusable buttons) */}
       <div
@@ -135,36 +190,17 @@ export function KeyboardResizableSplitter({
         </span>
       </div>
 
-      {/* Sibling single-pointer width step controls (>= 44x44px targets, positioned clear of separator hit zone) */}
-      <div
-        role="group"
-        aria-label={`${label} step controls`}
-        className="absolute top-1/2 -translate-y-1/2 right-7 z-30 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-[var(--color-surface-container)]/95 border border-[var(--border-hairline)] shadow-lg opacity-85 hover:opacity-100 focus-within:opacity-100 transition-opacity"
-      >
-        <button
-          type="button"
-          onClick={decrement}
-          disabled={clampedValue <= min}
-          aria-label="Decrease dock width"
-          title={`Decrease width by ${step}px`}
-          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer studio-focus-ring focus-visible:outline-offset-1"
-        >
-          -
-        </button>
-        <span className="px-1 text-[10px] font-mono tabular-nums text-[var(--color-accent-sky-ink)] select-none">
-          {clampedValue}px
-        </span>
-        <button
-          type="button"
-          onClick={increment}
-          disabled={clampedValue >= max}
-          aria-label="Increase dock width"
-          title={`Increase width by ${step}px`}
-          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer studio-focus-ring focus-visible:outline-offset-1"
-        >
-          +
-        </button>
-      </div>
+      {/* In-flow single-pointer width step controls (>= 44x44px targets; never floats over adjacent panes) */}
+      {showStepControls && (
+        <SplitterStepControls
+          value={clampedValue}
+          min={min}
+          max={max}
+          step={step}
+          label={label}
+          onChange={onChange}
+        />
+      )}
     </div>
   );
 }
