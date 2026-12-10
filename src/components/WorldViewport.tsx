@@ -2,6 +2,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -32,6 +33,13 @@ import {
 } from '../world/cinemaStageStudio';
 import { FilmDirectorAudioEngine } from '../world/filmDirectorAudio';
 import {
+  getCinemaPlayheadSec,
+  setCinemaPlayheadSec,
+  subscribeCinemaPlayhead,
+  useCinemaActiveSceneIndex,
+} from '../world/cinemaPlayheadStore';
+import {
+  createDefaultMusicVideoFilmProject,
   evaluateFilmProjectAtTime,
   getSceneStartOffsetSec,
   getTotalFilmDurationSec,
@@ -147,9 +155,7 @@ interface WorldViewportProps {
   stageConfig?: CinemaStageConfig;
   filmDirectorActive?: boolean;
   filmProject?: FilmDirectorProject | null;
-  filmPlayheadSec?: number;
   filmPlaying?: boolean;
-  onFilmPlayheadChange?: (nextSec: number) => void;
   cameraMode: WorldCameraMode;
   cinema: CinemaState;
   showDiagnostics: boolean;
@@ -265,9 +271,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       stageConfig = DEFAULT_CINEMA_STAGE_CONFIG,
       filmDirectorActive = false,
       filmProject = null,
-      filmPlayheadSec = 0,
       filmPlaying = false,
-      onFilmPlayheadChange,
       cameraMode,
       cinema,
       showDiagnostics,
@@ -322,27 +326,51 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
             .join(', ')}. Placeholder and default archetype fallbacks are disabled.`
         : null);
 
-    const evaluatedDirectorFrame =
+    const activeDirectorSceneIndex = useCinemaActiveSceneIndex(
+      filmDirectorActive ? filmProject : null
+    );
+    const activeDirectorScenes =
       filmDirectorActive && filmProject
-        ? evaluateFilmProjectAtTime(
-            filmProject,
-            filmPlayheadSec,
-            compiled.grid,
-            world
-          )
+        ? filmProject.scenes.length > 0
+          ? filmProject.scenes
+          : createDefaultMusicVideoFilmProject().scenes
         : null;
+    const activeDirectorScene = activeDirectorScenes
+      ? (activeDirectorScenes[activeDirectorSceneIndex] ??
+        activeDirectorScenes[0] ??
+        null)
+      : null;
 
-    const effectiveStageMode = evaluatedDirectorFrame
-      ? evaluatedDirectorFrame.scene.stageMode
+    const initialOverlayFrame = useMemo(
+      () =>
+        filmDirectorActive && filmProject
+          ? evaluateFilmProjectAtTime(
+              filmProject,
+              getCinemaPlayheadSec(),
+              compiled.grid,
+              world
+            )
+          : null,
+      [
+        filmDirectorActive,
+        filmProject,
+        activeDirectorSceneIndex,
+        compiled.grid,
+        world,
+      ]
+    );
+
+    const effectiveStageMode = activeDirectorScene
+      ? activeDirectorScene.stageMode
       : stageConfig.mode;
-    const effectiveRoomId = evaluatedDirectorFrame
-      ? evaluatedDirectorFrame.scene.roomId
+    const effectiveRoomId = activeDirectorScene
+      ? activeDirectorScene.roomId
       : stageConfig.roomId;
-    const effectiveBeatFx = evaluatedDirectorFrame
+    const effectiveBeatFx = activeDirectorScene
       ? {
           ...stageConfig.beatFx,
-          preset: evaluatedDirectorFrame.scene.beatFxPreset,
-          bpm: evaluatedDirectorFrame.scene.bpm,
+          preset: activeDirectorScene.beatFxPreset,
+          bpm: activeDirectorScene.bpm,
         }
       : stageConfig.beatFx;
 
@@ -358,8 +386,6 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
     filmProjectRef.current = filmProject;
     const filmPlayingRef = useRef(filmPlaying);
     filmPlayingRef.current = filmPlaying;
-    const onFilmPlayheadChangeRef = useRef(onFilmPlayheadChange);
-    onFilmPlayheadChangeRef.current = onFilmPlayheadChange;
     const cameraModeRef = useRef(cameraMode);
     cameraModeRef.current = cameraMode;
     const cinemaRef = useRef(cinema);
@@ -423,18 +449,38 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       };
     }, []);
 
-    // Keep internal 60fps playhead synchronized when user scrubs the slider
+    // Subscribe to external playhead seeks without triggering seek feedback loops during playback
+    useEffect(() => {
+      return subscribeCinemaPlayhead(() => {
+        const ctx = ctxRef.current;
+        if (!ctx) return;
+        const nextSec = getCinemaPlayheadSec();
+        if (
+          !filmPlayingRef.current ||
+          Math.abs(ctx.filmPlayheadSec - nextSec) > 0.25
+        ) {
+          ctx.filmPlayheadSec = nextSec;
+          ctx.requestRender();
+        }
+      });
+    }, []);
+
+    // Keep internal 60fps playhead clamped and audio silenced on pause or tab exit
     useEffect(() => {
       const ctx = ctxRef.current;
       if (!ctx) return;
-      if (!filmPlaying || Math.abs(ctx.filmPlayheadSec - filmPlayheadSec) > 0.25) {
-        ctx.filmPlayheadSec = filmPlayheadSec;
+      const totalDur = filmProject ? getTotalFilmDurationSec(filmProject) : 0;
+      const storeSec = getCinemaPlayheadSec();
+      const clampedSec =
+        filmProject && totalDur > 0 ? Math.min(storeSec, totalDur) : storeSec;
+      if (!filmPlaying || Math.abs(ctx.filmPlayheadSec - clampedSec) > 0.25) {
+        ctx.filmPlayheadSec = clampedSec;
       }
       if (!filmPlaying || !filmDirectorActive) {
         audioEngineRef.current?.silence();
       }
       ctx.requestRender();
-    }, [filmPlayheadSec, filmPlaying, filmDirectorActive, filmProject]);
+    }, [filmPlaying, filmDirectorActive, filmProject]);
 
     // Initialize WebGPURenderer or WebGLRenderer & world studio
     useEffect(() => {
@@ -654,7 +700,19 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
               filmDirectorActiveRef.current && filmProjectRef.current !== null;
             const directorProj = filmProjectRef.current;
 
-            let dirFrame =
+            if (directorOn && directorProj && filmPlayingRef.current) {
+              const totalDur = getTotalFilmDurationSec(directorProj);
+              ctx.filmPlayheadSec = (ctx.filmPlayheadSec + dt) % totalDur;
+              needsMore = true;
+              if (now - ctx.lastHudSyncMs > 85) {
+                ctx.lastHudSyncMs = now;
+                setCinemaPlayheadSec(
+                  Number(ctx.filmPlayheadSec.toFixed(2))
+                );
+              }
+            }
+
+            const dirFrame =
               directorOn && directorProj
                 ? evaluateFilmProjectAtTime(
                     directorProj,
@@ -663,24 +721,6 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
                     curWorld
                   )
                 : null;
-
-            if (directorOn && directorProj && filmPlayingRef.current) {
-              const totalDur = getTotalFilmDurationSec(directorProj);
-              ctx.filmPlayheadSec = (ctx.filmPlayheadSec + dt) % totalDur;
-              dirFrame = evaluateFilmProjectAtTime(
-                directorProj,
-                ctx.filmPlayheadSec,
-                comp.grid,
-                curWorld
-              );
-              needsMore = true;
-              if (now - ctx.lastHudSyncMs > 85) {
-                ctx.lastHudSyncMs = now;
-                onFilmPlayheadChangeRef.current?.(
-                  Number(ctx.filmPlayheadSec.toFixed(2))
-                );
-              }
-            }
 
             const activeStageMode = dirFrame
               ? dirFrame.scene.stageMode
@@ -1099,7 +1139,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         resetOverviewCamera,
         focusLandmark,
         cinemaProgress: cinemaRef.current.progress,
-        filmPlayheadSec,
+        filmPlayheadSec: getCinemaPlayheadSec(),
         lastHudSyncMs: 0,
         worldTimeSec: 0,
         lastStageKey: '',
@@ -1395,11 +1435,20 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         mergedSlots,
         Boolean(filmProject)
       );
+      const initialDirFrame =
+        filmDirectorActive && filmProject
+          ? evaluateFilmProjectAtTime(
+              filmProject,
+              getCinemaPlayheadSec(),
+              compiled.grid,
+              world
+            )
+          : null;
       updateStageCastActorsFrame(
         handles,
         ctx.worldTimeSec,
         effectiveBeatFx.bpm,
-        evaluatedDirectorFrame ? evaluatedDirectorFrame.actors : null,
+        initialDirFrame ? initialDirFrame.actors : null,
         (x, z) =>
           resolveMarkFloorY(
             sanitizedStageConfig,
@@ -1654,8 +1703,8 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       if (!ctx) return;
 
       ctx.controls.enabled = cameraMode === 'orbit' && !filmDirectorActive;
-      const targetFov = evaluatedDirectorFrame
-        ? evaluatedDirectorFrame.fovDeg
+      const targetFov = activeDirectorScene
+        ? focalLengthToVerticalFov(activeDirectorScene.camera.focalLengthMm)
         : cameraMode === 'cinema'
           ? focalLengthToVerticalFov(cinema.focalLengthMm)
           : cameraMode === 'playtest'
@@ -1667,7 +1716,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         ctx.camera.updateProjectionMatrix();
       }
       ctx.requestRender();
-    }, [cameraMode, cinema, liveActors, filmDirectorActive, evaluatedDirectorFrame?.fovDeg]);
+    }, [cameraMode, cinema, liveActors, filmDirectorActive, activeDirectorScene?.camera.focalLengthMm]);
 
     useImperativeHandle(
       ref,
@@ -2752,18 +2801,18 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         )}
 
         {/* Film Director Live Timecode & Lyric/Dialogue Subtitle Overlay (confined strictly inside working area) */}
-        {filmDirectorActive && evaluatedDirectorFrame && (
+        {filmDirectorActive && initialOverlayFrame && (
           <>
             <div
               data-testid="film-director-timecode-hud"
               className="pointer-events-none absolute bottom-3 right-4 z-20 px-3 py-1 rounded-md bg-slate-950/90 border border-slate-700/80 text-[11px] font-mono-tabular text-sky-300"
             >
               <span ref={timecodeRef}>
-                CUT {evaluatedDirectorFrame.sceneIndex + 1}/
-                {evaluatedDirectorFrame.sceneCount} ·{' '}
-                {evaluatedDirectorFrame.scene.title} ·{' '}
-                {evaluatedDirectorFrame.globalTimeSec.toFixed(1)}s /{' '}
-                {evaluatedDirectorFrame.totalDurationSec.toFixed(1)}s
+                CUT {initialOverlayFrame.sceneIndex + 1}/
+                {initialOverlayFrame.sceneCount} ·{' '}
+                {initialOverlayFrame.scene.title} ·{' '}
+                {initialOverlayFrame.globalTimeSec.toFixed(1)}s /{' '}
+                {initialOverlayFrame.totalDurationSec.toFixed(1)}s
               </span>
             </div>
 
@@ -2773,7 +2822,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
               style={{
                 display:
                   filmProject?.showSubtitles &&
-                  evaluatedDirectorFrame.activeSubtitle
+                  initialOverlayFrame.activeSubtitle
                     ? 'flex'
                     : 'none',
               }}
@@ -2783,20 +2832,20 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
                 ref={subtitleSpeakerRef}
                 className="text-xs font-bold tracking-wide text-amber-300 whitespace-nowrap"
               >
-                {evaluatedDirectorFrame.activeSubtitle
-                  ? evaluatedDirectorFrame.activeSubtitle.vocalMode === 'singing'
+                {initialOverlayFrame.activeSubtitle
+                  ? initialOverlayFrame.activeSubtitle.vocalMode === 'singing'
                     ? `♪ ${
                         stageConfig.marks.find(
                           (m) =>
                             m.id ===
-                            evaluatedDirectorFrame.activeSubtitle?.speakerMarkId
+                            initialOverlayFrame.activeSubtitle?.speakerMarkId
                         )?.roleLabel ?? 'Lead'
                       }`
                     : `${
                         stageConfig.marks.find(
                           (m) =>
                             m.id ===
-                            evaluatedDirectorFrame.activeSubtitle?.speakerMarkId
+                            initialOverlayFrame.activeSubtitle?.speakerMarkId
                         )?.roleLabel ?? 'Lead'
                       }:`
                   : ''}
@@ -2805,7 +2854,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
                 ref={subtitleTextRef}
                 className="text-sm font-medium text-slate-100 leading-snug"
               >
-                {evaluatedDirectorFrame.activeSubtitle?.line ?? ''}
+                {initialOverlayFrame.activeSubtitle?.line ?? ''}
               </span>
             </div>
           </>
