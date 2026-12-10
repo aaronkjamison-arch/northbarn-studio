@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { FormField, useFieldValidation } from '../ui/FormField';
+import { ToggleButton } from '../ui/ToggleButton';
 
 export interface AuthStatusResponse {
   authEnabled: boolean;
@@ -103,7 +105,11 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
   const [tokenInput, setTokenInput] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const tokenValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0 ? null : 'Enter your studio access token.',
+  });
 
   const checkStatus = useCallback(async () => {
     setChecking(true);
@@ -146,14 +152,13 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const trimmed = tokenInput.trim();
-    if (!trimmed) {
-      setLoginError('Enter your studio access token.');
+    if (!tokenValidation.validateOnSubmit(tokenInput)) {
       return;
     }
+    const trimmed = tokenInput.trim();
 
     setSubmitting(true);
-    setLoginError(null);
+    tokenValidation.clearError();
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -163,14 +168,17 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
       });
       const result = await parseLoginResponse(res);
       if (!result.authenticated) {
-        setLoginError(result.error || 'Invalid access token.');
+        tokenValidation.setError(result.error || 'Invalid access token.', {
+          focus: true,
+        });
         return;
       }
       setTokenInput('');
       setAuthenticated(true);
     } catch (err: unknown) {
-      setLoginError(
-        err instanceof Error ? err.message : 'Sign-in request failed.'
+      tokenValidation.setError(
+        err instanceof Error ? err.message : 'Sign-in request failed.',
+        { focus: true }
       );
     } finally {
       setSubmitting(false);
@@ -179,7 +187,11 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
 
   if (checking) {
     return (
-      <div className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6">
+      <main
+        id="studio-main"
+        tabIndex={-1}
+        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6"
+      >
         <div className="flex items-center gap-3 text-xs text-[var(--color-text-muted)]">
           <span
             aria-hidden="true"
@@ -187,13 +199,17 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
           />
           <span>Connecting to North Barn Studio Hub…</span>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (statusError) {
     return (
-      <div className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6">
+      <main
+        id="studio-main"
+        tabIndex={-1}
+        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6"
+      >
         <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-4">
           <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
             NB · North Barn Studio
@@ -205,18 +221,22 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
           <button
             type="button"
             onClick={() => void checkStatus()}
-            className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
           >
             Retry Connection
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (authEnabled && !authenticated) {
     return (
-      <div className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6">
+      <main
+        id="studio-main"
+        tabIndex={-1}
+        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6"
+      >
         <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-5">
           <div className="space-y-2">
             <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
@@ -234,49 +254,52 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
             </p>
           </div>
 
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="northbarn-access-token"
-                className="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
-              >
-                Access Token
-              </label>
-              <div className="relative">
-                <input
-                  id="northbarn-access-token"
-                  type={showToken ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  autoFocus
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="Paste NORTHBARN_API_TOKEN"
-                  disabled={submitting}
-                  className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] px-3 pr-16 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowToken((prev) => !prev)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
-                >
-                  {showToken ? 'Hide' : 'Show'}
-                </button>
-              </div>
-            </div>
-
-            {loginError && (
-              <div
-                role="alert"
-                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/50 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
-              >
-                {loginError}
-              </div>
-            )}
+          <form
+            noValidate
+            onSubmit={(e) => void handleSubmit(e)}
+            className="space-y-4"
+          >
+            <FormField
+              id="northbarn-access-token"
+              label="Access Token"
+              labelClassName="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
+              required
+              error={tokenValidation.error}
+              errorTextClassName="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/50 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
+            >
+              {(controlProps) => (
+                <div className="relative flex items-center">
+                  <input
+                    ref={tokenValidation.inputRef}
+                    {...controlProps}
+                    type={showToken ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    autoFocus
+                    value={tokenInput}
+                    onChange={(e) => {
+                      setTokenInput(e.target.value);
+                      if (tokenValidation.error) tokenValidation.clearError();
+                    }}
+                    placeholder="Paste NORTHBARN_API_TOKEN"
+                    disabled={submitting}
+                    className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                  />
+                  <ToggleButton
+                    pressed={showToken}
+                    aria-label="Show access token"
+                    onClick={() => setShowToken((prev) => !prev)}
+                    className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  >
+                    {showToken ? 'Show ✓' : 'Show'}
+                  </ToggleButton>
+                </div>
+              )}
+            </FormField>
 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               {submitting ? 'Signing In…' : 'Sign In to Studio'}
             </button>
@@ -288,7 +311,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
             <code className="text-[var(--color-ink-soft)]">SameSite=Strict</code> cookie.
           </p>
         </div>
-      </div>
+      </main>
     );
   }
 

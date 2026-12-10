@@ -13,7 +13,14 @@ import {
   Tabs,
 } from './Tabs';
 import { ToggleButton } from './ToggleButton';
-import { StatusRegion } from './StatusRegion';
+import { StatusRegion, isStatusRegionContentEmpty } from './StatusRegion';
+import {
+  FormField,
+  buildFormFieldAriaProps,
+  buildFormFieldIds,
+} from './FormField';
+import { StudioAuthGate } from '../northbarn/StudioAuthGate';
+import { SqliteSyncInspectorDrawer } from '../northbarn/SqliteSyncInspectorDrawer';
 import {
   ModalDialog,
   shouldDismissModalOnBackdropClick,
@@ -1349,4 +1356,317 @@ test('ModalDialog enforces accessible name, dialog semantics, fixed/absolute ove
     true
   );
   assert.equal(closedCount, 1);
+});
+
+test('StatusRegion collapseWhenEmpty keeps empty live regions mounted with !m-0 and without display:none or hidden', () => {
+  assert.equal(isStatusRegionContentEmpty(null), true);
+  assert.equal(isStatusRegionContentEmpty(undefined), true);
+  assert.equal(isStatusRegionContentEmpty(false), true);
+  assert.equal(isStatusRegionContentEmpty('   '), true);
+  assert.equal(isStatusRegionContentEmpty([null, false, '']), true);
+  assert.equal(isStatusRegionContentEmpty('Saved'), false);
+
+  const collapsedAlert = renderToStaticMarkup(
+    React.createElement(StatusRegion, {
+      variant: 'alert',
+      collapseWhenEmpty: true,
+    })
+  );
+  assert.match(collapsedAlert, /role="alert"/);
+  assert.match(collapsedAlert, /aria-live="assertive"/);
+  assert.match(collapsedAlert, /aria-atomic="true"/);
+  assert.match(collapsedAlert, /class="(?:[^"]*\s)?!m-0(?:\s[^"]*)?"/);
+  assert.doesNotMatch(collapsedAlert, /display\s*:\s*none/i);
+  assert.doesNotMatch(collapsedAlert, /\bhidden\b/i);
+
+  const populatedAlert = renderToStaticMarkup(
+    React.createElement(
+      StatusRegion,
+      { variant: 'alert', collapseWhenEmpty: true },
+      React.createElement('p', null, 'SQLite write failed')
+    )
+  );
+  assert.match(populatedAlert, /role="alert"/);
+  assert.doesNotMatch(populatedAlert, /!m-0/);
+  assert.ok(populatedAlert.includes('SQLite write failed'));
+});
+
+test('FormField binds deterministic label/hint/error IDs, pre-mounts alert StatusRegion, and omits aria-describedby when empty', () => {
+  assert.deepEqual(buildFormFieldIds('northbarn-access-token'), {
+    inputId: 'northbarn-access-token',
+    labelId: 'northbarn-access-token-label',
+    hintId: 'northbarn-access-token-hint',
+    errorId: 'northbarn-access-token-error',
+  });
+
+  assert.deepEqual(
+    buildFormFieldAriaProps({
+      fieldId: 'demo',
+      required: true,
+      hasHint: false,
+      hasError: false,
+    }),
+    { id: 'demo', 'aria-required': 'true' }
+  );
+
+  assert.deepEqual(
+    buildFormFieldAriaProps({
+      fieldId: 'demo',
+      required: true,
+      hasHint: true,
+      hasError: true,
+    }),
+    {
+      id: 'demo',
+      'aria-required': 'true',
+      'aria-invalid': 'true',
+      'aria-describedby': 'demo-hint demo-error',
+    }
+  );
+
+  // Valid state: linked label + pre-mounted alert slot, NO aria-invalid or aria-describedby
+  const validHtml = renderToStaticMarkup(
+    React.createElement(FormField, {
+      id: 'hub-new-title',
+      label: 'Project Title',
+      required: true,
+      error: null,
+      children: (controlProps) =>
+        React.createElement('input', { ...controlProps, type: 'text' }),
+    })
+  );
+  assert.match(validHtml, /<label[^>]*id="hub-new-title-label"[^>]*for="hub-new-title"/);
+  const validInputTag = validHtml.match(/<input\b[^>]*>/)?.[0] ?? '';
+  assert.match(validInputTag, /\bid="hub-new-title"/);
+  assert.match(validInputTag, /\baria-required="true"/);
+  assert.doesNotMatch(validInputTag, /\baria-invalid=/);
+  assert.doesNotMatch(validInputTag, /\baria-describedby=/);
+  assert.match(
+    validHtml,
+    /<div[^>]*role="alert"[^>]*aria-live="assertive"[^>]*id="hub-new-title-error"/
+  );
+  assert.doesNotMatch(validHtml, /display\s*:\s*none/i);
+  assert.doesNotMatch(validHtml, /\bhidden\b/i);
+
+  // Invalid state: aria-invalid="true" and aria-describedby pointing to pre-mounted error ID
+  const invalidHtml = renderToStaticMarkup(
+    React.createElement(FormField, {
+      id: 'hub-new-title',
+      label: 'Project Title',
+      required: true,
+      hint: 'Used across all stages',
+      error: 'Enter a project title to start or auto-produce.',
+      children: (controlProps) =>
+        React.createElement('input', { ...controlProps, type: 'text' }),
+    })
+  );
+  const invalidInputTag = invalidHtml.match(/<input\b[^>]*>/)?.[0] ?? '';
+  assert.match(invalidInputTag, /\baria-invalid="true"/);
+  assert.match(
+    invalidInputTag,
+    /\baria-describedby="hub-new-title-hint hub-new-title-error"/
+  );
+  assert.match(invalidHtml, /<p[^>]*id="hub-new-title-hint"[^>]*>Used across all stages<\/p>/);
+  assert.ok(invalidHtml.includes('Enter a project title to start or auto-produce.'));
+});
+
+test('StudioAuthGate and all 7 migrated North Barn components keep live regions pre-mounted and associate form errors', () => {
+  // StudioAuthGate renders a semantic <main> landmark in its initial checking state
+  const authCheckingHtml = renderToStaticMarkup(
+    React.createElement(StudioAuthGate, null, React.createElement('div', null, 'App'))
+  );
+  assert.match(authCheckingHtml, /<main[^>]*id="studio-main"/);
+
+  const authGateSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/StudioAuthGate.tsx'),
+    'utf8'
+  );
+  const mainTags = authGateSrc.match(/<main\b/g) ?? [];
+  assert.equal(
+    mainTags.length,
+    3,
+    'StudioAuthGate must wrap checking, unreachable, and login states in <main>'
+  );
+  assert.match(authGateSrc, /<ToggleButton[\s\S]*?pressed=\{showToken\}/);
+  assert.match(
+    authGateSrc,
+    /aria-label="Show access token"/,
+    'StudioAuthGate token ToggleButton must keep a state-invariant aria-label'
+  );
+  assert.doesNotMatch(authGateSrc, /Hide access token/);
+  assert.doesNotMatch(
+    authGateSrc,
+    /focus-visible:outline-\[#F59E0B\]/,
+    'StudioAuthGate must use Dual-Theme --color-accent-sky focus-visible rings'
+  );
+  assert.match(authGateSrc, /focus-visible:outline-\[var\(--color-accent-sky\)\]/);
+
+  // UnifiedHubLanding pre-mounts alert/status StatusRegions and links #hub-new-title via FormField at rest
+  const noop = () => {};
+  const hubHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: createInitialNorthBarnMultiStudioState(),
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+  assert.match(hubHtml, /role="alert"[^>]*aria-live="assertive"/);
+  assert.match(hubHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(hubHtml, /<label[^>]*for="hub-new-title"/);
+  assert.match(hubHtml, /id="hub-new-title-error"/);
+  const hubNewTitleInput = hubHtml.match(/<input\b[^>]*id="hub-new-title"[^>]*>/)?.[0] ?? '';
+  assert.match(
+    hubNewTitleInput,
+    /min-h-\[44px\]/,
+    '#hub-new-title must meet DESIGN.md >= 44x44px hit target floor'
+  );
+
+  // SqliteSyncInspectorDrawer pre-mounts alert + 3 status live regions (unsaved, read-only, footer feedback) with Dual-Theme tokens
+  const asyncNoop = async () => {};
+  const sqliteDrawerHtml = renderToStaticMarkup(
+    React.createElement(SqliteSyncInspectorDrawer, {
+      open: true,
+      docked: true,
+      onClose: noop,
+      sqliteStatus: null,
+      sqliteSaveError: null,
+      unsavedRoomStudios: [],
+      readOnlyMode: false,
+      onToggleReadOnlyMode: noop,
+      onRefreshStatus: asyncNoop,
+      onDismissSaveError: noop,
+      onExportSnapshot: noop,
+      walLog: [],
+      verifiedProofCount: 0,
+    })
+  );
+  assert.equal(
+    (sqliteDrawerHtml.match(/role="alert"/g) ?? []).length,
+    1,
+    'SqliteSyncInspectorDrawer must pre-mount 1 alert StatusRegion'
+  );
+  assert.equal(
+    (sqliteDrawerHtml.match(/role="status"/g) ?? []).length,
+    3,
+    'SqliteSyncInspectorDrawer must pre-mount 3 status StatusRegions (unsaved drafts, read-only banner, footer feedback)'
+  );
+  const sqliteDrawerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/SqliteSyncInspectorDrawer.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(sqliteDrawerSrc, /\bbg-red-400\b/);
+  assert.doesNotMatch(sqliteDrawerSrc, /focus-visible:outline-\[#F59E0B\]/);
+
+  // JarvisSideSnapDock must not nest StatusRegion variant="alert" inside StatusRegion variant="log"
+  const jarvisDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/JarvisSideSnapDock.tsx'),
+    'utf8'
+  );
+  const logRegionBlock =
+    jarvisDockSrc.match(/<StatusRegion\s+variant="log"[\s\S]*?<\/StatusRegion>/)?.[0] ?? '';
+  assert.ok(logRegionBlock.length > 0, 'JarvisSideSnapDock must render variant="log" chat stream');
+  assert.doesNotMatch(
+    logRegionBlock,
+    /variant="alert"/,
+    'JarvisSideSnapDock must not nest variant="alert" StatusRegions inside variant="log"'
+  );
+
+  // FilmStudioWorkspace film-vault-save-error Dismiss button meets >= 44x44px + Dual-Theme focus ring
+  const filmWorkspaceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  const filmVaultErrorBlock =
+    filmWorkspaceSrc.match(/data-testid="film-vault-save-error"[\s\S]{0,1200}<\/button>/)?.[0] ?? '';
+  assert.match(filmVaultErrorBlock, /min-h-\[44px\] min-w-\[44px\]/);
+  assert.match(filmVaultErrorBlock, /focus-visible:outline-\[var\(--color-accent-sky\)\]/);
+
+  // Static guardrail: all 7 migrated North Barn files must never conditionally mount live regions
+  const migratedLiveRegionFiles = [
+    'src/components/northbarn/StudioAuthGate.tsx',
+    'src/components/northbarn/SqliteSyncInspectorDrawer.tsx',
+    'src/components/northbarn/UnifiedHubLanding.tsx',
+    'src/components/northbarn/FilmStudioWorkspace.tsx',
+    'src/components/northbarn/GameStudioWorkspace.tsx',
+    'src/components/northbarn/AppWebStudioWorkspace.tsx',
+    'src/components/northbarn/JarvisSideSnapDock.tsx',
+  ];
+
+  for (const rel of migratedLiveRegionFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.doesNotMatch(
+      src,
+      /role="(?:alert|status)"/,
+      `${rel} must use shared <StatusRegion> or <FormField> instead of raw role="alert" / role="status"`
+    );
+    assert.doesNotMatch(
+      src,
+      /(?:&&|[?:])\s*\(?\s*<StatusRegion\b/,
+      `${rel} must not conditionally mount <StatusRegion>; keep the live region always mounted with collapseWhenEmpty`
+    );
+  }
+
+  // Static guardrail: all 6 audited forms must use FormField and useFieldValidation
+  const auditedForms: Array<{ file: string; fieldIds: string[] }> = [
+    {
+      file: 'src/components/northbarn/StudioAuthGate.tsx',
+      fieldIds: ['northbarn-access-token'],
+    },
+    {
+      file: 'src/components/northbarn/UnifiedHubLanding.tsx',
+      fieldIds: ['os-bounce-input', 'hub-new-title', 'hub-jarvis-box'],
+    },
+    {
+      file: 'src/components/northbarn/AppWebStudioWorkspace.tsx',
+      fieldIds: ['app-prototype-task-input'],
+    },
+    {
+      file: 'src/components/northbarn/JarvisSideSnapDock.tsx',
+      fieldIds: ['studio-jarvis-input'],
+    },
+  ];
+
+  for (const { file, fieldIds } of auditedForms) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
+    assert.match(src, /\bFormField\b/, `${file} must use shared FormField`);
+    assert.match(
+      src,
+      /\buseFieldValidation\b/,
+      `${file} must use shared useFieldValidation`
+    );
+    for (const id of fieldIds) {
+      assert.match(
+        src,
+        new RegExp(`<FormField[\\s\\S]{0,200}id="${id}"`),
+        `${file} must migrate #${id} to <FormField id="${id}">`
+      );
+    }
+  }
 });

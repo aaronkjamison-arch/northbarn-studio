@@ -18,6 +18,8 @@ import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ModalDialog } from '../ui/ModalDialog';
 import { IconButton } from '../ui/IconButton';
 import { CompactPillButton } from '../ui/CompactPillButton';
+import { StatusRegion } from '../ui/StatusRegion';
+import { FormField, useFieldValidation } from '../ui/FormField';
 import {
   VAULT_SAVE_ERROR_EVENT,
   type VaultSaveErrorDetail,
@@ -180,6 +182,14 @@ export function JarvisSideSnapDock({
 }: JarvisSideSnapDockProps) {
   const [draftText, setDraftText] = useState('');
   const [attachments, setAttachments] = useState<JarvisAttachment[]>([]);
+  const attachmentsCountRef = useRef(0);
+  attachmentsCountRef.current = attachments.length;
+  const composerValidation = useFieldValidation<HTMLTextAreaElement>({
+    validate: (value) =>
+      value.trim().length > 0 || attachmentsCountRef.current > 0
+        ? null
+        : 'Enter a message or attach media before sending to Jarvis.',
+  });
   const [listening, setListening] = useState(false);
   const [researchQuery, setResearchQuery] = useState('twilight pine lantern cinema');
   const [newRuleTitle, setNewRuleTitle] = useState('');
@@ -201,6 +211,9 @@ export function JarvisSideSnapDock({
   const [proposalSaveErrors, setProposalSaveErrors] = useState<
     Record<string, string>
   >({});
+  const [latestProposalSaveAlert, setLatestProposalSaveAlert] = useState<
+    string | null
+  >(null);
 
   const scopedNotes = getScopedPermanentNotes(permanentNotes, room.studioId);
   const persona = STUDIO_PERSONA_LABELS[room.studioId];
@@ -240,6 +253,9 @@ export function JarvisSideSnapDock({
       if (!detail || !last || detail.studioId !== room.studioId) return;
       if (Date.now() - last.at > 60000) return;
       setProposalSaveErrors((prev) => ({ ...prev, [last.msgId]: detail.message }));
+      setLatestProposalSaveAlert(
+        `Applied to board, but vault sheet NOT saved to SQLite: ${detail.message}`
+      );
     };
     window.addEventListener(VAULT_SAVE_ERROR_EVENT, onVaultSaveError);
     return () =>
@@ -249,6 +265,7 @@ export function JarvisSideSnapDock({
   if (!open) return null;
 
   const ingestFiles = (files: FileList | File[]) => {
+    composerValidation.clearError();
     Array.from(files)
       .slice(0, 3)
       .forEach((file) => {
@@ -335,12 +352,17 @@ export function JarvisSideSnapDock({
     setDraftText((prev) => prev.trimEnd().replace(/\S+\s*$/, ''));
   };
 
-  const handleSubmitChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draftText.trim() && attachments.length === 0) return;
+  const submitComposer = () => {
+    if (!composerValidation.validateOnSubmit(draftText)) return;
     onSendMessage(draftText.trim(), attachments);
     setDraftText('');
     setAttachments([]);
+    composerValidation.clearError();
+  };
+
+  const handleSubmitChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitComposer();
   };
 
   const handleNudgeFloat = (direction: FloatNudgeDirection, stepPx = 40) => {
@@ -575,9 +597,9 @@ export function JarvisSideSnapDock({
             </div>
 
             {/* Chat Message Stream */}
-            <div
-              role="log"
-              aria-live="polite"
+            <StatusRegion
+              variant="log"
+              aria-label={`${persona.name} chat log`}
               className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-2.5 space-y-2.5"
             >
               {room.chatLog.map((msg) => (
@@ -638,6 +660,7 @@ export function JarvisSideSnapDock({
                             type="button"
                             data-testid="apply-jarvis-proposal"
                             onClick={() => {
+                              setLatestProposalSaveAlert(null);
                               lastAppliedRef.current = {
                                 msgId: msg.id,
                                 at: Date.now(),
@@ -661,23 +684,25 @@ export function JarvisSideSnapDock({
                     )}
                   {msg.role === 'jarvis' &&
                     pendingProposals?.[msg.id]?.applied &&
-                    (proposalSaveErrors[msg.id] ? (
+                    proposalSaveErrors[msg.id] && (
                       <div
-                        role="alert"
                         data-testid="jarvis-applied-proposal-error"
                         className="mt-2 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-danger-ink)]"
                       >
                         Applied to board, but vault sheet NOT saved to SQLite:{' '}
                         {proposalSaveErrors[msg.id]}
                       </div>
-                    ) : (
+                    )}
+                  {msg.role === 'jarvis' &&
+                    pendingProposals?.[msg.id]?.applied &&
+                    !proposalSaveErrors[msg.id] && (
                       <div
                         data-testid="jarvis-applied-proposal"
                         className="mt-2 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-ok-ink)]"
                       >
                         Proposal Applied to Board &amp; SQLite ✓
                       </div>
-                    ))}
+                    )}
                   {msg.role === 'jarvis' && onPlaceReplyInStoryBox && (
                     <div className="mt-2 pt-1.5 border-t border-[var(--border-divider)] flex items-center justify-between gap-2">
                       <button
@@ -717,16 +742,20 @@ export function JarvisSideSnapDock({
                 </div>
               )}
 
+              <div ref={chatEndRef} />
+            </StatusRegion>
+
+            <StatusRegion variant="alert" collapseWhenEmpty>
               {jarvisError && (
-                <div
-                  role="alert"
-                  className="rounded-lg p-2.5 bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs text-[var(--color-status-danger-ink)]"
-                >
+                <div className="rounded-lg p-2.5 bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs text-[var(--color-status-danger-ink)]">
                   {jarvisError}
                 </div>
               )}
-              <div ref={chatEndRef} />
-            </div>
+            </StatusRegion>
+
+            <StatusRegion variant="alert" collapseWhenEmpty className="sr-only">
+              {latestProposalSaveAlert}
+            </StatusRegion>
 
             {/* Inline Quick Pin to Persistent Agent Memory */}
             <details className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs">
@@ -771,6 +800,7 @@ export function JarvisSideSnapDock({
 
             {/* Multimodal Composer (Ctrl+V Paste / Drag-Drop / Voice / Stop) */}
             <form
+              noValidate
               onSubmit={handleSubmitChat}
               onPaste={handlePaste}
               className="space-y-2"
@@ -806,30 +836,40 @@ export function JarvisSideSnapDock({
                 </div>
               )}
 
-              <label htmlFor="studio-jarvis-input" className="sr-only">
-                Message to {persona.name}
-              </label>
-              <textarea
+              <FormField
                 id="studio-jarvis-input"
-                rows={2}
-                value={draftText}
-                onChange={(e) => setDraftText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    if (draftText.trim() || attachments.length > 0) {
-                      onSendMessage(draftText.trim(), attachments);
-                      setDraftText('');
-                      setAttachments([]);
-                    }
-                  }
-                }}
-                placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
-                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
-              />
+                label={`Message to ${persona.name}`}
+                labelHidden
+                required
+                error={composerValidation.error}
+                className="space-y-1.5"
+              >
+                {(controlProps) => (
+                  <textarea
+                    ref={composerValidation.inputRef}
+                    {...controlProps}
+                    rows={2}
+                    value={draftText}
+                    onChange={(e) => {
+                      setDraftText(e.target.value);
+                      if (composerValidation.error) {
+                        composerValidation.clearError();
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        submitComposer();
+                      }
+                    }}
+                    placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
+                    className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
+                  />
+                )}
+              </FormField>
 
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -844,7 +884,7 @@ export function JarvisSideSnapDock({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-ink-primary)]"
+                    className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     title="Attach PNG/JPG/WEBP or short MP4/WEBM reference"
                   >
                     Media
@@ -853,7 +893,7 @@ export function JarvisSideSnapDock({
                     type="button"
                     aria-pressed={listening}
                     onClick={handleToggleVoice}
-                    className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold ${
+                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg border text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
                       listening
                         ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
                         : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--color-accent-sky)]/60'
@@ -865,7 +905,7 @@ export function JarvisSideSnapDock({
                     type="button"
                     onClick={handleDeleteLastWord}
                     title="Delete last word (Shift+Click clears box)"
-                    className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
+                    className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Delete
                   </button>
@@ -875,14 +915,14 @@ export function JarvisSideSnapDock({
                   <button
                     type="button"
                     onClick={onStopJarvis}
-                    className="min-h-[38px] px-3.5 rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)] text-xs font-bold"
+                    className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Stop
                   </button>
                 ) : (
                   <button
                     type="submit"
-                    className="min-h-[38px] px-4 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold"
+                    className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Send →
                   </button>

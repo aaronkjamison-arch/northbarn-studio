@@ -74,7 +74,7 @@ export function SqliteSyncInspectorDrawer({
   const hasUnsavedRooms = unsavedRoomStudios.length > 0;
   const isOffline = sqliteStatus === null;
   const statusDotClass = isError
-    ? 'bg-red-400'
+    ? 'bg-[var(--color-status-danger)]'
     : readOnlyMode || hasUnsavedRooms || isOffline
       ? 'bg-[var(--color-accent-container)]'
       : 'bg-[var(--color-status-emerald)]';
@@ -149,7 +149,7 @@ export function SqliteSyncInspectorDrawer({
           aria-modal={docked ? undefined : 'true'}
           aria-labelledby="sqlite-inspector-title"
           tabIndex={docked ? undefined : -1}
-          className="flex flex-col justify-between min-h-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+          className="flex flex-col justify-between min-h-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
         >
         <div className="p-6 space-y-6">
           {/* Drawer Header */}
@@ -170,100 +170,103 @@ export function SqliteSyncInspectorDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close SQLite Sync Inspector"
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-container)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-container)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
 
           {/* Honest Save Failed / Boot Load Failed / Unsaved Draft Banner inside Inspector */}
-          {sqliteSaveError && (
-            <StatusRegion
-              variant="alert"
-              className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-status-danger)] p-4 space-y-2.5"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle
-                  className="w-4 h-4 text-[var(--color-status-danger)] shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                    {isBootLoadError
-                      ? 'SQLite Boot Load Failed — Studio State Not Hydrated'
-                      : 'SQLite Save Failed — Write Interrupted'}
-                  </p>
-                  <p className="text-xs text-[var(--color-text-muted)] break-words">
-                    {sqliteSaveError}
-                  </p>
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {sqliteSaveError && (
+              <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-status-danger)] p-4 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    className="w-4 h-4 text-[var(--color-status-danger)] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                      {isBootLoadError
+                        ? 'SQLite Boot Load Failed — Studio State Not Hydrated'
+                        : 'SQLite Save Failed — Write Interrupted'}
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)] break-words">
+                      {sqliteSaveError}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => void handleRetryAction()}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
+                  >
+                    {isBootLoadError ? 'Retry Load' : 'Retry Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissSaveError}
+                    className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  >
+                    Dismiss
+                  </button>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={refreshing}
-                  onClick={() => void handleRetryAction()}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
-                >
-                  {isBootLoadError ? 'Retry Load' : 'Retry Save'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onDismissSaveError}
-                  className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </StatusRegion>
-          )}
+            )}
+          </StatusRegion>
 
-          {hasUnsavedRooms && (
-            <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[#F59E0B]/40 p-4 space-y-2.5">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {hasUnsavedRooms && (
+              <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[#F59E0B]/40 p-4 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    className="w-4 h-4 text-[var(--color-accent-container)] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                      Unsaved Room Draft{unsavedRoomStudios.length > 1 ? 's' : ''}
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Local edits pending SQLite persistence:{' '}
+                      {unsavedRoomStudios.map((id) => STUDIO_LABELS[id]).join(', ')}.
+                    </p>
+                  </div>
+                </div>
+                {!sqliteSaveError && (
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => void handleRetryAction()}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
+                  >
+                    Retry Save
+                  </button>
+                )}
+              </div>
+            )}
+          </StatusRegion>
+
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {readOnlyMode && !sqliteSaveError && (
+              <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[#F59E0B]/40 p-4 flex items-start gap-3">
+                <Lock
                   className="w-4 h-4 text-[var(--color-accent-container)] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-1">
                   <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                    Unsaved Room Draft{unsavedRoomStudios.length > 1 ? 's' : ''}
+                    Read-Only Recovery Mode Active
                   </p>
                   <p className="text-xs text-[var(--color-text-muted)]">
-                    Local edits pending SQLite persistence:{' '}
-                    {unsavedRoomStudios.map((id) => STUDIO_LABELS[id]).join(', ')}.
+                    Inspect Continuity Vault sheets and export a snapshot safely before resuming writes.
                   </p>
                 </div>
               </div>
-              {!sqliteSaveError && (
-                <button
-                  type="button"
-                  disabled={refreshing}
-                  onClick={() => void handleRetryAction()}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
-                >
-                  Retry Save
-                </button>
-              )}
-            </div>
-          )}
-
-          {readOnlyMode && !sqliteSaveError && (
-            <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[#F59E0B]/40 p-4 flex items-start gap-3">
-              <Lock
-                className="w-4 h-4 text-[var(--color-accent-container)] shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                  Read-Only Recovery Mode Active
-                </p>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Inspect Continuity Vault sheets and export a snapshot safely before resuming writes.
-                </p>
-              </div>
-            </div>
-          )}
+            )}
+          </StatusRegion>
 
           {/* Database Path & Mode Chips */}
           <div className="p-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] space-y-3">
@@ -445,7 +448,7 @@ export function SqliteSyncInspectorDrawer({
               type="button"
               disabled={refreshing}
               onClick={() => void handleRefresh()}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all inline-flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all inline-flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-60"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin motion-reduce:animate-none' : ''}`}
@@ -456,7 +459,7 @@ export function SqliteSyncInspectorDrawer({
             <button
               type="button"
               onClick={handleExport}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] text-xs font-medium hover:border-[var(--border-hairline-hover)] transition-colors inline-flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] text-xs font-medium hover:border-[var(--border-hairline-hover)] transition-colors inline-flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Export Snapshot
@@ -466,7 +469,7 @@ export function SqliteSyncInspectorDrawer({
             <button
               type="button"
               onClick={onToggleReadOnlyMode}
-              className="min-h-[44px] px-2 -ml-2 rounded-lg text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-2 -ml-2 rounded-lg text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               {readOnlyMode
                 ? 'Exit Read-Only Recovery'
@@ -474,6 +477,7 @@ export function SqliteSyncInspectorDrawer({
             </button>
             <StatusRegion
               variant="status"
+              collapseWhenEmpty
               className="text-[11px] font-medium text-[var(--color-status-healthy)]"
             >
               {feedback}
