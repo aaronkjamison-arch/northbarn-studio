@@ -297,6 +297,238 @@ test('normalizeShotPackToV3 and validateNorthBarnShotPackV3 fail closed on adver
   assert.equal(sanitizeLegacyShotPackToV3({ schema: 'unknown.v1' }).valid, false);
 });
 
+test('hardened builders, adapters, validator, and legacy sanitizer preserve V2-to-V3 round-trips under adversarial inputs', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+  const baseScene = room.filmScenes[0];
+
+  // 1. Extreme timings (1e20, 1e308), sub-1 frameCount, and whitespace activeStyle.id
+  //    in buildRunPodAntigravityShotPack round-trip cleanly through V3 validation.
+  for (const [startSec, endSec] of [
+    [1e20, 1e20],
+    [0, 1e308],
+  ] as const) {
+    const v2Extreme = buildRunPodAntigravityShotPack(
+      {
+        ...room,
+        lockedStyleId: '   ',
+        stylePacks: [
+          {
+            ...room.stylePacks[0],
+            id: '   ',
+          },
+        ],
+      },
+      {
+        ...baseScene,
+        startSec,
+        endSec,
+        controlVideoDurationSec: 0.4,
+        controlVideoFrameCount: 0.1,
+      }
+    );
+    assert.equal(v2Extreme.lockedStyle.id, 'style_mythic_oil_chiaroscuro');
+    assert.equal(v2Extreme.vace3DAnchors?.control_video_frames, 1);
+    const v3Extreme = normalizeShotPackToV3(v2Extreme);
+    assert.equal(v3Extreme.valid, true, JSON.stringify(v3Extreme.violations));
+    assert.equal(validateNorthBarnShotPackV3(v3Extreme.shotPack).valid, true);
+  }
+
+  // 2. buildWan22ShotPackManifest guards sub-1 durationSec, fps, and frameCount from rounding to 0
+  const subOneWan22 = buildWan22ShotPackManifest({
+    world: WORLD_ARCHETYPES[0],
+    stage: DEFAULT_CINEMA_STAGE_CONFIG,
+    rigMode: 'crane',
+    focalLengthMm: 35,
+    sculptLabel: 'Aiyla',
+    startFrameDataUrl: 'data:image/png;base64,' + 'A'.repeat(120),
+    midFrameDataUrl: 'data:image/png;base64,' + 'B'.repeat(120),
+    endFrameDataUrl: 'data:image/png;base64,' + 'C'.repeat(120),
+    aovDepthNormalDataUrl: 'data:image/png;base64,' + 'D'.repeat(120),
+    controlVideo: {
+      dataUrl: 'data:video/webm;base64,' + 'E'.repeat(120),
+      filename: 'sub_one.webm',
+      mimeType: 'video/webm',
+      durationSec: 0.001,
+      fps: 0.4,
+      frameCount: 0.4,
+      byteLength: 1024,
+    },
+  });
+  const subOneManifest = JSON.parse(subOneWan22.manifestJson);
+  assert.equal(subOneManifest.vaceControlInputs.control_video.durationSec, 0.01);
+  assert.equal(subOneManifest.vaceControlInputs.control_video.fps, 1);
+  assert.equal(subOneManifest.vaceControlInputs.control_video.frameCount, 1);
+  const subOneNorm = normalizeShotPackToV3(subOneManifest);
+  assert.equal(subOneNorm.valid, true, JSON.stringify(subOneNorm.violations));
+  assert.equal(subOneNorm.shotPack?.vace3DAnchors.control_video_frames, 1);
+  assert.equal(validateNorthBarnShotPackV3(subOneNorm.shotPack).valid, true);
+
+  // Direct sub-1 frameCount into adaptWan22ShotPackV2ToV3 (via asPositiveIntOrNull) also rounds to >= 1
+  const rawSubOneNorm = normalizeShotPackToV3({
+    ...subOneManifest,
+    vaceControlInputs: {
+      ...subOneManifest.vaceControlInputs,
+      control_video: {
+        ...subOneManifest.vaceControlInputs.control_video,
+        frameCount: 0.2,
+      },
+    },
+  });
+  assert.equal(rawSubOneNorm.valid, true, JSON.stringify(rawSubOneNorm.violations));
+  assert.equal(rawSubOneNorm.shotPack?.vace3DAnchors.control_video_frames, 1);
+  assert.equal(validateNorthBarnShotPackV3(rawSubOneNorm.shotPack).valid, true);
+
+  // 3. buildNorthBarnDriveJobPayload: safeBeatNumber consistency, custom beat metadata, and S2V sync
+  const plan = createDefaultSisterVideoPlan();
+  for (const badBeatNumber of [0, Number.NaN, -3]) {
+    const customDriveJob = buildNorthBarnDriveJobPayload({
+      projectId: plan.projectId,
+      projectTitle: plan.title,
+      beat: {
+        ...plan.beats[1],
+        beatNumber: badBeatNumber,
+        bpm: 142,
+        focalLengthMm: 85,
+        rigMode: 'dolly',
+      },
+    });
+    assert.ok(customDriveJob.jobId.includes('_b1_'));
+    assert.equal(
+      (customDriveJob.payload.beat as { beatNumber: number }).beatNumber,
+      1
+    );
+    assert.equal(customDriveJob.payload.shotPack.beatNumber, 1);
+    assert.equal(customDriveJob.payload.shotPack.bpm, 142);
+    assert.equal(customDriveJob.payload.shotPack.spatial3DGuide.focalLengthMm, 85);
+    assert.equal(customDriveJob.payload.shotPack.spatial3DGuide.cameraMove, 'dolly');
+    const normCustom = normalizeShotPackToV3(customDriveJob.payload);
+    assert.equal(normCustom.valid, true, JSON.stringify(normCustom.violations));
+    assert.equal(validateNorthBarnShotPackV3(normCustom.shotPack).valid, true);
+  }
+
+  // S2V beat with loom3d.wan22_shot_pack.v2 manifest synchronizes performanceRules with pipelineId
+  const s2vWithLoom = buildNorthBarnDriveJobPayload({
+    projectId: plan.projectId,
+    projectTitle: plan.title,
+    beat: {
+      ...plan.beats[1],
+      beatNumber: 0,
+    },
+    shotPackManifestJson: subOneWan22.manifestJson,
+  });
+  assert.equal(s2vWithLoom.payload.kind, 'wan22_s2v_48gb');
+  assert.equal(s2vWithLoom.payload.shotPack.pipelineId, 'wan22_s2v_48gb');
+  assert.equal(s2vWithLoom.payload.shotPack.beatNumber, 1);
+  assert.equal(s2vWithLoom.payload.shotPack.performanceRules.silentActingLocked, false);
+  assert.equal(s2vWithLoom.payload.shotPack.performanceRules.allowSinging, 1);
+  assert.equal(validateNorthBarnShotPackV3(s2vWithLoom.payload.shotPack).valid, true);
+  const normS2vWithLoom = normalizeShotPackToV3(s2vWithLoom.payload);
+  assert.equal(normS2vWithLoom.valid, true, JSON.stringify(normS2vWithLoom.violations));
+  assert.equal(validateNorthBarnShotPackV3(normS2vWithLoom.shotPack).valid, true);
+
+  // 4. validateNorthBarnShotPackV3 fails closed on S2V conflict, invalid sceneKey,
+  //    fovDeg <= 0, negative/non-integer control_video_byte_length, and null dualMasterCameras
+  const baseV3 = normalizeShotPackToV3(
+    buildRunPodAntigravityShotPack(room, baseScene)
+  ).shotPack!;
+
+  const s2vConflictCheck = validateNorthBarnShotPackV3({
+    ...baseV3,
+    pipelineId: 'wan22_s2v_48gb',
+    performanceRules: {
+      ...baseV3.performanceRules,
+      silentActingLocked: true,
+      allowSinging: 0,
+    },
+  });
+  assert.equal(s2vConflictCheck.valid, false);
+  const s2vCodes = new Set(s2vConflictCheck.violations.map((v) => v.code));
+  assert.ok(s2vCodes.has('s2v_silent_acting_conflict'));
+  assert.ok(s2vCodes.has('s2v_allow_singing_conflict'));
+
+  const extendedBadV3 = validateNorthBarnShotPackV3({
+    ...baseV3,
+    spatial3DGuide: {
+      ...baseV3.spatial3DGuide,
+      sceneKey: 'invalid_scene',
+      startCameraTransform: { fovDeg: 0, zMeters: 5, yawDeg: 0 },
+      endCameraTransform: { fovDeg: -12, zMeters: 4, yawDeg: 5 },
+    },
+    dualMasterCameras: null,
+    vace3DAnchors: {
+      ...baseV3.vace3DAnchors,
+      control_video_byte_length: -5,
+    },
+  });
+  assert.equal(extendedBadV3.valid, false);
+  const extCodes = new Set(extendedBadV3.violations.map((v) => v.code));
+  assert.ok(extCodes.has('invalid_scene_key'));
+  assert.ok(extCodes.has('invalid_camera_fov'));
+  assert.ok(extCodes.has('missing_dual_master_cameras'));
+  assert.ok(extCodes.has('invalid_control_video_byte_length'));
+
+  const floatByteLengthCheck = validateNorthBarnShotPackV3({
+    ...baseV3,
+    vace3DAnchors: {
+      ...baseV3.vace3DAnchors,
+      control_video_byte_length: 12.5,
+    },
+  });
+  assert.equal(floatByteLengthCheck.valid, false);
+  assert.ok(
+    floatByteLengthCheck.violations.some(
+      (v) => v.code === 'invalid_control_video_byte_length'
+    )
+  );
+
+  // 5. sanitizeLegacyShotPackToV3 repairs corrupted embedded shotPack on nbs.runpod-cloud48.v2,
+  //    blank-string/boolean camera transforms on northbarn.shotpack.v2, and sub-1 frames on loom3d
+  const baseV2 = buildRunPodAntigravityShotPack(room, baseScene);
+  const sanitizedBlankFov = sanitizeLegacyShotPackToV3({
+    ...baseV2,
+    bpm: '',
+    spatial3DGuide: {
+      ...baseV2.spatial3DGuide,
+      vaceControlStrength: false,
+      startCameraTransform: { fovDeg: '', zMeters: '   ', yawDeg: true },
+      endCameraTransform: { fovDeg: false, zMeters: null, yawDeg: '' },
+    },
+  });
+  assert.equal(sanitizedBlankFov.valid, true, JSON.stringify(sanitizedBlankFov.violations));
+  assert.equal(sanitizedBlankFov.shotPack?.bpm, 124);
+  assert.equal(sanitizedBlankFov.shotPack?.spatial3DGuide.vaceControlStrength, 0.72);
+  assert.equal(sanitizedBlankFov.shotPack?.spatial3DGuide.startCameraTransform.fovDeg, 35);
+  assert.equal(sanitizedBlankFov.shotPack?.spatial3DGuide.endCameraTransform.fovDeg, 34);
+  assert.equal(validateNorthBarnShotPackV3(sanitizedBlankFov.shotPack).valid, true);
+
+  const sanitizedLoomSubOne = sanitizeLegacyShotPackToV3({
+    ...subOneManifest,
+    vaceControlInputs: {
+      ...subOneManifest.vaceControlInputs,
+      control_video: {
+        ...subOneManifest.vaceControlInputs.control_video,
+        frameCount: 0.2,
+      },
+    },
+  });
+  assert.equal(sanitizedLoomSubOne.valid, true, JSON.stringify(sanitizedLoomSubOne.violations));
+  assert.equal(sanitizedLoomSubOne.shotPack?.vace3DAnchors.control_video_frames, 1);
+  assert.equal(validateNorthBarnShotPackV3(sanitizedLoomSubOne.shotPack).valid, true);
+
+  const sanitizedCorruptCloud48 = sanitizeLegacyShotPackToV3({
+    ...s2vWithLoom.payload,
+    shotPack: { schemaVersion: 'northbarn.shotpack.v3', bpm: 9999, dualMasterCameras: null },
+    shotPackManifest: '{bad json',
+  });
+  assert.equal(
+    sanitizedCorruptCloud48.valid,
+    true,
+    JSON.stringify(sanitizedCorruptCloud48.violations)
+  );
+  assert.equal(validateNorthBarnShotPackV3(sanitizedCorruptCloud48.shotPack).valid, true);
+});
+
 test('buildNorthBarnShotPackBundleV3 emits versioned northbarn.shotpack_bundle.v3 and rejects invalid scenes', () => {
   const state = createInitialNorthBarnMultiStudioState();
   const room = state.studios.film;
