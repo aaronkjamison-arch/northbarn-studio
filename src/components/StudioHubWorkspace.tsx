@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { getIndoorRoomPreset } from '../world/cinemaStageStudio';
 import { ModalDialog } from './ui/ModalDialog';
+import { IconButton } from './ui/IconButton';
+import { CompactPillButton } from './ui/CompactPillButton';
 import type { DriveWorkspaceScanResult } from '../hub/googleDriveAuth';
 import {
   NORTH_BARN_HUB_STUDIOS,
@@ -496,14 +498,13 @@ export function StudioHubWorkspace({
                               (dec) => {
                                 const active = th.decision === dec;
                                 return (
-                                  <button
+                                  <CompactPillButton
                                     key={dec}
-                                    type="button"
                                     onClick={() =>
                                       onUpdateThoughtDecision(th.id, dec)
                                     }
                                     aria-pressed={active}
-                                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer capitalize ${
+                                    className={`rounded text-[11px] font-medium transition-colors capitalize ${
                                       active
                                         ? dec === 'cut'
                                           ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
@@ -514,7 +515,7 @@ export function StudioHubWorkspace({
                                     }`}
                                   >
                                     {dec}
-                                  </button>
+                                  </CompactPillButton>
                                 );
                               }
                             )}
@@ -1096,15 +1097,14 @@ export function StudioHubWorkspace({
                   {pendingDriveSave.beat.sectionLabel}
                 </p>
               </div>
-              <button
-                type="button"
+              <IconButton
                 disabled={driveSaveBusy}
                 onClick={onCancelSaveBeatToDrive}
                 aria-label="Cancel saving to Google Drive"
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
+                className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
-              </button>
+              </IconButton>
             </div>
 
             <div className="p-3 rounded-lg border border-slate-800 bg-[#0B0E14] text-xs space-y-1.5">

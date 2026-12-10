@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { CompactPillButton } from './ui/CompactPillButton';
 import {
   Activity,
   AlertCircle,
@@ -559,14 +560,13 @@ export function AiXRayDrawer({
                 Turn &amp; Tool Waterfall
               </span>
               {turns.length > 0 && (
-                <button
-                  type="button"
+                <CompactPillButton
                   onClick={onClearTurns}
-                  className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded hover:underline cursor-pointer ${mutedText}`}
+                  className={`text-[11px] rounded hover:underline ${mutedText}`}
                 >
                   <Trash2 className="w-3 h-3" />
                   Clear
-                </button>
+                </CompactPillButton>
               )}
             </div>
 

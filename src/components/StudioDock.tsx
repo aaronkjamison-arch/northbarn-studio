@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { IconButton } from './ui/IconButton';
+import { CompactPillButton } from './ui/CompactPillButton';
+import { ColorSwatchButton } from './ui/ColorSwatchButton';
 import {
   ChevronLeft,
   ChevronRight,
@@ -545,7 +548,7 @@ export function StudioDock({
 
                 {referenceImage ? (
                   <div
-                    className={`flex items-center gap-1.5 h-9 pl-1 pr-2 rounded-lg border shrink-0 ${subtleSurface}`}
+                    className={`flex items-center gap-1.5 min-h-[44px] pl-1 pr-2 rounded-lg border shrink-0 ${subtleSurface}`}
                   >
                     <img
                       src={referenceImage.previewUrl}
@@ -555,14 +558,13 @@ export function StudioDock({
                     <span className="text-[11px] font-medium max-w-[72px] truncate">
                       {referenceImage.name}
                     </span>
-                    <button
-                      type="button"
+                    <IconButton
                       onClick={() => setReferenceImage(null)}
                       aria-label="Remove reference image"
-                      className="p-0.5 rounded hover:bg-slate-200/60 cursor-pointer"
+                      className="rounded hover:bg-slate-200/60"
                     >
                       <X className="w-3.5 h-3.5" />
-                    </button>
+                    </IconButton>
                   </div>
                 ) : (
                   <button
@@ -949,19 +951,19 @@ export function StudioDock({
 
                 {/* Radial C_n Symmetry & Golden-Angle Fractal Branching */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className={`text-xs ${mutedText}`}>Radial Fold:</span>
                     <div
-                      className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                      className={`flex flex-wrap items-center p-0.5 rounded-lg border ${subtleSurface}`}
                     >
                       {RADIAL_OPTIONS.map((n) => (
-                        <button
+                        <CompactPillButton
                           key={n}
-                          type="button"
+                          aria-pressed={modulators.radialSymmetry === n}
                           onClick={() =>
                             onChangeModulators({ ...modulators, radialSymmetry: n })
                           }
-                          className={`px-2 py-0.5 text-xs font-mono-tabular rounded-md cursor-pointer transition-colors ${
+                          className={`text-xs font-mono-tabular rounded-md transition-colors ${
                             modulators.radialSymmetry === n
                               ? isDark
                                 ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -970,24 +972,24 @@ export function StudioDock({
                           }`}
                         >
                           {n === 1 ? 'Bi' : `${n}×`}
-                        </button>
+                        </CompactPillButton>
                       ))}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className={`text-xs ${mutedText}`}>Phyllotaxis:</span>
                     <div
-                      className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                      className={`flex flex-wrap items-center p-0.5 rounded-lg border ${subtleSurface}`}
                     >
                       {[0, 1, 2].map((d) => (
-                        <button
+                        <CompactPillButton
                           key={d}
-                          type="button"
+                          aria-pressed={modulators.fractalDepth === d}
                           onClick={() =>
                             onChangeModulators({ ...modulators, fractalDepth: d })
                           }
-                          className={`px-2 py-0.5 text-xs rounded-md cursor-pointer transition-colors ${
+                          className={`text-xs rounded-md transition-colors ${
                             modulators.fractalDepth === d
                               ? isDark
                                 ? 'bg-slate-100 text-slate-950 font-semibold'
@@ -996,7 +998,7 @@ export function StudioDock({
                           }`}
                         >
                           {d === 0 ? 'Off' : `L${d}`}
-                        </button>
+                        </CompactPillButton>
                       ))}
                     </div>
                   </div>
@@ -1117,10 +1119,9 @@ export function StudioDock({
                   {/* Active part & node controls */}
                   <div className="flex flex-col gap-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-semibold">{activePart.name}</span>
-                        <button
-                          type="button"
+                        <CompactPillButton
                           onClick={() =>
                             updateActivePart((p) => ({
                               ...p,
@@ -1129,30 +1130,29 @@ export function StudioDock({
                                 p.booleanOp === 'subtract' ? p.topology : 'sdf_smooth',
                             }))
                           }
-                          className={`px-2 py-0.5 text-[11px] font-medium rounded border cursor-pointer ${
+                          className={`text-[11px] font-medium rounded border ${
                             activePart.booleanOp === 'subtract'
                               ? 'bg-rose-600 text-white border-rose-600'
                               : subtleSurface
                           }`}
                         >
                           {activePart.booleanOp === 'subtract' ? 'Carve Cut (−)' : 'Solid (+)'}
-                        </button>
-                        <button
-                          type="button"
+                        </CompactPillButton>
+                        <CompactPillButton
+                          aria-pressed={activePart.mirrorX}
                           onClick={() =>
                             updateActivePart((p) => ({ ...p, mirrorX: !p.mirrorX }))
                           }
-                          className={`px-2 py-0.5 text-[11px] font-medium rounded border cursor-pointer ${
+                          className={`text-[11px] font-medium rounded border ${
                             activePart.mirrorX
                               ? 'bg-blue-600 text-white border-blue-600'
                               : subtleSurface
                           }`}
                         >
                           Mirror X
-                        </button>
+                        </CompactPillButton>
                         {activePart.booleanOp !== 'subtract' && (
-                          <button
-                            type="button"
+                          <CompactPillButton
                             onClick={() =>
                               updateActivePart((p) => ({
                                 ...p,
@@ -1160,44 +1160,46 @@ export function StudioDock({
                                   p.topology === 'sdf_smooth' ? 'loft' : 'sdf_smooth',
                               }))
                             }
-                            className={`px-2 py-0.5 text-[11px] font-medium rounded border cursor-pointer ${subtleSurface}`}
+                            className={`text-[11px] font-medium rounded border ${subtleSurface}`}
                           >
                             {activePart.topology === 'sdf_smooth'
                               ? 'Smooth SDF'
                               : 'Quad Loft'}
-                          </button>
+                          </CompactPillButton>
                         )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
+                        <CompactPillButton
                           onClick={addNodeToActivePart}
-                          className={`flex items-center gap-1 px-2 py-1 text-xs rounded border cursor-pointer ${subtleSurface}`}
+                          className={`text-xs rounded border ${subtleSurface}`}
                         >
                           <Plus className="w-3 h-3" />
                           <span>Node</span>
-                        </button>
-                        <button
-                          type="button"
+                        </CompactPillButton>
+                        <IconButton
                           onClick={deleteActivePart}
                           disabled={genome.parts.length <= 1}
                           aria-label={`Delete part ${activePart.name}`}
-                          className="p-1 rounded border border-slate-200 text-slate-500 hover:text-red-600 disabled:opacity-40 cursor-pointer"
+                          className="rounded border border-slate-200 text-slate-500 hover:text-red-600 disabled:opacity-40"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </IconButton>
                       </div>
                     </div>
 
                     {/* Material Swatches */}
                     {activePart.booleanOp !== 'subtract' && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className={`text-xs mr-1 ${mutedText}`}>Finish:</span>
                         {MATERIAL_SWATCHES.map((sw) => (
-                          <button
+                          <ColorSwatchButton
                             key={sw.id}
-                            type="button"
+                            color={sw.color}
+                            selected={
+                              activePart.material.color.toLowerCase() ===
+                              sw.color.toLowerCase()
+                            }
                             onClick={() =>
                               updateActivePart((p) => ({
                                 ...p,
@@ -1211,13 +1213,6 @@ export function StudioDock({
                             }
                             title={sw.label}
                             aria-label={`Apply ${sw.label} material to ${activePart.name}`}
-                            style={{ backgroundColor: sw.color }}
-                            className={`w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:scale-100 ${
-                              activePart.material.color.toLowerCase() ===
-                              sw.color.toLowerCase()
-                                ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
-                                : 'border-slate-300'
-                            }`}
                           />
                         ))}
                       </div>
@@ -1229,18 +1224,18 @@ export function StudioDock({
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className={`text-xs ${mutedText}`}>Spine:</span>
                           {activePart.nodes.map((node, ni) => (
-                            <button
+                            <CompactPillButton
                               key={node.id}
-                              type="button"
+                              aria-pressed={selectedNodeIdx === ni}
                               onClick={() => onSelectNodeIdx(ni)}
-                              className={`px-2 py-0.5 text-xs font-mono-tabular rounded border cursor-pointer ${
+                              className={`text-xs font-mono-tabular rounded border ${
                                 selectedNodeIdx === ni
                                   ? 'bg-blue-600 text-white border-blue-600'
                                   : subtleSurface
                               }`}
                             >
                               N{ni + 1}
-                            </button>
+                            </CompactPillButton>
                           ))}
                           <select
                             aria-label="Node cross-section profile"
@@ -1252,7 +1247,7 @@ export function StudioDock({
                                 return p;
                               })
                             }
-                            className={`ml-auto text-xs px-2 py-0.5 rounded border cursor-pointer ${subtleSurface}`}
+                            className={`ml-auto min-h-[44px] text-xs px-2 py-0.5 rounded border cursor-pointer ${subtleSurface}`}
                           >
                             {PROFILES.map((pr) => (
                               <option key={pr} value={pr}>
