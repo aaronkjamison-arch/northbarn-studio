@@ -106,6 +106,7 @@ import { GameStudioWorkspace } from './components/northbarn/GameStudioWorkspace'
 import { AppWebStudioWorkspace } from './components/northbarn/AppWebStudioWorkspace';
 import {
   appendScopedJarvisMessage,
+  applyOsProofBounce,
   applyOsProofManualSignOff,
   approveStudioStage,
   autoFinishStudioStages,
@@ -1656,6 +1657,7 @@ export default function App() {
   const handleUpdateFilmScene = useCallback(
     (beatNumber: number, patch: Partial<FilmSceneBlockCard>) => {
       const next = updateFilmSceneBlock(nbStateRef.current, beatNumber, patch);
+      nbStateRef.current = next;
       setNbState(next);
       scheduleSaveRoomBlueprint(next.studios.film);
     },
@@ -4464,18 +4466,7 @@ export default function App() {
               setNbState((prev) => applyOsProofManualSignOff(prev))
             }
             onBounceOsProof={(fixNote) =>
-              setNbState((prev) => ({
-                ...prev,
-                osProofStages: prev.osProofStages.map((s) =>
-                  s.stage === 6
-                    ? {
-                        ...s,
-                        status: 'bounced',
-                        receiptOutput: `Stage 6 Sent Back for Fixes: "${fixNote}"`,
-                      }
-                    : s
-                ),
-              }))
+              setNbState((prev) => applyOsProofBounce(prev, fixNote))
             }
             onTestTaskGuardSpoofBlock={() =>
               setNbState((prev) => runOsProofTaskGuardSpoofTest(prev).nextState)

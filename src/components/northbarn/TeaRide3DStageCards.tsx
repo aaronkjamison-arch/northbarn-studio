@@ -267,7 +267,7 @@ function Live3DStageSnapTile({
         ) : (
           <div
             data-testid={`beat-3d-snap-pending-${phase}-${beatNumber}`}
-            className="w-full h-full flex items-center justify-center text-[10px] font-mono text-text-muted"
+            className="w-full h-full flex items-center justify-center text-[10px] font-mono text-[#A1A1AA]"
           >
             Rendering 3D Stage...
           </div>
@@ -620,6 +620,7 @@ export function TeaRide3DStageCards({
 
       if (!res.ok) {
         onUpdateScene(scene.beatNumber, {
+          criticScore: null,
           criticStatus: 'needs_fix',
           criticNote: `STOPPED (Blind Critic Error): ${data.error || `HTTP ${res.status}`}`,
           ...(freshSnap
@@ -640,7 +641,7 @@ export function TeaRide3DStageCards({
         criticScore:
           typeof data.score === 'number' && Number.isFinite(data.score)
             ? data.score
-            : 0,
+            : null,
         criticStatus: data.passed ? 'verified' : 'needs_fix',
         criticNote:
           data.summary ||
@@ -657,11 +658,23 @@ export function TeaRide3DStageCards({
         `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'unknown model'}: ${data.summary}`
       );
     } catch (err) {
-      setStatusBanner(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Network error contacting Blind Continuity Critic.'
-      );
+          : 'Network error contacting Blind Continuity Critic.';
+      onUpdateScene(scene.beatNumber, {
+        criticScore: null,
+        criticStatus: 'needs_fix',
+        criticNote: `STOPPED (Blind Critic Network Error): ${msg}`,
+        ...(freshSnap
+          ? {
+              start3DSnapUrl: freshSnap.start3DSnapUrl,
+              end3DSnapUrl: freshSnap.end3DSnapUrl,
+              aov3DSnapUrl: freshSnap.aov3DSnapUrl,
+            }
+          : {}),
+      });
+      setStatusBanner(msg);
     } finally {
       setBusyCriticBeat(null);
     }
@@ -870,7 +883,7 @@ export function TeaRide3DStageCards({
                         ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
                         : scene.criticStatus === 'queued_runpod'
                           ? 'bg-[#0C2233] border-[#38BDF8] text-[#E0F2FE]'
-                          : 'bg-[#1C1B1D] border-[#64748B]/60 text-[#E5E1E4]'
+                          : 'bg-[#1C1B1D] border-[#64748B] text-[#E5E1E4]'
                   }`}
                 >
                   {scene.criticStatus === 'verified'
@@ -1180,8 +1193,24 @@ export function TeaRide3DStageCards({
                         scene,
                         room.teaMix.silentActingLocked
                       );
-                      handleResnapSingleBeat(scene);
+                      const ctrl = controllerRef.current;
+                      const bundle = ctrl
+                        ? ctrl.bakeBeatSnaps(scene)
+                        : undefined;
+                      if (bundle) {
+                        setSnapsByBeat((prev) => ({
+                          ...prev,
+                          [scene.beatNumber]: bundle,
+                        }));
+                      }
                       onUpdateScene(scene.beatNumber, {
+                        ...(bundle
+                          ? {
+                              start3DSnapUrl: bundle.start3DSnapUrl,
+                              end3DSnapUrl: bundle.end3DSnapUrl,
+                              aov3DSnapUrl: bundle.aov3DSnapUrl,
+                            }
+                          : {}),
                         criticScore: audit.score,
                         criticStatus: audit.passed ? 'unverified' : 'needs_fix',
                         criticNote: audit.summary,
@@ -1190,7 +1219,7 @@ export function TeaRide3DStageCards({
                         `Saved Beat ${scene.beatNumber} ("${scene.title}") with live 3D camera anchors — ${audit.summary}`
                       );
                     }}
-                    className="min-h-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Save &amp; Snap 3D Scene
                   </button>
@@ -1199,7 +1228,7 @@ export function TeaRide3DStageCards({
                     type="button"
                     disabled={isCriticBusy}
                     onClick={() => void handleRunLiveBlindCritic(scene)}
-                    className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     {isCriticBusy
                       ? 'Auditing...'
@@ -1207,14 +1236,14 @@ export function TeaRide3DStageCards({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     disabled={isDispatchBusy}
                     onClick={() =>
                       void handleDispatchOrExport(scene, 'download_and_runpod')
                     }
-                    className="min-h-[36px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#FEF3C7] disabled:opacity-50"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#FEF3C7] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     {isDispatchBusy
                       ? 'Packaging...'
@@ -1229,7 +1258,7 @@ export function TeaRide3DStageCards({
                       onClick={() =>
                         void handleDispatchOrExport(scene, 'drive_queue')
                       }
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5]"
+                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                     >
                       + Drive
                     </button>

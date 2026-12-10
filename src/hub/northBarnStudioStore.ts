@@ -2479,7 +2479,7 @@ export function evaluateFilmSceneContinuity(
     score: null,
     issues,
     summary: passed
-      ? 'Local prompt rules passed (World Bible & Silent Acting check). Awaiting Blind Continuity Critic visual audit.'
+      ? 'Local prompt rules passed (World Bible & Silent Acting check). Awaiting Blind Continuity Critic scene audit.'
       : `NEEDS FIX (Prompt Rule Check — ${issues.length} issue${issues.length === 1 ? '' : 's'}): ${issues.join(' ')}`,
   };
 }
@@ -2503,7 +2503,11 @@ export function updateFilmSceneBlock(
       patch.criticStatus === undefined &&
       (patch.directorPrompt !== undefined ||
         patch.startSec !== undefined ||
-        patch.endSec !== undefined)
+        patch.endSec !== undefined ||
+        patch.title !== undefined ||
+        patch.shotScale !== undefined ||
+        patch.cameraMove !== undefined ||
+        patch.vaceStrength !== undefined)
     ) {
       const audit = evaluateFilmSceneContinuity(
         merged,
@@ -3190,7 +3194,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         status: 'pending',
         shaShort: null,
         receiptOutput:
-          'Stage 3 Scope Gate Pending · Run Task Guard or scope audit to record a receipt.',
+          'Stage 3 Scope Gate Pending · No automated scope gate receipt recorded in this session yet.',
       },
       {
         stage: 4,
@@ -3206,7 +3210,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         status: 'pending',
         shaShort: null,
         receiptOutput:
-          'Stage 5 Blind Critic Pending · Run Blind Continuity Critic on scenes to record a receipt.',
+          'Stage 5 Blind Critic Pending · No automated Blind Continuity Critic receipt recorded in this session yet.',
       },
       {
         stage: 6,
@@ -3499,6 +3503,32 @@ export function applyOsProofManualSignOff(
             status: 'verified',
             shaShort: null,
             receiptOutput: `Stage 6 Local Human Sign-Off recorded at ${signedAtIso} (manual sign-off; no automated git SHA attached).`,
+          }
+        : s
+    ),
+  };
+}
+
+/**
+ * Records an honest local Stage 6 bounce-back with a revision note, ISO timestamp,
+ * null shaShort, and strike increment (capped at 3).
+ */
+export function applyOsProofBounce(
+  state: NorthBarnMultiStudioState,
+  fixNote: string,
+  bouncedAtIso: string = new Date().toISOString()
+): NorthBarnMultiStudioState {
+  const cleanNote = fixNote.trim() || 'Needs revision';
+  return {
+    ...state,
+    osProofStrikes: Math.min(3, state.osProofStrikes + 1),
+    osProofStages: state.osProofStages.map((s) =>
+      s.stage === 6
+        ? {
+            ...s,
+            status: 'bounced',
+            shaShort: null,
+            receiptOutput: `Stage 6 Sent Back for Fixes at ${bouncedAtIso}: "${cleanNote}" (local session bounce; no git SHA attached).`,
           }
         : s
     ),

@@ -284,7 +284,7 @@ function FilmWaveformScrubber({
     <div
       role="group"
       aria-label="Song Beat Waveform Scrubber"
-      className="h-14 rounded-xl bg-[#09090B] border border-[var(--border-hairline)] px-3 flex items-center justify-between gap-0.5"
+      className="h-14 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] px-3 flex items-center justify-between gap-0.5"
     >
       <div className="w-full text-center text-xs text-[var(--color-text-muted)]">
         {audioIsLoading
@@ -1128,14 +1128,14 @@ export function FilmStudioWorkspace({
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               4-Agent Producer Crew
             </button>
             <button
               type="button"
               onClick={() => setPopOutReaderOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               Pop-Out Blueprint
             </button>
@@ -1165,7 +1165,7 @@ export function FilmStudioWorkspace({
                 <ToggleButton
                   pressed={room.directorMode === 'co_direct'}
                   onClick={() => onSelectDirectorMode('co_direct')}
-                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
                     room.directorMode === 'co_direct'
                       ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-accent-primary)]'
                       : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
@@ -1176,7 +1176,7 @@ export function FilmStudioWorkspace({
                 <ToggleButton
                   pressed={room.directorMode === 'one_shot'}
                   onClick={() => onSelectDirectorMode('one_shot')}
-                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
                     room.directorMode === 'one_shot'
                       ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-accent-primary)]'
                       : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
@@ -1192,7 +1192,7 @@ export function FilmStudioWorkspace({
                       'Review our 12-Beat Where Starlight Falls arc and tighten Beat 1 Mirror Pond and Beat 9 White Tree Reunion while keeping Silent Acting ON.'
                     );
                   }}
-                  className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   Plan &amp; Set Stage With Jarvis
                 </button>
@@ -1288,7 +1288,7 @@ export function FilmStudioWorkspace({
               {/* Zero-API ComfyUI Automatic Style Switch (Local 48 GB Replacement for Paid Nano Banana Pro) */}
               <div
                 data-testid="zero-api-auto-style-switch"
-                className="rounded-2xl bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ p-4 space-y-3"
+                className="rounded-2xl bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1323,7 +1323,7 @@ export function FilmStudioWorkspace({
                         e.target.value as ZeroApiStyleEngineId
                       )
                     }
-                    className="min-h-[38px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)]"
+                    className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     <option value="qwen_image_edit_style_48gb">
                       Qwen-Image-Edit 2511 (20B BF16 · Multi-Reference Identity + Typography Lock)
@@ -1361,7 +1361,7 @@ export function FilmStudioWorkspace({
                         }) locked to "${activePack.title}".`
                       );
                     }}
-                    className="min-h-[38px] px-3.5 rounded-xl bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#09090B] text-xs font-extrabold cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#09090B] text-xs font-extrabold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Download Zero-API ComfyUI Style Graph (.JSON)
                   </button>
@@ -1404,7 +1404,7 @@ export function FilmStudioWorkspace({
                       value={customStyleName}
                       onChange={(e) => setCustomStyleName(e.target.value)}
                       placeholder="e.g. Northern Woodcut & Starlight Ink"
-                      className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     />
                   </div>
                   <div className="md:col-span-8 space-y-1">
@@ -1420,7 +1420,7 @@ export function FilmStudioWorkspace({
                       value={customStylePrompt}
                       onChange={(e) => setCustomStylePrompt(e.target.value)}
                       placeholder="e.g. Hand-carved woodcut prints washed with indigo starlight and warm birch-amber oil glazes (<= 80% Ruskin)"
-                      className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     />
                   </div>
                 </div>
@@ -1431,17 +1431,17 @@ export function FilmStudioWorkspace({
                     onClick={() => {
                       if (!customStylePrompt.trim() && !customStyleName.trim()) {
                         setCustomStyleSampleMsg(
-                          'Describe brushwork, medium, or lighting above first so prompt rules can be checked locally.'
+                          'Describe brushwork, medium, or lighting above first to stage a custom style description locally.'
                         );
                         return;
                       }
                       setCustomStyleSampleMsg(
-                        `Prompt rules checked locally for "${
+                        `Custom style description staged locally for "${
                           customStyleName.trim() || 'Custom Studio Look'
                         }" — no preview image rendered yet (connect RunPod or upload a reference sheet to render look-dev frames).`
                       );
                     }}
-                    className="min-h-[44px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold hover:bg-[#F59E0B]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold hover:bg-[#F59E0B]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Generate Style Sample
                   </button>
@@ -1481,17 +1481,22 @@ export function FilmStudioWorkspace({
                         `Locked custom Art Style Pack "${title}" across all 12 scenes (no preview image rendered yet).`
                       );
                     }}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Generate &amp; Lock Style
                   </button>
                 </div>
 
-                {customStyleSampleMsg && (
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    {customStyleSampleMsg}
-                  </p>
-                )}
+                <StatusRegion
+                  variant="status"
+                  className={!customStyleSampleMsg ? '!m-0' : undefined}
+                >
+                  {customStyleSampleMsg && (
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      {customStyleSampleMsg}
+                    </p>
+                  )}
+                </StatusRegion>
               </div>
 
               {/* 3x2 Grid of 6 Curated Art Style Packs (:4900 screenshot match) */}
@@ -1504,7 +1509,7 @@ export function FilmStudioWorkspace({
                       className={`rounded-2xl p-3.5 border-2 flex flex-col justify-between gap-3 transition-colors motion-reduce:transition-none ${
                         isLocked
                           ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B]'
-                          : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
+                          : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60'
                       }`}
                     >
                       <div className="space-y-3">
@@ -1519,7 +1524,7 @@ export function FilmStudioWorkspace({
                           ) : (
                             <div
                               data-testid={`custom-style-empty-preview-${pack.id}`}
-                              className="w-full h-full flex flex-col items-center justify-center gap-1 px-4 text-center bg-[var(--color-surface-lowest)]"
+                              className="w-full h-full flex flex-col items-center justify-center gap-1 px-4 pb-12 text-center bg-[var(--color-surface-lowest)]"
                             >
                               <span className="text-xs font-semibold text-[var(--color-ink-primary)]">
                                 No preview image rendered yet
@@ -1532,7 +1537,7 @@ export function FilmStudioWorkspace({
                           <button
                             type="button"
                             onClick={() => setSampleModalStyle(pack)}
-                            className="absolute bottom-2 right-2 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 border border-[#252530] text-[11px] font-bold text-[#F4F4F5] hover:border-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                            className="absolute bottom-2 right-2 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 border border-[#252530] text-[11px] font-bold text-[#F4F4F5] hover:border-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                           >
                             View Sample
                           </button>
@@ -1540,7 +1545,7 @@ export function FilmStudioWorkspace({
 
                         <div className="flex flex-wrap gap-1.5">
                           {pack.categoryBadge && (
-                            <span className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ text-[10px] font-bold text-[var(--color-accent-sky-ink)]">
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-[10px] font-bold text-[var(--color-accent-sky-ink)]">
                               {pack.categoryBadge}
                             </span>
                           )}
@@ -1586,7 +1591,7 @@ export function FilmStudioWorkspace({
                             );
                           }
                         }}
-                        className={`w-full min-h-[40px] rounded-xl text-xs font-extrabold transition-colors ${
+                        className={`w-full min-h-[44px] rounded-xl text-xs font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
                           isLocked
                             ? 'bg-[#F59E0B] text-[#09090B]'
                             : 'bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[#F59E0B]'
@@ -1605,14 +1610,14 @@ export function FilmStudioWorkspace({
                 <button
                   type="button"
                   onClick={() => onUpdateRoom({ stage1SubStep: 'cockpit' })}
-                  className="min-h-[40px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)]"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   ← Back to Cinema Cockpit
                 </button>
                 <button
                   type="button"
                   onClick={onApproveCurrentStage}
-                  className="min-h-[40px] px-5 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+                  className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   Approve Stage 1 &amp; Continue →
                 </button>
@@ -1655,7 +1660,7 @@ export function FilmStudioWorkspace({
                     }
                     className={`h-8 px-2.5 rounded-lg border text-[10px] font-extrabold shrink-0 ${
                       room.teaMix.silentActingLocked
-                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/ text-[var(--color-status-ok-ink)]'
+                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]'
                         : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
                     }`}
                     title="Silent Acting ON enforces closed-lip eye acting (allow_singing: 0)"
@@ -1706,14 +1711,14 @@ export function FilmStudioWorkspace({
                     <button
                       type="button"
                       onClick={() => onOpenSnapTab('references')}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-xs font-semibold text-[var(--color-accent-sky-ink)]"
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-accent-sky-ink)]"
                     >
                       Ref Sheets
                     </button>
                     <button
                       type="button"
                       onClick={() => setPopOutReaderOpen(true)}
-                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]"
                     >
                       Full 12-Beat Script
                     </button>
@@ -1740,7 +1745,7 @@ export function FilmStudioWorkspace({
                           className={`rounded-xl p-2.5 border transition-colors ${
                             isPreviewed
                               ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
-                              : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
+                              : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60'
                           }`}
                         >
                           <div className="flex items-start gap-2.5">
@@ -1922,7 +1927,7 @@ export function FilmStudioWorkspace({
                                 storyOrConceptText: `${room.storyOrConceptText.trim()} (${ing.tag}: ${ing.insert})`,
                               })
                             }
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-[11px] font-semibold text-[var(--color-accent-sky-ink)]"
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[11px] font-semibold text-[var(--color-accent-sky-ink)]"
                           >
                             {ing.tag}
                           </button>
@@ -2020,7 +2025,7 @@ export function FilmStudioWorkspace({
                           className={`text-left p-2 rounded-xl border transition-colors ${
                             active
                               ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
-                              : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
+                              : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60'
                           }`}
                         >
                           <span className="block text-[10px] font-extrabold text-[var(--color-accent-amber-ink)] tabular-nums">
@@ -2063,7 +2068,7 @@ export function FilmStudioWorkspace({
                           {audioSnap.status === 'ready_stems' && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[11px] font-bold text-[var(--color-status-ok-ink)]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[11px] font-bold text-[var(--color-status-ok-ink)]"
                             >
                               4 Lossless Stems Ready
                             </span>
@@ -2071,7 +2076,7 @@ export function FilmStudioWorkspace({
                           {audioSnap.status === 'ready_master' && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ text-[11px] font-bold text-[var(--color-accent-sky-ink)]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-[11px] font-bold text-[var(--color-accent-sky-ink)]"
                             >
                               Master Track Ready (No Stems)
                             </span>
@@ -2096,7 +2101,7 @@ export function FilmStudioWorkspace({
                             audioSnap.status === 'idle') && (
                             <span
                               data-testid="audio-status-badge"
-                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/ text-[11px] font-bold text-[var(--color-status-danger-ink)]"
+                              className="px-2 py-0.5 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 text-[11px] font-bold text-[var(--color-status-danger-ink)]"
                             >
                               No Audio on Disk
                             </span>
@@ -2143,14 +2148,14 @@ export function FilmStudioWorkspace({
                         type="button"
                         disabled={audioUploadBusy}
                         onClick={() => songUploadInputRef.current?.click()}
-                        className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/ hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-accent-sky-ink)] disabled:opacity-50"
+                        className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/60 hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-accent-sky-ink)] disabled:opacity-50"
                       >
                         {audioUploadBusy ? 'Uploading...' : 'Upload Song'}
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenSnapTab('tools')}
-                        className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/ text-xs font-semibold text-[var(--color-ink-primary)]"
+                        className="min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-ink-primary)]"
                       >
                         4-Stem Mix
                       </button>
@@ -2209,16 +2214,25 @@ export function FilmStudioWorkspace({
                           className={`w-full text-left relative rounded-xl overflow-hidden border-2 transition-all ${
                             selected
                               ? 'border-[#F59E0B]'
-                              : 'border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
+                              : 'border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60'
                           }`}
                         >
                           <div className="relative h-20 w-full">
-                            <img
-                              src={pack.previewUrl}
-                              alt={pack.title}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
+                            {pack.previewUrl ? (
+                              <img
+                                src={pack.previewUrl}
+                                alt={pack.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div
+                                data-testid={`cockpit-style-empty-preview-${pack.id}`}
+                                className="w-full h-full bg-[#0D0D12] flex items-center justify-center px-3 pb-5 text-[10px] font-mono text-[#A1A1AA]"
+                              >
+                                No preview image yet
+                              </div>
+                            )}
                             <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/45 to-transparent" />
                             {selected && (
                               <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-[#F59E0B] text-[#09090B] text-[9px] font-extrabold">
@@ -2272,7 +2286,7 @@ export function FilmStudioWorkspace({
                               ? onInspectVaultEntity(item)
                               : onOpenSnapTab('references')
                           }
-                          className="group relative aspect-square rounded-xl overflow-hidden border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                          className="group relative aspect-square rounded-xl overflow-hidden border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                         >
                           <VaultImage
                             src={item.imageUrl}
@@ -2502,7 +2516,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={onOpen3DSculptor}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/ text-xs font-bold text-[var(--color-accent-sky-ink)]"
+                className="min-h-[40px] px-3.5 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)]"
               >
                 Open 3D Sculptor →
               </button>
@@ -2512,7 +2526,7 @@ export function FilmStudioWorkspace({
           {stage2StatusMsg && (
             <div
               role="status"
-              className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)]"
+              className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)]"
             >
               {stage2StatusMsg}
             </div>
@@ -2522,7 +2536,7 @@ export function FilmStudioWorkspace({
             <div
               role="alert"
               data-testid="film-vault-save-error"
-              className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/ px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
+              className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
             >
               <span>
                 <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
@@ -2637,7 +2651,7 @@ export function FilmStudioWorkspace({
 
               {/* Paste (Ctrl+V) or Drag & Drop Picture Box -> real upload to the vault on disk */}
               <div
-                className="rounded-xl border border-dashed border-[var(--color-accent-sky)]/ bg-[var(--color-surface-canvas)] p-3 space-y-2"
+                className="rounded-xl border border-dashed border-[var(--color-accent-sky)]/60 bg-[var(--color-surface-canvas)] p-3 space-y-2"
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
@@ -2694,7 +2708,7 @@ export function FilmStudioWorkspace({
                   <p
                     role="alert"
                     data-testid="film-vault-image-error"
-                    className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/ px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
+                    className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
                   >
                     Image not saved: {vaultImageError}
                   </p>
@@ -2896,7 +2910,7 @@ export function FilmStudioWorkspace({
                           {ent.name} ({ent.kind})
                         </strong>
                         <div className="flex flex-wrap gap-1.5 mt-1">
-                          <span className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/ text-[10px] font-bold text-[var(--color-accent-sky-ink)]">
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-[10px] font-bold text-[var(--color-accent-sky-ink)]">
                             {ent.angleLabel}
                           </span>
                           {ent.sourceLabel && (
@@ -2918,7 +2932,7 @@ export function FilmStudioWorkspace({
                           type="button"
                           aria-label={`Inspect ${ent.name} (${ent.angleLabel})`}
                           onClick={() => onInspectVaultEntity(ent)}
-                          className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 hover:border-[var(--color-accent-sky)] text-[11px] font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                          className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 hover:border-[var(--color-accent-sky)] text-[11px] font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                         >
                           Inspect
                         </button>
@@ -2935,7 +2949,7 @@ export function FilmStudioWorkspace({
                             imageUrl: ent.imageUrl,
                           })
                         }
-                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                       >
                         ↻ Turnaround Suite
                       </button>
@@ -2944,7 +2958,7 @@ export function FilmStudioWorkspace({
                           type="button"
                           aria-label={`Remove ${ent.name} (${ent.angleLabel})`}
                           onClick={() => onRemoveVaultEntity(ent.id)}
-                          className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                          className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                         >
                           Remove
                         </button>
@@ -3169,7 +3183,7 @@ export function FilmStudioWorkspace({
                         className={`w-full text-left rounded-lg p-3 border transition-colors ${
                           selected
                             ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
-                            : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/'
+                            : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60'
                         }`}
                       >
                         <strong className="block text-xs text-[var(--color-ink-primary)]">
@@ -3215,7 +3229,7 @@ export function FilmStudioWorkspace({
             <button
               type="button"
               onClick={onCapture3DShotPack}
-              className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-extrabold"
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               {hasCapturedShotPack
                 ? 'Re-Capture Live 3D Shot Pack ✓'
@@ -3294,7 +3308,7 @@ export function FilmStudioWorkspace({
                     ].map((frame) => (
                       <div
                         key={frame.label}
-                        className="rounded-lg overflow-hidden border border-[var(--border-hairline)] bg-[#09090B]"
+                        className="rounded-lg overflow-hidden border border-[var(--border-hairline)] bg-[var(--color-surface-lowest)]"
                       >
                         {frame.src ? (
                           <img
@@ -3379,7 +3393,7 @@ export function FilmStudioWorkspace({
                 <button
                   type="button"
                   onClick={onOpenRunpodGpu}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-[var(--color-status-ok-bg)] hover:bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[var(--color-status-ok-ink)] text-xs font-bold"
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[var(--color-status-ok-bg)] hover:bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)] text-xs font-bold"
                 >
                   Open RunPod GPU Bridge
                 </button>
@@ -3390,7 +3404,7 @@ export function FilmStudioWorkspace({
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
                   runpodState === 'unreachable' || runpodState === 'status_error'
                     ? 'bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]'
-                    : 'bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[var(--color-status-ok-ink)]'
+                    : 'bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]'
                 }`}
               >
                 {runpodState === 'connected'
@@ -3426,7 +3440,7 @@ export function FilmStudioWorkspace({
                 className={`rounded-lg border px-3.5 py-2.5 text-xs leading-snug ${
                   stage5NoticeIsError
                     ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
-                    : 'bg-[var(--color-surface-container)] border-[var(--color-accent-sky)]/ text-[var(--color-accent-sky-ink)]'
+                    : 'bg-[var(--color-surface-container)] border-[var(--color-accent-sky)]/60 text-[var(--color-accent-sky-ink)]'
                 }`}
               >
                 {stage5Notice}
@@ -3496,7 +3510,7 @@ export function FilmStudioWorkspace({
                         );
                         setStage5Notice(msg);
                       }}
-                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
                       {runpodConfigured
                         ? 'Dispatch RunPod →'
@@ -3512,7 +3526,7 @@ export function FilmStudioWorkspace({
                           );
                           setStage5Notice(msg);
                         }}
-                        className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-xs font-bold text-[var(--color-status-ok-ink)]"
+                        className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                       >
                         Queue Drive
                       </button>
@@ -3537,8 +3551,8 @@ export function FilmStudioWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
-                Full 3:00 Song Assembly ({room.filmScenes.length} Scenes @
-                157.89 BPM) &amp; Shared Chiaroscuro Color Grade
+                Full 3:00 Song Assembly ({room.filmScenes.length} Scenes @{' '}
+                {room.bpm} BPM) &amp; Shared Chiaroscuro Color Grade
               </h2>
               <p className="text-xs text-[var(--color-text-muted)]">
                 One shared color LUT across all 12 scenes guarantees zero
@@ -3558,7 +3572,7 @@ export function FilmStudioWorkspace({
                 id="film-color-grade"
                 value={selectedColorLook}
                 onChange={(e) => setSelectedColorLook(e.target.value)}
-                className="min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)]"
+                className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 <option>
                   Mythic Oil Kodak 2383 Chiaroscuro (Ruskin &le; 80%)
@@ -3582,8 +3596,8 @@ export function FilmStudioWorkspace({
                   </span>
                   <p className="text-xs text-[var(--color-ink-primary)]">{sc.continuityLock}</p>
                 </div>
-                <span className="px-2.5 py-1 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/ text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
-                  157.89 BPM Downbeat Locked · {sc.shotScale}
+                <span className="px-2.5 py-1 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
+                  {room.bpm} BPM Downbeat Locked · {sc.shotScale}
                 </span>
               </div>
             ))}
@@ -3596,21 +3610,30 @@ export function FilmStudioWorkspace({
          ===================================================================== */}
       {room.activeStage === 7 && (() => {
         const totalScenes = room.filmScenes.length;
-        const verifiedScenesCount = room.filmScenes.filter(
-          (sc) => sc.criticStatus === 'verified'
+        const queuedScenesCount = room.filmScenes.filter(
+          (sc) => sc.criticStatus === 'queued_runpod'
+        ).length;
+        const auditedPassCount = room.filmScenes.filter(
+          (sc) =>
+            sc.criticStatus === 'verified' ||
+            (sc.criticStatus === 'queued_runpod' &&
+              sc.criticScore !== null &&
+              sc.criticScore >= 88)
         ).length;
         const needsFixScenesCount = room.filmScenes.filter(
           (sc) => sc.criticStatus === 'needs_fix'
         ).length;
         const allScenesVerified =
           totalScenes > 0 &&
-          verifiedScenesCount === totalScenes &&
+          auditedPassCount === totalScenes &&
           needsFixScenesCount === 0;
         const stage7StatusBadge = allScenesVerified
           ? {
               className:
                 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]',
-              label: `Audits Passed (${verifiedScenesCount}/${totalScenes}) · Silent Acting ${
+              label: `Audits Passed (${auditedPassCount}/${totalScenes})${
+                queuedScenesCount > 0 ? ` · ${queuedScenesCount} Queued` : ''
+              } · Silent Acting ${
                 room.teaMix.silentActingLocked ? 'ON' : 'OFF'
               }`,
             }
@@ -3620,13 +3643,19 @@ export function FilmStudioWorkspace({
                   'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]',
                 label: `Needs Fix (${needsFixScenesCount} scene${
                   needsFixScenesCount === 1 ? '' : 's'
-                }) · ${verifiedScenesCount}/${totalScenes} Audited`,
+                }) · ${auditedPassCount}/${totalScenes} Audited`,
               }
-            : {
-                className:
-                  'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-text-muted)]',
-                label: `Unverified · ${verifiedScenesCount}/${totalScenes} Scenes Audited (Run Blind Critic & 3D Capture)`,
-              };
+            : queuedScenesCount > 0
+              ? {
+                  className:
+                    'bg-[var(--color-accent-sky-bg)] border-[var(--color-accent-sky)]/60 text-[var(--color-accent-sky-ink)]',
+                  label: `Queued (${queuedScenesCount}/${totalScenes}) · ${auditedPassCount}/${totalScenes} Critic-Audited`,
+                }
+              : {
+                  className:
+                    'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-text-muted)]',
+                  label: `Unverified · ${auditedPassCount}/${totalScenes} Scenes Audited (Run Blind Critic & 3D Capture)`,
+                };
 
         return (
         <section
@@ -3698,7 +3727,7 @@ export function FilmStudioWorkspace({
                   Preview Crop · Awaiting Native 3D Reframe
                 </span>
               </div>
-              <div className="relative w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
+              <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
                 <img
                   src={
                     currentBeatFromPlayhead?.paintedPreviewUrl ??
@@ -3726,7 +3755,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={onOpenLive3DStage}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/ text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 Open Live 3D Stage &amp; Record Instant .WebM →
               </button>
@@ -3748,7 +3777,7 @@ export function FilmStudioWorkspace({
                     bundle
                   );
                 }}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 ⬇ Download Complete Production Shot Pack (.JSON)
               </button>
@@ -3757,7 +3786,7 @@ export function FilmStudioWorkspace({
             <button
               type="button"
               onClick={onApproveCurrentStage}
-              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               Sign Off Final 4K + 9:16 Masters ✓
             </button>
@@ -3842,7 +3871,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={() => setSampleModalStyle(null)}
-                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 Close Sample
               </button>
@@ -3874,7 +3903,7 @@ export function FilmStudioWorkspace({
                   onUpdateRoom({ lockedStyleId: sampleModalStyle.id });
                   setSampleModalStyle(null);
                 }}
-                className="min-h-[44px] min-w-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 ✓ Lock This Art Style Pack
               </button>
@@ -3901,7 +3930,7 @@ export function FilmStudioWorkspace({
           <button
             type="button"
             onClick={() => setPopOutReaderOpen(false)}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
           >
             Close Reader
           </button>
@@ -3913,7 +3942,7 @@ export function FilmStudioWorkspace({
             onUpdateRoom({ storyOrConceptText: e.target.value })
           }
           aria-label="Full story and visual continuity script"
-          className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+          className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
         />
         <div className="space-y-2">
           <strong className="text-xs font-bold text-[var(--color-accent-amber-ink)]">
