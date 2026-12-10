@@ -10,14 +10,20 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   assertSafeAudioFileName,
+  assertSafeControlVideoFileName,
   assertSafeProjectId,
   assertSafeVaultImageFileName,
+  CONTROL_VIDEO_MAX_BYTES,
   detectAudioMagicType,
   detectVaultImageType,
+  detectWebmMagicBytes,
   inspectProjectAudioManifest,
   MediaValidationError,
+  resolveControlVideoFilePath,
   resolveProjectAudioFilePath,
+  resolveProjectMediaRootDir,
   resolveVaultImageFilePath,
+  saveUploadedControlVideo,
   saveUploadedProjectAudio,
   saveUploadedVaultImage,
   VAULT_IMAGE_MAX_BYTES,
@@ -637,8 +643,212 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     assert.match(oversized.contentType, /application\/json/i);
     const oversizedJson = JSON.parse(oversized.body) as { error?: string };
     assert.match(oversizedJson.error ?? '', /too large|80 MB/i);
+
+    // 3. Control-video upload: spoofed non-WebM bytes with video/webm header -> HTTP 415 JSON
+    const spoofWebmRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/control-videos`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'video/webm' },
+        body: Buffer.from('not-a-real-webm-ebml-stream'),
+      }
+    );
+    assert.equal(spoofWebmRes.status, 415);
+    assert.match(
+      spoofWebmRes.headers.get('content-type') ?? '',
+      /application\/json/i
+    );
+
+    // 4. Control-video upload: unsupported Content-Type -> HTTP 415 JSON
+    const badMimeRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/control-videos`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81]),
+      }
+    );
+    assert.equal(badMimeRes.status, 415);
+
+    // 5. Control-video path traversal rejection -> HTTP 400 JSON
+    const traversalGetRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/control-videos/..%2fsecret.webm`
+    );
+    assert.equal(traversalGetRes.status, 400);
+    assert.match(
+      traversalGetRes.headers.get('content-type') ?? '',
+      /application\/json/i
+    );
+
+    const badProjectRes = await fetch(
+      `${baseUrl}/api/media/..%2fescape/control-videos`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'video/webm' },
+        body: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81]),
+      }
+    );
+    assert.equal(badProjectRes.status, 400);
+
+    // 6. Valid WebM EBML upload -> HTTP 200 + GET with video/webm & nosniff headers
+    const validWebmBytes = Buffer.from([
+      0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81,
+      0x01, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d,
+    ]);
+    const uploadWebmRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/control-videos`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'video/webm;codecs=vp9' },
+        body: validWebmBytes,
+      }
+    );
+    assert.equal(uploadWebmRes.status, 200);
+    const uploadWebmJson = (await uploadWebmRes.json()) as {
+      ok?: boolean;
+      video?: {
+        projectId?: string;
+        fileName?: string;
+        url?: string;
+        mimeType?: string;
+        sizeBytes?: number;
+      };
+    };
+    assert.equal(uploadWebmJson.ok, true);
+    assert.equal(uploadWebmJson.video?.projectId, 'prj_http_test');
+    assert.match(
+      uploadWebmJson.video?.fileName ?? '',
+      /^cvid_[a-f0-9]{24}\.webm$/
+    );
+    assert.equal(uploadWebmJson.video?.mimeType, 'video/webm');
+    assert.equal(uploadWebmJson.video?.sizeBytes, validWebmBytes.byteLength);
+    assert.equal(
+      uploadWebmJson.video?.url,
+      `/api/media/prj_http_test/control-videos/${uploadWebmJson.video?.fileName}`
+    );
+
+    const fetchWebmRes = await fetch(`${baseUrl}${uploadWebmJson.video!.url!}`);
+    assert.equal(fetchWebmRes.status, 200);
+    assert.equal(fetchWebmRes.headers.get('content-type'), 'video/webm');
+    assert.equal(fetchWebmRes.headers.get('x-content-type-options'), 'nosniff');
+    const fetchedBuf = Buffer.from(await fetchWebmRes.arrayBuffer());
+    assert.deepEqual(fetchedBuf, validWebmBytes);
+
+    // 7. NORTHBARN_DB_PATH isolation: control-video writes land in <dirname(dbPath)>/media and never leak into <REPO_ROOT>/data/media
+    const expectedScratchWebmPath = path.join(
+      resolveProjectMediaRootDir(dbPath),
+      'prj_http_test',
+      'control-videos',
+      uploadWebmJson.video!.fileName!
+    );
+    assert.equal(fs.existsSync(expectedScratchWebmPath), true);
+    assert.equal(
+      fs.existsSync(path.join(REPO_ROOT, 'data', 'media', 'prj_http_test')),
+      false,
+      'Scratch NORTHBARN_DB_PATH uploads must never write into <REPO_ROOT>/data/media/'
+    );
   } finally {
     await stopChild(child);
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+});
+
+const WEBM_EBML_BYTES = Buffer.from([
+  0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 0x77,
+  0x65, 0x62, 0x6d,
+]);
+
+test('detectWebmMagicBytes and saveUploadedControlVideo enforce EBML magic bytes, confinement, and project isolation', async () => {
+  assert.equal(detectWebmMagicBytes(WEBM_EBML_BYTES), true);
+  assert.equal(detectWebmMagicBytes(PNG_BYTES), false);
+  assert.equal(detectWebmMagicBytes(Buffer.from('not webm')), false);
+  assert.equal(detectWebmMagicBytes(Buffer.from([0x1a, 0x45, 0xdf])), false);
+
+  assert.throws(
+    () => assertSafeControlVideoFileName('../evil.webm'),
+    (err: unknown) =>
+      err instanceof MediaValidationError && err.statusCode === 400
+  );
+  assert.throws(
+    () => assertSafeControlVideoFileName('sub/cvid_0123456789abcdef01234567.webm'),
+    (err: unknown) =>
+      err instanceof MediaValidationError && err.statusCode === 400
+  );
+  assert.throws(
+    () => assertSafeControlVideoFileName('user-provided.webm'),
+    (err: unknown) =>
+      err instanceof MediaValidationError && err.statusCode === 400
+  );
+
+  await withTempMediaRoot(async (rootDir) => {
+    const saved = await saveUploadedControlVideo({
+      projectId: 'prj_starlight',
+      bytes: WEBM_EBML_BYTES,
+      mediaRootDir: rootDir,
+      randomHex24: HEX24,
+    });
+    assert.equal(saved.fileName, `cvid_${HEX24}.webm`);
+    assert.equal(
+      saved.url,
+      `/api/media/prj_starlight/control-videos/cvid_${HEX24}.webm`
+    );
+    assert.equal(saved.mimeType, 'video/webm');
+    assert.equal(saved.sizeBytes, WEBM_EBML_BYTES.byteLength);
+
+    const resolved = await resolveControlVideoFilePath(
+      'prj_starlight',
+      saved.fileName,
+      rootDir
+    );
+    assert.ok(resolved);
+    assert.equal(resolved.mimeType, 'video/webm');
+    assert.deepEqual(fs.readFileSync(resolved.absPath), WEBM_EBML_BYTES);
+
+    // Project isolation: not visible under another project
+    assert.equal(
+      await resolveControlVideoFilePath('prj_other', saved.fileName, rootDir),
+      null
+    );
+
+    // Rejects spoofed magic bytes with 415
+    await assert.rejects(
+      () =>
+        saveUploadedControlVideo({
+          projectId: 'prj_starlight',
+          bytes: PNG_BYTES,
+          mediaRootDir: rootDir,
+          randomHex24: HEX24,
+        }),
+      (err: unknown) =>
+        err instanceof MediaValidationError && err.statusCode === 415
+    );
+
+    // Rejects empty with 400
+    await assert.rejects(
+      () =>
+        saveUploadedControlVideo({
+          projectId: 'prj_starlight',
+          bytes: Buffer.alloc(0),
+          mediaRootDir: rootDir,
+          randomHex24: HEX24,
+        }),
+      (err: unknown) =>
+        err instanceof MediaValidationError && err.statusCode === 400
+    );
+
+    // Rejects oversized with 413
+    const tooBig = Buffer.alloc(CONTROL_VIDEO_MAX_BYTES + 1);
+    WEBM_EBML_BYTES.copy(tooBig);
+    await assert.rejects(
+      () =>
+        saveUploadedControlVideo({
+          projectId: 'prj_starlight',
+          bytes: tooBig,
+          mediaRootDir: rootDir,
+          randomHex24: HEX24,
+        }),
+      (err: unknown) =>
+        err instanceof MediaValidationError && err.statusCode === 413
+    );
+  });
 });

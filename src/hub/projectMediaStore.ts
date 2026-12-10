@@ -569,12 +569,21 @@ const VAULT_IMAGE_EXT_TO_MIME: Record<string, string> = {
 };
 
 /**
+ * Project media (audio, stems, WebM control videos) lives next to the active
+ * SQLite DB: <dirname(dbPath)>/media. Default DB data/northbarn-hub.db ->
+ * data/media. A scratch NORTHBARN_DB_PATH keeps test uploads out of data/.
+ */
+export function resolveProjectMediaRootDir(dbPath: string): string {
+  return path.join(path.dirname(path.resolve(dbPath)), 'media');
+}
+
+/**
  * Vault images live next to the active SQLite DB: <dirname(dbPath)>/media/vault.
  * Default DB data/northbarn-hub.db -> data/media/vault. A scratch NORTHBARN_DB_PATH
  * keeps test uploads out of Aaron's real data folder.
  */
 export function resolveVaultImageRootDir(dbPath: string): string {
-  return path.join(path.dirname(path.resolve(dbPath)), 'media', 'vault');
+  return path.join(resolveProjectMediaRootDir(dbPath), 'vault');
 }
 
 export function assertVaultStudioId(studioId: unknown): VaultStudioId {
@@ -704,4 +713,111 @@ export async function resolveVaultImageFilePath(
   const mimeType = VAULT_IMAGE_EXT_TO_MIME[path.extname(safeFile).toLowerCase()];
   if (!mimeType) return null;
   return { absPath, mimeType, sizeBytes: stat.size };
+}
+
+export const CONTROL_VIDEO_MAX_BYTES = 25 * 1024 * 1024;
+
+export const CONTROL_VIDEO_ALLOWED_CONTENT_TYPES = [
+  'video/webm',
+  'application/octet-stream',
+] as const;
+
+/** Detects WebM / Matroska EBML header magic bytes (0x1A 0x45 0xDF 0xA3). */
+export function detectWebmMagicBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  );
+}
+
+export function assertSafeControlVideoFileName(fileName: unknown): string {
+  if (
+    typeof fileName !== 'string' ||
+    fileName.includes('..') ||
+    fileName.includes('/') ||
+    fileName.includes('\\') ||
+    !/^cvid_[a-f0-9]{24}\.webm$/.test(fileName)
+  ) {
+    throw new MediaValidationError('Invalid control video filename.', 400);
+  }
+  return fileName;
+}
+
+export async function saveUploadedControlVideo(params: {
+  projectId: unknown;
+  bytes: Uint8Array;
+  mediaRootDir: string;
+  randomHex24: string;
+}): Promise<{
+  projectId: string;
+  fileName: string;
+  url: string;
+  mimeType: 'video/webm';
+  sizeBytes: number;
+}> {
+  const safeProj = assertSafeProjectId(params.projectId);
+  if (!params.bytes || params.bytes.byteLength <= 0) {
+    throw new MediaValidationError(
+      'Uploaded control video is empty (0 bytes).',
+      400
+    );
+  }
+  if (params.bytes.byteLength > CONTROL_VIDEO_MAX_BYTES) {
+    throw new MediaValidationError(
+      `Control video is too large (${(params.bytes.byteLength / (1024 * 1024)).toFixed(1)} MB). Max is 25 MB.`,
+      413
+    );
+  }
+  if (!detectWebmMagicBytes(params.bytes)) {
+    throw new MediaValidationError(
+      'Unsupported control video format. Only WebM (EBML) video files are allowed.',
+      415
+    );
+  }
+  if (!/^[a-f0-9]{24}$/.test(params.randomHex24)) {
+    throw new MediaValidationError(
+      'Server failed to generate a safe control video id.',
+      500
+    );
+  }
+  // Filename is server-generated: never derived from client input.
+  const fileName = assertSafeControlVideoFileName(
+    `cvid_${params.randomHex24}.webm`
+  );
+  const projectDir = assertInsideProjectDir(
+    path.resolve(params.mediaRootDir),
+    safeProj
+  );
+  const controlVideosDir = assertInsideProjectDir(projectDir, 'control-videos');
+  await fs.mkdir(controlVideosDir, { recursive: true });
+  await atomicWriteAndReplaceFile(controlVideosDir, fileName, params.bytes);
+
+  return {
+    projectId: safeProj,
+    fileName,
+    url: `/api/media/${safeProj}/control-videos/${fileName}`,
+    mimeType: 'video/webm',
+    sizeBytes: params.bytes.byteLength,
+  };
+}
+
+export async function resolveControlVideoFilePath(
+  projectId: unknown,
+  fileName: unknown,
+  mediaRootDir: string
+): Promise<{ absPath: string; mimeType: 'video/webm'; sizeBytes: number } | null> {
+  const safeProj = assertSafeProjectId(projectId);
+  const safeFile = assertSafeControlVideoFileName(fileName);
+  const projectDir = assertInsideProjectDir(
+    path.resolve(mediaRootDir),
+    safeProj
+  );
+  const controlVideosDir = assertInsideProjectDir(projectDir, 'control-videos');
+  const absPath = assertInsideProjectDir(controlVideosDir, safeFile);
+  const stat = await statIfExists(absPath);
+  if (!stat || !stat.isFile() || stat.size <= 0) return null;
+  return { absPath, mimeType: 'video/webm', sizeBytes: stat.size };
 }
