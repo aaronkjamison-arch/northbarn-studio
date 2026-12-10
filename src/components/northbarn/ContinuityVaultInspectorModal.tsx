@@ -3,12 +3,19 @@ import type {
   IsolatedStudioId,
   VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
+import {
+  describeVaultEntityPersistence,
+  type SqlitePersistenceStatusModel,
+  type VaultEntityPersistenceState,
+} from '../../hub/studioSqlitePersistence';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { VaultImage } from './VaultImage';
 
 export interface ContinuityVaultInspectorModalProps {
   entity: VaultEntitySheet | null;
+  persistenceState?: VaultEntityPersistenceState;
+  persistenceStatus?: SqlitePersistenceStatusModel | null;
   onClose: () => void;
   onTogglePin: (studioId: IsolatedStudioId, entityId: string) => void;
   onOpenInStudio: (studioId: IsolatedStudioId) => void;
@@ -25,6 +32,8 @@ const FOCUS_RING =
 
 export function ContinuityVaultInspectorModal({
   entity,
+  persistenceState = 'stock_default',
+  persistenceStatus = null,
   onClose,
   onTogglePin,
   onOpenInStudio,
@@ -41,6 +50,16 @@ export function ContinuityVaultInspectorModal({
 
   const studioLabel = STUDIO_LABELS[entity.studioId];
   const isLocked = entity.pinnedToWorldBible;
+  const persistenceDescriptor = describeVaultEntityPersistence(
+    persistenceState,
+    persistenceStatus
+  );
+  const persistenceTextClass =
+    persistenceDescriptor.tone === 'danger'
+      ? 'text-[var(--color-status-danger)]'
+      : persistenceDescriptor.tone === 'warn'
+        ? 'text-[var(--color-accent-amber-ink)]'
+        : 'text-[var(--color-status-healthy)]';
 
   return (
     <div
@@ -179,8 +198,11 @@ export function ContinuityVaultInspectorModal({
                 <h3 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
                   Continuity Vault Metadata
                 </h3>
-                <p className="text-[11px] text-[var(--color-text-muted)]">
-                  Verified SQLite WAL + STRICT continuity record
+                <p
+                  data-testid="vault-entity-persistence-status"
+                  className={`text-[11px] font-medium ${persistenceTextClass}`}
+                >
+                  {persistenceDescriptor.label}
                 </p>
               </div>
 

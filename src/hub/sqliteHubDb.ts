@@ -70,7 +70,7 @@ export interface SqliteHubStatus {
   runpodTargetDbPath: '/workspace/data/northbarn-hub.db';
   journalMode: string;
   foreignKeysEnabled: boolean;
-  strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'];
+  strictTables: string[];
   counts: {
     rooms: number;
     entities: number;
@@ -302,8 +302,8 @@ function sanitizeId(raw: unknown, prefix: string): string {
 export class NorthBarnSqliteHubStore {
   public readonly dbPath: string;
   private readonly db: DatabaseSync;
-  private readonly journalMode: string;
-  private readonly foreignKeysEnabled: boolean;
+  private readonly getJournalModeStmt: StatementSync;
+  private readonly getForeignKeysStmt: StatementSync;
   private readonly getStatusCountsStmt: StatementSync;
   private readonly upsertStudioRoomStmt: StatementSync;
   private readonly upsertContinuityEntityStmt: StatementSync;
@@ -323,10 +323,8 @@ export class NorthBarnSqliteHubStore {
     this.db = new DatabaseSync(this.dbPath);
     this.initializeSchema();
 
-    const jmRow = this.db.prepare('PRAGMA journal_mode').get();
-    const fkRow = this.db.prepare('PRAGMA foreign_keys').get();
-    this.journalMode = String(jmRow?.journal_mode ?? 'wal').toLowerCase();
-    this.foreignKeysEnabled = Number(fkRow?.foreign_keys ?? 1) === 1;
+    this.getJournalModeStmt = this.db.prepare('PRAGMA journal_mode');
+    this.getForeignKeysStmt = this.db.prepare('PRAGMA foreign_keys');
 
     this.getStatusCountsStmt = this.db.prepare(`
       SELECT
@@ -510,19 +508,45 @@ export class NorthBarnSqliteHubStore {
     `);
   }
 
+  private readLivePragmas(): {
+    journalMode: string;
+    foreignKeysEnabled: boolean;
+  } {
+    const jmRow = this.getJournalModeStmt.get();
+    const fkRow = this.getForeignKeysStmt.get();
+    const rawJournalMode = jmRow?.journal_mode;
+    const journalMode =
+      typeof rawJournalMode === 'string' && rawJournalMode.trim().length > 0
+        ? rawJournalMode.trim().toLowerCase()
+        : 'unknown';
+    const rawForeignKeys = fkRow?.foreign_keys;
+    const foreignKeysEnabled =
+      rawForeignKeys !== undefined &&
+      rawForeignKeys !== null &&
+      Number(rawForeignKeys) === 1;
+    return { journalMode, foreignKeysEnabled };
+  }
+
   public getStatus(): SqliteHubStatus {
     const countsRow = this.getStatusCountsStmt.get();
     const roomsCount = Number(countsRow?.rooms ?? 0);
     const entitiesCount = Number(countsRow?.entities ?? 0);
     const memoriesCount = Number(countsRow?.memories ?? 0);
+    const { journalMode, foreignKeysEnabled } = this.readLivePragmas();
+    const verifiedStrictSet = new Set(this.verifyStrictTablesInSchema());
+    const strictTables = [
+      'studio_rooms',
+      'continuity_entities',
+      'agent_memories',
+    ].filter((tableName) => verifiedStrictSet.has(tableName));
 
     return {
       engine: 'node:sqlite',
       dbPath: this.dbPath,
       runpodTargetDbPath: RUNPOD_DEFAULT_DB_PATH,
-      journalMode: this.journalMode,
-      foreignKeysEnabled: this.foreignKeysEnabled,
-      strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
+      journalMode,
+      foreignKeysEnabled,
+      strictTables,
       counts: {
         rooms: roomsCount,
         entities: entitiesCount,

@@ -29,10 +29,19 @@ import {
 } from '../../hub/studioSqlitePersistence';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
 
+export type JarvisProposalSaveStatus =
+  | 'pending'
+  | 'saving'
+  | 'saved'
+  | 'blocked_read_only'
+  | 'error';
+
 export interface JarvisPendingProposalSummary {
   msgId: string;
   summaryLines: string[];
   applied?: boolean;
+  saveStatus?: JarvisProposalSaveStatus;
+  saveError?: string | null;
 }
 
 export interface JarvisSideSnapDockProps {
@@ -662,67 +671,113 @@ export function JarvisSideSnapDock({
                   )}
                   {msg.role === 'jarvis' &&
                     pendingProposals?.[msg.id] &&
-                    !pendingProposals[msg.id]?.applied && (
-                      <div
-                        data-testid="jarvis-pending-proposal"
-                        className="mt-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/70 p-2.5 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <strong className="text-[11px] font-extrabold text-[var(--color-accent-amber-ink)]">
-                            Pending Board Proposal (Not Saved Yet)
-                          </strong>
-                          <span className="text-[10px] text-[var(--color-accent-primary)]">
-                            Awaiting Apply
-                          </span>
-                        </div>
-                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-[var(--color-ink-soft)]">
-                          {pendingProposals[msg.id]!.summaryLines.map(
-                            (line, idx) => (
+                    !pendingProposals[msg.id]?.applied && (() => {
+                      const proposal = pendingProposals[msg.id]!;
+                      const isSaving = proposal.saveStatus === 'saving';
+                      const isBlockedReadOnly =
+                        proposal.saveStatus === 'blocked_read_only';
+                      const isError = proposal.saveStatus === 'error';
+                      return (
+                        <div
+                          data-testid="jarvis-pending-proposal"
+                          className={`mt-2.5 rounded-lg bg-[var(--color-surface-low)] border p-2.5 space-y-2 ${
+                            isError
+                              ? 'border-[var(--color-status-danger)]/70'
+                              : 'border-[var(--color-accent-container)]/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-[11px] font-extrabold text-[var(--color-accent-amber-ink)]">
+                              Pending Board Proposal (Not Saved Yet)
+                            </strong>
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                isError
+                                  ? 'text-[var(--color-status-danger)]'
+                                  : 'text-[var(--color-accent-primary)]'
+                              }`}
+                            >
+                              {isSaving
+                                ? 'Saving to SQLite…'
+                                : isBlockedReadOnly
+                                  ? 'Blocked (Read-Only)'
+                                  : isError
+                                    ? 'Save Failed'
+                                    : 'Awaiting Apply'}
+                            </span>
+                          </div>
+                          <ul className="list-disc pl-4 space-y-1 text-[11px] text-[var(--color-ink-soft)]">
+                            {proposal.summaryLines.map((line, idx) => (
                               <li key={idx}>{line}</li>
-                            )
-                          )}
-                        </ul>
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            data-testid="apply-jarvis-proposal"
-                            onClick={() => {
-                              setLatestProposalSaveAlert(null);
-                              lastAppliedRef.current = {
-                                msgId: msg.id,
-                                at: Date.now(),
-                              };
-                              onApplyProposal?.(msg.id);
-                            }}
-                            className="min-h-[30px] px-3 rounded-md bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-[11px] font-extrabold"
-                          >
-                            Apply Proposal
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="dismiss-jarvis-proposal"
-                            onClick={() => onDismissProposal?.(msg.id)}
-                            className="min-h-[30px] px-2.5 rounded-md bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
-                          >
-                            Dismiss
-                          </button>
+                            ))}
+                          </ul>
+                          {(isBlockedReadOnly || isError) &&
+                            proposal.saveError && (
+                              <div
+                                data-testid="jarvis-proposal-save-error"
+                                className={`rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+                                  isError
+                                    ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)]/70 text-[var(--color-status-danger-ink)]'
+                                    : 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/60 text-[var(--color-accent-amber-ink)]'
+                                }`}
+                              >
+                                {proposal.saveError}
+                              </div>
+                            )}
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              data-testid="apply-jarvis-proposal"
+                              onClick={() => {
+                                setLatestProposalSaveAlert(null);
+                                lastAppliedRef.current = {
+                                  msgId: msg.id,
+                                  at: Date.now(),
+                                };
+                                onApplyProposal?.(msg.id);
+                              }}
+                              className="min-h-[30px] px-3 rounded-md bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-[11px] font-extrabold disabled:opacity-60"
+                            >
+                              {isSaving
+                                ? 'Saving…'
+                                : isError
+                                  ? 'Retry Apply'
+                                  : 'Apply Proposal'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              data-testid="dismiss-jarvis-proposal"
+                              onClick={() => onDismissProposal?.(msg.id)}
+                              className="min-h-[30px] px-2.5 rounded-md bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)] disabled:opacity-60"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   {msg.role === 'jarvis' &&
                     pendingProposals?.[msg.id]?.applied &&
-                    proposalSaveErrors[msg.id] && (
+                    (proposalSaveErrors[msg.id] ||
+                      pendingProposals[msg.id]?.saveStatus === 'error' ||
+                      pendingProposals[msg.id]?.saveStatus ===
+                        'blocked_read_only') && (
                       <div
                         data-testid="jarvis-applied-proposal-error"
                         className="mt-2 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-danger-ink)]"
                       >
-                        Applied to board, but vault sheet NOT saved to SQLite:{' '}
-                        {proposalSaveErrors[msg.id]}
+                        {pendingProposals[msg.id]?.saveError ||
+                          `Applied to board, but vault sheet NOT saved to SQLite: ${proposalSaveErrors[msg.id]}`}
                       </div>
                     )}
                   {msg.role === 'jarvis' &&
                     pendingProposals?.[msg.id]?.applied &&
-                    !proposalSaveErrors[msg.id] && (
+                    !proposalSaveErrors[msg.id] &&
+                    pendingProposals[msg.id]?.saveStatus !== 'error' &&
+                    pendingProposals[msg.id]?.saveStatus !==
+                      'blocked_read_only' && (
                       <div
                         data-testid="jarvis-applied-proposal"
                         className="mt-2 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-ok-ink)]"

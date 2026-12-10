@@ -104,7 +104,10 @@ import { MAX_BEAT_NUMBER } from './hub/studioValidators';
 import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
 import type { HubSectionTab } from './components/StudioHubWorkspace';
 import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
-import { JarvisSideSnapDock } from './components/northbarn/JarvisSideSnapDock';
+import {
+  JarvisSideSnapDock,
+  type JarvisProposalSaveStatus,
+} from './components/northbarn/JarvisSideSnapDock';
 import { UnifiedHubLanding } from './components/northbarn/UnifiedHubLanding';
 import { FilmStudioWorkspace } from './components/northbarn/FilmStudioWorkspace';
 import { GameStudioWorkspace } from './components/northbarn/GameStudioWorkspace';
@@ -153,8 +156,10 @@ import {
   type SqliteWalLogEntry,
 } from './components/northbarn/SqliteSyncInspectorDrawer';
 import {
+  createPerStudioDebounceScheduler,
   deleteAgentMemoryFromSqlite,
   deleteContinuityEntityFromSqlite,
+  deriveSqlitePersistenceStatus,
   fetchSqliteHubStatus,
   loadAllPersistedStudioStateFromSqlite,
   saveAgentMemoryToSqlite,
@@ -164,6 +169,9 @@ import {
   setSqliteReadOnlyMode,
   VAULT_SAVE_ERROR_EVENT,
   type ClientSqliteHubStatus,
+  type SqlitePersistenceActionResult,
+  type SqliteStrictTableName,
+  type VaultEntityPersistenceState,
   type VaultSaveErrorDetail,
 } from './hub/studioSqlitePersistence';
 import {
@@ -353,6 +361,8 @@ export default function App() {
   const [sqliteErrorKind, setSqliteErrorKind] = useState<
     'boot_load' | 'save' | null
   >(null);
+  const [sqliteFailedTable, setSqliteFailedTable] =
+    useState<SqliteStrictTableName | null>(null);
   const [unsavedRooms, setUnsavedRooms] = useState<
     Record<IsolatedStudioId, boolean>
   >({
@@ -360,12 +370,44 @@ export default function App() {
     game: false,
     app: false,
   });
+  const [persistedEntityIds, setPersistedEntityIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [unsavedEntityIds, setUnsavedEntityIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const nbStateRef = useRef(nbState);
   nbStateRef.current = nbState;
-  const lastFailedSqliteRetryRef = useRef<(() => Promise<void>) | null>(null);
+  const lastSqliteFailureMessageRef = useRef<string | null>(null);
+  const lastFailedSqliteRetryRef = useRef<
+    (() => Promise<SqlitePersistenceActionResult | void>) | null
+  >(null);
   const unsavedRoomStudios: IsolatedStudioId[] = (
     ['film', 'game', 'app'] as const
   ).filter((id) => unsavedRooms[id]);
+  const sqlitePersistenceStatus = useMemo(
+    () =>
+      deriveSqlitePersistenceStatus({
+        sqliteStatus,
+        sqliteSaveError,
+        sqliteErrorKind,
+        unsavedRoomStudios,
+        unsavedEntityCount: unsavedEntityIds.size,
+        failedTable: sqliteFailedTable,
+        readOnlyMode: sqliteReadOnlyMode,
+        syncedRowCount: sqliteSyncedCount,
+      }),
+    [
+      sqliteStatus,
+      sqliteSaveError,
+      sqliteErrorKind,
+      unsavedRoomStudios,
+      unsavedEntityIds.size,
+      sqliteFailedTable,
+      sqliteReadOnlyMode,
+      sqliteSyncedCount,
+    ]
+  );
   const [inspectedVaultEntityKey, setInspectedVaultEntityKey] = useState<{
     studioId: IsolatedStudioId;
     entityId: string;
@@ -395,7 +437,9 @@ export default function App() {
   const [agentManualOpen, setAgentManualOpen] = useState<boolean>(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const jarvisAbortRef = useRef<AbortController | null>(null);
-  const blueprintSaveTimerRef = useRef<number | null>(null);
+  const blueprintSaveSchedulerRef = useRef(
+    createPerStudioDebounceScheduler(350)
+  );
 
   // =========================================================================
   // NORTH BARN STUDIO HUB, JARVIS CO-DIRECTOR & GOOGLE DRIVE BRIDGE STATE
@@ -437,6 +481,8 @@ export default function App() {
         } | null;
         summaryLines: string[];
         applied: boolean;
+        saveStatus?: JarvisProposalSaveStatus;
+        saveError?: string | null;
       }
     >
   >({});
@@ -1152,10 +1198,13 @@ export default function App() {
     (
       kind: 'boot_load' | 'save',
       message: string,
-      retryFn?: () => Promise<void>
+      retryFn?: () => Promise<SqlitePersistenceActionResult | void>,
+      failedTable?: SqliteStrictTableName | null
     ) => {
       setSqliteErrorKind(kind);
       setSqliteSaveError(message);
+      setSqliteFailedTable(failedTable ?? null);
+      lastSqliteFailureMessageRef.current = message;
       if (retryFn) {
         lastFailedSqliteRetryRef.current = retryFn;
       }
@@ -1172,6 +1221,8 @@ export default function App() {
   const handleDismissSqliteError = useCallback(() => {
     setSqliteSaveError(null);
     setSqliteErrorKind(null);
+    setSqliteFailedTable(null);
+    lastSqliteFailureMessageRef.current = null;
   }, []);
 
   const applySqliteStatus = useCallback(
@@ -1181,6 +1232,8 @@ export default function App() {
       setSqliteSyncedCount(status.counts.total);
       setSqliteSaveError(null);
       setSqliteErrorKind(null);
+      setSqliteFailedTable(null);
+      lastSqliteFailureMessageRef.current = null;
       const dbBasename = status.dbPath.split(/[\\/]/).pop() || status.dbPath;
       setSqliteWalLog((prev) =>
         prev.map((entry) =>
@@ -1209,14 +1262,19 @@ export default function App() {
     });
   }, []);
 
-  const handleRefreshSqliteStatus = useCallback(async () => {
-    const res = await fetchSqliteHubStatus();
-    if (res.ok) {
-      applySqliteStatus(res.status);
-    } else {
-      appendWalLog(`WAL status check failed: ${res.message}`, 'warn');
-    }
-  }, [applySqliteStatus, appendWalLog]);
+  const handleRefreshSqliteStatus =
+    useCallback(async (): Promise<SqlitePersistenceActionResult> => {
+      const res = await fetchSqliteHubStatus();
+      if (res.ok) {
+        applySqliteStatus(res.status);
+        return { ok: true, message: 'WAL status refreshed' };
+      }
+      appendWalLog(`WAL status check failed: ${res.message}`, 'error');
+      return {
+        ok: false,
+        message: res.message || 'WAL status check failed',
+      };
+    }, [applySqliteStatus, appendWalLog]);
 
   useEffect(() => {
     setSqliteReadOnlyMode(sqliteReadOnlyMode);
@@ -1227,10 +1285,7 @@ export default function App() {
     setSqliteReadOnlyMode(next);
     setSqliteReadOnlyModeState(next);
     if (next) {
-      if (blueprintSaveTimerRef.current) {
-        window.clearTimeout(blueprintSaveTimerRef.current);
-        blueprintSaveTimerRef.current = null;
-      }
+      blueprintSaveSchedulerRef.current.clearAll();
       appendWalLog(
         'Read-Only Recovery Mode enabled — SQLite writes paused',
         'warn'
@@ -1254,10 +1309,7 @@ export default function App() {
 
   const persistRoomBlueprint = useCallback(
     async (room: IsolatedStudioRoomState): Promise<boolean> => {
-      if (blueprintSaveTimerRef.current) {
-        window.clearTimeout(blueprintSaveTimerRef.current);
-        blueprintSaveTimerRef.current = null;
-      }
+      blueprintSaveSchedulerRef.current.clear(room.studioId);
       const res = await saveStudioRoomBlueprintToSqlite(room);
       if (res.ok) {
         setUnsavedRooms((prev) =>
@@ -1268,70 +1320,112 @@ export default function App() {
         return true;
       }
       if (res.kind === 'read_only') {
+        setUnsavedRooms((prev) => ({ ...prev, [room.studioId]: true }));
         return false;
       }
       setUnsavedRooms((prev) => ({ ...prev, [room.studioId]: true }));
-      reportSqliteFailure('save', res.message, async () => {
-        await persistRoomBlueprint(nbStateRef.current.studios[room.studioId]);
-      });
+      reportSqliteFailure(
+        'save',
+        res.message,
+        async (): Promise<SqlitePersistenceActionResult> => {
+          const ok = await persistRoomBlueprint(
+            nbStateRef.current.studios[room.studioId]
+          );
+          return ok
+            ? { ok: true, message: 'Room blueprint saved to SQLite' }
+            : {
+                ok: false,
+                message:
+                  lastSqliteFailureMessageRef.current ||
+                  `Room save failed for "${room.studioId}".`,
+              };
+        },
+        'studio_rooms'
+      );
       return false;
     },
     [applySqliteStatus, reportSqliteFailure]
   );
 
-  const hydrateStudioStateFromSqlite = useCallback(async () => {
-    const res = await loadAllPersistedStudioStateFromSqlite(
-      createInitialNorthBarnMultiStudioState()
-    );
-    if (!res.ok) {
-      reportSqliteFailure('boot_load', res.message, async () => {
-        await hydrateStudioStateFromSqlite();
-      });
-      return;
-    }
-    lastFailedSqliteRetryRef.current = null;
-    applySqliteStatus(res.status);
-    if (res.loadedDocsCount > 0) {
-      setNbState((prev) => ({
-        ...res.hydratedState,
-        studios: {
-          ...res.hydratedState.studios,
-          app: reconcileAppStudioRoomState(res.hydratedState.studios.app),
-        },
-        activeRoute: prev.activeRoute,
-        snapDockOpen: prev.snapDockOpen,
-        snapDockTab: prev.snapDockTab,
-      }));
-    }
-  }, [applySqliteStatus, reportSqliteFailure]);
-
-  const handleRetrySqlitePersistence = useCallback(async () => {
-    if (sqliteErrorKind === 'boot_load') {
-      await hydrateStudioStateFromSqlite();
-      return;
-    }
-    if (lastFailedSqliteRetryRef.current) {
-      const retryFn = lastFailedSqliteRetryRef.current;
-      await retryFn();
-      return;
-    }
-    const dirtyStudios = (['film', 'game', 'app'] as const).filter(
-      (id) => unsavedRooms[id]
-    );
-    if (dirtyStudios.length > 0) {
-      for (const studioId of dirtyStudios) {
-        await persistRoomBlueprint(nbStateRef.current.studios[studioId]);
+  const hydrateStudioStateFromSqlite =
+    useCallback(async (): Promise<SqlitePersistenceActionResult> => {
+      const res = await loadAllPersistedStudioStateFromSqlite(
+        createInitialNorthBarnMultiStudioState()
+      );
+      if (!res.ok) {
+        reportSqliteFailure('boot_load', res.message, async () =>
+          hydrateStudioStateFromSqlite()
+        );
+        return { ok: false, message: res.message };
       }
-      return;
-    }
-    await handleRefreshSqliteStatus();
-  }, [
-    handleRefreshSqliteStatus,
-    hydrateStudioStateFromSqlite,
-    persistRoomBlueprint,
-    sqliteErrorKind,
-    unsavedRooms,
-  ]);
+      lastFailedSqliteRetryRef.current = null;
+      setPersistedEntityIds(new Set(res.persistedEntityIds));
+      setUnsavedEntityIds(new Set());
+      applySqliteStatus(res.status);
+      if (res.loadedDocsCount > 0) {
+        setNbState((prev) => ({
+          ...res.hydratedState,
+          studios: {
+            ...res.hydratedState.studios,
+            app: reconcileAppStudioRoomState(res.hydratedState.studios.app),
+          },
+          activeRoute: prev.activeRoute,
+          snapDockOpen: prev.snapDockOpen,
+          snapDockTab: prev.snapDockTab,
+        }));
+      }
+      return { ok: true, message: 'SQLite state hydrated' };
+    }, [applySqliteStatus, reportSqliteFailure]);
+
+  const handleRetrySqlitePersistence =
+    useCallback(async (): Promise<SqlitePersistenceActionResult> => {
+      if (sqliteErrorKind === 'boot_load') {
+        return hydrateStudioStateFromSqlite();
+      }
+      if (lastFailedSqliteRetryRef.current) {
+        const retryFn = lastFailedSqliteRetryRef.current;
+        const retryRes = await retryFn();
+        if (retryRes && typeof retryRes === 'object' && 'ok' in retryRes) {
+          return retryRes;
+        }
+        if (lastSqliteFailureMessageRef.current) {
+          return {
+            ok: false,
+            message: lastSqliteFailureMessageRef.current,
+          };
+        }
+        return { ok: true, message: 'Retry save succeeded' };
+      }
+      const dirtyStudios = (['film', 'game', 'app'] as const).filter(
+        (id) => unsavedRooms[id]
+      );
+      if (dirtyStudios.length > 0) {
+        let allSaved = true;
+        for (const studioId of dirtyStudios) {
+          const saved = await persistRoomBlueprint(
+            nbStateRef.current.studios[studioId]
+          );
+          if (!saved) {
+            allSaved = false;
+          }
+        }
+        return allSaved
+          ? { ok: true, message: 'Unsaved studio rooms persisted to SQLite' }
+          : {
+              ok: false,
+              message:
+                lastSqliteFailureMessageRef.current ||
+                'One or more studio rooms could not be saved to SQLite.',
+            };
+      }
+      return handleRefreshSqliteStatus();
+    }, [
+      handleRefreshSqliteStatus,
+      hydrateStudioStateFromSqlite,
+      persistRoomBlueprint,
+      sqliteErrorKind,
+      unsavedRooms,
+    ]);
 
   const handleExportSqliteSnapshot = useCallback(() => {
     const payload = {
@@ -1383,24 +1477,26 @@ export default function App() {
 
     return () => {
       unsubDrive();
-      if (blueprintSaveTimerRef.current) {
-        window.clearTimeout(blueprintSaveTimerRef.current);
-      }
+      blueprintSaveSchedulerRef.current.clearAll();
     };
   }, [hydrateStudioStateFromSqlite]);
 
   const scheduleSaveRoomBlueprint = useCallback(
     (room: IsolatedStudioRoomState) => {
-      if (blueprintSaveTimerRef.current) {
-        window.clearTimeout(blueprintSaveTimerRef.current);
-        blueprintSaveTimerRef.current = null;
-      }
+      blueprintSaveSchedulerRef.current.clear(room.studioId);
       if (!guardSqliteWrite()) {
+        setUnsavedRooms((prev) =>
+          prev[room.studioId] ? prev : { ...prev, [room.studioId]: true }
+        );
         return;
       }
-      blueprintSaveTimerRef.current = window.setTimeout(() => {
-        void persistRoomBlueprint(nbStateRef.current.studios[room.studioId]);
-      }, 350);
+      blueprintSaveSchedulerRef.current.schedule(
+        room.studioId,
+        () => {
+          void persistRoomBlueprint(nbStateRef.current.studios[room.studioId]);
+        },
+        350
+      );
     },
     [guardSqliteWrite, persistRoomBlueprint]
   );
@@ -1561,10 +1657,26 @@ export default function App() {
                 },
               },
             }));
-            reportSqliteFailure('save', entityRes.message, applyAndPersist);
+            reportSqliteFailure(
+              'save',
+              entityRes.message,
+              applyAndPersist,
+              'continuity_entities'
+            );
           }
           return;
         }
+        setPersistedEntityIds((prev) => {
+          const next = new Set(prev);
+          next.add(newSheet.id);
+          return next;
+        });
+        setUnsavedEntityIds((prev) => {
+          if (!prev.has(newSheet.id)) return prev;
+          const next = new Set(prev);
+          next.delete(newSheet.id);
+          return next;
+        });
         lastFailedSqliteRetryRef.current = null;
         applySqliteStatus(entityRes.status);
         await persistRoomBlueprint(nbStateRef.current.studios[studioId]);
@@ -1605,7 +1717,14 @@ export default function App() {
             },
           },
         }));
-        if (!guardSqliteWrite()) return;
+        if (!guardSqliteWrite()) {
+          setUnsavedEntityIds((prev) => {
+            const next = new Set(prev);
+            next.add(target.id);
+            return next;
+          });
+          return;
+        }
         const entityRes = await saveContinuityEntityToSqlite(studioId, target);
         if (!entityRes.ok) {
           if (entityRes.kind !== 'read_only') {
@@ -1623,10 +1742,26 @@ export default function App() {
                 },
               },
             }));
-            reportSqliteFailure('save', entityRes.message, applyAndPersist);
+            reportSqliteFailure(
+              'save',
+              entityRes.message,
+              applyAndPersist,
+              'continuity_entities'
+            );
           }
           return;
         }
+        setPersistedEntityIds((prev) => {
+          const next = new Set(prev);
+          next.add(target.id);
+          return next;
+        });
+        setUnsavedEntityIds((prev) => {
+          if (!prev.has(target.id)) return prev;
+          const next = new Set(prev);
+          next.delete(target.id);
+          return next;
+        });
         lastFailedSqliteRetryRef.current = null;
         applySqliteStatus(entityRes.status);
         await persistRoomBlueprint(nbStateRef.current.studios[studioId]);
@@ -2332,17 +2467,142 @@ export default function App() {
     ]
   );
 
+  const handleImportDriveFileToVault = useCallback(
+    (studioId: IsolatedStudioId, file: StudioDriveFileItem) => {
+      if (!guardSqliteWrite()) {
+        appendWalLog(
+          `Drive import blocked (Read-Only Recovery active): ${file.name}`,
+          'warn'
+        );
+        return;
+      }
+      const next = importDriveFileToStudioVault(
+        nbStateRef.current,
+        studioId,
+        file
+      );
+      const added = next.studios[studioId].vaultEntities[0];
+      if (!added) {
+        return;
+      }
+
+      const applyAndPersist = async (): Promise<SqlitePersistenceActionResult> => {
+        if (!guardSqliteWrite()) {
+          return {
+            ok: false,
+            message:
+              'Read-Only Recovery Mode is active — exit Read-Only Recovery before importing Drive files to SQLite.',
+          };
+        }
+        setUnsavedEntityIds((prev) => {
+          const nextUnsaved = new Set(prev);
+          nextUnsaved.add(added.id);
+          return nextUnsaved;
+        });
+        const entRes = await saveContinuityEntityToSqlite(studioId, added);
+        if (!entRes.ok) {
+          setUnsavedEntityIds((prev) => {
+            if (!prev.has(added.id)) return prev;
+            const nextUnsaved = new Set(prev);
+            nextUnsaved.delete(added.id);
+            return nextUnsaved;
+          });
+          if (entRes.kind !== 'read_only') {
+            reportSqliteFailure(
+              'save',
+              entRes.message,
+              applyAndPersist,
+              'continuity_entities'
+            );
+          }
+          return { ok: false, message: entRes.message };
+        }
+        setNbState((prev) => {
+          if (
+            prev.studios[studioId].vaultEntities.some((e) => e.id === added.id)
+          ) {
+            return prev;
+          }
+          const updated: NorthBarnMultiStudioState = {
+            ...prev,
+            studios: {
+              ...prev.studios,
+              [studioId]: {
+                ...prev.studios[studioId],
+                vaultEntities: [added, ...prev.studios[studioId].vaultEntities],
+              },
+            },
+          };
+          nbStateRef.current = updated;
+          return updated;
+        });
+        setPersistedEntityIds((prev) => {
+          const nextPersisted = new Set(prev);
+          nextPersisted.add(added.id);
+          return nextPersisted;
+        });
+        setUnsavedEntityIds((prev) => {
+          if (!prev.has(added.id)) return prev;
+          const nextUnsaved = new Set(prev);
+          nextUnsaved.delete(added.id);
+          return nextUnsaved;
+        });
+        lastFailedSqliteRetryRef.current = null;
+        applySqliteStatus(entRes.status);
+        const roomSaved = await persistRoomBlueprint(
+          nbStateRef.current.studios[studioId]
+        );
+        return roomSaved
+          ? { ok: true, message: `Imported "${file.name}" to SQLite Vault` }
+          : {
+              ok: false,
+              message:
+                lastSqliteFailureMessageRef.current ||
+                `Imported "${file.name}", but room blueprint save failed.`,
+            };
+      };
+
+      void applyAndPersist();
+    },
+    [
+      appendWalLog,
+      applySqliteStatus,
+      guardSqliteWrite,
+      persistRoomBlueprint,
+      reportSqliteFailure,
+    ]
+  );
+
   const handleApplyJarvisProposal = useCallback(
     (msgId: string) => {
       const proposal = pendingJarvisProposals[msgId];
-      if (!proposal || proposal.applied) return;
+      if (!proposal || proposal.applied || proposal.saveStatus === 'saving') {
+        return;
+      }
 
-      if (blueprintSaveTimerRef.current) {
-        window.clearTimeout(blueprintSaveTimerRef.current);
-        blueprintSaveTimerRef.current = null;
+      if (!guardSqliteWrite()) {
+        setPendingJarvisProposals((prev) =>
+          prev[msgId]
+            ? {
+                ...prev,
+                [msgId]: {
+                  ...prev[msgId],
+                  applied: false,
+                  saveStatus: 'blocked_read_only',
+                  saveError:
+                    'Read-Only Recovery Mode is active — exit Read-Only Recovery to apply and persist this proposal to SQLite.',
+                },
+              }
+            : prev
+        );
+        return;
       }
 
       const scope = proposal.scope;
+      if (scope !== 'hub') {
+        blueprintSaveSchedulerRef.current.clear(scope);
+      }
+
       const autoNote: PermanentStudioNote | null = proposal.memoryToSave
         ? {
             id: `mem_apply_${Date.now()}`,
@@ -2351,7 +2611,7 @@ export default function App() {
             title: proposal.memoryToSave.title,
             text: proposal.memoryToSave.text,
             pinned: true,
-            createdAt: 'Applied Proposal',
+            createdAt: new Date().toISOString(),
           }
         : null;
 
@@ -2389,7 +2649,40 @@ export default function App() {
       }
       const addedSheetIds = new Set(addedVaultSheets.map((s) => s.id));
 
-      const applyAndPersist = async () => {
+      const applyAndPersist = async (): Promise<SqlitePersistenceActionResult> => {
+        if (!guardSqliteWrite()) {
+          const readOnlyMessage =
+            'Read-Only Recovery Mode is active — exit Read-Only Recovery to apply and persist this proposal to SQLite.';
+          setPendingJarvisProposals((prev) =>
+            prev[msgId]
+              ? {
+                  ...prev,
+                  [msgId]: {
+                    ...prev[msgId],
+                    applied: false,
+                    saveStatus: 'blocked_read_only',
+                    saveError: readOnlyMessage,
+                  },
+                }
+              : prev
+          );
+          return { ok: false, message: readOnlyMessage };
+        }
+
+        setPendingJarvisProposals((prev) =>
+          prev[msgId]
+            ? {
+                ...prev,
+                [msgId]: {
+                  ...prev[msgId],
+                  applied: false,
+                  saveStatus: 'saving',
+                  saveError: null,
+                },
+              }
+            : prev
+        );
+
         let roomDirty = false;
         let nextState = nbStateRef.current;
 
@@ -2452,14 +2745,29 @@ export default function App() {
           roomDirty = true;
         }
 
-        setNbState(nextState);
-        setPendingJarvisProposals((prev) =>
-          prev[msgId]
-            ? { ...prev, [msgId]: { ...prev[msgId], applied: true } }
-            : prev
-        );
-
-        if (!guardSqliteWrite()) return;
+        const markProposalFailed = (
+          message: string,
+          failedTable: SqliteStrictTableName,
+          readOnlyBlocked = false
+        ): SqlitePersistenceActionResult => {
+          setPendingJarvisProposals((prev) =>
+            prev[msgId]
+              ? {
+                  ...prev,
+                  [msgId]: {
+                    ...prev[msgId],
+                    applied: false,
+                    saveStatus: readOnlyBlocked ? 'blocked_read_only' : 'error',
+                    saveError: message,
+                  },
+                }
+              : prev
+          );
+          if (!readOnlyBlocked) {
+            reportSqliteFailure('save', message, applyAndPersist, failedTable);
+          }
+          return { ok: false, message };
+        };
 
         if (autoNote) {
           const memRes = await saveAgentMemoryToSqlite({
@@ -2473,21 +2781,11 @@ export default function App() {
             pinned: true,
           });
           if (!memRes.ok) {
-            if (memRes.kind !== 'read_only') {
-              setNbState((prev) => ({
-                ...prev,
-                permanentNotes: prev.permanentNotes.filter(
-                  (n) => n.id !== autoNote.id
-                ),
-              }));
-              setPendingJarvisProposals((prev) =>
-                prev[msgId]
-                  ? { ...prev, [msgId]: { ...prev[msgId], applied: false } }
-                  : prev
-              );
-              reportSqliteFailure('save', memRes.message, applyAndPersist);
-            }
-            return;
+            return markProposalFailed(
+              memRes.message,
+              'agent_memories',
+              memRes.kind === 'read_only'
+            );
           }
           applySqliteStatus(memRes.status);
         }
@@ -2498,34 +2796,56 @@ export default function App() {
             addedVaultSheets
           );
           if (!entRes.ok) {
-            if (entRes.kind !== 'read_only') {
-              setNbState((prev) => ({
-                ...prev,
-                studios: {
-                  ...prev.studios,
-                  [scope]: {
-                    ...prev.studios[scope],
-                    vaultEntities: prev.studios[scope].vaultEntities.filter(
-                      (e) => !addedSheetIds.has(e.id)
-                    ),
-                  },
-                },
-              }));
-              setPendingJarvisProposals((prev) =>
-                prev[msgId]
-                  ? { ...prev, [msgId]: { ...prev[msgId], applied: false } }
-                  : prev
-              );
-              reportSqliteFailure('save', entRes.message, applyAndPersist);
-            }
-            return;
+            return markProposalFailed(
+              entRes.message,
+              'continuity_entities',
+              entRes.kind === 'read_only'
+            );
           }
           applySqliteStatus(entRes.status);
         }
 
         if (scope !== 'hub' && roomDirty) {
-          await persistRoomBlueprint(nextState.studios[scope]);
+          const roomSaved = await persistRoomBlueprint(
+            nextState.studios[scope]
+          );
+          if (!roomSaved) {
+            const roomError =
+              lastSqliteFailureMessageRef.current ||
+              `Room blueprint save failed for "${scope}" studio.`;
+            return markProposalFailed(
+              roomError,
+              'studio_rooms',
+              sqliteReadOnlyMode
+            );
+          }
         }
+
+        nbStateRef.current = nextState;
+        setNbState(nextState);
+        if (addedVaultSheets.length > 0) {
+          setPersistedEntityIds((prev) => {
+            const nextPersisted = new Set(prev);
+            for (const sheet of addedVaultSheets) {
+              nextPersisted.add(sheet.id);
+            }
+            return nextPersisted;
+          });
+        }
+        setPendingJarvisProposals((prev) =>
+          prev[msgId]
+            ? {
+                ...prev,
+                [msgId]: {
+                  ...prev[msgId],
+                  applied: true,
+                  saveStatus: 'saved',
+                  saveError: null,
+                },
+              }
+            : prev
+        );
+        return { ok: true, message: 'Proposal applied and persisted to SQLite' };
       };
 
       void applyAndPersist();
@@ -2536,6 +2856,7 @@ export default function App() {
       guardSqliteWrite,
       persistRoomBlueprint,
       reportSqliteFailure,
+      sqliteReadOnlyMode,
     ]
   );
 
@@ -4340,6 +4661,8 @@ export default function App() {
             driveScan={driveScan}
             driveSearchResults={driveSearchResults}
             sqliteSyncedCount={sqliteSyncedCount}
+            sqliteStatus={sqliteStatus}
+            persistenceStatus={sqlitePersistenceStatus}
             sqliteDbPath={
               sqliteStatus?.dbPath ?? '/workspace/data/northbarn-hub.db'
             }
@@ -4383,68 +4706,7 @@ export default function App() {
               } else {
                 handleAttachDriveFileToPlan(file);
               }
-              const next = importDriveFileToStudioVault(
-                nbStateRef.current,
-                studioId,
-                file
-              );
-              const added = next.studios[studioId].vaultEntities[0];
-              if (!added) {
-                setNbState(next);
-                return;
-              }
-              const applyAndPersist = async () => {
-                setNbState((prev) =>
-                  prev.studios[studioId].vaultEntities.some(
-                    (e) => e.id === added.id
-                  )
-                    ? prev
-                    : {
-                        ...prev,
-                        studios: {
-                          ...prev.studios,
-                          [studioId]: {
-                            ...prev.studios[studioId],
-                            vaultEntities: [
-                              added,
-                              ...prev.studios[studioId].vaultEntities,
-                            ],
-                          },
-                        },
-                      }
-                );
-                if (!guardSqliteWrite()) return;
-                const entRes = await saveContinuityEntityToSqlite(
-                  studioId,
-                  added
-                );
-                if (!entRes.ok) {
-                  if (entRes.kind !== 'read_only') {
-                    setNbState((prev) => ({
-                      ...prev,
-                      studios: {
-                        ...prev.studios,
-                        [studioId]: {
-                          ...prev.studios[studioId],
-                          vaultEntities: prev.studios[
-                            studioId
-                          ].vaultEntities.filter((e) => e.id !== added.id),
-                        },
-                      },
-                    }));
-                    reportSqliteFailure(
-                      'save',
-                      entRes.message,
-                      applyAndPersist
-                    );
-                  }
-                  return;
-                }
-                lastFailedSqliteRetryRef.current = null;
-                applySqliteStatus(entRes.status);
-                await persistRoomBlueprint(nbStateRef.current.studios[studioId]);
-              };
-              void applyAndPersist();
+              handleImportDriveFileToVault(studioId, file);
             }}
             onAddPermanentNote={handleAddPermanentNote}
             onDeletePermanentNote={handleDeletePermanentNote}
@@ -4797,13 +5059,7 @@ export default function App() {
                 onApplyProposal={handleApplyJarvisProposal}
                 onDismissProposal={handleDismissJarvisProposal}
                 onImportDriveFileToVault={(file) =>
-                  setNbState((prev) =>
-                    importDriveFileToStudioVault(
-                      prev,
-                      activeStudioRoom.studioId,
-                      file
-                    )
-                  )
+                  handleImportDriveFileToVault(activeStudioRoom.studioId, file)
                 }
                 onTogglePinVaultEntity={(id) =>
                   handleTogglePinVaultEntity(activeStudioRoom.studioId, id)
@@ -4984,6 +5240,18 @@ export default function App() {
                 ) ?? null)
               : null
           }
+          persistenceState={(() => {
+            if (!inspectedVaultEntityKey) return 'stock_default' as VaultEntityPersistenceState;
+            const id = inspectedVaultEntityKey.entityId;
+            if (unsavedEntityIds.has(id)) {
+              return sqliteReadOnlyMode ? 'read_only_unsaved' : 'unsaved';
+            }
+            if (persistedEntityIds.has(id)) {
+              return 'persisted';
+            }
+            return 'stock_default';
+          })()}
+          persistenceStatus={sqlitePersistenceStatus}
           onClose={() => setInspectedVaultEntityKey(null)}
           onTogglePin={(studioId, entityId) =>
             handleTogglePinVaultEntity(studioId, entityId)
@@ -5003,6 +5271,9 @@ export default function App() {
           sqliteSaveError={sqliteSaveError}
           sqliteErrorKind={sqliteErrorKind}
           unsavedRoomStudios={unsavedRoomStudios}
+          unsavedEntityCount={unsavedEntityIds.size}
+          failedTable={sqliteFailedTable}
+          persistenceStatus={sqlitePersistenceStatus}
           readOnlyMode={sqliteReadOnlyMode}
           onToggleReadOnlyMode={handleToggleSqliteReadOnlyMode}
           onRefreshStatus={handleRefreshSqliteStatus}

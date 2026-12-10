@@ -10,7 +10,13 @@ import {
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { StatusRegion } from '../ui/StatusRegion';
-import type { ClientSqliteHubStatus } from '../../hub/studioSqlitePersistence';
+import {
+  deriveSqlitePersistenceStatus,
+  type ClientSqliteHubStatus,
+  type SqlitePersistenceActionResult,
+  type SqlitePersistenceStatusModel,
+  type SqliteStrictTableName,
+} from '../../hub/studioSqlitePersistence';
 import type { IsolatedStudioId } from '../../hub/northBarnStudioStore';
 
 const STUDIO_LABELS: Record<IsolatedStudioId, string> = {
@@ -34,10 +40,13 @@ export interface SqliteSyncInspectorDrawerProps {
   sqliteSaveError: string | null;
   sqliteErrorKind?: 'boot_load' | 'save' | null;
   unsavedRoomStudios?: IsolatedStudioId[];
+  unsavedEntityCount?: number;
+  failedTable?: SqliteStrictTableName | null;
+  persistenceStatus?: SqlitePersistenceStatusModel;
   readOnlyMode: boolean;
   onToggleReadOnlyMode: () => void;
-  onRefreshStatus: () => Promise<void>;
-  onRetryPersistence?: () => Promise<void>;
+  onRefreshStatus: () => Promise<SqlitePersistenceActionResult | void>;
+  onRetryPersistence?: () => Promise<SqlitePersistenceActionResult | void>;
   onDismissSaveError: () => void;
   onExportSnapshot: () => void;
   walLog: SqliteWalLogEntry[];
@@ -52,6 +61,9 @@ export function SqliteSyncInspectorDrawer({
   sqliteSaveError,
   sqliteErrorKind = null,
   unsavedRoomStudios = [],
+  unsavedEntityCount = 0,
+  failedTable = null,
+  persistenceStatus,
   readOnlyMode,
   onToggleReadOnlyMode,
   onRefreshStatus,
@@ -63,40 +75,57 @@ export function SqliteSyncInspectorDrawer({
 }: SqliteSyncInspectorDrawerProps) {
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    message: string;
+    tone: 'ok' | 'error';
+  } | null>(null);
 
   useDialogA11y({ open: open && !docked, onClose, containerRef: drawerRef });
 
   if (!open) return null;
 
-  const isError = Boolean(sqliteSaveError);
-  const isBootLoadError = sqliteErrorKind === 'boot_load';
+  const resolvedStatus =
+    persistenceStatus ??
+    deriveSqlitePersistenceStatus({
+      sqliteStatus,
+      sqliteSaveError,
+      sqliteErrorKind,
+      unsavedRoomStudios,
+      unsavedEntityCount,
+      failedTable,
+      readOnlyMode,
+    });
+  const isBootLoadError = resolvedStatus.isBootLoadError;
   const hasUnsavedRooms = unsavedRoomStudios.length > 0;
-  const isOffline = sqliteStatus === null;
-  const statusDotClass = isError
-    ? 'bg-[var(--color-status-danger)]'
-    : readOnlyMode || hasUnsavedRooms || isOffline
-      ? 'bg-[var(--color-accent-container)]'
-      : 'bg-[var(--color-status-emerald)]';
-  const statusLabel = isError
-    ? isBootLoadError
-      ? 'WAL · Load Failed'
-      : 'WAL · Save Failed'
-    : readOnlyMode
-      ? 'WAL · Read-Only'
-      : hasUnsavedRooms
-        ? `WAL · ${unsavedRoomStudios.length} Unsaved`
-        : isOffline
-          ? 'WAL · Syncing'
-          : 'WAL · Synced';
+
+  const showTransientFeedback = (message: string, tone: 'ok' | 'error') => {
+    setFeedback({ message, tone });
+    if (tone === 'ok') {
+      window.setTimeout(() => {
+        setFeedback((prev) =>
+          prev?.message === message && prev.tone === 'ok' ? null : prev
+        );
+      }, 2400);
+    }
+  };
 
   const handleRefresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await onRefreshStatus();
-      setFeedback('WAL status refreshed');
-      window.setTimeout(() => setFeedback(null), 2400);
+      const res = await onRefreshStatus();
+      if (res && !res.ok) {
+        showTransientFeedback(
+          res.message || 'WAL status check failed',
+          'error'
+        );
+      } else {
+        showTransientFeedback(res?.message || 'WAL status refreshed', 'ok');
+      }
+    } catch (err) {
+      const detail =
+        err instanceof Error ? err.message : 'WAL status check failed';
+      showTransientFeedback(detail, 'error');
     } finally {
       setRefreshing(false);
     }
@@ -106,13 +135,30 @@ export function SqliteSyncInspectorDrawer({
     if (refreshing) return;
     setRefreshing(true);
     try {
-      if (onRetryPersistence) {
-        await onRetryPersistence();
+      const res = onRetryPersistence
+        ? await onRetryPersistence()
+        : await onRefreshStatus();
+      if (res && !res.ok) {
+        showTransientFeedback(
+          res.message ||
+            (isBootLoadError ? 'Retry load failed' : 'Retry save failed'),
+          'error'
+        );
       } else {
-        await onRefreshStatus();
+        showTransientFeedback(
+          res?.message ||
+            (isBootLoadError ? 'SQLite state reloaded' : 'Retry save succeeded'),
+          'ok'
+        );
       }
-      setFeedback(isBootLoadError ? 'Retry load attempted' : 'Retry save attempted');
-      window.setTimeout(() => setFeedback(null), 2400);
+    } catch (err) {
+      const detail =
+        err instanceof Error
+          ? err.message
+          : isBootLoadError
+            ? 'Retry load failed'
+            : 'Retry save failed';
+      showTransientFeedback(detail, 'error');
     } finally {
       setRefreshing(false);
     }
@@ -120,8 +166,7 @@ export function SqliteSyncInspectorDrawer({
 
   const handleExport = () => {
     onExportSnapshot();
-    setFeedback('Snapshot JSON exported');
-    window.setTimeout(() => setFeedback(null), 2400);
+    showTransientFeedback('Snapshot JSON exported', 'ok');
   };
 
   const dbPath =
@@ -161,9 +206,13 @@ export function SqliteSyncInspectorDrawer({
               >
                 SQLite Sync Inspector
               </h2>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-ink-primary)]">
-                <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`} />
-                {statusLabel}
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium ${resolvedStatus.pillClass}`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${resolvedStatus.dotClass}`}
+                />
+                {resolvedStatus.shortLabel}
               </span>
             </div>
             <button
@@ -284,7 +333,7 @@ export function SqliteSyncInspectorDrawer({
                 {sqliteStatus?.engine ?? 'node:sqlite'}
               </span>
               <span className="px-2.5 py-1 rounded-md bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--color-text-muted)]">
-                {(sqliteStatus?.journalMode ?? 'WAL').toUpperCase()} Mode
+                {(sqliteStatus?.journalMode ?? 'unknown').toUpperCase()} Mode
               </span>
               <span className="px-2.5 py-1 rounded-md bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--color-text-muted)]">
                 STRICT Tables
@@ -325,77 +374,52 @@ export function SqliteSyncInspectorDrawer({
             </div>
           </div>
 
-          {/* Active Tables & Vaults List */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-medium text-[var(--color-text-muted)]">
-                Active Tables &amp; Vaults
-              </h3>
-              <span className="text-[11px] text-[var(--color-text-muted)] tabular-nums">
-                {sqliteStatus?.strictTables.length ?? 3} STRICT Tables
-              </span>
+          {/* Active Tables & Vaults List (Real STRICT Tables Only) */}
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-medium text-[var(--color-text-muted)]">
+                  Active Tables &amp; Vaults
+                </h3>
+                <span className="text-[11px] text-[var(--color-text-muted)] tabular-nums">
+                  {sqliteStatus ? sqliteStatus.strictTables.length : 0} / 3 STRICT Tables
+                </span>
+              </div>
+              <div className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] divide-y divide-[var(--border-divider)]">
+                {resolvedStatus.tables.map((table) => (
+                  <div
+                    key={table.tableName}
+                    className="px-4 py-3 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono-tabular text-xs text-[var(--color-ink-primary)]">
+                        {table.tableName}
+                      </p>
+                      <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 tabular-nums">
+                        {table.countLabel}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium shrink-0 ${table.badgeClass}`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${table.dotClass}`}
+                      />
+                      {table.badgeLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] divide-y divide-[var(--border-divider)]">
-              <div className="px-4 py-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-mono-tabular text-xs text-[var(--color-ink-primary)]">
-                    studio_rooms
-                  </p>
-                  <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 tabular-nums">
-                    {sqliteStatus ? `${sqliteStatus.counts.rooms} Isolated Studios` : '3 Isolated Studios'}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-status-healthy)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)]" />
-                  Synced
-                </span>
-              </div>
-              <div className="px-4 py-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-mono-tabular text-xs text-[var(--color-ink-primary)]">
-                    continuity_entities
-                  </p>
-                  <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 tabular-nums">
-                    {sqliteStatus
-                      ? `${sqliteStatus.counts.entities} Persisted Sheets`
-                      : 'Loading vault count…'}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-status-healthy)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)]" />
-                  Synced
-                </span>
-              </div>
-              <div className="px-4 py-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-mono-tabular text-xs text-[var(--color-ink-primary)]">
-                    agent_memories
-                  </p>
-                  <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 tabular-nums">
-                    {sqliteStatus
-                      ? `${sqliteStatus.counts.memories} Scoped Rules & Turns`
-                      : 'Loading memories…'}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-status-healthy)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)]" />
-                  Synced
-                </span>
-              </div>
-              <div className="px-4 py-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-mono-tabular text-xs text-[var(--color-ink-primary)]">
-                    proof_relay_gates
-                  </p>
-                  <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5 tabular-nums">
-                    {verifiedProofCount} / 6 Stages Verified
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-accent-primary)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent-container)]" />
-                  Active
-                </span>
-              </div>
+
+            {/* Separated Session-Only Controls Note for Proof Relay */}
+            <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] px-4 py-3 space-y-1">
+              <p className="text-[11px] font-semibold text-[var(--color-text-muted)]">
+                Session-Only Controls
+              </p>
+              <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed tabular-nums">
+                6-Stage OS Proof Relay ({verifiedProofCount} / 6 verified) is session-only and not stored in SQLite.
+              </p>
             </div>
           </div>
 
@@ -478,9 +502,13 @@ export function SqliteSyncInspectorDrawer({
             <StatusRegion
               variant="status"
               collapseWhenEmpty
-              className="text-[11px] font-medium text-[var(--color-status-healthy)]"
+              className={`text-[11px] font-medium ${
+                feedback?.tone === 'error'
+                  ? 'text-[var(--color-status-danger)]'
+                  : 'text-[var(--color-status-healthy)]'
+              }`}
             >
-              {feedback}
+              {feedback?.message ?? null}
             </StatusRegion>
           </div>
         </div>
