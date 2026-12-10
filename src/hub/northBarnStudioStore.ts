@@ -1395,6 +1395,14 @@ export interface FilmSceneTake {
   createdAtIso?: string;
 }
 
+export interface StitchedMasterCaptionReceipt {
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  updatedAtIso: string;
+  scope: 'shared' | '16:9' | '9:16';
+}
+
 export interface StitchedMasterReceipt {
   aspect: '16:9' | '9:16';
   fileName: string;
@@ -1404,6 +1412,7 @@ export interface StitchedMasterReceipt {
   colorLook: string;
   clipCount: number;
   stitchedAtIso: string;
+  caption?: StitchedMasterCaptionReceipt | null;
 }
 
 export interface FilmSceneBlockCard {

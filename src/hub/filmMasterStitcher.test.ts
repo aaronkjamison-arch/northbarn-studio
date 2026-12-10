@@ -17,17 +17,23 @@ import {
   DEFAULT_MAX_FFMPEG_THREADS,
   FilmStitchConcurrencyLimiter,
   FilmStitchError,
+  MAX_CAPTION_UPLOAD_BYTES,
   MAX_STITCH_CLIP_DURATION_SEC,
   MAX_STITCH_TOTAL_DURATION_SEC,
   RUSKIN_LUMA_MAX_8BIT,
   assertConfinedProjectPath,
+  assertSafeCaptionFileName,
   assertSafeMasterFileName,
   assertSafeVideoFileName,
   buildFfmpegStitchArgs,
   buildRuskinSafeColorFilter,
+  inspectStitchedMasters,
   resolveDefaultFfmpegThreads,
   resolveProjectMediaDir,
+  resolveStitchedMasterOrCaptionFilePath,
+  saveMasterCaptionVtt,
   stitchFilmMasterMp4,
+  validateWebVttBytes,
   type FfmpegSpawnFn,
 } from './filmMasterStitcher';
 import { withDestinationWriteLock } from './projectMediaStore';
@@ -584,6 +590,84 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
       `bytes 4-13/${samplePayload.length}`
     );
     assert.equal(await rangeRes.text(), '456789ABCD');
+
+    // 4. WebVTT captions: missing returns 404, invalid returns 400, unsupported MIME returns 415, valid persists & serves text/vtt + nosniff
+    const missingVttRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/master/master-captions.vtt`
+    );
+    assert.equal(missingVttRes.status, 404);
+
+    const badMimeRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/captions?aspect=shared`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHi\n' }),
+      }
+    );
+    assert.equal(badMimeRes.status, 415);
+
+    const badHeaderRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/captions?aspect=shared`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/vtt; charset=utf-8' },
+        body: 'NOT_A_VTT_HEADER\n00:00:00.000 --> 00:00:02.000\nHello\n',
+      }
+    );
+    assert.equal(badHeaderRes.status, 400);
+
+    const sampleVtt =
+      'WEBVTT\n\n00:00:00.000 --> 00:00:04.000\n[Music swells over starlight clearing]\n';
+    const uploadVttRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/captions?aspect=shared`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/vtt; charset=utf-8' },
+        body: sampleVtt,
+      }
+    );
+    assert.equal(uploadVttRes.status, 200);
+    const uploadVttJson = (await uploadVttRes.json()) as {
+      ok: boolean;
+      caption: { fileName: string; url: string };
+      master16x9: { caption: { fileName: string; url: string } | null } | null;
+    };
+    assert.equal(uploadVttJson.ok, true);
+    assert.equal(uploadVttJson.caption.fileName, 'master-captions.vtt');
+    assert.equal(
+      uploadVttJson.caption.url,
+      '/api/film/prj_http_demo/master/master-captions.vtt'
+    );
+    assert.equal(
+      uploadVttJson.master16x9?.caption?.url,
+      '/api/film/prj_http_demo/master/master-captions.vtt'
+    );
+
+    const servedVttRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/master/master-captions.vtt`
+    );
+    assert.equal(servedVttRes.status, 200);
+    assert.equal(
+      servedVttRes.headers.get('content-type')?.toLowerCase(),
+      'text/vtt; charset=utf-8'
+    );
+    assert.equal(servedVttRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(await servedVttRes.text(), sampleVtt);
+
+    const mastersRes = await fetch(`${baseUrl}/api/film/prj_http_demo/masters`);
+    assert.equal(mastersRes.status, 200);
+    const mastersJson = (await mastersRes.json()) as {
+      ok: boolean;
+      master16x9: { caption: { fileName: string } | null } | null;
+      captions: { shared: { fileName: string } | null };
+    };
+    assert.equal(mastersJson.ok, true);
+    assert.equal(mastersJson.captions.shared?.fileName, 'master-captions.vtt');
+    assert.equal(
+      mastersJson.master16x9?.caption?.fileName,
+      'master-captions.vtt'
+    );
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       await new Promise<void>((resolve) => {
@@ -1385,6 +1469,114 @@ test('stitchFilmMasterMp4 rejects oversized clips, total > 900s, and negative st
     });
     assert.equal(receipt.durationSec, MAX_STITCH_CLIP_DURATION_SEC);
     assert.equal(receipt.clipCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('WebVTT caption validation, path confinement, atomic save, and inspectStitchedMasters disk status', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-vtt-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+
+    // Allowlist & traversal checks
+    assert.equal(assertSafeCaptionFileName('master-captions.vtt'), 'master-captions.vtt');
+    assert.equal(assertSafeCaptionFileName('master-16x9.vtt'), 'master-16x9.vtt');
+    assert.equal(assertSafeCaptionFileName('master-9x16.vtt'), 'master-9x16.vtt');
+    for (const bad of ['../evil.vtt', 'sub/master-captions.vtt', 'other.vtt', 'captions.srt']) {
+      assert.throws(() => assertSafeCaptionFileName(bad), FilmStitchError);
+    }
+
+    // Content validation: empty, missing WEBVTT, invalid UTF-8, NUL byte, oversized
+    assert.throws(
+      () => validateWebVttBytes(Buffer.alloc(0)),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+    assert.throws(
+      () => validateWebVttBytes(Buffer.from('1\n00:00:00,000 --> 00:00:02,000\nSRT not VTT\n')),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+    assert.throws(
+      () => validateWebVttBytes(Buffer.from([0x57, 0x45, 0x42, 0x56, 0x54, 0x54, 0x0a, 0xff, 0xfe])),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+    assert.throws(
+      () => validateWebVttBytes(Buffer.from('WEBVTT\n\0bad')),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+    const oversized = Buffer.concat([
+      Buffer.from('WEBVTT\n\n'),
+      Buffer.alloc(MAX_CAPTION_UPLOAD_BYTES, 0x41),
+    ]);
+    assert.throws(
+      () => validateWebVttBytes(oversized),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 413
+    );
+
+    // Valid UTF-8 with BOM strips BOM cleanly
+    const withBom = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nLantern glow.\n', 'utf8'),
+    ]);
+    assert.ok(validateWebVttBytes(withBom).startsWith('WEBVTT\n'));
+
+    // Disk inspection with MP4s present and NO captions reports honest null
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_vtt_test');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'master-16x9.mp4'), Buffer.from('mp4-16x9'));
+    fs.writeFileSync(path.join(projDir, 'master-9x16.mp4'), Buffer.from('mp4-9x16'));
+
+    const before = await inspectStitchedMasters({ dbPath, projectId: 'prj_vtt_test' });
+    assert.equal(before.master16x9?.caption, null);
+    assert.equal(before.master9x16?.caption, null);
+    assert.equal(before.captions.shared, null);
+
+    // Save shared WebVTT -> attaches to both 16:9 and 9:16 masters
+    const savedShared = await saveMasterCaptionVtt({
+      dbPath,
+      projectId: 'prj_vtt_test',
+      aspect: 'shared',
+      bytes: withBom,
+    });
+    assert.equal(savedShared.fileName, 'master-captions.vtt');
+    assert.equal(savedShared.scope, 'shared');
+
+    const afterShared = await inspectStitchedMasters({ dbPath, projectId: 'prj_vtt_test' });
+    assert.equal(afterShared.master16x9?.caption?.fileName, 'master-captions.vtt');
+    assert.equal(afterShared.master9x16?.caption?.fileName, 'master-captions.vtt');
+
+    // Save aspect-specific 9:16 WebVTT -> overrides 9:16 while 16:9 keeps shared
+    await saveMasterCaptionVtt({
+      dbPath,
+      projectId: 'prj_vtt_test',
+      aspect: '9:16',
+      bytes: Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nVertical cut.\n', 'utf8'),
+    });
+    const afterOverride = await inspectStitchedMasters({ dbPath, projectId: 'prj_vtt_test' });
+    assert.equal(afterOverride.master16x9?.caption?.fileName, 'master-captions.vtt');
+    assert.equal(afterOverride.master9x16?.caption?.fileName, 'master-9x16.vtt');
+
+    // Serving resolver sets text/vtt; charset=utf-8 for .vtt and video/mp4 for .mp4
+    const resolvedVtt = await resolveStitchedMasterOrCaptionFilePath({
+      dbPath,
+      projectId: 'prj_vtt_test',
+      fileName: 'master-9x16.vtt',
+    });
+    assert.equal(resolvedVtt?.kind, 'captions');
+    assert.equal(resolvedVtt?.contentType, 'text/vtt; charset=utf-8');
+
+    const resolvedMp4 = await resolveStitchedMasterOrCaptionFilePath({
+      dbPath,
+      projectId: 'prj_vtt_test',
+      fileName: 'master-16x9.mp4',
+    });
+    assert.equal(resolvedMp4?.kind, 'video');
+    assert.equal(resolvedMp4?.contentType, 'video/mp4');
   } finally {
     fs.rmSync(tmpDir, {
       recursive: true,

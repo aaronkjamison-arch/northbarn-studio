@@ -77,6 +77,11 @@ import { StatusRegion } from '../ui/StatusRegion';
 import { FormField, useFieldValidation } from '../ui/FormField';
 import { CompactPillButton } from '../ui/CompactPillButton';
 import {
+  MasterVideoPlayer,
+  buildStarterWebVttTemplate,
+  isSafeCaptionTrackUrl,
+} from '../ui/MasterVideoPlayer';
+import {
   VALID_FILM_COLOR_LOOKS,
   applyAiTimelineEditOps,
   createAiTimelineUndoSnapshot,
@@ -85,7 +90,10 @@ import {
   type AiTimelineEditProposal,
   type AiTimelineUndoSnapshot,
 } from '../../hub/aiTimelineEditor';
-import type { StitchedMasterReceipt } from '../../hub/northBarnStudioStore';
+import type {
+  StitchedMasterCaptionReceipt,
+  StitchedMasterReceipt,
+} from '../../hub/northBarnStudioStore';
 import { WaveformScrubberSlider } from '../ui/WaveformScrubberSlider';
 import { Accessible2DPad } from '../a11y/Accessible2DPad';
 import {
@@ -274,6 +282,17 @@ function formatMasterStreamUrl(
   }
   const qs = params.toString();
   return qs ? `${master.url}?${qs}` : master.url;
+}
+
+function formatMasterCaptionUrl(
+  caption: StitchedMasterCaptionReceipt | null | undefined
+): string | null {
+  if (!caption || !isSafeCaptionTrackUrl(caption.url)) {
+    return null;
+  }
+  if (!caption.updatedAtIso) return caption.url;
+  const qs = new URLSearchParams({ v: caption.updatedAtIso }).toString();
+  return `${caption.url}?${qs}`;
 }
 
 function downloadJsonFile(fileName: string, payload: unknown) {
@@ -679,6 +698,8 @@ export function FilmStudioWorkspace({
   >(null);
   const [stitchStatusMsg, setStitchStatusMsg] = useState<string | null>(null);
   const [stitchErrorMsg, setStitchErrorMsg] = useState<string | null>(null);
+  const [captionUploading, setCaptionUploading] = useState(false);
+  const [captionErrorMsg, setCaptionErrorMsg] = useState<string | null>(null);
 
   // Clear project-scoped pending AI proposals, undo history, and transient stitch banners on project switch
   const prevEditorProjectIdRef = useRef(room.activeProjectId);
@@ -692,6 +713,7 @@ export function FilmStudioWorkspace({
       setAiEditErrorMsg(null);
       setStitchStatusMsg(null);
       setStitchErrorMsg(null);
+      setCaptionErrorMsg(null);
       setStage7BundleError(null);
       setClipBuilderNotice(null);
       setStitchedMasters({
@@ -898,6 +920,74 @@ export function FilmStudioWorkspace({
     } finally {
       setStitchBusyAspect(null);
     }
+  };
+
+  const handleUploadMasterCaptions = async (file: File) => {
+    setCaptionUploading(true);
+    setCaptionErrorMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const res = await fetch(
+        `/api/film/${encodeURIComponent(room.activeProjectId)}/captions?aspect=shared`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/vtt; charset=utf-8' },
+          body: buffer,
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        caption?: StitchedMasterCaptionReceipt;
+        master16x9?: StitchedMasterReceipt | null;
+        master9x16?: StitchedMasterReceipt | null;
+        error?: string;
+      };
+      if (!res.ok || !data.caption) {
+        setCaptionErrorMsg(
+          data.error ||
+            `Could not upload WebVTT captions (HTTP ${res.status}).`
+        );
+        return;
+      }
+      const nextMasters = {
+        master16x9:
+          data.master16x9 ??
+          (stitchedMasters.master16x9
+            ? { ...stitchedMasters.master16x9, caption: data.caption }
+            : null),
+        master9x16:
+          data.master9x16 ??
+          (stitchedMasters.master9x16
+            ? { ...stitchedMasters.master9x16, caption: data.caption }
+            : null),
+      };
+      setStitchedMasters(nextMasters);
+      onUpdateRoom({ stitchedMasters: nextMasters });
+      setStitchStatusMsg(
+        `Uploaded verified WebVTT captions (${data.caption.fileName}, ${Math.max(1, Math.round(data.caption.sizeBytes / 1024))} KB) and attached to stitched masters.`
+      );
+    } catch (err) {
+      setCaptionErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Failed to upload WebVTT caption file.'
+      );
+    } finally {
+      setCaptionUploading(false);
+    }
+  };
+
+  const handleDownloadStarterVttTemplate = () => {
+    const template = buildStarterWebVttTemplate(room.filmScenes);
+    const blob = new Blob([template], { type: 'text/vtt; charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slugifyFilmFilename(room.projectTitle || room.activeProjectId)}-captions-template.vtt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   // Non-destructive Review Bounce-Back state (Stages 2..7)
@@ -4960,10 +5050,19 @@ export function FilmStudioWorkspace({
                       )}
                     </div>
                     {master16x9 && master16x9StreamUrl ? (
-                      <video
-                        controls
+                      <MasterVideoPlayer
                         src={master16x9StreamUrl}
-                        className="w-full aspect-video rounded-lg bg-black border border-[var(--border-hairline)]"
+                        label="16:9 Cinema Master stitched video"
+                        aspect="16:9"
+                        captionUrl={formatMasterCaptionUrl(master16x9.caption)}
+                        captionFileName={master16x9.caption?.fileName ?? null}
+                        captionUploading={captionUploading}
+                        captionError={captionErrorMsg}
+                        onUploadCaptions={handleUploadMasterCaptions}
+                        onDownloadStarterTemplate={
+                          handleDownloadStarterVttTemplate
+                        }
+                        videoClassName="w-full aspect-video rounded-lg bg-black border border-[var(--border-hairline)]"
                       />
                     ) : (
                       <p className="text-xs text-[var(--color-text-muted)]">
@@ -5004,10 +5103,19 @@ export function FilmStudioWorkspace({
                       )}
                     </div>
                     {master9x16 && master9x16StreamUrl ? (
-                      <video
-                        controls
+                      <MasterVideoPlayer
                         src={master9x16StreamUrl}
-                        className="w-full max-w-[200px] mx-auto aspect-[9/16] rounded-lg bg-black border border-[var(--border-hairline)]"
+                        label="9:16 Vertical Master stitched video"
+                        aspect="9:16"
+                        captionUrl={formatMasterCaptionUrl(master9x16.caption)}
+                        captionFileName={master9x16.caption?.fileName ?? null}
+                        captionUploading={captionUploading}
+                        captionError={captionErrorMsg}
+                        onUploadCaptions={handleUploadMasterCaptions}
+                        onDownloadStarterTemplate={
+                          handleDownloadStarterVttTemplate
+                        }
+                        videoClassName="w-full max-w-[200px] mx-auto aspect-[9/16] rounded-lg bg-black border border-[var(--border-hairline)] block"
                       />
                     ) : (
                       <p className="text-xs text-[var(--color-text-muted)]">
@@ -5137,36 +5245,44 @@ export function FilmStudioWorkspace({
                       )}
                     </div>
                   </div>
-                  <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black">
-                    {master16x9 && master16x9StreamUrl ? (
-                      <video
-                        controls
-                        src={master16x9StreamUrl}
-                        className="w-full h-full object-contain bg-black"
+                  {master16x9 && master16x9StreamUrl ? (
+                    <MasterVideoPlayer
+                      src={master16x9StreamUrl}
+                      label="Master Video A 16:9 4K Cinema Master"
+                      aspect="16:9"
+                      captionUrl={formatMasterCaptionUrl(master16x9.caption)}
+                      captionFileName={master16x9.caption?.fileName ?? null}
+                      captionUploading={captionUploading}
+                      captionError={captionErrorMsg}
+                      onUploadCaptions={handleUploadMasterCaptions}
+                      onDownloadStarterTemplate={
+                        handleDownloadStarterVttTemplate
+                      }
+                      videoFrameClassName="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black"
+                      videoClassName="w-full h-full object-contain bg-black"
+                    />
+                  ) : (
+                    <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black">
+                      <img
+                        src={
+                          currentBeatFromPlayhead?.paintedPreviewUrl ??
+                          activeScene.imageUrl
+                        }
+                        alt="Master Video A 16:9 4K Cinema Screening Frame"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
                       />
-                    ) : (
-                      <>
-                        <img
-                          src={
-                            currentBeatFromPlayhead?.paintedPreviewUrl ??
-                            activeScene.imageUrl
-                          }
-                          alt="Master Video A 16:9 4K Cinema Screening Frame"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
-                          <p className="text-xs font-bold text-[#FEF3C7]">
-                            Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
-                            {currentBeatFromPlayhead?.title ?? activeScene.title}
-                          </p>
-                          <p className="text-[11px] text-[#D1FAE5]">
-                            {selectedColorLook} · Native Wide Horizon Rig (Unrendered)
-                          </p>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
+                        <p className="text-xs font-bold text-[#FEF3C7]">
+                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
+                          {currentBeatFromPlayhead?.title ?? activeScene.title}
+                        </p>
+                        <p className="text-[11px] text-[#D1FAE5]">
+                          {selectedColorLook} · Native Wide Horizon Rig (Unrendered)
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -5192,43 +5308,53 @@ export function FilmStudioWorkspace({
                           : 'Preview Crop · Awaiting Native 3D Reframe'}
                     </span>
                   </div>
-                  <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
-                    {master9x16 && master9x16StreamUrl ? (
-                      <video
-                        controls
-                        src={master9x16StreamUrl}
-                        className="w-full h-full object-contain bg-black"
+                  {master9x16 && master9x16StreamUrl ? (
+                    <MasterVideoPlayer
+                      src={master9x16StreamUrl}
+                      label="Master Video B 9:16 Vertical Master"
+                      aspect="9:16"
+                      captionUrl={formatMasterCaptionUrl(master9x16.caption)}
+                      captionFileName={master9x16.caption?.fileName ?? null}
+                      captionUploading={captionUploading}
+                      captionError={captionErrorMsg}
+                      onUploadCaptions={handleUploadMasterCaptions}
+                      onDownloadStarterTemplate={
+                        handleDownloadStarterVttTemplate
+                      }
+                      compact
+                      containerClassName="w-full space-y-2"
+                      videoFrameClassName="relative w-full max-w-[225px] mx-auto aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]"
+                      videoClassName="w-full h-full object-contain bg-black"
+                    />
+                  ) : (
+                    <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
+                      <img
+                        src={
+                          currentBeatFromPlayhead?.start3DSnapUrl9x16 ??
+                          currentBeatFromPlayhead?.paintedPreviewUrl ??
+                          STUDIO_VISUAL_ASSETS.castAiylaSinger
+                        }
+                        alt={
+                          currentBeatFromPlayhead?.start3DSnapUrl9x16
+                            ? 'Master Video B Native 9:16 3D Anchor Frame (FOV 40)'
+                            : 'Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe'
+                        }
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-center"
                       />
-                    ) : (
-                      <>
-                        <img
-                          src={
-                            currentBeatFromPlayhead?.start3DSnapUrl9x16 ??
-                            currentBeatFromPlayhead?.paintedPreviewUrl ??
-                            STUDIO_VISUAL_ASSETS.castAiylaSinger
-                          }
-                          alt={
-                            currentBeatFromPlayhead?.start3DSnapUrl9x16
-                              ? 'Master Video B Native 9:16 3D Anchor Frame (FOV 40)'
-                              : 'Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe'
-                          }
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover object-center"
-                        />
-                        {/* Dedicated Mobile UI Safe Box Overlay */}
-                        <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
-                          <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                            FOV 40 · MOBILE SAFE BOX
-                          </span>
-                          <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                            {currentBeatFromPlayhead?.start3DSnapUrl9x16
-                              ? 'Native 9:16 3D Anchor Locked'
-                              : 'Preview Crop · Awaiting Native 3D Reframe'}
-                          </span>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                      {/* Dedicated Mobile UI Safe Box Overlay */}
+                      <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
+                        <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                          FOV 40 · MOBILE SAFE BOX
+                        </span>
+                        <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                          {currentBeatFromPlayhead?.start3DSnapUrl9x16
+                            ? 'Native 9:16 3D Anchor Locked'
+                            : 'Preview Crop · Awaiting Native 3D Reframe'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                   {master9x16 && master9x16DownloadUrl && (
                     <a
                       href={master9x16DownloadUrl}

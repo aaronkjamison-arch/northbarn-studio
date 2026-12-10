@@ -17,9 +17,21 @@ import { VaultImage } from './VaultImage';
 import { StatusRegion } from '../ui/StatusRegion';
 import { FormField, useFieldValidation } from '../ui/FormField';
 import { ModalDialog } from '../ui/ModalDialog';
+import { ToggleButton } from '../ui/ToggleButton';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
+
+export function computeHitStopShake(
+  frozen: boolean,
+  elapsedSec: number,
+  strength: number,
+  prefersReducedMotion: boolean
+): number {
+  if (!frozen || prefersReducedMotion) return 0;
+  return Math.sin(elapsedSec * 90) * 5 * strength;
+}
 
 export interface UnifiedHubLandingProps {
   state: NorthBarnMultiStudioState;
@@ -176,6 +188,22 @@ export function UnifiedHubLanding({
     useState<StageMagicTrick | null>(null);
   const [clearCupReveal, setClearCupReveal] = useState(false);
   const [illusionIntensity, setIllusionIntensity] = useState(76);
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const [sandboxPaused, setSandboxPaused] = useState<boolean>(
+    prefersReducedMotion
+  );
+  const sandboxElapsedRef = useRef<number>(0);
+
+  useEffect(() => {
+    sandboxElapsedRef.current = 0;
+    setSandboxPaused(prefersReducedMotion);
+  }, [activeSandboxTrick]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setSandboxPaused(true);
+    }
+  }, [prefersReducedMotion]);
 
   // Hub Floating Jarvis composer & modal dialog trigger focus restoration
   const [hubDraft, setHubDraft] = useState('');
@@ -216,11 +244,7 @@ export function UnifiedHubLanding({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let rafId = 0;
-    const tStart = performance.now();
-
-    const draw = (now: number) => {
-      const t = (now - tStart) / 1000;
+    const renderFrame = (t: number) => {
       const w = canvas.width;
       const h = canvas.height;
       const strength = illusionIntensity / 100;
@@ -282,7 +306,12 @@ export function UnifiedHubLanding({
         const rawWave = Math.sin(t * 3.2);
         const frozen = Math.abs(rawWave) < 0.16;
         const px = frozen ? w * 0.5 : w * 0.5 + rawWave * 170;
-        const shake = frozen ? Math.sin(t * 90) * 5 * strength : 0;
+        const shake = computeHitStopShake(
+          frozen,
+          t,
+          strength,
+          prefersReducedMotion
+        );
         ctx.fillStyle = frozen ? '#F59E0B' : '#38BDF8';
         ctx.beginPath();
         ctx.arc(px + shake, cy, 26, 0, Math.PI * 2);
@@ -334,13 +363,33 @@ export function UnifiedHubLanding({
           );
         }
       }
+    };
 
+    if (sandboxPaused) {
+      renderFrame(sandboxElapsedRef.current);
+      return;
+    }
+
+    let rafId = 0;
+    const baseElapsed = sandboxElapsedRef.current;
+    const tStart = performance.now();
+
+    const draw = (now: number) => {
+      const t = baseElapsed + (now - tStart) / 1000;
+      sandboxElapsedRef.current = t;
+      renderFrame(t);
       rafId = requestAnimationFrame(draw);
     };
 
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [activeSandboxTrick, clearCupReveal, illusionIntensity]);
+  }, [
+    activeSandboxTrick,
+    clearCupReveal,
+    illusionIntensity,
+    sandboxPaused,
+    prefersReducedMotion,
+  ]);
 
   const playShepardAudioPreview = () => {
     const AudioCtx =
@@ -2046,6 +2095,14 @@ export function UnifiedHubLanding({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
+                <ToggleButton
+                  pressed={sandboxPaused}
+                  onClick={() => setSandboxPaused((p) => !p)}
+                  data-testid="stage-magic-pause-toggle"
+                  className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                >
+                  {sandboxPaused ? 'Play animation' : 'Pause animation'}
+                </ToggleButton>
                 <button
                   type="button"
                   aria-pressed={clearCupReveal}

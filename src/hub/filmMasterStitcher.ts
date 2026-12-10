@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type {
   FilmSceneBlockCard,
+  StitchedMasterCaptionReceipt,
   StitchedMasterReceipt,
 } from './northBarnStudioStore';
 import {
@@ -33,6 +34,17 @@ export const ALLOWED_MASTER_FILENAMES = new Set([
   'master-16x9.mp4',
   'master-9x16.mp4',
 ]);
+export const ALLOWED_CAPTION_FILENAMES = new Set([
+  'master-captions.vtt',
+  'master-16x9.vtt',
+  'master-9x16.vtt',
+]);
+export const MAX_CAPTION_UPLOAD_BYTES = 512 * 1024; // 512 KiB
+export const CAPTION_ALLOWED_CONTENT_TYPES = [
+  'text/vtt',
+  'text/plain',
+  'application/octet-stream',
+] as const;
 
 export const DEFAULT_FFMPEG_TIMEOUT_MS = 180_000;
 export const DEFAULT_MAX_CONCURRENT_STITCHES = 2;
@@ -221,6 +233,74 @@ export function assertSafeMasterFileName(fileName: unknown): string {
     );
   }
   return fileName;
+}
+
+export function assertSafeCaptionFileName(fileName: unknown): string {
+  if (
+    typeof fileName !== 'string' ||
+    !ALLOWED_CAPTION_FILENAMES.has(fileName)
+  ) {
+    throw new FilmStitchError(
+      'Invalid caption filename. Allowed: master-captions.vtt, master-16x9.vtt, or master-9x16.vtt.',
+      400
+    );
+  }
+  return fileName;
+}
+
+export function getCaptionFileNameForTarget(
+  target?: 'shared' | ValidMasterAspect
+): string {
+  if (target === '16:9') return 'master-16x9.vtt';
+  if (target === '9:16') return 'master-9x16.vtt';
+  return 'master-captions.vtt';
+}
+
+function resolveCaptionScope(fileName: string): 'shared' | '16:9' | '9:16' {
+  if (fileName === 'master-16x9.vtt') return '16:9';
+  if (fileName === 'master-9x16.vtt') return '9:16';
+  return 'shared';
+}
+
+/**
+ * Validates raw uploaded WebVTT bytes:
+ * - Non-empty and within `MAX_CAPTION_UPLOAD_BYTES`
+ * - Zero NUL bytes and strictly valid UTF-8
+ * - Leading `WEBVTT` header per W3C WebVTT specification
+ */
+export function validateWebVttBytes(bytes: Buffer): string {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+    throw new FilmStitchError('Uploaded WebVTT caption file is empty.', 400);
+  }
+  if (bytes.length > MAX_CAPTION_UPLOAD_BYTES) {
+    throw new FilmStitchError(
+      `Uploaded WebVTT caption file exceeds maximum allowed size (${Math.round(MAX_CAPTION_UPLOAD_BYTES / 1024)} KiB).`,
+      413
+    );
+  }
+  if (bytes.includes(0)) {
+    throw new FilmStitchError(
+      'Invalid WebVTT file: binary NUL bytes are not allowed.',
+      400
+    );
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new FilmStitchError(
+      'Invalid WebVTT file: caption file must be valid UTF-8 text.',
+      400
+    );
+  }
+  const normalized = text.startsWith('\uFEFF') ? text.slice(1) : text;
+  if (!/^WEBVTT(?:[ \t]|$|\r?\n)/.test(normalized)) {
+    throw new FilmStitchError(
+      'Invalid WebVTT file: caption file must begin with a "WEBVTT" header.',
+      400
+    );
+  }
+  return normalized;
 }
 
 export function assertConfinedProjectPath(
@@ -774,6 +854,11 @@ export async function stitchFilmMasterMp4(params: {
     const totalDurationSec = Number(
       clips.reduce((acc, c) => acc + c.durationSec, 0).toFixed(2)
     );
+    const caption = await inspectBestCaptionForAspect(
+      projectDir,
+      safeProj,
+      aspect
+    );
 
     return {
       aspect,
@@ -784,6 +869,87 @@ export async function stitchFilmMasterMp4(params: {
       colorLook,
       clipCount: clips.length,
       stitchedAtIso: new Date().toISOString(),
+      caption,
+    };
+  } catch (err) {
+    await fs.unlink(tmpOutputPath).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function inspectSingleCaptionFile(
+  projectDir: string,
+  safeProj: string,
+  fileName: string
+): Promise<StitchedMasterCaptionReceipt | null> {
+  const safeFile = assertSafeCaptionFileName(fileName);
+  const absPath = assertConfinedProjectPath(projectDir, safeFile);
+  try {
+    const st = await fs.stat(absPath);
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_CAPTION_UPLOAD_BYTES) {
+      return null;
+    }
+    const bytes = await fs.readFile(absPath);
+    validateWebVttBytes(bytes);
+    return {
+      fileName: safeFile,
+      url: `/api/film/${encodeURIComponent(safeProj)}/master/${encodeURIComponent(safeFile)}`,
+      sizeBytes: st.size,
+      updatedAtIso: st.mtime.toISOString(),
+      scope: resolveCaptionScope(safeFile),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function inspectBestCaptionForAspect(
+  projectDir: string,
+  safeProj: string,
+  aspect: ValidMasterAspect
+): Promise<StitchedMasterCaptionReceipt | null> {
+  const aspectSpecific = await inspectSingleCaptionFile(
+    projectDir,
+    safeProj,
+    getCaptionFileNameForTarget(aspect)
+  );
+  if (aspectSpecific) return aspectSpecific;
+  return inspectSingleCaptionFile(projectDir, safeProj, 'master-captions.vtt');
+}
+
+export async function saveMasterCaptionVtt(params: {
+  dbPath: string;
+  projectId: string;
+  bytes: Buffer;
+  fileName?: string;
+  aspect?: 'shared' | ValidMasterAspect;
+}): Promise<StitchedMasterCaptionReceipt> {
+  const safeProj = assertSafeProjectId(params.projectId);
+  const safeFile =
+    params.fileName !== undefined
+      ? assertSafeCaptionFileName(params.fileName)
+      : getCaptionFileNameForTarget(params.aspect);
+  const normalizedText = validateWebVttBytes(params.bytes);
+  const outputBuffer = Buffer.from(normalizedText, 'utf8');
+
+  const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
+  const finalOutputPath = assertConfinedProjectPath(projectDir, safeFile);
+  const tmpFileName = `${safeFile}.${Date.now()}.${randomBytes(6).toString('hex')}.tmp.vtt`;
+  const tmpOutputPath = assertConfinedProjectPath(projectDir, tmpFileName);
+
+  try {
+    await withDestinationWriteLock(finalOutputPath, async () => {
+      await fs.mkdir(projectDir, { recursive: true });
+      await fs.writeFile(tmpOutputPath, outputBuffer);
+      await renameWithWindowsRetry(tmpOutputPath, finalOutputPath);
+    });
+    const st = await fs.stat(finalOutputPath);
+    return {
+      fileName: safeFile,
+      url: `/api/film/${encodeURIComponent(safeProj)}/master/${encodeURIComponent(safeFile)}`,
+      sizeBytes: st.size,
+      updatedAtIso: st.mtime.toISOString(),
+      scope: resolveCaptionScope(safeFile),
     };
   } catch (err) {
     await fs.unlink(tmpOutputPath).catch(() => undefined);
@@ -805,18 +971,80 @@ export async function resolveStitchedMasterFilePath(params: {
   return { absPath, sizeBytes, fileName: safeFile };
 }
 
+export async function resolveStitchedMasterOrCaptionFilePath(params: {
+  dbPath: string;
+  projectId: string;
+  fileName: string;
+}): Promise<{
+  absPath: string;
+  sizeBytes: number;
+  fileName: string;
+  kind: 'video' | 'captions';
+  contentType: 'video/mp4' | 'text/vtt; charset=utf-8';
+} | null> {
+  const safeProj = assertSafeProjectId(params.projectId);
+  const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
+
+  if (
+    typeof params.fileName === 'string' &&
+    ALLOWED_CAPTION_FILENAMES.has(params.fileName)
+  ) {
+    const safeFile = assertSafeCaptionFileName(params.fileName);
+    const absPath = assertConfinedProjectPath(projectDir, safeFile);
+    const sizeBytes = await statNonEmptyFile(absPath);
+    if (sizeBytes === null || sizeBytes > MAX_CAPTION_UPLOAD_BYTES) return null;
+    try {
+      const bytes = await fs.readFile(absPath);
+      validateWebVttBytes(bytes);
+    } catch {
+      return null;
+    }
+    return {
+      absPath,
+      sizeBytes,
+      fileName: safeFile,
+      kind: 'captions',
+      contentType: 'text/vtt; charset=utf-8',
+    };
+  }
+
+  const safeFile = assertSafeMasterFileName(params.fileName);
+  const absPath = assertConfinedProjectPath(projectDir, safeFile);
+  const sizeBytes = await statNonEmptyFile(absPath);
+  if (sizeBytes === null) return null;
+  return {
+    absPath,
+    sizeBytes,
+    fileName: safeFile,
+    kind: 'video',
+    contentType: 'video/mp4',
+  };
+}
+
 export async function inspectStitchedMasters(params: {
   dbPath: string;
   projectId: string;
 }): Promise<{
   master16x9: StitchedMasterReceipt | null;
   master9x16: StitchedMasterReceipt | null;
+  captions: {
+    shared: StitchedMasterCaptionReceipt | null;
+    caption16x9: StitchedMasterCaptionReceipt | null;
+    caption9x16: StitchedMasterCaptionReceipt | null;
+  };
 }> {
   const safeProj = assertSafeProjectId(params.projectId);
   const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
 
+  const [sharedCaption, caption16x9, caption9x16] = await Promise.all([
+    inspectSingleCaptionFile(projectDir, safeProj, 'master-captions.vtt'),
+    inspectSingleCaptionFile(projectDir, safeProj, 'master-16x9.vtt'),
+    inspectSingleCaptionFile(projectDir, safeProj, 'master-9x16.vtt'),
+  ]);
+
   const inspectOne = async (
-    aspect: ValidMasterAspect
+    aspect: ValidMasterAspect,
+    caption: StitchedMasterCaptionReceipt | null
   ): Promise<StitchedMasterReceipt | null> => {
     const fileName = getMasterFileNameForAspect(aspect);
     const absPath = assertConfinedProjectPath(projectDir, fileName);
@@ -832,6 +1060,7 @@ export async function inspectStitchedMasters(params: {
         colorLook: normalizeColorLook(),
         clipCount: 0,
         stitchedAtIso: st.mtime.toISOString(),
+        caption,
       };
     } catch {
       return null;
@@ -839,9 +1068,17 @@ export async function inspectStitchedMasters(params: {
   };
 
   const [master16x9, master9x16] = await Promise.all([
-    inspectOne('16:9'),
-    inspectOne('9:16'),
+    inspectOne('16:9', caption16x9 ?? sharedCaption),
+    inspectOne('9:16', caption9x16 ?? sharedCaption),
   ]);
 
-  return { master16x9, master9x16 };
+  return {
+    master16x9,
+    master9x16,
+    captions: {
+      shared: sharedCaption,
+      caption16x9,
+      caption9x16,
+    },
+  };
 }
