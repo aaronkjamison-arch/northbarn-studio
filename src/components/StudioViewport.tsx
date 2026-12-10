@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import * as THREE_WEBGPU from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { downloadViewportGlb } from '../engine/viewportGlbExporter';
 import type {
   CompiledAssembly,
   CompiledSkeletonNode,
@@ -1678,19 +1678,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         async exportGLB(filename: string) {
           const ctx = sceneCtxRef.current;
           if (!ctx) return;
-          const exporter = new GLTFExporter();
-          const buffer = await exporter.parseAsync(ctx.modelGroup, { binary: true });
-          const blob = new Blob([buffer as ArrayBuffer], {
-            type: 'model/gltf-binary',
-          });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          await downloadViewportGlb([ctx.modelGroup], filename);
         },
         async exportAnimatedGLB(filename: string) {
           return exportAnimatedSkinnedGLB(

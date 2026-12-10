@@ -8,7 +8,7 @@ import {
 } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { downloadViewportGlb } from '../engine/viewportGlbExporter';
 import type { SemanticGenome } from '../engine/semanticGenome';
 import {
   buildActorVisual,
@@ -1205,20 +1205,7 @@ export const PhysicsEngineViewport = forwardRef<
 
     // GLB Exporter
     exportSceneRef.current = async (filename: string) => {
-      const exporter = new GLTFExporter();
-      const exportGroup = new THREE.Group();
-      exportGroup.add(arenaRoot.clone(true));
-      exportGroup.add(actorsRoot.clone(true));
-      const glb = await exporter.parseAsync(exportGroup, { binary: true });
-      const blob = new Blob([glb as ArrayBuffer], {
-        type: 'model/gltf-binary',
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename.endsWith('.glb') ? filename : `${filename}.glb`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await downloadViewportGlb([arenaRoot, actorsRoot], filename);
     };
 
     // ResizeObserver for crisp viewport fitting
