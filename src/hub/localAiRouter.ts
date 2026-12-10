@@ -202,8 +202,25 @@ async function fetchLoadedModels(
       `Local Ollama /api/ps failed with HTTP ${psRes.status}: ${detail}`
     );
   }
-  const psJson = await psRes.json().catch(() => ({}));
+  let psJson: unknown;
+  try {
+    psJson = await psRes.json();
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new LocalAiError(
+      502,
+      `Local Ollama /api/ps returned malformed JSON: ${msg}`
+    );
+  }
   return extractModelNames(psJson);
+}
+
+export async function fetchLoadedOllamaModels(
+  baseUrl?: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string[]> {
+  const resolvedBaseUrl = baseUrl ?? resolveLocalOllamaConfig().baseUrl;
+  return fetchLoadedModels(resolvedBaseUrl, fetchImpl);
 }
 
 /**
@@ -245,8 +262,60 @@ export async function getOllamaStatus(
       };
     }
 
-    const tagsJson = await tagsRes.json().catch(() => ({}));
-    const psJson = psRes.ok ? await psRes.json().catch(() => ({})) : {};
+    let tagsJson: unknown;
+    try {
+      tagsJson = await tagsRes.json();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        reachable: false,
+        baseUrl: cfg.baseUrl,
+        textModel: cfg.textModel,
+        visionModel: cfg.visionModel,
+        textModelInstalled: false,
+        visionModelInstalled: false,
+        installedModels: [],
+        loadedModels: [],
+        keepAlive: cfg.keepAlive,
+        error: `Local Ollama /api/tags returned malformed JSON: ${msg}`,
+      };
+    }
+
+    if (!psRes.ok) {
+      const detail = await readErrorDetail(psRes);
+      return {
+        reachable: false,
+        baseUrl: cfg.baseUrl,
+        textModel: cfg.textModel,
+        visionModel: cfg.visionModel,
+        textModelInstalled: false,
+        visionModelInstalled: false,
+        installedModels: [],
+        loadedModels: [],
+        keepAlive: cfg.keepAlive,
+        error: `Local Ollama /api/ps returned HTTP ${psRes.status}: ${detail}`,
+      };
+    }
+
+    let psJson: unknown;
+    try {
+      psJson = await psRes.json();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        reachable: false,
+        baseUrl: cfg.baseUrl,
+        textModel: cfg.textModel,
+        visionModel: cfg.visionModel,
+        textModelInstalled: false,
+        visionModelInstalled: false,
+        installedModels: [],
+        loadedModels: [],
+        keepAlive: cfg.keepAlive,
+        error: `Local Ollama /api/ps returned malformed JSON: ${msg}`,
+      };
+    }
+
     const installedModels = extractModelNames(tagsJson);
     const loadedModels = extractModelNames(psJson);
     const textModelInstalled = isModelInstalled(installedModels, cfg.textModel);

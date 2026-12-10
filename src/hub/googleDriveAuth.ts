@@ -200,6 +200,8 @@ export interface DriveWorkspaceScanResult {
   workerHeartbeat: DriveWorkerHeartbeat | null;
   /** Real reason the worker_heartbeat.json lookup or read failed (null when it worked or none exists). */
   heartbeatError?: string | null;
+  /** Real reason listing children of NorthBarn-Cloud-GPU failed (null when it worked or no folder was found). */
+  folderListingError?: string | null;
   projectFolders: StudioDriveFileItem[];
   recentStudioFiles: StudioDriveFileItem[];
 }
@@ -351,6 +353,7 @@ export async function scanNorthBarnDriveWorkspace(
 
   // Also list inside NorthBarn-Cloud-GPU if found so Aaron immediately sees his cloud studio contents
   let northBarnChildren: StudioDriveFileItem[] = [];
+  let folderListingError: string | null = null;
   if (northBarnHit) {
     try {
       const childRes = await driveGetJson<{ files?: RawDriveFile[] }>(
@@ -362,8 +365,10 @@ export async function scanNorthBarnDriveWorkspace(
       northBarnChildren = (childRes.files ?? [])
         .map(mapRawDriveFile)
         .filter((x): x is StudioDriveFileItem => Boolean(x));
-    } catch {
-      // ignore
+    } catch (err: unknown) {
+      folderListingError = `Could not list contents of ${northBarnHit.name}: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
     }
   }
 
@@ -388,6 +393,7 @@ export async function scanNorthBarnDriveWorkspace(
     duplicateWarning,
     workerHeartbeat,
     heartbeatError,
+    folderListingError,
     projectFolders: rawFolders.slice(0, 24),
     recentStudioFiles: recentStudioFiles.slice(0, 40),
   };

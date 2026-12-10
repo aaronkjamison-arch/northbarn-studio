@@ -890,3 +890,35 @@ test('defaultSpawnRunner enforces incremental stdoutBytes and stderrBytes caps a
   assert.equal(stderrRes.stdout, 'done');
   assert.equal(Buffer.byteLength(stderrRes.stderr, 'utf8'), 65536);
 });
+
+test('getAgyCliStatus reports reachable: false and populated error on non-zero exitCode, timeout, and spawn failure', async () => {
+  const nonZero = await getAgyCliStatus(async () => ({
+    stdout: 'gemini-4-carbon-high\n',
+    stderr: 'authentication expired',
+    exitCode: 2,
+    timedOut: false,
+  }));
+  assert.equal(nonZero.reachable, false);
+  assert.deepEqual(nonZero.availableModels, []);
+  assert.equal(nonZero.hasCarbonHigh, false);
+  assert.match(nonZero.error ?? '', /exited with code 2.*authentication expired/i);
+
+  const timedOut = await getAgyCliStatus(async () => ({
+    stdout: 'gemini-4-carbon-high\n',
+    stderr: '',
+    exitCode: null,
+    timedOut: true,
+  }));
+  assert.equal(timedOut.reachable, false);
+  assert.deepEqual(timedOut.availableModels, []);
+  assert.match(timedOut.error ?? '', /timed out/i);
+
+  const spawnErr = await getAgyCliStatus(async () => {
+    const err = new Error('spawn agy ENOENT') as NodeJS.ErrnoException;
+    err.code = 'ENOENT';
+    throw err;
+  });
+  assert.equal(spawnErr.reachable, false);
+  assert.deepEqual(spawnErr.availableModels, []);
+  assert.match(spawnErr.error ?? '', /ENOENT/i);
+});

@@ -4,11 +4,14 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
   DomainValidationError,
   isSafeStitchedMasterUrl,
+  parseActiveStage,
   parseContinuityEntityKind,
   parseDirectorMode,
   parseGameRuleFence,
+  parseHighestApprovedStage,
   parseMemoryKind,
   parseMemoryRole,
+  parseStageContext,
   parseStudioId,
   parseStudioScope,
   type ValidContinuityEntityKind,
@@ -582,10 +585,13 @@ export class NorthBarnSqliteHubStore {
     roomExtra?: unknown;
   }): SqliteStudioRoomRecord {
     const studioId = parseStudioId(input.studioId, 'studioId');
-    const activeStage = Math.max(1, Math.min(10, Math.trunc(Number(input.activeStage) || 1)));
-    const highestApprovedStage = Math.max(
-      0,
-      Math.min(10, Math.trunc(Number(input.highestApprovedStage) || 0))
+    const activeStage = parseActiveStage(input.activeStage, 'activeStage', {
+      defaultValue: 1,
+    });
+    const highestApprovedStage = parseHighestApprovedStage(
+      input.highestApprovedStage,
+      'highestApprovedStage',
+      { defaultValue: 0 }
     );
     const directorMode = parseDirectorMode(input.directorMode, 'directorMode', {
       defaultValue: 'co_direct',
@@ -737,7 +743,9 @@ export class NorthBarnSqliteHubStore {
     const id = sanitizeId(input.id, `mem_${targetScope}`);
     const nowIso = new Date().toISOString();
     const createdAt = clampStr(input.createdAt, 64, nowIso);
-    const stageContext = Math.max(1, Math.min(10, Math.trunc(Number(input.stageContext) || 1)));
+    const stageContext = parseStageContext(input.stageContext, 'stageContext', {
+      defaultValue: 1,
+    });
 
     const record: SqliteAgentMemoryRecord = {
       id,

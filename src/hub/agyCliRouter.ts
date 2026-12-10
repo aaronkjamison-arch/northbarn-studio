@@ -83,6 +83,7 @@ export interface AgyCliStatus {
   hasHydrogenHigh: boolean;
   hasHydrogenLow: boolean;
   hasNeonHigh: boolean;
+  error?: string;
 }
 
 interface RawAgyResultEnvelope {
@@ -766,6 +767,31 @@ export async function getAgyCliStatus(
       timeoutMs: 10000,
       maxBufferBytes: 1024 * 1024,
     });
+    if (res.timedOut) {
+      return {
+        reachable: false,
+        binaryPath,
+        availableModels: [],
+        hasCarbonHigh: false,
+        hasHydrogenHigh: false,
+        hasHydrogenLow: false,
+        hasNeonHigh: false,
+        error: 'Antigravity CLI (agy models) timed out after 10000ms.',
+      };
+    }
+    if (res.exitCode !== 0) {
+      const stderrSnippet = res.stderr.trim().slice(0, 240);
+      return {
+        reachable: false,
+        binaryPath,
+        availableModels: [],
+        hasCarbonHigh: false,
+        hasHydrogenHigh: false,
+        hasHydrogenLow: false,
+        hasNeonHigh: false,
+        error: `Antigravity CLI (agy models) exited with code ${res.exitCode ?? 'null'}${stderrSnippet ? `: ${stderrSnippet}` : ''}.`,
+      };
+    }
     const availableModels = res.stdout
       .split(/\r?\n/)
       .map((line) => line.trim().split(/\s+/)[0] || '')
@@ -780,7 +806,8 @@ export async function getAgyCliStatus(
       hasHydrogenLow: unique.includes('gemini-4-hydrogen-low'),
       hasNeonHigh: unique.includes('gemini-4-neon-high'),
     };
-  } catch {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
     return {
       reachable: false,
       binaryPath,
@@ -789,6 +816,7 @@ export async function getAgyCliStatus(
       hasHydrogenHigh: false,
       hasHydrogenLow: false,
       hasNeonHigh: false,
+      error: `Failed to run Antigravity CLI (${binaryPath}): ${msg}`,
     };
   }
 }

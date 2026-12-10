@@ -560,3 +560,496 @@ export function parseCloudGpuSubfolder(
   }
   return raw;
 }
+
+// =========================================================================
+// 5. ADDITIONAL ROUTE & MODEL OUTPUT CANONICAL ALLOWLISTS & PARSERS
+// =========================================================================
+
+export const VALID_SYNTHESIS_MODES = ['generate', 'mutate'] as const;
+export type ValidSynthesisMode = (typeof VALID_SYNTHESIS_MODES)[number];
+export const VALID_SYNTHESIS_MODE_SET: ReadonlySet<string> = new Set(
+  VALID_SYNTHESIS_MODES
+);
+
+export const MIN_ACTIVE_STAGE = 1;
+export const MAX_ACTIVE_STAGE = 10;
+export const MIN_APPROVED_STAGE = 0;
+export const MAX_APPROVED_STAGE = 10;
+
+export const MIN_CLOUD_GPU_FRAME_COUNT = 1;
+export const MAX_CLOUD_GPU_FRAME_COUNT = 241;
+export const DEFAULT_CLOUD_GPU_FRAME_COUNT = 81;
+
+export const MAX_PNG_DATA_URL_BYTES = 6 * 1024 * 1024;
+
+export const MIN_TIMELINE_DURATION_SEC = 1;
+export const MAX_TIMELINE_DURATION_SEC = 86400;
+export const MAX_TIMELINE_BPM = 400;
+
+export const VALID_STEM_LANE_IDS = ['drums', 'bass', 'melodics', 'vocals'] as const;
+export type ValidStemLaneId = (typeof VALID_STEM_LANE_IDS)[number];
+export const VALID_STEM_LANE_ID_SET: ReadonlySet<string> = new Set(
+  VALID_STEM_LANE_IDS
+);
+
+export const VALID_STORY_THOUGHT_KINDS = [
+  'first_trope_throwaway',
+  'emotional_spine',
+  'visual_motif',
+  'camera_rhythm',
+] as const;
+export type ValidStoryThoughtKind = (typeof VALID_STORY_THOUGHT_KINDS)[number];
+export const VALID_STORY_THOUGHT_KIND_SET: ReadonlySet<string> = new Set(
+  VALID_STORY_THOUGHT_KINDS
+);
+
+export const VALID_STORY_THOUGHT_DECISIONS = ['keep', 'steer', 'cut'] as const;
+export type ValidStoryThoughtDecision =
+  (typeof VALID_STORY_THOUGHT_DECISIONS)[number];
+export const VALID_STORY_THOUGHT_DECISION_SET: ReadonlySet<string> = new Set(
+  VALID_STORY_THOUGHT_DECISIONS
+);
+
+export const VALID_TOOL_MIX_PILL_IDS = [
+  'loom3d_cinema_stage',
+  'hero_mesh_autorig',
+  'beat_reactive_fx_60fps',
+  'cinema_motion_vace',
+  'vocal_lipsync_s2v',
+  'stem_beat_map',
+  'master_4k_finish',
+] as const;
+export type ValidToolMixPillId = (typeof VALID_TOOL_MIX_PILL_IDS)[number];
+export const VALID_TOOL_MIX_PILL_ID_SET: ReadonlySet<string> = new Set(
+  VALID_TOOL_MIX_PILL_IDS
+);
+
+export function parseSynthesisMode(
+  raw: unknown,
+  field = 'mode',
+  options?: EnumParseOptions<ValidSynthesisMode>
+): ValidSynthesisMode {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_SYNTHESIS_MODES,
+    VALID_SYNTHESIS_MODE_SET,
+    options
+  );
+}
+
+export function parseWorkspaceId(
+  raw: unknown,
+  field = 'activeWorkspace',
+  options?: EnumParseOptions<ValidWorkspaceId>
+): ValidWorkspaceId {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_WORKSPACES,
+    VALID_WORKSPACE_SET,
+    options
+  );
+}
+
+export interface StageNumberParseOptions {
+  min?: number;
+  max?: number;
+  defaultValue?: number;
+}
+
+/**
+ * Requires an integer stage number within [min, max].
+ * Defaults ONLY when `raw === undefined` and `options.defaultValue` is provided.
+ */
+export function parseStageNumber(
+  raw: unknown,
+  field = 'activeStage',
+  options?: StageNumberParseOptions
+): number {
+  const min = options?.min ?? MIN_ACTIVE_STAGE;
+  const max = options?.max ?? MAX_ACTIVE_STAGE;
+  if (raw === undefined && options?.defaultValue !== undefined) {
+    return options.defaultValue;
+  }
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < min ||
+    raw > max
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be an integer from ${min} to ${max}.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+export function parseActiveStage(
+  raw: unknown,
+  field = 'activeStage',
+  options?: { defaultValue?: number }
+): number {
+  return parseStageNumber(raw, field, {
+    min: MIN_ACTIVE_STAGE,
+    max: MAX_ACTIVE_STAGE,
+    defaultValue: options?.defaultValue,
+  });
+}
+
+export function parseHighestApprovedStage(
+  raw: unknown,
+  field = 'highestApprovedStage',
+  options?: { defaultValue?: number }
+): number {
+  return parseStageNumber(raw, field, {
+    min: MIN_APPROVED_STAGE,
+    max: MAX_APPROVED_STAGE,
+    defaultValue: options?.defaultValue,
+  });
+}
+
+export function parseStageContext(
+  raw: unknown,
+  field = 'stageContext',
+  options?: { defaultValue?: number }
+): number {
+  return parseStageNumber(raw, field, {
+    min: MIN_ACTIVE_STAGE,
+    max: MAX_ACTIVE_STAGE,
+    defaultValue: options?.defaultValue,
+  });
+}
+
+/**
+ * Requires an integer Cloud GPU frameCount in [MIN_CLOUD_GPU_FRAME_COUNT, MAX_CLOUD_GPU_FRAME_COUNT].
+ * Defaults ONLY when `raw === undefined` and `options.defaultValue` is provided.
+ */
+export function parseCloudGpuFrameCount(
+  raw: unknown,
+  field = 'frameCount',
+  options?: { defaultValue?: number }
+): number {
+  if (raw === undefined && options?.defaultValue !== undefined) {
+    return options.defaultValue;
+  }
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < MIN_CLOUD_GPU_FRAME_COUNT ||
+    raw > MAX_CLOUD_GPU_FRAME_COUNT
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be an integer from ${MIN_CLOUD_GPU_FRAME_COUNT} to ${MAX_CLOUD_GPU_FRAME_COUNT}.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
+const BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Strictly validates a base64-encoded PNG data URL (`data:image/png;base64,...`)
+ * and returns its decoded bytes. Rejects non-strings, non-PNG prefixes, empty or
+ * malformed base64 payloads, and payloads exceeding `maxBytes`.
+ */
+export function parsePngDataUrl(
+  raw: unknown,
+  field = 'frameDataUrl',
+  options?: { maxBytes?: number }
+): Buffer {
+  const maxBytes = options?.maxBytes ?? MAX_PNG_DATA_URL_BYTES;
+  if (typeof raw !== 'string' || !raw.startsWith(PNG_DATA_URL_PREFIX)) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}. Must be a base64-encoded PNG data URL starting with "${PNG_DATA_URL_PREFIX}".`,
+      { received: typeof raw === 'string' ? raw.slice(0, 64) : raw }
+    );
+  }
+  const b64 = raw.slice(PNG_DATA_URL_PREFIX.length).replace(/\s+/g, '');
+  if (b64.length === 0 || b64.length % 4 !== 0 || !BASE64_PAYLOAD_RE.test(b64)) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}. PNG data URL contains empty or malformed base64 payload.`,
+      { received: raw.slice(0, 64) }
+    );
+  }
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.byteLength === 0) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}. Decoded PNG payload is empty.`,
+      { received: raw.slice(0, 64) }
+    );
+  }
+  if (buf.byteLength > maxBytes) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}. Captured PNG exceeds ${Math.round(maxBytes / (1024 * 1024))} MB limit.`,
+      { received: `${buf.byteLength} bytes` }
+    );
+  }
+  return buf;
+}
+
+/**
+ * Validates timeline durationSec (finite number in [1, MAX_TIMELINE_DURATION_SEC]).
+ * Defaults ONLY when `raw === undefined` and `options.defaultValue` is provided.
+ */
+export function parseTimelineDurationSec(
+  raw: unknown,
+  field = 'durationSec',
+  options?: { defaultValue?: number }
+): number {
+  if (raw === undefined && options?.defaultValue !== undefined) {
+    return options.defaultValue;
+  }
+  if (
+    typeof raw !== 'number' ||
+    !Number.isFinite(raw) ||
+    raw < MIN_TIMELINE_DURATION_SEC ||
+    raw > MAX_TIMELINE_DURATION_SEC
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be a finite number between ${MIN_TIMELINE_DURATION_SEC} and ${MAX_TIMELINE_DURATION_SEC}.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+/**
+ * Validates timeline BPM (finite number > 0 and <= MAX_TIMELINE_BPM).
+ * Defaults ONLY when `raw === undefined` and `options.defaultValue` is provided.
+ */
+export function parseTimelineBpm(
+  raw: unknown,
+  field = 'bpm',
+  options?: { defaultValue?: number }
+): number {
+  if (raw === undefined && options?.defaultValue !== undefined) {
+    return options.defaultValue;
+  }
+  if (
+    typeof raw !== 'number' ||
+    !Number.isFinite(raw) ||
+    raw <= 0 ||
+    raw > MAX_TIMELINE_BPM
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be a finite number greater than 0 and <= ${MAX_TIMELINE_BPM}.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+/**
+ * Validates optional stemEnvelopes map for timeline editing.
+ * - `undefined` or `null` returns `null`.
+ * - Rejects non-plain objects, arrays, unknown stem lane keys, non-array lane values,
+ *   and non-finite numeric entries.
+ */
+export function parseStemEnvelopes(
+  raw: unknown,
+  field = 'stemEnvelopes'
+): Partial<Record<ValidStemLaneId, number[]>> | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Expected an object mapping stem lanes (${VALID_STEM_LANE_IDS.join(', ')}) to finite number arrays.`,
+      { received: raw, allowedValues: VALID_STEM_LANE_IDS }
+    );
+  }
+  const result: Partial<Record<ValidStemLaneId, number[]>> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_STEM_LANE_ID_SET.has(key)) {
+      throw new DomainValidationError(
+        `${field}.${key}`,
+        `Invalid stem lane "${key}" in ${field}. Allowed lanes: ${VALID_STEM_LANE_IDS.join(', ')}.`,
+        { received: key, allowedValues: VALID_STEM_LANE_IDS }
+      );
+    }
+    if (val === undefined) continue;
+    if (!Array.isArray(val)) {
+      throw new DomainValidationError(
+        `${field}.${key}`,
+        `Invalid ${field}.${key}. Expected an array of finite numbers.`,
+        { received: val }
+      );
+    }
+    for (let i = 0; i < val.length; i += 1) {
+      const sample = val[i];
+      if (typeof sample !== 'number' || !Number.isFinite(sample)) {
+        throw new DomainValidationError(
+          `${field}.${key}[${i}]`,
+          `Invalid ${field}.${key}[${i}] (${formatReceived(sample)}). Expected a finite number.`,
+          { received: sample }
+        );
+      }
+    }
+    result[key as ValidStemLaneId] = val as number[];
+  }
+  return result;
+}
+
+/**
+ * Validates an Express query parameter is a single string (never a duplicate array).
+ * Defaults ONLY when `raw === undefined` and `options.defaultValue` is provided.
+ */
+export function parseSingleQueryParam(
+  raw: unknown,
+  field: string,
+  options: { defaultValue: string }
+): string;
+export function parseSingleQueryParam(
+  raw: unknown,
+  field: string,
+  options?: { defaultValue?: undefined }
+): string | undefined;
+export function parseSingleQueryParam(
+  raw: unknown,
+  field: string,
+  options?: { defaultValue?: string }
+): string | undefined {
+  if (raw === undefined) {
+    return options?.defaultValue;
+  }
+  if (Array.isArray(raw)) {
+    throw new DomainValidationError(
+      field,
+      `Duplicate query parameter "${field}" is not allowed.`,
+      { received: raw }
+    );
+  }
+  if (typeof raw !== 'string') {
+    throw new DomainValidationError(
+      field,
+      `Invalid query parameter "${field}" (${formatReceived(raw)}). Expected a single string value.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+export function parseStoryThoughtKind(
+  raw: unknown,
+  field = 'kind',
+  options?: EnumParseOptions<ValidStoryThoughtKind>
+): ValidStoryThoughtKind {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_STORY_THOUGHT_KINDS,
+    VALID_STORY_THOUGHT_KIND_SET,
+    options
+  );
+}
+
+export function parseStoryThoughtDecision(
+  raw: unknown,
+  field = 'decision',
+  options?: EnumParseOptions<ValidStoryThoughtDecision>
+): ValidStoryThoughtDecision {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_STORY_THOUGHT_DECISIONS,
+    VALID_STORY_THOUGHT_DECISION_SET,
+    options
+  );
+}
+
+export function parseToolMixPillId(
+  raw: unknown,
+  field = 'toolMix',
+  options?: EnumParseOptions<ValidToolMixPillId>
+): ValidToolMixPillId {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_TOOL_MIX_PILL_IDS,
+    VALID_TOOL_MIX_PILL_ID_SET,
+    options
+  );
+}
+
+export function parseStageMode(
+  raw: unknown,
+  field = 'stageMode',
+  options?: EnumParseOptions<ValidStageMode>
+): ValidStageMode {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_STAGE_MODES,
+    VALID_STAGE_MODE_SET,
+    options
+  );
+}
+
+export function parseIndoorRoomId(
+  raw: unknown,
+  field = 'roomId',
+  options?: EnumParseOptions<ValidIndoorRoomId>
+): ValidIndoorRoomId {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_INDOOR_ROOM_IDS,
+    VALID_INDOOR_ROOM_ID_SET,
+    options
+  );
+}
+
+export function parseBlockingFormationId(
+  raw: unknown,
+  field = 'formationId',
+  options?: EnumParseOptions<ValidBlockingFormationId>
+): ValidBlockingFormationId {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_BLOCKING_FORMATION_IDS,
+    VALID_BLOCKING_FORMATION_ID_SET,
+    options
+  );
+}
+
+export function parseCinemaRigMode(
+  raw: unknown,
+  field = 'rigMode',
+  options?: EnumParseOptions<ValidCinemaRigMode>
+): ValidCinemaRigMode {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_CINEMA_RIG_MODES,
+    VALID_CINEMA_RIG_MODE_SET,
+    options
+  );
+}
+
+export function parseBeatFxPresetId(
+  raw: unknown,
+  field = 'fxPreset',
+  options?: EnumParseOptions<ValidBeatFxPresetId>
+): ValidBeatFxPresetId {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_BEAT_FX_PRESET_IDS,
+    VALID_BEAT_FX_PRESET_ID_SET,
+    options
+  );
+}
