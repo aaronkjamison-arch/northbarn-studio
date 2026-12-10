@@ -12,11 +12,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { PassThrough } from 'node:stream';
 import {
   DEFAULT_MAX_CONCURRENT_STITCHES,
   DEFAULT_MAX_FFMPEG_THREADS,
   FilmStitchConcurrencyLimiter,
   FilmStitchError,
+  MASTER_SIDECAR_RECEIPT_SCHEMA,
   MAX_CAPTION_UPLOAD_BYTES,
   MAX_STITCH_CLIP_DURATION_SEC,
   MAX_STITCH_TOTAL_DURATION_SEC,
@@ -27,7 +29,9 @@ import {
   assertSafeVideoFileName,
   buildFfmpegStitchArgs,
   buildRuskinSafeColorFilter,
+  getMasterReceiptFileNameForAspect,
   inspectStitchedMasters,
+  pipeMasterVideoStream,
   resolveDefaultFfmpegThreads,
   resolveProjectMediaDir,
   resolveStitchedMasterOrCaptionFilePath,
@@ -35,7 +39,9 @@ import {
   stitchFilmMasterMp4,
   validateWebVttBytes,
   type FfmpegSpawnFn,
+  type MasterVideoWritableResponse,
 } from './filmMasterStitcher';
+import { DomainValidationError } from './studioValidators';
 import { withDestinationWriteLock } from './projectMediaStore';
 import {
   DEFAULT_FILM_COLOR_LOOK,
@@ -494,7 +500,7 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
     assert.equal(editData.ok, true);
     assert.equal(editData.proposal.afterScenes[0]?.activeTakeId, 'take-2');
 
-    // 1b. POST /api/jarvis/edit-timeline fails closed (400) on unknown ops and malformed scenes
+    // 1b. POST /api/jarvis/edit-timeline fails closed (400) on unknown ops, invalid set_color_look, and malformed scenes
     const badOpsRes = await fetch(`${baseUrl}/api/jarvis/edit-timeline`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -504,6 +510,16 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
       }),
     });
     assert.equal(badOpsRes.status, 400);
+
+    const badColorOpRes = await fetch(`${baseUrl}/api/jarvis/edit-timeline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scenes,
+        ops: [{ op: 'set_color_look', colorLook: 'Unknown Neon Look' }],
+      }),
+    });
+    assert.equal(badColorOpRes.status, 400);
 
     const badScenesRes = await fetch(`${baseUrl}/api/jarvis/edit-timeline`, {
       method: 'POST',
@@ -515,7 +531,35 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
     });
     assert.equal(badScenesRes.status, 400);
 
-    // 2. POST /api/film/:projectId/stitch-master fails closed (422) when clips are missing
+    // 2. POST /api/film/:projectId/stitch-master fails closed (400 on unknown colorLook, 422 when clips are missing)
+    const badStitchColorRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/stitch-master`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aspect: '16:9',
+          scenes,
+          colorLook: 'Unknown Neon Look',
+        }),
+      }
+    );
+    assert.equal(badStitchColorRes.status, 400);
+
+    const badStitchNonStringColorRes = await fetch(
+      `${baseUrl}/api/film/prj_http_demo/stitch-master`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aspect: '16:9',
+          scenes,
+          colorLook: 12345,
+        }),
+      }
+    );
+    assert.equal(badStitchNonStringColorRes.status, 400);
+
     const stitchRes = await fetch(
       `${baseUrl}/api/film/prj_http_demo/stitch-master`,
       {
@@ -1585,4 +1629,322 @@ test('WebVTT caption validation, path confinement, atomic save, and inspectStitc
       retryDelay: 100,
     });
   }
+});
+
+test('Dual Native Masters: missing 9:16 clips fail closed (422) without falling back to 16:9 or generic clips, and FFmpeg never center-crops', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-dual-native-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_dual_native');
+    fs.mkdirSync(projDir, { recursive: true });
+
+    // Place 16:9 and generic clips on disk, plus a 16:9 active take — NO 9:16 clips exist
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('wide1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('wide2'));
+    fs.writeFileSync(path.join(projDir, 'beat-01.mp4'), Buffer.from('generic1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02.webm'), Buffer.from('generic2'));
+    fs.writeFileSync(path.join(projDir, 'take1-wide.mp4'), Buffer.from('take-wide'));
+
+    const scenes = makeTwoTestScenes().map((sc, idx) => ({
+      ...sc,
+      renderedClipFile16x9: `beat-0${idx + 1}-16x9.mp4`,
+      ...(idx === 0
+        ? {
+            takes: [
+              {
+                id: 'take-1',
+                label: 'Take 1',
+                videoFileName: 'take1-wide.mp4',
+                aspect: '16:9' as const,
+              },
+            ],
+            activeTakeId: 'take-1',
+          }
+        : {}),
+    }));
+
+    let ffmpegSpawned = false;
+    const spySpawn: FfmpegSpawnFn = () => {
+      ffmpegSpawned = true;
+      throw new Error('FFmpeg must not spawn when native 9:16 clips are missing');
+    };
+
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_dual_native',
+          aspect: '9:16',
+          scenes,
+          spawnFn: spySpawn,
+        }),
+      (err: unknown) =>
+        err instanceof FilmStitchError &&
+        err.statusCode === 422 &&
+        Array.isArray(err.missingBeats) &&
+        err.missingBeats.length === 2
+    );
+    assert.equal(ffmpegSpawned, false);
+
+    // FFmpeg filter args must use aspect-preserving decrease + centered pad and never crop
+    for (const [aspect, expectedDims] of [
+      ['16:9', '1920:1080'],
+      ['9:16', '1080:1920'],
+    ] as const) {
+      const args = buildFfmpegStitchArgs({
+        clips: [
+          { beatNumber: 1, title: 'Beat 1', absPath: '/tmp/a.mp4', durationSec: 5 },
+        ],
+        aspect,
+        colorLook: DEFAULT_FILM_COLOR_LOOK,
+        audioAbsPath: null,
+        outputAbsPath: `/tmp/master-${aspect}.mp4`,
+      });
+      const filterIdx = args.indexOf('-filter_complex');
+      assert.ok(filterIdx >= 0);
+      const filterComplex = args[filterIdx + 1] ?? '';
+      assert.ok(
+        filterComplex.includes(
+          `scale=${expectedDims}:force_original_aspect_ratio=decrease,pad=${expectedDims}:(ow-iw)/2:(oh-ih)/2:color=black`
+        ),
+        `Expected non-cropping decrease+pad filter for ${aspect}, got: ${filterComplex}`
+      );
+      assert.equal(
+        filterComplex.includes('force_original_aspect_ratio=increase'),
+        false,
+        'FFmpeg filter must never use force_original_aspect_ratio=increase'
+      );
+      assert.equal(
+        filterComplex.includes('crop='),
+        false,
+        'FFmpeg filter must never center-crop footage'
+      );
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('stitchFilmMasterMp4 validates colorLook strictly (400), persists atomic sidecar receipts, and inspectStitchedMasters handles missing/corrupt sidecars honestly', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-sidecar-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_sidecar');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('clip1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('clip2'));
+
+    let spawnCount = 0;
+    const okSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      spawnCount += 1;
+      const outPath = args[args.length - 1]!;
+      fs.writeFileSync(outPath, Buffer.from('STITCHED-16X9-MASTER'));
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => emitter.emit('close', 0));
+      return emitter;
+    };
+
+    // 1. Unknown explicit colorLook is rejected with DomainValidationError (400) before spawning FFmpeg
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_sidecar',
+          aspect: '16:9',
+          scenes: makeTwoTestScenes(),
+          colorLook: 'Nonexistent Neon Look',
+          spawnFn: okSpawn,
+        }),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.statusCode === 400 &&
+        err.field === 'colorLook'
+    );
+    assert.equal(spawnCount, 0);
+
+    // 2. Omitting colorLook applies DEFAULT_FILM_COLOR_LOOK and writes sidecar receipt
+    const defaultReceipt = await stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_sidecar',
+      aspect: '16:9',
+      scenes: makeTwoTestScenes(),
+      spawnFn: okSpawn,
+    });
+    assert.equal(defaultReceipt.colorLook, DEFAULT_FILM_COLOR_LOOK);
+
+    // 3. Explicit valid colorLook persists in sidecar and hydrates cleanly in inspectStitchedMasters
+    const chosenLook = VALID_FILM_COLOR_LOOKS[1];
+    const stitched = await stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_sidecar',
+      aspect: '16:9',
+      scenes: makeTwoTestScenes(),
+      colorLook: chosenLook,
+      spawnFn: okSpawn,
+    });
+
+    const sidecarPath = path.join(
+      projDir,
+      getMasterReceiptFileNameForAspect('16:9')
+    );
+    assert.ok(fs.existsSync(sidecarPath), 'Expected sidecar JSON beside master');
+    const sidecarJson = JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as {
+      schemaVersion: string;
+      colorLook: string;
+      clipCount: number;
+      durationSec: number;
+    };
+    assert.equal(sidecarJson.schemaVersion, MASTER_SIDECAR_RECEIPT_SCHEMA);
+    assert.equal(sidecarJson.colorLook, chosenLook);
+    assert.equal(sidecarJson.clipCount, 2);
+    assert.equal(sidecarJson.durationSec, 10);
+
+    const verified = await inspectStitchedMasters({
+      dbPath,
+      projectId: 'prj_sidecar',
+    });
+    assert.equal(verified.master16x9?.receiptStatus, 'verified');
+    assert.equal(verified.master16x9?.colorLook, chosenLook);
+    assert.equal(verified.master16x9?.clipCount, 2);
+    assert.equal(verified.master16x9?.durationSec, 10);
+    assert.equal(verified.master16x9?.stitchedAtIso, stitched.stitchedAtIso);
+
+    // 4. Legacy .mp4 without sidecar loads without crashing and never fabricates colorLook/clipCount/durationSec
+    fs.writeFileSync(path.join(projDir, 'master-9x16.mp4'), Buffer.from('LEGACY-9X16'));
+    const withLegacy = await inspectStitchedMasters({
+      dbPath,
+      projectId: 'prj_sidecar',
+    });
+    assert.ok(withLegacy.master9x16);
+    assert.equal(withLegacy.master9x16.receiptStatus, 'missing_sidecar');
+    assert.equal(withLegacy.master9x16.colorLook, null);
+    assert.equal(withLegacy.master9x16.clipCount, null);
+    assert.equal(withLegacy.master9x16.durationSec, null);
+    assert.equal(withLegacy.master9x16.sizeBytes, Buffer.byteLength('LEGACY-9X16'));
+
+    // 5. Corrupt sidecar (bad JSON or invalid colorLook) loads without crashing and returns null metadata
+    fs.writeFileSync(sidecarPath, '{corrupt json', 'utf8');
+    const withCorruptJson = await inspectStitchedMasters({
+      dbPath,
+      projectId: 'prj_sidecar',
+    });
+    assert.equal(withCorruptJson.master16x9?.receiptStatus, 'corrupt_sidecar');
+    assert.equal(withCorruptJson.master16x9?.colorLook, null);
+    assert.equal(withCorruptJson.master16x9?.clipCount, null);
+    assert.equal(withCorruptJson.master16x9?.durationSec, null);
+
+    fs.writeFileSync(
+      sidecarPath,
+      JSON.stringify({
+        schemaVersion: MASTER_SIDECAR_RECEIPT_SCHEMA,
+        aspect: '16:9',
+        fileName: 'master-16x9.mp4',
+        sizeBytes: stitched.sizeBytes,
+        durationSec: 10,
+        colorLook: 'Bogus Look',
+        clipCount: 2,
+        stitchedAtIso: stitched.stitchedAtIso,
+      }),
+      'utf8'
+    );
+    const withInvalidLookSidecar = await inspectStitchedMasters({
+      dbPath,
+      projectId: 'prj_sidecar',
+    });
+    assert.equal(
+      withInvalidLookSidecar.master16x9?.receiptStatus,
+      'corrupt_sidecar'
+    );
+    assert.equal(withInvalidLookSidecar.master16x9?.colorLook, null);
+    assert.equal(withInvalidLookSidecar.master16x9?.clipCount, null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('pipeMasterVideoStream calls res.destroy(err) on mid-stream error after headersSent and destroys stream on early res close', () => {
+  function createMockResponse(opts: {
+    headersSent: boolean;
+    writableEnded: boolean;
+  }) {
+    const res = new PassThrough() as PassThrough &
+      MasterVideoWritableResponse & {
+        statusCalls: number[];
+        endCalls: number;
+        destroyCalls: Array<Error | undefined>;
+      };
+    res.headersSent = opts.headersSent;
+    res.statusCalls = [];
+    res.endCalls = 0;
+    res.destroyCalls = [];
+    Object.defineProperty(res, 'writableEnded', {
+      configurable: true,
+      get: () => opts.writableEnded,
+    });
+    res.status = (code: number) => {
+      res.statusCalls.push(code);
+      return {
+        end: () => {
+          res.endCalls += 1;
+          return res;
+        },
+      };
+    };
+    const origEnd = res.end.bind(res);
+    res.end = ((...args: unknown[]) => {
+      res.endCalls += 1;
+      return origEnd(...(args as []));
+    }) as typeof res.end;
+    res.destroy = (err?: Error) => {
+      res.destroyCalls.push(err);
+      return res;
+    };
+    return res;
+  }
+
+  // 1. Mid-stream error AFTER headersSent -> res.destroy(err), NOT res.end()
+  const stream1 = new PassThrough();
+  const res1 = createMockResponse({ headersSent: true, writableEnded: false });
+  pipeMasterVideoStream(stream1, res1);
+  const ioErr = new Error('EIO read failure');
+  stream1.emit('error', ioErr);
+  assert.equal(res1.destroyCalls.length, 1);
+  assert.equal(res1.destroyCalls[0], ioErr);
+  assert.equal(res1.statusCalls.length, 0);
+  assert.equal(res1.endCalls, 0);
+
+  // 2. Stream error BEFORE headersSent -> res.status(500).end(), NOT res.destroy()
+  const stream2 = new PassThrough();
+  const res2 = createMockResponse({ headersSent: false, writableEnded: false });
+  pipeMasterVideoStream(stream2, res2);
+  stream2.emit('error', new Error('ENOENT open failure'));
+  assert.deepEqual(res2.statusCalls, [500]);
+  assert.equal(res2.endCalls, 1);
+  assert.equal(res2.destroyCalls.length, 0);
+
+  // 3. Early res.on('close') before writableEnded -> destroys read stream to prevent FD leak
+  const stream3 = new PassThrough();
+  const res3 = createMockResponse({ headersSent: true, writableEnded: false });
+  let stream3Destroyed = false;
+  const origDestroy3 = stream3.destroy.bind(stream3);
+  stream3.destroy = (err?: Error) => {
+    stream3Destroyed = true;
+    return origDestroy3(err);
+  };
+  pipeMasterVideoStream(stream3, res3);
+  res3.emit('close');
+  assert.equal(stream3Destroyed, true);
+  assert.equal(stream3.destroyed, true);
+
+  // 4. Normal res.on('close') AFTER writableEnded -> does not destroy stream prematurely
+  const stream4 = new PassThrough();
+  const res4 = createMockResponse({ headersSent: true, writableEnded: true });
+  let stream4DestroyCalled = false;
+  stream4.destroy = () => {
+    stream4DestroyCalled = true;
+    return stream4;
+  };
+  pipeMasterVideoStream(stream4, res4);
+  res4.emit('close');
+  assert.equal(stream4DestroyCalled, false);
 });

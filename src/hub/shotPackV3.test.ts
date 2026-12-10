@@ -648,3 +648,107 @@ test('POST /api/runpod/dispatch and POST /api/cloud-gpu/submit validate canonica
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test('validateNorthBarnShotPackV3 validates rendererEngine and adaptNorthBarnV2ToV3 fails closed on invalid sceneKey and runnerTargets', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+  const baseV2 = buildRunPodAntigravityShotPack(room, room.filmScenes[0]);
+  const baseV3 = normalizeShotPackToV3(baseV2).shotPack!;
+
+  // 1. validateNorthBarnShotPackV3 rejects invalid or missing vace3DAnchors.rendererEngine
+  for (const badEngine of ['unknown_engine_v1', '', null, undefined, 123]) {
+    const res = validateNorthBarnShotPackV3({
+      ...baseV3,
+      vace3DAnchors: {
+        ...baseV3.vace3DAnchors,
+        rendererEngine: badEngine,
+      },
+    });
+    assert.equal(res.valid, false);
+    assert.ok(
+      res.violations.some(
+        (v) =>
+          v.field === 'vace3DAnchors.rendererEngine' &&
+          v.code === 'invalid_renderer_engine'
+      ),
+      `Expected invalid_renderer_engine for ${JSON.stringify(badEngine)}`
+    );
+  }
+
+  for (const goodEngine of ['threejs_stage_v2', 'loom3d_cinema_stage_v2'] as const) {
+    const res = validateNorthBarnShotPackV3({
+      ...baseV3,
+      vace3DAnchors: {
+        ...baseV3.vace3DAnchors,
+        rendererEngine: goodEngine,
+      },
+    });
+    assert.equal(res.valid, true, JSON.stringify(res.violations));
+  }
+
+  // 2. adaptNorthBarnV2ToV3 (via normalizeShotPackToV3) fails closed on invalid sceneKey
+  const badSceneKeyV2 = normalizeShotPackToV3({
+    ...baseV2,
+    spatial3DGuide: {
+      ...baseV2.spatial3DGuide,
+      sceneKey: 'volcano_lair',
+    },
+  });
+  assert.equal(badSceneKeyV2.valid, false);
+  assert.equal(badSceneKeyV2.shotPack, null);
+  assert.ok(
+    badSceneKeyV2.violations.some(
+      (v) =>
+        v.field === 'spatial3DGuide.sceneKey' &&
+        v.code === 'invalid_scene_key'
+    )
+  );
+
+  // 3. adaptNorthBarnV2ToV3 fails closed on invalid runnerTargets, but omitting runnerTargets applies defaults
+  for (const badTargets of [
+    ['runpod_serverless', 'rogue_runner'],
+    [],
+    'runpod_serverless',
+    null,
+  ]) {
+    const res = normalizeShotPackToV3({
+      ...baseV2,
+      runnerTargets: badTargets,
+    });
+    assert.equal(res.valid, false);
+    assert.equal(res.shotPack, null);
+    assert.ok(
+      res.violations.some(
+        (v) => v.field === 'runnerTargets' && v.code === 'invalid_runner_targets'
+      ),
+      `Expected invalid_runner_targets for ${JSON.stringify(badTargets)}`
+    );
+  }
+
+  const omittedTargetsV2 = { ...baseV2 } as Record<string, unknown>;
+  delete omittedTargetsV2.runnerTargets;
+  const omittedRes = normalizeShotPackToV3(omittedTargetsV2);
+  assert.equal(omittedRes.valid, true, JSON.stringify(omittedRes.violations));
+  assert.deepEqual(omittedRes.shotPack?.runnerTargets, [
+    'runpod_serverless',
+    'antigravity_local',
+    'google_drive_bridge',
+  ]);
+
+  // 4. sanitizeLegacyShotPackToV3 keeps legacy clamping for invalid sceneKey and runnerTargets
+  const sanitized = sanitizeLegacyShotPackToV3({
+    ...baseV2,
+    runnerTargets: ['rogue_runner'],
+    spatial3DGuide: {
+      ...baseV2.spatial3DGuide,
+      sceneKey: 'volcano_lair',
+    },
+  });
+  assert.equal(sanitized.valid, true, JSON.stringify(sanitized.violations));
+  assert.equal(sanitized.shotPack?.spatial3DGuide.sceneKey, 'clearing');
+  assert.deepEqual(sanitized.shotPack?.runnerTargets, [
+    'runpod_serverless',
+    'antigravity_local',
+    'google_drive_bridge',
+  ]);
+});

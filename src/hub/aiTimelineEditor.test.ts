@@ -11,8 +11,10 @@ import {
   compileDirectionToAiEditOps,
   createAiTimelineUndoSnapshot,
   getBeatDurationSec,
+  normalizeColorLook,
   normalizeContiguousBeatTimeline,
   parseAiTimelineEditOps,
+  parseFilmColorLook,
   parseTimelineScenesInput,
   restoreAiTimelineUndoSnapshot,
   type StemEnvelopeMap,
@@ -480,4 +482,95 @@ test('parseTimelineScenesInput enforces per-clip and total duration caps and rej
     )
   );
   assert.equal(exactMaxTotal.length, 15);
+});
+
+test('parseFilmColorLook, parseAiTimelineEditOps, and applyAiTimelineEditOps fail closed on unknown colorLook and unknown takeId', () => {
+  // 1. parseFilmColorLook accepts canonical looks and rejects unknown/empty/non-string values
+  for (const look of VALID_FILM_COLOR_LOOKS) {
+    assert.equal(parseFilmColorLook(look), look);
+    assert.equal(parseFilmColorLook(`  ${look}  `), look);
+  }
+  for (const bad of ['', '   ', 'Unknown Neon Look', 42, null, undefined]) {
+    assert.throws(
+      () => parseFilmColorLook(bad, 'colorLook'),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.statusCode === 400 &&
+        err.field === 'colorLook'
+    );
+  }
+
+  // 2. parseAiTimelineEditOps rejects unknown set_color_look values
+  assert.throws(
+    () =>
+      parseAiTimelineEditOps([
+        { op: 'set_color_look', colorLook: 'Invented Grade' },
+      ]),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.statusCode === 400 &&
+      err.field === 'ops[0].colorLook'
+  );
+  const parsedValid = parseAiTimelineEditOps([
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[2] },
+  ]);
+  assert.deepEqual(parsedValid, [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[2] },
+  ]);
+
+  // 3. applyAiTimelineEditOps skips invalid set_color_look without mutating colorLook
+  const base = createDefaultWhereStarlightFallsScenes();
+  const initialLook = VALID_FILM_COLOR_LOOKS[1];
+  const badLookRes = applyAiTimelineEditOps({
+    scenes: base,
+    durationSec: 180,
+    bpm: 120,
+    currentColorLook: initialLook,
+    ops: [{ op: 'set_color_look', colorLook: 'Bogus Grade' }],
+  });
+  assert.equal(badLookRes.colorLook, initialLook);
+  assert.equal(badLookRes.appliedOps.length, 0);
+  assert.equal(badLookRes.cutsAdjustedCount, 0);
+  assert.ok(
+    badLookRes.skippedNotes.some((n) => n.includes('Skipped set_color_look')),
+    `Expected skipped note for invalid set_color_look, got ${JSON.stringify(badLookRes.skippedNotes)}`
+  );
+
+  // 4. applyAiTimelineEditOps skips select_clip_take when takeId does not match any take (never falls back to takes[0])
+  const scenesWithTake2 = base.map((sc, idx) =>
+    idx === 0
+      ? {
+          ...sc,
+          activeTakeId: 'take-2',
+          takes: [
+            { id: 'take-1', label: 'Take 1' },
+            { id: 'take-2', label: 'Take 2' },
+          ],
+        }
+      : sc
+  );
+  const badTakeRes = applyAiTimelineEditOps({
+    scenes: scenesWithTake2,
+    durationSec: 180,
+    bpm: 120,
+    ops: [{ op: 'select_clip_take', beatNumber: 1, takeId: 'take-999' }],
+  });
+  assert.equal(badTakeRes.scenes[0]?.activeTakeId, 'take-2');
+  assert.equal(badTakeRes.appliedOps.length, 0);
+  assert.equal(badTakeRes.cutsAdjustedCount, 0);
+  assert.ok(
+    badTakeRes.skippedNotes.some((n) => n.includes('take-999')),
+    `Expected skipped note for unknown takeId, got ${JSON.stringify(badTakeRes.skippedNotes)}`
+  );
+
+  // 5. normalizeColorLook remains available for UI hydration and NL direction parsing
+  assert.equal(normalizeColorLook('indigo birch split'), VALID_FILM_COLOR_LOOKS[1]);
+  assert.equal(normalizeColorLook(undefined), DEFAULT_FILM_COLOR_LOOK);
+  const nlColorOps = compileDirectionToAiEditOps(
+    'Switch color look to Silver Moonlight',
+    base
+  );
+  assert.deepEqual(nlColorOps, [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[2] },
+  ]);
 });

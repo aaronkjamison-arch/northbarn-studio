@@ -15,10 +15,11 @@ import {
 } from './projectMediaStore';
 import { RUSKIN_MAX_LUMINANCE } from './shotPackGuardrails';
 import {
+  DEFAULT_FILM_COLOR_LOOK,
   MAX_STITCH_CLIP_DURATION_SEC,
   MAX_STITCH_TOTAL_DURATION_SEC,
   MIN_CLIP_DURATION_SEC,
-  normalizeColorLook,
+  parseFilmColorLook,
   type ValidFilmColorLook,
 } from './aiTimelineEditor';
 import {
@@ -325,6 +326,77 @@ export function getMasterFileNameForAspect(aspect: ValidMasterAspect): string {
   return aspect === '9:16' ? 'master-9x16.mp4' : 'master-16x9.mp4';
 }
 
+export const MASTER_SIDECAR_RECEIPT_SCHEMA =
+  'northbarn.stitched_master_receipt.v1' as const;
+
+export function getMasterReceiptFileNameForAspect(
+  aspect: ValidMasterAspect
+): string {
+  return aspect === '9:16'
+    ? 'master-9x16.receipt.json'
+    : 'master-16x9.receipt.json';
+}
+
+export interface PersistedMasterSidecarReceipt {
+  schemaVersion: typeof MASTER_SIDECAR_RECEIPT_SCHEMA;
+  aspect: ValidMasterAspect;
+  fileName: string;
+  sizeBytes: number;
+  durationSec: number;
+  colorLook: ValidFilmColorLook;
+  clipCount: number;
+  stitchedAtIso: string;
+}
+
+export interface InspectedStitchedMasterReceipt
+  extends Omit<
+    StitchedMasterReceipt,
+    'durationSec' | 'colorLook' | 'clipCount'
+  > {
+  durationSec: number | null;
+  colorLook: ValidFilmColorLook | null;
+  clipCount: number | null;
+  receiptStatus: 'verified' | 'missing_sidecar' | 'corrupt_sidecar';
+}
+
+export interface MasterVideoReadableStream extends NodeJS.ReadableStream {
+  destroyed?: boolean;
+  destroy: (error?: Error) => unknown;
+}
+
+export interface MasterVideoWritableResponse extends NodeJS.WritableStream {
+  headersSent: boolean;
+  writableEnded: boolean;
+  status: (code: number) => { end: () => unknown };
+  destroy: (error?: Error) => unknown;
+}
+
+/**
+ * Pipes a stitched MP4 read stream to an HTTP response cleanly:
+ * - Destroys the read stream on early `res.on('close')` to prevent FD leaks.
+ * - On read error before headers are sent, responds 500; after headers are sent,
+ *   calls `res.destroy(err)` so the client sees an aborted transfer instead of
+ *   a silently truncated MP4.
+ */
+export function pipeMasterVideoStream(
+  stream: MasterVideoReadableStream,
+  res: MasterVideoWritableResponse
+): void {
+  res.on('close', () => {
+    if (!res.writableEnded && !stream.destroyed) {
+      stream.destroy();
+    }
+  });
+  stream.on('error', (err: Error) => {
+    if (!res.headersSent) {
+      res.status(500).end();
+    } else {
+      res.destroy(err);
+    }
+  });
+  stream.pipe(res);
+}
+
 /**
  * Returns a deterministic FFmpeg color-grade filter chain that enforces
  * Ruskin luminance <= 0.84 (`lut=y='min(val,214)'`).
@@ -406,7 +478,7 @@ export function buildFfmpegStitchArgs(params: {
     totalDurationSec += dur;
     const label = `v${i}`;
     filterParts.push(
-      `[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=${dur},trim=duration=${dur},setpts=PTS-STARTPTS[${label}]`
+      `[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=${dur},trim=duration=${dur},setpts=PTS-STARTPTS[${label}]`
     );
     concatInputs.push(`[${label}]`);
   }
@@ -498,10 +570,9 @@ function getCandidateClipFileNames(
     pushIfString(activeTake.videoFileName);
   }
 
-  // 2. Native aspect-specific rendered clip file and disk conventions
+  // 2. Native aspect-specific rendered clip file and disk conventions (fail closed — no cross-aspect or generic fallbacks)
   const padded = String(scene.beatNumber).padStart(2, '0');
   const aspectTag = aspect === '9:16' ? '9x16' : '16x9';
-  const fallbackAspectTag = aspect === '9:16' ? '16x9' : '9x16';
 
   if (aspect === '9:16') {
     pushIfString(scene.renderedClipFile9x16);
@@ -511,22 +582,6 @@ function getCandidateClipFileNames(
   candidates.push(
     `beat-${padded}-${aspectTag}.mp4`,
     `beat-${padded}-${aspectTag}.webm`
-  );
-
-  // 3. Cross-aspect / generic fallbacks if no native aspect clip is present on disk
-  if (activeTake?.videoFileName && activeTake.aspect && activeTake.aspect !== aspect) {
-    pushIfString(activeTake.videoFileName);
-  }
-  if (aspect === '9:16') {
-    pushIfString(scene.renderedClipFile16x9);
-  } else {
-    pushIfString(scene.renderedClipFile9x16);
-  }
-  candidates.push(
-    `beat-${padded}.mp4`,
-    `beat-${padded}.webm`,
-    `beat-${padded}-${fallbackAspectTag}.mp4`,
-    `beat-${padded}-${fallbackAspectTag}.webm`
   );
 
   return [...new Set(candidates)];
@@ -708,7 +763,7 @@ export async function stitchFilmMasterMp4(params: {
   projectId: string;
   aspect: unknown;
   scenes: FilmSceneBlockCard[];
-  colorLook?: string;
+  colorLook?: unknown;
   ffmpegBin?: string;
   timeoutMs?: number;
   threads?: number;
@@ -775,7 +830,10 @@ export async function stitchFilmMasterMp4(params: {
     );
   }
 
-  const colorLook = normalizeColorLook(params.colorLook);
+  const colorLook: ValidFilmColorLook =
+    params.colorLook === undefined
+      ? DEFAULT_FILM_COLOR_LOOK
+      : parseFilmColorLook(params.colorLook, 'colorLook');
   const mediaRootDir = resolveProjectMediaRootDir(params.dbPath);
   const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
 
@@ -813,6 +871,16 @@ export async function stitchFilmMasterMp4(params: {
   const finalOutputPath = assertConfinedProjectPath(projectDir, masterFileName);
   const tmpFileName = `${masterFileName}.${Date.now()}.${randomBytes(6).toString('hex')}.tmp.mp4`;
   const tmpOutputPath = assertConfinedProjectPath(projectDir, tmpFileName);
+  const receiptFileName = getMasterReceiptFileNameForAspect(aspect);
+  const finalReceiptPath = assertConfinedProjectPath(
+    projectDir,
+    receiptFileName
+  );
+  const tmpReceiptFileName = `${receiptFileName}.${Date.now()}.${randomBytes(6).toString('hex')}.tmp.json`;
+  const tmpReceiptPath = assertConfinedProjectPath(
+    projectDir,
+    tmpReceiptFileName
+  );
 
   const args = buildFfmpegStitchArgs({
     clips,
@@ -846,14 +914,32 @@ export async function stitchFilmMasterMp4(params: {
       );
     }
 
-    await withDestinationWriteLock(finalOutputPath, async () => {
-      await fs.mkdir(projectDir, { recursive: true });
-      await renameWithWindowsRetry(tmpOutputPath, finalOutputPath);
-    });
-
     const totalDurationSec = Number(
       clips.reduce((acc, c) => acc + c.durationSec, 0).toFixed(2)
     );
+    const stitchedAtIso = new Date().toISOString();
+    const sidecarReceipt: PersistedMasterSidecarReceipt = {
+      schemaVersion: MASTER_SIDECAR_RECEIPT_SCHEMA,
+      aspect,
+      fileName: masterFileName,
+      sizeBytes: outSize,
+      durationSec: totalDurationSec,
+      colorLook,
+      clipCount: clips.length,
+      stitchedAtIso,
+    };
+
+    await withDestinationWriteLock(finalOutputPath, async () => {
+      await fs.mkdir(projectDir, { recursive: true });
+      await renameWithWindowsRetry(tmpOutputPath, finalOutputPath);
+      await fs.writeFile(
+        tmpReceiptPath,
+        `${JSON.stringify(sidecarReceipt, null, 2)}\n`,
+        'utf8'
+      );
+      await renameWithWindowsRetry(tmpReceiptPath, finalReceiptPath);
+    });
+
     const caption = await inspectBestCaptionForAspect(
       projectDir,
       safeProj,
@@ -868,11 +954,12 @@ export async function stitchFilmMasterMp4(params: {
       durationSec: totalDurationSec,
       colorLook,
       clipCount: clips.length,
-      stitchedAtIso: new Date().toISOString(),
+      stitchedAtIso,
       caption,
     };
   } catch (err) {
     await fs.unlink(tmpOutputPath).catch(() => undefined);
+    await fs.unlink(tmpReceiptPath).catch(() => undefined);
     throw err;
   }
 }
@@ -1021,12 +1108,83 @@ export async function resolveStitchedMasterOrCaptionFilePath(params: {
   };
 }
 
+async function readMasterSidecarReceipt(params: {
+  projectDir: string;
+  aspect: ValidMasterAspect;
+  fileName: string;
+  sizeBytes: number;
+}): Promise<
+  | {
+      status: 'verified';
+      receipt: Pick<
+        PersistedMasterSidecarReceipt,
+        'durationSec' | 'colorLook' | 'clipCount' | 'stitchedAtIso'
+      >;
+    }
+  | { status: 'missing_sidecar' | 'corrupt_sidecar'; receipt: null }
+> {
+  const receiptFileName = getMasterReceiptFileNameForAspect(params.aspect);
+  const receiptPath = assertConfinedProjectPath(
+    params.projectDir,
+    receiptFileName
+  );
+  let rawText: string;
+  try {
+    rawText = await fs.readFile(receiptPath, 'utf8');
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      return { status: 'missing_sidecar', receipt: null };
+    }
+    return { status: 'corrupt_sidecar', receipt: null };
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { status: 'corrupt_sidecar', receipt: null };
+    }
+    const rec = parsed as Record<string, unknown>;
+    if (
+      rec.schemaVersion !== MASTER_SIDECAR_RECEIPT_SCHEMA ||
+      rec.aspect !== params.aspect ||
+      rec.fileName !== params.fileName ||
+      typeof rec.sizeBytes !== 'number' ||
+      !Number.isInteger(rec.sizeBytes) ||
+      rec.sizeBytes !== params.sizeBytes ||
+      typeof rec.durationSec !== 'number' ||
+      !Number.isFinite(rec.durationSec) ||
+      rec.durationSec <= 0 ||
+      typeof rec.clipCount !== 'number' ||
+      !Number.isInteger(rec.clipCount) ||
+      rec.clipCount < 1 ||
+      typeof rec.stitchedAtIso !== 'string' ||
+      !rec.stitchedAtIso.trim() ||
+      Number.isNaN(Date.parse(rec.stitchedAtIso))
+    ) {
+      return { status: 'corrupt_sidecar', receipt: null };
+    }
+    const colorLook = parseFilmColorLook(rec.colorLook, 'colorLook');
+    return {
+      status: 'verified',
+      receipt: {
+        durationSec: rec.durationSec,
+        colorLook,
+        clipCount: rec.clipCount,
+        stitchedAtIso: rec.stitchedAtIso,
+      },
+    };
+  } catch {
+    return { status: 'corrupt_sidecar', receipt: null };
+  }
+}
+
 export async function inspectStitchedMasters(params: {
   dbPath: string;
   projectId: string;
 }): Promise<{
-  master16x9: StitchedMasterReceipt | null;
-  master9x16: StitchedMasterReceipt | null;
+  master16x9: InspectedStitchedMasterReceipt | null;
+  master9x16: InspectedStitchedMasterReceipt | null;
   captions: {
     shared: StitchedMasterCaptionReceipt | null;
     caption16x9: StitchedMasterCaptionReceipt | null;
@@ -1045,21 +1203,30 @@ export async function inspectStitchedMasters(params: {
   const inspectOne = async (
     aspect: ValidMasterAspect,
     caption: StitchedMasterCaptionReceipt | null
-  ): Promise<StitchedMasterReceipt | null> => {
+  ): Promise<InspectedStitchedMasterReceipt | null> => {
     const fileName = getMasterFileNameForAspect(aspect);
     const absPath = assertConfinedProjectPath(projectDir, fileName);
     try {
       const st = await fs.stat(absPath);
       if (!st.isFile() || st.size <= 0) return null;
+      const sidecar = await readMasterSidecarReceipt({
+        projectDir,
+        aspect,
+        fileName,
+        sizeBytes: st.size,
+      });
       return {
         aspect,
         fileName,
         url: `/api/film/${encodeURIComponent(safeProj)}/master/${encodeURIComponent(fileName)}`,
         sizeBytes: st.size,
-        durationSec: 0,
-        colorLook: normalizeColorLook(),
-        clipCount: 0,
-        stitchedAtIso: st.mtime.toISOString(),
+        durationSec: sidecar.receipt ? sidecar.receipt.durationSec : null,
+        colorLook: sidecar.receipt ? sidecar.receipt.colorLook : null,
+        clipCount: sidecar.receipt ? sidecar.receipt.clipCount : null,
+        stitchedAtIso: sidecar.receipt
+          ? sidecar.receipt.stitchedAtIso
+          : st.mtime.toISOString(),
+        receiptStatus: sidecar.status,
         caption,
       };
     } catch {

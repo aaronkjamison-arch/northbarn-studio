@@ -91,6 +91,7 @@ import {
   FilmStitchError,
   MAX_CAPTION_UPLOAD_BYTES,
   inspectStitchedMasters,
+  pipeMasterVideoStream,
   resolveStitchedMasterOrCaptionFilePath,
   saveMasterCaptionVtt,
   stitchFilmMasterMp4,
@@ -2819,8 +2820,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         projectId: req.params.projectId,
         aspect,
         scenes,
-        colorLook:
-          typeof body.colorLook === 'string' ? body.colorLook : undefined,
+        colorLook: body.colorLook,
       });
 
       res.json({ ok: true, master });
@@ -3009,27 +3009,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
         res.setHeader('Content-Length', String(chunkSize));
         const stream = fs.createReadStream(resolved.absPath, { start, end });
-        stream.on('error', () => {
-          if (!res.headersSent) {
-            res.status(500).end();
-          } else {
-            res.end();
-          }
-        });
-        stream.pipe(res);
+        pipeMasterVideoStream(stream, res);
         return;
       }
 
       res.setHeader('Content-Length', String(totalSize));
       const stream = fs.createReadStream(resolved.absPath);
-      stream.on('error', () => {
-        if (!res.headersSent) {
-          res.status(500).end();
-        } else {
-          res.end();
-        }
-      });
-      stream.pipe(res);
+      pipeMasterVideoStream(stream, res);
     } catch (err: unknown) {
       const status =
         err instanceof FilmStitchError || err instanceof MediaValidationError
