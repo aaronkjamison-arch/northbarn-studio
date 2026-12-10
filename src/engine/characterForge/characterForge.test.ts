@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { inflateSync } from 'node:zlib';
 import { compileSurfaceNetsPart } from '../meshCompiler';
 import { DEFAULT_LATENT_MODULATORS } from '../semanticGenome';
 import {
@@ -24,6 +25,8 @@ import {
 import {
   bakeCharacterAlbedo2048,
   decodeReferenceImages,
+  encodeRgbaToPngBytes,
+  parseHexRgb,
   unwrapCharacterMeshUvs,
 } from './referenceTextureBaker';
 import {
@@ -1230,4 +1233,460 @@ test('decodeReferenceImages fails closed on malformed rgbaPixels and corrupt dat
       delete (globalThis as Record<string, unknown>).Image;
     }
   }
+});
+
+interface ParsedPngSummary {
+  width: number;
+  height: number;
+  bitDepth: number;
+  colorType: number;
+  idat: Uint8Array;
+}
+
+function parsePngStructure(png: Uint8Array): ParsedPngSummary {
+  assert.ok(png.byteLength >= 33, 'PNG byte buffer too short');
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  for (let i = 0; i < 8; i++) {
+    assert.equal(png[i], sig[i], `PNG signature byte ${i} mismatch`);
+  }
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = -1;
+  const idatChunks: Uint8Array[] = [];
+  let sawIend = false;
+
+  while (off + 12 <= png.byteLength) {
+    const len = view.getUint32(off, false);
+    const type = String.fromCharCode(
+      png[off + 4]!,
+      png[off + 5]!,
+      png[off + 6]!,
+      png[off + 7]!
+    );
+    const dataStart = off + 8;
+    const dataEnd = dataStart + len;
+    assert.ok(dataEnd + 4 <= png.byteLength, `Truncated PNG chunk ${type}`);
+    if (type === 'IHDR') {
+      assert.equal(len, 13, 'IHDR chunk length must be 13');
+      width = view.getUint32(dataStart, false);
+      height = view.getUint32(dataStart + 4, false);
+      bitDepth = png[dataStart + 8]!;
+      colorType = png[dataStart + 9]!;
+    } else if (type === 'IDAT') {
+      idatChunks.push(png.subarray(dataStart, dataEnd));
+    } else if (type === 'IEND') {
+      sawIend = true;
+      break;
+    }
+    off = dataEnd + 4;
+  }
+
+  assert.ok(sawIend, 'PNG must terminate with IEND chunk');
+  const totalIdat = idatChunks.reduce((sum, ch) => sum + ch.byteLength, 0);
+  const idat = new Uint8Array(totalIdat);
+  let pos = 0;
+  for (const ch of idatChunks) {
+    idat.set(ch, pos);
+    pos += ch.byteLength;
+  }
+
+  return { width, height, bitDepth, colorType, idat };
+}
+
+function unfilterPngSubScanlines(
+  inflated: Uint8Array,
+  width: number,
+  height: number,
+  channels: number
+): Uint8Array {
+  const rowBytes = width * channels;
+  assert.equal(inflated.byteLength, (rowBytes + 1) * height);
+  const out = new Uint8Array(rowBytes * height);
+  for (let y = 0; y < height; y++) {
+    const srcRow = y * (rowBytes + 1);
+    const dstRow = y * rowBytes;
+    const filterType = inflated[srcRow]!;
+    assert.equal(filterType, 1, `Expected PNG Sub filter (1) on row ${y}`);
+    for (let x = 0; x < rowBytes; x++) {
+      const left = x >= channels ? out[dstRow + x - channels]! : 0;
+      out[dstRow + x] = (inflated[srcRow + 1 + x]! + left) & 0xff;
+    }
+  }
+  return out;
+}
+
+function referenceProceduralAlbedoPixel(
+  px: number,
+  py: number,
+  size: number,
+  skinRgb: [number, number, number],
+  silkRgb: [number, number, number],
+  trimRgb: [number, number, number],
+  hairRgb: [number, number, number],
+  irisRgb: [number, number, number]
+): [number, number, number] {
+  const clamp = (v: number, lo: number, hi: number) =>
+    v < lo ? lo : v > hi ? hi : v;
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const u = px / (size - 1);
+  const v = py / (size - 1);
+
+  if (v < 0.5 && u < 0.5) {
+    if (v < 0.155 && u > 0.36) {
+      const isLeft = u < 0.428;
+      const cu = isLeft ? 0.395 : 0.46;
+      const cv = 0.085;
+      const dx = (u - cu) / 0.024;
+      const dy = (v - cv) / 0.048;
+      const rad = Math.hypot(dx, dy);
+      let r: number;
+      let g: number;
+      let b: number;
+      if (rad < 0.27) {
+        r = 12;
+        g = 15;
+        b = 20;
+      } else if (rad < 0.68) {
+        const ang = Math.atan2(dy, dx);
+        const fiber = 0.86 + 0.18 * Math.sin(ang * 26) * Math.cos(rad * 18);
+        const limbal = rad > 0.56 ? lerp(1, 0.28, (rad - 0.56) / 0.12) : 1;
+        r = clamp(Math.round(irisRgb[0] * fiber * limbal), 0, 255);
+        g = clamp(Math.round(irisRgb[1] * fiber * limbal), 0, 255);
+        b = clamp(Math.round(irisRgb[2] * fiber * limbal), 0, 255);
+      } else {
+        const shade = clamp(0.96 - rad * 0.14, 0.72, 0.94);
+        r = Math.round(232 * shade);
+        g = Math.round(226 * shade);
+        b = Math.round(222 * shade);
+      }
+      if (Math.hypot(dx + 0.16, dy + 0.17) < 0.085) {
+        r = 252;
+        g = 253;
+        b = 255;
+      }
+      return [r, g, b];
+    }
+    const faceCenterDist = Math.abs(u - 0.25);
+    const cheekBlush =
+      Math.exp(-(((u - 0.195) / 0.042) ** 2 + ((v - 0.315) / 0.042) ** 2)) +
+      Math.exp(-(((u - 0.305) / 0.042) ** 2 + ((v - 0.315) / 0.042) ** 2));
+    const browMask =
+      Math.exp(
+        -(
+          ((u - 0.214) / 0.024) ** 2 +
+          ((v - (0.268 - (u - 0.205) * 0.18)) / 0.0065) ** 2
+        )
+      ) +
+      Math.exp(
+        -(
+          ((u - 0.286) / 0.024) ** 2 +
+          ((v - (0.268 + (u - 0.295) * 0.18)) / 0.0065) ** 2
+        )
+      );
+    const lashMask =
+      Math.exp(-(((u - 0.218) / 0.018) ** 2 + ((v - 0.289) / 0.005) ** 2)) +
+      Math.exp(-(((u - 0.282) / 0.018) ** 2 + ((v - 0.289) / 0.005) ** 2));
+    const browDark = clamp(browMask * 0.52 + lashMask * 0.62, 0, 0.72);
+    const poreMicro =
+      0.985 + 0.015 * Math.sin(px * 0.37) * Math.cos(py * 0.41);
+    const baseR = clamp(
+      Math.round((skinRgb[0] + cheekBlush * 16) * poreMicro),
+      0,
+      255
+    );
+    const baseG = clamp(
+      Math.round((skinRgb[1] - cheekBlush * 12 - faceCenterDist * 6) * poreMicro),
+      0,
+      255
+    );
+    const baseB = clamp(
+      Math.round((skinRgb[2] - cheekBlush * 10) * poreMicro),
+      0,
+      255
+    );
+    const browR = Math.round(hairRgb[0] * 0.42);
+    const browG = Math.round(hairRgb[1] * 0.36);
+    const browB = Math.round(hairRgb[2] * 0.3);
+    return [
+      clamp(Math.round(lerp(baseR, browR, browDark)), 0, 255),
+      clamp(Math.round(lerp(baseG, browG, browDark)), 0, 255),
+      clamp(Math.round(lerp(baseB, browB, browDark)), 0, 255),
+    ];
+  }
+  if (v < 0.5 && u >= 0.5) {
+    const grad = 0.96 + 0.04 * (1 - v * 2);
+    return [
+      clamp(Math.round(skinRgb[0] * grad), 0, 255),
+      clamp(Math.round(skinRgb[1] * grad), 0, 255),
+      clamp(Math.round(skinRgb[2] * grad), 0, 255),
+    ];
+  }
+  if (v >= 0.5 && u < 0.58) {
+    if (v > 0.955 || (v > 0.64 && v < 0.662)) {
+      const fil = 0.88 + 0.16 * Math.sin(u * 260) * Math.sin(v * 340);
+      return [
+        clamp(Math.round(trimRgb[0] * fil), 0, 255),
+        clamp(Math.round(trimRgb[1] * fil), 0, 255),
+        clamp(Math.round(trimRgb[2] * fil), 0, 255),
+      ];
+    }
+    const weave =
+      0.95 +
+      0.05 * Math.sin(u * 420) * Math.cos(v * 420) +
+      0.07 * Math.sin(u * 44);
+    return [
+      clamp(Math.round(silkRgb[0] * weave), 0, 255),
+      clamp(Math.round(silkRgb[1] * weave), 0, 255),
+      clamp(Math.round(silkRgb[2] * weave), 0, 255),
+    ];
+  }
+  if (v < 0.565) {
+    const sheen = 0.92 + 0.14 * Math.cos(u * 90);
+    return [
+      clamp(Math.round(trimRgb[0] * sheen), 0, 255),
+      clamp(Math.round(trimRgb[1] * sheen), 0, 255),
+      clamp(Math.round(trimRgb[2] * sheen), 0, 255),
+    ];
+  }
+  const strand =
+    0.86 +
+    0.14 * Math.sin(u * 620 + Math.sin(v * 85) * 2.4) +
+    0.07 * Math.cos(v * 95);
+  return [
+    clamp(Math.round(hairRgb[0] * strand), 0, 255),
+    clamp(Math.round(hairRgb[1] * strand), 0, 255),
+    clamp(Math.round(hairRgb[2] * strand), 0, 255),
+  ];
+}
+
+test('bakeCharacterAlbedo2048 preserves exact 8-bit RGB parity and opaque alpha=255 across all UV charts', async () => {
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const emptyMesh = {
+    positions: new Float32Array(0),
+    normals: new Float32Array(0),
+    regions: new Uint8Array(0),
+    uvs: new Float32Array(0),
+    indices: new Uint32Array(0),
+  };
+
+  const skinRgb = parseHexRgb(params.skinToneHex);
+  const silkRgb = parseHexRgb(params.gownSilkHex);
+  const trimRgb = parseHexRgb(params.gownTrimHex);
+  const hairRgb = parseHexRgb(params.hairHex);
+  const irisRgb = parseHexRgb(params.eyeIrisHex);
+
+  // Full-grid exact parity check at 512x512 (262,144 pixels covering every chart & boundary)
+  const size512 = 512;
+  const baked512 = await bakeCharacterAlbedo2048({
+    mesh: emptyMesh,
+    params,
+    textureSize: size512,
+    includePreview: false,
+  });
+  assert.equal(baked512.width, size512);
+  assert.equal(baked512.height, size512);
+  assert.equal(baked512.rgbaPixels.byteLength, size512 * size512 * 4);
+
+  for (let py = 0; py < size512; py++) {
+    for (let px = 0; px < size512; px++) {
+      const [expR, expG, expB] = referenceProceduralAlbedoPixel(
+        px,
+        py,
+        size512,
+        skinRgb,
+        silkRgb,
+        trimRgb,
+        hairRgb,
+        irisRgb
+      );
+      const off = (py * size512 + px) * 4;
+      assert.equal(
+        baked512.rgbaPixels[off],
+        expR,
+        `512x512 R mismatch at (${px},${py})`
+      );
+      assert.equal(
+        baked512.rgbaPixels[off + 1],
+        expG,
+        `512x512 G mismatch at (${px},${py})`
+      );
+      assert.equal(
+        baked512.rgbaPixels[off + 2],
+        expB,
+        `512x512 B mismatch at (${px},${py})`
+      );
+      assert.equal(
+        baked512.rgbaPixels[off + 3],
+        255,
+        `512x512 alpha must remain 255 at (${px},${py})`
+      );
+    }
+  }
+
+  // Strided + boundary parity check at full 2048x2048 hero resolution
+  const size2048 = 2048;
+  const baked2048 = await bakeCharacterAlbedo2048({
+    mesh: emptyMesh,
+    params,
+    textureSize: size2048,
+    includePreview: false,
+  });
+  for (let py = 0; py < size2048; py += 17) {
+    for (let px = 0; px < size2048; px += 17) {
+      const [expR, expG, expB] = referenceProceduralAlbedoPixel(
+        px,
+        py,
+        size2048,
+        skinRgb,
+        silkRgb,
+        trimRgb,
+        hairRgb,
+        irisRgb
+      );
+      const off = (py * size2048 + px) * 4;
+      assert.equal(baked2048.rgbaPixels[off], expR);
+      assert.equal(baked2048.rgbaPixels[off + 1], expG);
+      assert.equal(baked2048.rgbaPixels[off + 2], expB);
+      assert.equal(baked2048.rgbaPixels[off + 3], 255);
+    }
+  }
+});
+
+test('encodeRgbaToPngBytes supports deterministic opaqueRgb (color type 2) and default RGBA (color type 6) with lossless round-trip', async () => {
+  const width = 19;
+  const height = 13;
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      rgba[i] = (x * 13 + y * 7) & 0xff;
+      rgba[i + 1] = (x * 5 + y * 19 + 40) & 0xff;
+      rgba[i + 2] = (x * 11 + y * 3 + 90) & 0xff;
+      rgba[i + 3] = (x * 17 + y * 23) & 0xff;
+    }
+  }
+
+  // Default (omitted options): RGBA color type 6
+  const rgbaPng1 = await encodeRgbaToPngBytes(rgba, width, height);
+  const rgbaPng2 = await encodeRgbaToPngBytes(rgba, width, height);
+  assert.deepEqual(
+    rgbaPng1,
+    rgbaPng2,
+    'Default RGBA PNG encoding must be deterministic'
+  );
+  const parsedRgba = parsePngStructure(rgbaPng1);
+  assert.equal(parsedRgba.width, width);
+  assert.equal(parsedRgba.height, height);
+  assert.equal(parsedRgba.bitDepth, 8);
+  assert.equal(parsedRgba.colorType, 6);
+  const decodedRgba = unfilterPngSubScanlines(
+    inflateSync(parsedRgba.idat),
+    width,
+    height,
+    4
+  );
+  assert.deepEqual(decodedRgba, rgba);
+
+  // opaqueRgb: true -> RGB color type 2
+  const rgbPng1 = await encodeRgbaToPngBytes(rgba, width, height, {
+    opaqueRgb: true,
+  });
+  const rgbPng2 = await encodeRgbaToPngBytes(rgba, width, height, {
+    opaqueRgb: true,
+  });
+  assert.deepEqual(
+    rgbPng1,
+    rgbPng2,
+    'opaqueRgb PNG encoding must be deterministic'
+  );
+  const parsedRgb = parsePngStructure(rgbPng1);
+  assert.equal(parsedRgb.width, width);
+  assert.equal(parsedRgb.height, height);
+  assert.equal(parsedRgb.bitDepth, 8);
+  assert.equal(parsedRgb.colorType, 2);
+  const decodedRgb = unfilterPngSubScanlines(
+    inflateSync(parsedRgb.idat),
+    width,
+    height,
+    3
+  );
+  const expectedRgb = new Uint8Array(width * height * 3);
+  for (let p = 0; p < width * height; p++) {
+    expectedRgb[p * 3] = rgba[p * 4]!;
+    expectedRgb[p * 3 + 1] = rgba[p * 4 + 1]!;
+    expectedRgb[p * 3 + 2] = rgba[p * 4 + 2]!;
+  }
+  assert.deepEqual(decodedRgb, expectedRgb);
+});
+
+test('includePreview defaults to true and skips 512x512 preview encoding when false while keeping valid color-type-2 albedo PNG and 0 glTF-Validator errors', async () => {
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const emptyMesh = {
+    positions: new Float32Array(0),
+    normals: new Float32Array(0),
+    regions: new Uint8Array(0),
+    uvs: new Float32Array(0),
+    indices: new Uint32Array(0),
+  };
+
+  // Direct bakeCharacterAlbedo2048: default includePreview (true) vs false
+  const withPreview = await bakeCharacterAlbedo2048({
+    mesh: emptyMesh,
+    params,
+    textureSize: 512,
+  });
+  assert.ok(
+    withPreview.previewDataUrl.startsWith('data:image/png;base64,'),
+    'Default bakeCharacterAlbedo2048 must return a PNG preview DataURL'
+  );
+  const prevBytes = Uint8Array.from(
+    Buffer.from(
+      withPreview.previewDataUrl.slice('data:image/png;base64,'.length),
+      'base64'
+    )
+  );
+  const parsedPrev = parsePngStructure(prevBytes);
+  assert.equal(parsedPrev.width, 512);
+  assert.equal(parsedPrev.height, 512);
+  assert.equal(parsedPrev.colorType, 2);
+
+  const withoutPreview = await bakeCharacterAlbedo2048({
+    mesh: emptyMesh,
+    params,
+    textureSize: 512,
+    includePreview: false,
+  });
+  assert.equal(withoutPreview.previewDataUrl, '');
+  assert.deepEqual(
+    withoutPreview.pngBytes,
+    withPreview.pngBytes,
+    'Skipping preview must produce identical main albedo PNG bytes'
+  );
+  assert.deepEqual(withoutPreview.rgbaPixels, withPreview.rgbaPixels);
+
+  // End-to-end buildCharacterForgeGlb with includePreview: false
+  const builtNoPreview = await buildCharacterForgeGlb({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    preferCpuBackend: true,
+    includePreview: false,
+  });
+  assert.equal(builtNoPreview.albedoPreviewDataUrl, '');
+  const parsedHeroPng = parsePngStructure(builtNoPreview.albedoPngBytes);
+  assert.equal(parsedHeroPng.width, 2048);
+  assert.equal(parsedHeroPng.height, 2048);
+  assert.equal(parsedHeroPng.colorType, 2);
+  assert.equal(builtNoPreview.report.textureWidth, 2048);
+  assert.equal(builtNoPreview.report.textureHeight, 2048);
+  assert.ok(builtNoPreview.report.effectiveGridResolution >= 256);
+  assert.ok(
+    builtNoPreview.report.triangleCount >= 55000 &&
+      builtNoPreview.report.triangleCount <= 80000
+  );
+  assert.equal(builtNoPreview.report.boneCount, 79);
+  assert.equal(builtNoPreview.report.clipCount, 6);
+  assert.equal(builtNoPreview.report.gltfValidation.numErrors, 0);
+  assert.equal(builtNoPreview.report.gltfValidation.valid, true);
 });

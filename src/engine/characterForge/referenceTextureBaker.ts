@@ -605,8 +605,56 @@ function adler32(bytes: Uint8Array): number {
   return ((b << 16) | a) >>> 0;
 }
 
+type NodeZlibDeflateSync = (
+  buf: Uint8Array,
+  options?: { level?: number }
+) => Uint8Array;
+
+let cachedNodeDeflateSync: NodeZlibDeflateSync | null | undefined;
+
+async function getNodeDeflateSync(): Promise<NodeZlibDeflateSync | null> {
+  if (cachedNodeDeflateSync !== undefined) {
+    return cachedNodeDeflateSync;
+  }
+  const proc = (
+    globalThis as unknown as {
+      process?: { versions?: { node?: string } };
+    }
+  ).process;
+  if (typeof proc?.versions?.node !== 'string') {
+    cachedNodeDeflateSync = null;
+    return null;
+  }
+  try {
+    const nodeZlibSpecifier = 'node:zlib';
+    const zlibMod = (await import(/* @vite-ignore */ nodeZlibSpecifier)) as {
+      deflateSync?: NodeZlibDeflateSync;
+    };
+    cachedNodeDeflateSync =
+      typeof zlibMod.deflateSync === 'function' ? zlibMod.deflateSync : null;
+  } catch {
+    cachedNodeDeflateSync = null;
+  }
+  return cachedNodeDeflateSync;
+}
+
 async function zlibCompressIsomorphic(raw: Uint8Array): Promise<Uint8Array> {
-  // Fast native C++ deflate via Web CompressionStream (supported in Node 20+ and modern browsers)
+  // Fastest path in Node: native C++ zlib deflateSync at level 1 (deterministic, low latency)
+  const nodeDeflateSync = await getNodeDeflateSync();
+  if (nodeDeflateSync) {
+    try {
+      const deflated = nodeDeflateSync(raw, { level: 1 });
+      return new Uint8Array(
+        deflated.buffer,
+        deflated.byteOffset,
+        deflated.byteLength
+      );
+    } catch {
+      // Fall through to Web CompressionStream / stored blocks
+    }
+  }
+
+  // Browser & non-Node fallback: native C++ deflate via Web CompressionStream
   const CS = (globalThis as unknown as {
     CompressionStream?: new (format: string) => {
       writable: WritableStream<Uint8Array>;
@@ -677,22 +725,65 @@ async function zlibCompressIsomorphic(raw: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
+export interface EncodePngOptions {
+  opaqueRgb?: boolean;
+}
+
 export async function encodeRgbaToPngBytes(
   rgba: Uint8Array,
   width: number,
-  height: number
+  height: number,
+  options?: EncodePngOptions
 ): Promise<Uint8Array> {
-  const rowBytes = width * 4;
+  const opaqueRgb = options?.opaqueRgb === true;
+  const channels = opaqueRgb ? 3 : 4;
+  const rowBytes = width * channels;
+  const rgbaRowBytes = width * 4;
   // Filter type 1 (Sub filter) dramatically compresses smooth gradients & 2048^2 skin/silk charts!
   const filtered = new Uint8Array((rowBytes + 1) * height);
-  for (let y = 0; y < height; y++) {
-    const dstRow = y * (rowBytes + 1);
-    const srcRow = y * rowBytes;
-    filtered[dstRow] = 1; // PNG Sub filter
-    for (let x = 0; x < rowBytes; x++) {
-      const cur = rgba[srcRow + x]!;
-      const left = x >= 4 ? rgba[srcRow + x - 4]! : 0;
-      filtered[dstRow + 1 + x] = (cur - left) & 0xff;
+
+  if (opaqueRgb) {
+    for (let y = 0; y < height; y++) {
+      const dstRow = y * (rowBytes + 1);
+      const srcRow = y * rgbaRowBytes;
+      filtered[dstRow] = 1; // PNG Sub filter
+      if (width > 0) {
+        let prevR = rgba[srcRow]!;
+        let prevG = rgba[srcRow + 1]!;
+        let prevB = rgba[srcRow + 2]!;
+        let dst = dstRow + 1;
+        filtered[dst++] = prevR;
+        filtered[dst++] = prevG;
+        filtered[dst++] = prevB;
+        const srcEnd = srcRow + rgbaRowBytes;
+        for (let src = srcRow + 4; src < srcEnd; src += 4) {
+          const r = rgba[src]!;
+          const g = rgba[src + 1]!;
+          const b = rgba[src + 2]!;
+          filtered[dst++] = (r - prevR) & 0xff;
+          filtered[dst++] = (g - prevG) & 0xff;
+          filtered[dst++] = (b - prevB) & 0xff;
+          prevR = r;
+          prevG = g;
+          prevB = b;
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < height; y++) {
+      const dstRow = y * (rowBytes + 1);
+      const srcRow = y * rgbaRowBytes;
+      filtered[dstRow] = 1; // PNG Sub filter
+      if (width > 0) {
+        filtered[dstRow + 1] = rgba[srcRow]!;
+        filtered[dstRow + 2] = rgba[srcRow + 1]!;
+        filtered[dstRow + 3] = rgba[srcRow + 2]!;
+        filtered[dstRow + 4] = rgba[srcRow + 3]!;
+        for (let x = 4; x < rowBytes; x++) {
+          filtered[dstRow + 1 + x] =
+            (rgba[srcRow + x]! - rgba[srcRow + x - 4]!) & 0xff;
+        }
+      }
     }
   }
 
@@ -724,7 +815,7 @@ export async function encodeRgbaToPngBytes(
   ihdrView.setUint32(0, width, false);
   ihdrView.setUint32(4, height, false);
   ihdr[8] = 8; // bit depth 8
-  ihdr[9] = 6; // color type 6 = RGBA
+  ihdr[9] = opaqueRgb ? 2 : 6; // color type 2 = RGB, 6 = RGBA
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -756,6 +847,7 @@ export async function bakeCharacterAlbedo2048(options: {
   params: CharacterSculptParams;
   referenceImages?: CharacterReferenceImageInput[];
   textureSize?: number;
+  includePreview?: boolean;
 }): Promise<{
   width: number;
   height: number;
@@ -780,122 +872,311 @@ export async function bakeCharacterAlbedo2048(options: {
   ];
 
   // Step 1: Paint full 2048x2048 multi-chart base materials with rich micro-texture so UV islands have clean padding
+  const sizeMinus1 = size - 1;
+  const uTable = new Float64Array(size);
+  let uEyeStart = -1;
+  let uHalfEnd = size;
+  let uSilkEnd = size;
+  for (let px = 0; px < size; px++) {
+    const u = px / sizeMinus1;
+    uTable[px] = u;
+    if (uEyeStart < 0 && u > 0.36) uEyeStart = px;
+    if (uHalfEnd === size && !(u < 0.5)) uHalfEnd = px;
+    if (uSilkEnd === size && !(u < 0.58)) uSilkEnd = px;
+  }
+  if (uEyeStart < 0 || uEyeStart > uHalfEnd) uEyeStart = uHalfEnd;
+
+  // Precomputed column LUTs for FaceSkin (0 <= px < uHalfEnd)
+  const sinPoreCol = new Float64Array(uHalfEnd);
+  const faceCenterDist6 = new Float64Array(uHalfEnd);
+  const cheekDx1Sq = new Float64Array(uHalfEnd);
+  const cheekDx2Sq = new Float64Array(uHalfEnd);
+  const browDx1Sq = new Float64Array(uHalfEnd);
+  const browDx2Sq = new Float64Array(uHalfEnd);
+  const browY1Col = new Float64Array(uHalfEnd);
+  const browY2Col = new Float64Array(uHalfEnd);
+  const lashDx1Sq = new Float64Array(uHalfEnd);
+  const lashDx2Sq = new Float64Array(uHalfEnd);
+  for (let px = 0; px < uHalfEnd; px++) {
+    const u = uTable[px]!;
+    sinPoreCol[px] = 0.015 * Math.sin(px * 0.37);
+    faceCenterDist6[px] = Math.abs(u - 0.25) * 6;
+    const cd1 = (u - 0.195) / 0.042;
+    const cd2 = (u - 0.305) / 0.042;
+    cheekDx1Sq[px] = cd1 * cd1;
+    cheekDx2Sq[px] = cd2 * cd2;
+    const bd1 = (u - 0.214) / 0.024;
+    const bd2 = (u - 0.286) / 0.024;
+    browDx1Sq[px] = bd1 * bd1;
+    browDx2Sq[px] = bd2 * bd2;
+    browY1Col[px] = 0.268 - (u - 0.205) * 0.18;
+    browY2Col[px] = 0.268 + (u - 0.295) * 0.18;
+    const ld1 = (u - 0.218) / 0.018;
+    const ld2 = (u - 0.282) / 0.018;
+    lashDx1Sq[px] = ld1 * ld1;
+    lashDx2Sq[px] = ld2 * ld2;
+  }
+
+  // Precomputed column LUTs for Silk Gown (0 <= px < uSilkEnd)
+  const sinU260 = new Float64Array(uSilkEnd);
+  const sinU420 = new Float64Array(uSilkEnd);
+  const sinU44 = new Float64Array(uSilkEnd);
+  for (let px = 0; px < uSilkEnd; px++) {
+    const u = uTable[px]!;
+    sinU260[px] = 0.16 * Math.sin(u * 260);
+    sinU420[px] = 0.05 * Math.sin(u * 420);
+    sinU44[px] = 0.07 * Math.sin(u * 44);
+  }
+
+  // Precomputed column LUTs for Hair & Royal Circlet (uSilkEnd <= px < size)
+  const hairCols = size - uSilkEnd;
+  const circletR = new Uint8Array(hairCols);
+  const circletG = new Uint8Array(hairCols);
+  const circletB = new Uint8Array(hairCols);
+  const sinU620 = new Float64Array(hairCols);
+  const cosU620 = new Float64Array(hairCols);
+  const trimR = trimRgb[0];
+  const trimG = trimRgb[1];
+  const trimB = trimRgb[2];
+  for (let i = 0; i < hairCols; i++) {
+    const u = uTable[uSilkEnd + i]!;
+    const sheen = 0.92 + 0.14 * Math.cos(u * 90);
+    const cr = Math.round(trimR * sheen);
+    const cg = Math.round(trimG * sheen);
+    const cb = Math.round(trimB * sheen);
+    circletR[i] = cr < 0 ? 0 : cr > 255 ? 255 : cr;
+    circletG[i] = cg < 0 ? 0 : cg > 255 ? 255 : cg;
+    circletB[i] = cb < 0 ? 0 : cb > 255 ? 255 : cb;
+    const u620 = u * 620;
+    sinU620[i] = Math.sin(u620);
+    cosU620[i] = Math.cos(u620);
+  }
+
+  const skinR = skinRgb[0];
+  const skinG = skinRgb[1];
+  const skinB = skinRgb[2];
+  const silkR = silkRgb[0];
+  const silkG = silkRgb[1];
+  const silkB = silkRgb[2];
+  const hairR = hairRgb[0];
+  const hairG = hairRgb[1];
+  const hairB = hairRgb[2];
+  const irisR = irisRgb[0];
+  const irisG = irisRgb[1];
+  const irisB = irisRgb[2];
+  const browR = Math.round(hairR * 0.42);
+  const browG = Math.round(hairG * 0.36);
+  const browB = Math.round(hairB * 0.3);
+
+  // Squared-distance cutoff for Gaussian cheek/brow/lash masks: exp(-25) ~= 1.4e-11, well below 8-bit rounding precision
+  const GAUSS_SQ_CUTOFF = 25;
+
   for (let py = 0; py < size; py++) {
-    const v = py / (size - 1);
-    for (let px = 0; px < size; px++) {
-      const u = px / (size - 1);
-      const dst = (py * size + px) * 4;
+    const v = py / sizeMinus1;
+    const rowDstBase = py * size * 4;
 
-      let r = skinRgb[0];
-      let g = skinRgb[1];
-      let b = skinRgb[2];
+    if (v < 0.5) {
+      // 1. FaceSkin (+ optional Eyeball sub-chart when v < 0.155)
+      const faceEndX = v < 0.155 ? uEyeStart : uHalfEnd;
+      const cosPoreRow = Math.cos(py * 0.41);
+      const dyCheek = (v - 0.315) / 0.042;
+      const dyCheek2 = dyCheek * dyCheek;
+      const hasCheekRow = dyCheek2 < GAUSS_SQ_CUTOFF;
+      const dyLash = (v - 0.289) / 0.005;
+      const dyLash2 = dyLash * dyLash;
+      const hasLashRow = dyLash2 < GAUSS_SQ_CUTOFF;
+      // Brow y spans roughly [0.215, 0.321]; skip brow math completely outside padded row band
+      const hasBrowRow = v > 0.17 && v < 0.36;
 
-      if (v < 0.5 && u < 0.5) {
-        if (v < 0.155 && u > 0.36) {
-          // Eyeball chart: sclera, limbal ring, emerald-teal iris fibers, dark pupil, dual catchlights
-          const isLeft = u < 0.428;
-          const cu = isLeft ? 0.395 : 0.46;
-          const cv = 0.085;
+      let dst = rowDstBase;
+      for (let px = 0; px < faceEndX; px++) {
+        let cheekBlush = 0;
+        if (hasCheekRow) {
+          const d1 = cheekDx1Sq[px]! + dyCheek2;
+          if (d1 < GAUSS_SQ_CUTOFF) cheekBlush += Math.exp(-d1);
+          const d2 = cheekDx2Sq[px]! + dyCheek2;
+          if (d2 < GAUSS_SQ_CUTOFF) cheekBlush += Math.exp(-d2);
+        }
+
+        let browMask = 0;
+        if (hasBrowRow) {
+          const bdx1 = browDx1Sq[px]!;
+          if (bdx1 < GAUSS_SQ_CUTOFF) {
+            const bdy1 = (v - browY1Col[px]!) / 0.0065;
+            const d1 = bdx1 + bdy1 * bdy1;
+            if (d1 < GAUSS_SQ_CUTOFF) browMask += Math.exp(-d1);
+          }
+          const bdx2 = browDx2Sq[px]!;
+          if (bdx2 < GAUSS_SQ_CUTOFF) {
+            const bdy2 = (v - browY2Col[px]!) / 0.0065;
+            const d2 = bdx2 + bdy2 * bdy2;
+            if (d2 < GAUSS_SQ_CUTOFF) browMask += Math.exp(-d2);
+          }
+        }
+
+        let lashMask = 0;
+        if (hasLashRow) {
+          const d1 = lashDx1Sq[px]! + dyLash2;
+          if (d1 < GAUSS_SQ_CUTOFF) lashMask += Math.exp(-d1);
+          const d2 = lashDx2Sq[px]! + dyLash2;
+          if (d2 < GAUSS_SQ_CUTOFF) lashMask += Math.exp(-d2);
+        }
+
+        const poreMicro = 0.985 + sinPoreCol[px]! * cosPoreRow;
+        let baseR = Math.round((skinR + cheekBlush * 16) * poreMicro);
+        let baseG = Math.round(
+          (skinG - cheekBlush * 12 - faceCenterDist6[px]!) * poreMicro
+        );
+        let baseB = Math.round((skinB - cheekBlush * 10) * poreMicro);
+        baseR = baseR < 0 ? 0 : baseR > 255 ? 255 : baseR;
+        baseG = baseG < 0 ? 0 : baseG > 255 ? 255 : baseG;
+        baseB = baseB < 0 ? 0 : baseB > 255 ? 255 : baseB;
+
+        if (browMask > 0 || lashMask > 0) {
+          let browDark = browMask * 0.52 + lashMask * 0.62;
+          if (browDark > 0.72) browDark = 0.72;
+          let r = Math.round(baseR + (browR - baseR) * browDark);
+          let g = Math.round(baseG + (browG - baseG) * browDark);
+          let b = Math.round(baseB + (browB - baseB) * browDark);
+          rgba[dst] = r < 0 ? 0 : r > 255 ? 255 : r;
+          rgba[dst + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          rgba[dst + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+        } else {
+          rgba[dst] = baseR;
+          rgba[dst + 1] = baseG;
+          rgba[dst + 2] = baseB;
+        }
+        rgba[dst + 3] = 255;
+        dst += 4;
+      }
+
+      // 2. Eyeball sub-chart: v < 0.155 && u > 0.36 && u < 0.5
+      if (v < 0.155) {
+        const dy = (v - 0.085) / 0.048;
+        const dyCatch = dy + 0.17;
+        const catchRowActive = Math.abs(dyCatch) < 0.085;
+        for (let px = uEyeStart; px < uHalfEnd; px++) {
+          const u = uTable[px]!;
+          const cu = u < 0.428 ? 0.395 : 0.46;
           const dx = (u - cu) / 0.024;
-          const dy = (v - cv) / 0.048;
           const rad = Math.hypot(dx, dy);
+          let r: number;
+          let g: number;
+          let b: number;
           if (rad < 0.27) {
-            // Deep dark pupil
             r = 12;
             g = 15;
             b = 20;
           } else if (rad < 0.68) {
-            // Iris with radial striations & dark limbal ring
             const ang = Math.atan2(dy, dx);
             const fiber = 0.86 + 0.18 * Math.sin(ang * 26) * Math.cos(rad * 18);
-            const limbal = rad > 0.56 ? lerp(1, 0.28, (rad - 0.56) / 0.12) : 1;
-            r = clamp(Math.round(irisRgb[0] * fiber * limbal), 0, 255);
-            g = clamp(Math.round(irisRgb[1] * fiber * limbal), 0, 255);
-            b = clamp(Math.round(irisRgb[2] * fiber * limbal), 0, 255);
+            const limbal =
+              rad > 0.56 ? 1 + (0.28 - 1) * ((rad - 0.56) / 0.12) : 1;
+            const scale = fiber * limbal;
+            const ir = Math.round(irisR * scale);
+            const ig = Math.round(irisG * scale);
+            const ib = Math.round(irisB * scale);
+            r = ir < 0 ? 0 : ir > 255 ? 255 : ir;
+            g = ig < 0 ? 0 : ig > 255 ? 255 : ig;
+            b = ib < 0 ? 0 : ib > 255 ? 255 : ib;
           } else {
-            // Warm off-white sclera with subtle eyelid shadow
-            const shade = clamp(0.96 - rad * 0.14, 0.72, 0.94);
+            let shade = 0.96 - rad * 0.14;
+            if (shade < 0.72) shade = 0.72;
+            else if (shade > 0.94) shade = 0.94;
             r = Math.round(232 * shade);
             g = Math.round(226 * shade);
             b = Math.round(222 * shade);
           }
-          // Specular cornea catchlight
-          if (Math.hypot(dx + 0.16, dy + 0.17) < 0.085) {
-            r = 252;
-            g = 253;
-            b = 255;
+          if (catchRowActive) {
+            const dxCatch = dx + 0.16;
+            if (Math.hypot(dxCatch, dyCatch) < 0.085) {
+              r = 252;
+              g = 253;
+              b = 255;
+            }
           }
-        } else {
-          // FaceSkin & Cheek Blush + Sculpted Elven Brow Arch & Upper Lash Line
-          const faceCenterDist = Math.abs(u - 0.25);
-          const cheekBlush =
-            Math.exp(-(((u - 0.195) / 0.042) ** 2 + ((v - 0.315) / 0.042) ** 2)) +
-            Math.exp(-(((u - 0.305) / 0.042) ** 2 + ((v - 0.315) / 0.042) ** 2));
-          // Brow arches in UV space around u=0.215 / 0.285, v=0.268
-          const browMask =
-            Math.exp(-(((u - 0.214) / 0.024) ** 2 + ((v - (0.268 - (u - 0.205) * 0.18)) / 0.0065) ** 2)) +
-            Math.exp(-(((u - 0.286) / 0.024) ** 2 + ((v - (0.268 + (u - 0.295) * 0.18)) / 0.0065) ** 2));
-          // Upper lash / orbital shadow around u=0.218 / 0.282, v=0.288
-          const lashMask =
-            Math.exp(-(((u - 0.218) / 0.018) ** 2 + ((v - 0.289) / 0.005) ** 2)) +
-            Math.exp(-(((u - 0.282) / 0.018) ** 2 + ((v - 0.289) / 0.005) ** 2));
-          const browDark = clamp(browMask * 0.52 + lashMask * 0.62, 0, 0.72);
-          const poreMicro = 0.985 + 0.015 * Math.sin(px * 0.37) * Math.cos(py * 0.41);
-          const baseR = clamp(Math.round((skinRgb[0] + cheekBlush * 16) * poreMicro), 0, 255);
-          const baseG = clamp(Math.round((skinRgb[1] - cheekBlush * 12 - faceCenterDist * 6) * poreMicro), 0, 255);
-          const baseB = clamp(Math.round((skinRgb[2] - cheekBlush * 10) * poreMicro), 0, 255);
-          const browR = Math.round(hairRgb[0] * 0.42);
-          const browG = Math.round(hairRgb[1] * 0.36);
-          const browB = Math.round(hairRgb[2] * 0.3);
-          r = clamp(Math.round(lerp(baseR, browR, browDark)), 0, 255);
-          g = clamp(Math.round(lerp(baseG, browG, browDark)), 0, 255);
-          b = clamp(Math.round(lerp(baseB, browB, browDark)), 0, 255);
-        }
-      } else if (v < 0.5 && u >= 0.5) {
-        // BodySkin chart
-        const grad = 0.96 + 0.04 * (1 - v * 2);
-        r = clamp(Math.round(skinRgb[0] * grad), 0, 255);
-        g = clamp(Math.round(skinRgb[1] * grad), 0, 255);
-        b = clamp(Math.round(skinRgb[2] * grad), 0, 255);
-      } else if (v >= 0.5 && u < 0.58) {
-        // Flowing Silk Gown weave + subtle vertical sheen + gold hem border
-        const weave =
-          0.95 +
-          0.05 * Math.sin(u * 420) * Math.cos(v * 420) +
-          0.07 * Math.sin(u * 44);
-        if (v > 0.955 || (v > 0.64 && v < 0.662)) {
-          // Gold embroidery trim band
-          const fil = 0.88 + 0.16 * Math.sin(u * 260) * Math.sin(v * 340);
-          r = clamp(Math.round(trimRgb[0] * fil), 0, 255);
-          g = clamp(Math.round(trimRgb[1] * fil), 0, 255);
-          b = clamp(Math.round(trimRgb[2] * fil), 0, 255);
-        } else {
-          r = clamp(Math.round(silkRgb[0] * weave), 0, 255);
-          g = clamp(Math.round(silkRgb[1] * weave), 0, 255);
-          b = clamp(Math.round(silkRgb[2] * weave), 0, 255);
-        }
-      } else {
-        // Woven Twin Braids, Back Hair & Royal Circlet
-        if (v < 0.565) {
-          const sheen = 0.92 + 0.14 * Math.cos(u * 90);
-          r = clamp(Math.round(trimRgb[0] * sheen), 0, 255);
-          g = clamp(Math.round(trimRgb[1] * sheen), 0, 255);
-          b = clamp(Math.round(trimRgb[2] * sheen), 0, 255);
-        } else {
-          const strand =
-            0.86 +
-            0.14 * Math.sin(u * 620 + Math.sin(v * 85) * 2.4) +
-            0.07 * Math.cos(v * 95);
-          r = clamp(Math.round(hairRgb[0] * strand), 0, 255);
-          g = clamp(Math.round(hairRgb[1] * strand), 0, 255);
-          b = clamp(Math.round(hairRgb[2] * strand), 0, 255);
+          rgba[dst] = r;
+          rgba[dst + 1] = g;
+          rgba[dst + 2] = b;
+          rgba[dst + 3] = 255;
+          dst += 4;
         }
       }
 
-      rgba[dst] = r;
-      rgba[dst + 1] = g;
-      rgba[dst + 2] = b;
-      rgba[dst + 3] = 255;
+      // 3. BodySkin chart (row-invariant across u >= 0.5)
+      const grad = 0.96 + 0.04 * (1 - v * 2);
+      const rawBodyR = Math.round(skinR * grad);
+      const rawBodyG = Math.round(skinG * grad);
+      const rawBodyB = Math.round(skinB * grad);
+      const bodyR = rawBodyR < 0 ? 0 : rawBodyR > 255 ? 255 : rawBodyR;
+      const bodyG = rawBodyG < 0 ? 0 : rawBodyG > 255 ? 255 : rawBodyG;
+      const bodyB = rawBodyB < 0 ? 0 : rawBodyB > 255 ? 255 : rawBodyB;
+      for (let px = uHalfEnd; px < size; px++) {
+        rgba[dst] = bodyR;
+        rgba[dst + 1] = bodyG;
+        rgba[dst + 2] = bodyB;
+        rgba[dst + 3] = 255;
+        dst += 4;
+      }
+    } else {
+      // 4. Flowing Silk Gown weave + gold embroidery trim band (0 <= px < uSilkEnd)
+      let dst = rowDstBase;
+      if (v > 0.955 || (v > 0.64 && v < 0.662)) {
+        const sinV340 = Math.sin(v * 340);
+        for (let px = 0; px < uSilkEnd; px++) {
+          const fil = 0.88 + sinU260[px]! * sinV340;
+          const r = Math.round(trimR * fil);
+          const g = Math.round(trimG * fil);
+          const b = Math.round(trimB * fil);
+          rgba[dst] = r < 0 ? 0 : r > 255 ? 255 : r;
+          rgba[dst + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          rgba[dst + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+          rgba[dst + 3] = 255;
+          dst += 4;
+        }
+      } else {
+        const cosV420 = Math.cos(v * 420);
+        for (let px = 0; px < uSilkEnd; px++) {
+          const weave = 0.95 + sinU420[px]! * cosV420 + sinU44[px]!;
+          const r = Math.round(silkR * weave);
+          const g = Math.round(silkG * weave);
+          const b = Math.round(silkB * weave);
+          rgba[dst] = r < 0 ? 0 : r > 255 ? 255 : r;
+          rgba[dst + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          rgba[dst + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+          rgba[dst + 3] = 255;
+          dst += 4;
+        }
+      }
+
+      // 5. Woven Twin Braids, Back Hair & Royal Circlet (uSilkEnd <= px < size)
+      if (v < 0.565) {
+        for (let i = 0; i < hairCols; i++) {
+          rgba[dst] = circletR[i]!;
+          rgba[dst + 1] = circletG[i]!;
+          rgba[dst + 2] = circletB[i]!;
+          rgba[dst + 3] = 255;
+          dst += 4;
+        }
+      } else {
+        const phase = Math.sin(v * 85) * 2.4;
+        const cosPhase = Math.cos(phase);
+        const sinPhase = Math.sin(phase);
+        const baseStrand = 0.86 + 0.07 * Math.cos(v * 95);
+        for (let i = 0; i < hairCols; i++) {
+          const strand =
+            baseStrand +
+            0.14 * (sinU620[i]! * cosPhase + cosU620[i]! * sinPhase);
+          const r = Math.round(hairR * strand);
+          const g = Math.round(hairG * strand);
+          const b = Math.round(hairB * strand);
+          rgba[dst] = r < 0 ? 0 : r > 255 ? 255 : r;
+          rgba[dst + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          rgba[dst + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+          rgba[dst + 3] = 255;
+          dst += 4;
+        }
+      }
     }
   }
 
@@ -1072,26 +1353,34 @@ export async function bakeCharacterAlbedo2048(options: {
     }
   }
 
-  const pngBytes = await encodeRgbaToPngBytes(rgba, size, size);
+  const pngBytes = await encodeRgbaToPngBytes(rgba, size, size, {
+    opaqueRgb: true,
+  });
 
   // Build compact 512x512 PNG preview DataURL for fast UI inspection without copying 16MB strings in React state
-  const prevSize = Math.min(512, size);
-  const step = size / prevSize;
-  const prevRgba = new Uint8Array(prevSize * prevSize * 4);
-  for (let y = 0; y < prevSize; y++) {
-    const sy = Math.min(size - 1, Math.floor(y * step));
-    for (let x = 0; x < prevSize; x++) {
-      const sx = Math.min(size - 1, Math.floor(x * step));
-      const sOff = (sy * size + sx) * 4;
-      const dOff = (y * prevSize + x) * 4;
-      prevRgba[dOff] = rgba[sOff]!;
-      prevRgba[dOff + 1] = rgba[sOff + 1]!;
-      prevRgba[dOff + 2] = rgba[sOff + 2]!;
-      prevRgba[dOff + 3] = 255;
+  const includePreview = options.includePreview ?? true;
+  let previewDataUrl = '';
+  if (includePreview) {
+    const prevSize = Math.min(512, size);
+    const step = size / prevSize;
+    const prevRgba = new Uint8Array(prevSize * prevSize * 4);
+    for (let y = 0; y < prevSize; y++) {
+      const sy = Math.min(size - 1, Math.floor(y * step));
+      for (let x = 0; x < prevSize; x++) {
+        const sx = Math.min(size - 1, Math.floor(x * step));
+        const sOff = (sy * size + sx) * 4;
+        const dOff = (y * prevSize + x) * 4;
+        prevRgba[dOff] = rgba[sOff]!;
+        prevRgba[dOff + 1] = rgba[sOff + 1]!;
+        prevRgba[dOff + 2] = rgba[sOff + 2]!;
+        prevRgba[dOff + 3] = 255;
+      }
     }
+    const prevPng = await encodeRgbaToPngBytes(prevRgba, prevSize, prevSize, {
+      opaqueRgb: true,
+    });
+    previewDataUrl = uint8ToBase64DataUrl(prevPng, 'image/png');
   }
-  const prevPng = await encodeRgbaToPngBytes(prevRgba, prevSize, prevSize);
-  const previewDataUrl = uint8ToBase64DataUrl(prevPng, 'image/png');
 
   return {
     width: size,

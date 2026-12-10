@@ -226,6 +226,7 @@ export async function buildCharacterForgeGlb(
     params: sculptParams,
     referenceImages: spec.referenceImages,
     textureSize: spec.textureSize ?? 2048,
+    includePreview: spec.includePreview,
   });
 
   const rig = buildHumanoidRigDefinition(sculptParams.heightM);
