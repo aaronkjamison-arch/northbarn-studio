@@ -47,8 +47,17 @@ import {
 import { SkipLink } from '../a11y/SkipLink';
 import {
   Accessible2DPad,
+  isClientPointInsideRect,
   resolveAccessible2DPadKey,
+  resolveAccessible2DPadPointerUp,
 } from '../a11y/Accessible2DPad';
+import { WorldDock } from '../WorldDock';
+import { shouldAcceptPlaytestKeyDown } from '../WorldViewport';
+import { WORLD_ARCHETYPES } from '../../world/worldArchetypes';
+import { compileWorldScene } from '../../world/terrainSolver';
+import { DEFAULT_CINEMA_STAGE_CONFIG } from '../../world/cinemaStageStudio';
+import { DEFAULT_CINEMA_STATE } from '../../world/worldGenome';
+import { createDefaultMusicVideoFilmProject } from '../../world/filmDirectorStudio';
 import {
   KeyboardResizableSplitter,
   SplitterStepControls,
@@ -947,7 +956,7 @@ test('Accessible2DPad, LatentManifoldPad, and LatentWorldPad expose valid ARIA s
     path.resolve(process.cwd(), 'src/components/a11y/Accessible2DPad.tsx'),
     'utf8'
   );
-  assert.match(padSrc, /onPointerCancel=\{handlePointerUp\}/);
+  assert.match(padSrc, /onPointerCancel=\{handlePointerCancel\}/);
   assert.match(padSrc, /onLostPointerCapture=\{handleLostPointerCapture\}/);
 
   const manifoldHtml = renderToStaticMarkup(
@@ -1966,4 +1975,269 @@ test('UnifiedHubLanding renders modal Hub Jarvis dialog with role="dialog" and a
     /role="dialog"[^>]*aria-modal="true"[^>]*aria-label="Hub Jarvis Chat Window"[^>]*tabindex="-1"/,
     'Open Hub Jarvis drawer must render as an accessible modal dialog'
   );
+});
+
+test('Accessible2DPad defers commitOnPointerClick to pointerup inside bounds and aborts on release outside or cancel (WCAG 2.5.2)', () => {
+  const rect = { left: 100, right: 300, top: 50, bottom: 250 };
+
+  assert.equal(isClientPointInsideRect(rect, 100, 50), true);
+  assert.equal(isClientPointInsideRect(rect, 200, 150), true);
+  assert.equal(isClientPointInsideRect(rect, 300, 250), true);
+  assert.equal(isClientPointInsideRect(rect, 99, 150), false);
+  assert.equal(isClientPointInsideRect(rect, 301, 150), false);
+  assert.equal(isClientPointInsideRect(rect, 200, 49), false);
+  assert.equal(isClientPointInsideRect(rect, 200, 251), false);
+
+  // Release inside bounds commits upCoords
+  assert.deepEqual(
+    resolveAccessible2DPadPointerUp({
+      commitOnPointerClick: true,
+      pendingCommit: [0.25, 0.25],
+      rect,
+      clientX: 220,
+      clientY: 180,
+      upCoords: [0.6, 0.65],
+    }),
+    [0.6, 0.65]
+  );
+
+  // Release outside bounds aborts commit
+  assert.equal(
+    resolveAccessible2DPadPointerUp({
+      commitOnPointerClick: true,
+      pendingCommit: [0.25, 0.25],
+      rect,
+      clientX: 350,
+      clientY: 180,
+      upCoords: [1, 0.65],
+    }),
+    null
+  );
+
+  // Cleared pendingCommit (from pointercancel or lostpointercapture) aborts commit
+  assert.equal(
+    resolveAccessible2DPadPointerUp({
+      commitOnPointerClick: true,
+      pendingCommit: null,
+      rect,
+      clientX: 200,
+      clientY: 150,
+      upCoords: [0.5, 0.5],
+    }),
+    null
+  );
+
+  // Continuous drag mode (commitOnPointerClick: false) never triggers pointerup commit
+  assert.equal(
+    resolveAccessible2DPadPointerUp({
+      commitOnPointerClick: false,
+      pendingCommit: [0.25, 0.25],
+      rect,
+      clientX: 200,
+      clientY: 150,
+      upCoords: [0.5, 0.5],
+    }),
+    null
+  );
+
+  const padSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/a11y/Accessible2DPad.tsx'),
+    'utf8'
+  );
+  const pointerDownBody =
+    padSrc.match(/const handlePointerDown = [\s\S]*?\n  \};/)?.[0] ?? '';
+  assert.ok(pointerDownBody.length > 0, 'Accessible2DPad must define handlePointerDown');
+  assert.doesNotMatch(
+    pointerDownBody,
+    /\bonCommit\s*\(/,
+    'handlePointerDown must not invoke onCommit on down-event (WCAG 2.5.2 F101)'
+  );
+  assert.match(pointerDownBody, /pendingCommitRef\.current\s*=\s*next/);
+  assert.match(padSrc, /const handlePointerCancel = /);
+  assert.match(padSrc, /onPointerCancel=\{handlePointerCancel\}/);
+});
+
+test('WorldDock adopts Accessible2DPad for the architectural floor plan without pointer-only role="application" SVG (WCAG 2.1.1)', () => {
+  const sampleWorld = WORLD_ARCHETYPES[0];
+  const compiled = compileWorldScene(sampleWorld);
+  const noop = () => {};
+  const asyncNoop = async () => {};
+
+  const dockHtml = renderToStaticMarkup(
+    React.createElement(WorldDock, {
+      activeTab: 'stage',
+      onSelectTab: noop,
+      collapsed: false,
+      onToggleCollapsed: noop,
+      world: sampleWorld,
+      compiled,
+      isDarkSky: true,
+      stageConfig: DEFAULT_CINEMA_STAGE_CONFIG,
+      onChangeStageConfig: noop,
+      sculptActorLabel: 'Hero Sculpt',
+      latestShotPack: null,
+      onCaptureShotPack: noop,
+      onSendShotPackToCloudGpu: noop,
+      onReplaceWorld: noop,
+      onSampleLatent: noop,
+      latentBlendSummary: 'Default',
+      onSynthesizeWorld: asyncNoop,
+      synthesizing: false,
+      synthError: null,
+      lastSynthMeta: null,
+      showDiagnostics: false,
+      onToggleDiagnostics: noop,
+      onCoEvolveGeology: noop,
+      lastGeologyResult: null,
+      cinema: DEFAULT_CINEMA_STATE,
+      onChangeCinema: noop,
+      onToggleCinemaPlay: noop,
+      liveActors: true,
+      onToggleLiveActors: noop,
+      onResetOverview: noop,
+      onFocusLandmark: noop,
+      onExitPlaytest: noop,
+      onSendWorldToGameEngine: noop,
+      filmProject: createDefaultMusicVideoFilmProject(),
+      onChangeFilmProject: noop,
+      filmPlaying: false,
+      onToggleFilmPlay: noop,
+      onSeekFilmPlayhead: noop,
+      onBakeSceneToRealismOverlay: asyncNoop,
+      onExportDirectedMovie: asyncNoop,
+    })
+  );
+
+  assert.match(dockHtml, /data-testid="world-dock-floor-plan-pad"/);
+  assert.match(dockHtml, /role="slider"/);
+  assert.match(dockHtml, /tabindex="0"/i);
+  assert.match(dockHtml, /aria-valuetext="[^"]*floor position:/);
+  assert.match(dockHtml, />Coordinates<\/span>/);
+  assert.doesNotMatch(dockHtml, /role="application"/);
+  assert.doesNotMatch(extractSliderInnerHtml(dockHtml), /<button\b/i);
+
+  const dockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/WorldDock.tsx'),
+    'utf8'
+  );
+  assert.match(dockSrc, /<Accessible2DPad\b/);
+  assert.doesNotMatch(dockSrc, /\bfloorSvgRef\b/);
+  assert.doesNotMatch(dockSrc, /\bdraggingFloorRef\b/);
+  assert.doesNotMatch(dockSrc, /\bhandleFloorPointer\b/);
+  assert.doesNotMatch(dockSrc, /role="application"/);
+});
+
+test('AgentManualModal makes all five overflow-x-auto scrollboxes keyboard focusable regions with studio-focus-ring (WCAG 2.1.1)', () => {
+  const manualHtml = renderToStaticMarkup(
+    React.createElement(AgentManualModal, {
+      open: true,
+      sqliteStatus: null,
+      onClose: () => {},
+    })
+  );
+  assert.match(
+    manualHtml,
+    /<pre[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="[^"]*code snippet"[^>]*class="[^"]*overflow-x-auto[^"]*studio-focus-ring/i
+  );
+  assert.match(
+    manualHtml,
+    /<div[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="Failure modes and deterministic recovery for [^"]+"[^>]*class="[^"]*overflow-x-auto[^"]*studio-focus-ring/i
+  );
+
+  const manualSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/AgentManualModal.tsx'),
+    'utf8'
+  );
+  const overflowTags = [
+    ...manualSrc.matchAll(/<(?:pre|div)\b[^>]*overflow-x-auto[^>]*>/g),
+  ].map((m) => m[0]);
+  assert.equal(
+    overflowTags.length,
+    5,
+    'AgentManualModal.tsx must have exactly 5 overflow-x-auto scrollbox containers'
+  );
+  for (const [idx, tag] of overflowTags.entries()) {
+    assert.match(tag, /tabIndex=\{0\}/, `Scrollbox #${idx + 1} must set tabIndex={0}`);
+    assert.match(tag, /role="region"/, `Scrollbox #${idx + 1} must set role="region"`);
+    assert.match(tag, /aria-label=/, `Scrollbox #${idx + 1} must set a descriptive aria-label`);
+    assert.match(tag, /studio-focus-ring/, `Scrollbox #${idx + 1} must include studio-focus-ring`);
+  }
+});
+
+test('WorldViewport Playtest keydown respects useKeyboardShortcuts modes, ignores editable/interactive targets, and clears keys on blur/visibilitychange (WCAG 2.1.4)', () => {
+  // single-key mode: WASD and Arrows accepted on non-interactive targets
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyW' }, 'single-key'), true);
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyA', shiftKey: true }, 'single-key'), true);
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyW', ctrlKey: true }, 'single-key'), false);
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyW', metaKey: true }, 'single-key'), false);
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyW', altKey: true }, 'single-key'), false);
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'ArrowUp' }, 'single-key'), true);
+
+  // alt-shift mode: bare WASD blocked, Alt+Shift+WASD accepted, Arrows remain active
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyW' }, 'alt-shift'), false);
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyS', altKey: true }, 'alt-shift'), false);
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'KeyD', altKey: true, shiftKey: true }, 'alt-shift'),
+    true
+  );
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'ArrowLeft' }, 'alt-shift'), true);
+
+  // off mode: WASD blocked even with Alt+Shift, Arrows remain active
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'KeyW' }, 'off'), false);
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'KeyW', altKey: true, shiftKey: true }, 'off'),
+    false
+  );
+  assert.equal(shouldAcceptPlaytestKeyDown({ code: 'ArrowRight' }, 'off'), true);
+
+  // Editable targets (including contenteditable) and interactive controls are always ignored
+  const editableDiv = {
+    tagName: 'DIV',
+    isContentEditable: true,
+  } as unknown as EventTarget;
+  const inputTarget = { tagName: 'INPUT' } as unknown as EventTarget;
+  const buttonTarget = { tagName: 'BUTTON' } as unknown as EventTarget;
+  const sliderTarget = {
+    tagName: 'DIV',
+    getAttribute: (name: string) => (name === 'role' ? 'slider' : null),
+  } as unknown as EventTarget;
+
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'KeyW', target: editableDiv }, 'single-key'),
+    false
+  );
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'ArrowUp', target: editableDiv }, 'single-key'),
+    false
+  );
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'KeyW', target: inputTarget }, 'single-key'),
+    false
+  );
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'KeyW', target: buttonTarget }, 'single-key'),
+    false
+  );
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'ArrowDown', target: sliderTarget }, 'single-key'),
+    false
+  );
+  assert.equal(
+    shouldAcceptPlaytestKeyDown({ code: 'KeyW' }, 'single-key', editableDiv),
+    false
+  );
+
+  // Source verification for hook wiring and blur/visibilitychange key clearing
+  const viewportSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/WorldViewport.tsx'),
+    'utf8'
+  );
+  assert.match(viewportSrc, /useKeyboardShortcuts/);
+  assert.match(viewportSrc, /shortcutModeRef/);
+  assert.match(viewportSrc, /isEditableTarget/);
+  assert.match(viewportSrc, /isInteractiveControlTarget/);
+  assert.match(viewportSrc, /window\.addEventListener\('blur',\s*clearPlaytestKeys\)/);
+  assert.match(viewportSrc, /document\.addEventListener\('visibilitychange',\s*clearPlaytestKeys\)/);
+  assert.match(viewportSrc, /window\.removeEventListener\('blur',\s*clearPlaytestKeys\)/);
+  assert.match(viewportSrc, /document\.removeEventListener\('visibilitychange',\s*clearPlaytestKeys\)/);
 });

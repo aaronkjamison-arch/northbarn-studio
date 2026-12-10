@@ -306,7 +306,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                               {copiedId === step.stepNumber ? 'Copied ✓' : 'Copy'}
                             </button>
                           </div>
-                          <pre className="p-3 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto">
+                          <pre
+                            tabIndex={0}
+                            role="region"
+                            aria-label={`${step.codeBlock.label} code snippet`}
+                            className="p-3 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto studio-focus-ring"
+                          >
                             {step.codeBlock.content}
                           </pre>
                         </div>
@@ -320,7 +325,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                     <h4 className="text-xs font-bold text-[var(--color-ink-primary)]">
                       Failure Modes & Deterministic Recovery
                     </h4>
-                    <div className="overflow-x-auto rounded-lg border border-[var(--border-hairline)]">
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label={`Failure modes and deterministic recovery for ${activePlaybook.title}`}
+                      className="overflow-x-auto rounded-lg border border-[var(--border-hairline)] studio-focus-ring"
+                    >
                       <table className="w-full text-left text-xs">
                         <thead className="bg-[var(--color-surface-high)] text-[var(--color-text-muted)]">
                           <tr>
@@ -427,7 +437,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       <p className="text-xs text-[var(--color-ink-soft)] leading-relaxed">
                         {item.summary}
                       </p>
-                      <div className="text-[11px] font-mono text-[var(--color-ink-soft)] bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded p-2 overflow-x-auto">
+                      <div
+                        tabIndex={0}
+                        role="region"
+                        aria-label={`${item.name} parameters schema`}
+                        className="text-[11px] font-mono text-[var(--color-ink-soft)] bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded p-2 overflow-x-auto studio-focus-ring"
+                      >
                         {item.parametersSchema}
                       </div>
                       <p className="text-[11px] text-[var(--color-accent-amber-ink)]">
@@ -458,7 +473,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                   <div className="text-[11px] text-[var(--color-accent-sky)] font-mono">
                     {dsl.codeLookupSummary}
                   </div>
-                  <pre className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto">
+                  <pre
+                    tabIndex={0}
+                    role="region"
+                    aria-label={`${dsl.name} sample wire payload`}
+                    className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto studio-focus-ring"
+                  >
                     {dsl.samplePayload}
                   </pre>
                 </div>
@@ -504,7 +524,12 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 </div>
               </div>
 
-              <pre className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto">
+              <pre
+                tabIndex={0}
+                role="region"
+                aria-label="SQLite WAL and STRICT schema routes"
+                className="rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4 text-[11px] font-mono text-[var(--color-ink-primary)] overflow-x-auto studio-focus-ring"
+              >
 {`-- Active DB File: ${sqliteStatus?.dbPath ?? '/workspace/data/northbarn-hub.db'}
 -- RunPod Persistent Target: /workspace/data/northbarn-hub.db
 PRAGMA journal_mode = WAL;
