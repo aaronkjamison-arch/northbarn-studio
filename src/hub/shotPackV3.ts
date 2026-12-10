@@ -224,8 +224,18 @@ function asNonNegativeIntOrNull(value: unknown): number | null {
 
 function asPositiveIntOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.round(value)
+    ? Math.max(1, Math.round(value))
     : null;
+}
+
+function asFiniteNumberOrDefault(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function asPositiveFiniteNumberOrDefault(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : fallback;
 }
 
 function normalizePinnedRefs(value: unknown): ShotPackV3PinnedRef[] {
@@ -466,6 +476,24 @@ export function validateNorthBarnShotPackV3(
         message: 'performanceRules.allowSinging must be 0 whenever silentActingLocked is true.',
       });
     }
+    if (pipelineId === 'wan22_s2v_48gb') {
+      if (performanceRules.silentActingLocked === true) {
+        violations.push({
+          field: 'performanceRules.silentActingLocked',
+          code: 's2v_silent_acting_conflict',
+          message:
+            'pipelineId "wan22_s2v_48gb" cannot have performanceRules.silentActingLocked set to true.',
+        });
+      }
+      if (performanceRules.allowSinging === 0) {
+        violations.push({
+          field: 'performanceRules.allowSinging',
+          code: 's2v_allow_singing_conflict',
+          message:
+            'pipelineId "wan22_s2v_48gb" requires performanceRules.allowSinging to be 1.',
+        });
+      }
+    }
   }
 
   const spatial3DGuide = payload.spatial3DGuide;
@@ -476,6 +504,18 @@ export function validateNorthBarnShotPackV3(
       message: 'spatial3DGuide object is required.',
     });
   } else {
+    if (
+      typeof spatial3DGuide.sceneKey !== 'string' ||
+      !VALID_SCENE_KEYS.has(spatial3DGuide.sceneKey as ShotPackSceneKey)
+    ) {
+      violations.push({
+        field: 'spatial3DGuide.sceneKey',
+        code: 'invalid_scene_key',
+        message:
+          'spatial3DGuide.sceneKey must be one of: clearing, lantern, shoreline, rimlight.',
+      });
+    }
+
     const focal = spatial3DGuide.focalLengthMm;
     if (
       typeof focal !== 'number' ||
@@ -521,10 +561,29 @@ export function validateNorthBarnShotPackV3(
               code: 'non_finite_camera_transform',
               message: `spatial3DGuide.${transformKey}.${numKey} must be a finite number.`,
             });
+          } else if (numKey === 'fovDeg' && val <= 0) {
+            violations.push({
+              field: `spatial3DGuide.${transformKey}.fovDeg`,
+              code: 'invalid_camera_fov',
+              message: `spatial3DGuide.${transformKey}.fovDeg must be a positive finite number > 0.`,
+            });
           }
         }
       }
     }
+  }
+
+  if (
+    !isPlainRecord(payload.dualMasterCameras) ||
+    !isPlainRecord(payload.dualMasterCameras.masterA_16x9) ||
+    !isPlainRecord(payload.dualMasterCameras.masterB_9x16)
+  ) {
+    violations.push({
+      field: 'dualMasterCameras',
+      code: 'missing_dual_master_cameras',
+      message:
+        'dualMasterCameras object with masterA_16x9 and masterB_9x16 is required.',
+    });
   }
 
   if (!Array.isArray(payload.pinnedWorldBibleRefs)) {
@@ -570,6 +629,20 @@ export function validateNorthBarnShotPackV3(
         message: 'control_video_frames must be a positive integer or null.',
       });
     }
+    if (
+      anchors.control_video_byte_length !== null &&
+      anchors.control_video_byte_length !== undefined &&
+      (typeof anchors.control_video_byte_length !== 'number' ||
+        !Number.isFinite(anchors.control_video_byte_length) ||
+        !Number.isInteger(anchors.control_video_byte_length) ||
+        anchors.control_video_byte_length < 0)
+    ) {
+      violations.push({
+        field: 'vace3DAnchors.control_video_byte_length',
+        code: 'invalid_control_video_byte_length',
+        message: 'control_video_byte_length must be a non-negative integer or null.',
+      });
+    }
   }
 
   return {
@@ -602,6 +675,29 @@ export function adaptNorthBarnV2ToV3(
   const anchors = isPlainRecord(payload.vace3DAnchors) ? payload.vace3DAnchors : {};
   const startCam = guide.startCameraTransform as ShotPackCameraTransform;
   const endCam = guide.endCameraTransform as ShotPackCameraTransform;
+  const fovViolations: ShotPackValidationIssue[] = [];
+  if (startCam.fovDeg <= 0) {
+    fovViolations.push({
+      field: 'spatial3DGuide.startCameraTransform.fovDeg',
+      code: 'invalid_camera_fov',
+      message: 'spatial3DGuide.startCameraTransform.fovDeg must be a positive finite number > 0.',
+    });
+  }
+  if (endCam.fovDeg <= 0) {
+    fovViolations.push({
+      field: 'spatial3DGuide.endCameraTransform.fovDeg',
+      code: 'invalid_camera_fov',
+      message: 'spatial3DGuide.endCameraTransform.fovDeg must be a positive finite number > 0.',
+    });
+  }
+  if (fovViolations.length > 0) {
+    return {
+      valid: false,
+      sourceSchema: 'northbarn.shotpack.v2',
+      shotPack: null,
+      violations: fovViolations,
+    };
+  }
   const allowSinging = perf.allowSinging === 1 ? 1 : 0;
   const bpm = payload.bpm as number;
 
@@ -1151,8 +1247,8 @@ export function sanitizeLegacyShotPackToV3(
   if (payload.schemaVersion === 'northbarn.shotpack.v2') {
     const rawTiming = isPlainRecord(payload.timing) ? payload.timing : {};
     const timing = normalizeShotPackTiming(
-      Number(rawTiming.startSec),
-      Number(rawTiming.endSec)
+      asFiniteNumberOrDefault(rawTiming.startSec, Number.NaN),
+      asFiniteNumberOrDefault(rawTiming.endSec, Number.NaN)
     );
     const rawStyle = isPlainRecord(payload.lockedStyle) ? payload.lockedStyle : {};
     const rawPerf = isPlainRecord(payload.performanceRules)
@@ -1185,7 +1281,7 @@ export function sanitizeLegacyShotPackToV3(
     return adaptNorthBarnV2ToV3({
       ...payload,
       beatNumber,
-      bpm: clampShotPackBpm(Number(payload.bpm)),
+      bpm: clampShotPackBpm(asFiniteNumberOrDefault(payload.bpm, Number.NaN)),
       timing,
       lockedStyle: {
         ...rawStyle,
@@ -1194,7 +1290,7 @@ export function sanitizeLegacyShotPackToV3(
             ? rawStyle.id
             : 'style_mythic_oil_chiaroscuro',
         ruskinLuminanceCap: clampRuskinLuminance(
-          Number(rawStyle.ruskinLuminanceCap),
+          asFiniteNumberOrDefault(rawStyle.ruskinLuminanceCap, Number.NaN),
           RUSKIN_MAX_LUMINANCE
         ),
       },
@@ -1205,28 +1301,18 @@ export function sanitizeLegacyShotPackToV3(
       },
       spatial3DGuide: {
         ...rawGuide,
-        vaceControlStrength: clampVaceStrength(Number(rawGuide.vaceControlStrength)),
+        vaceControlStrength: clampVaceStrength(
+          asFiniteNumberOrDefault(rawGuide.vaceControlStrength, Number.NaN)
+        ),
         startCameraTransform: {
-          fovDeg: Number.isFinite(Number(rawStartCam.fovDeg))
-            ? Number(rawStartCam.fovDeg)
-            : 35,
-          zMeters: Number.isFinite(Number(rawStartCam.zMeters))
-            ? Number(rawStartCam.zMeters)
-            : 6.8,
-          yawDeg: Number.isFinite(Number(rawStartCam.yawDeg))
-            ? Number(rawStartCam.yawDeg)
-            : 0,
+          fovDeg: asPositiveFiniteNumberOrDefault(rawStartCam.fovDeg, 35),
+          zMeters: asFiniteNumberOrDefault(rawStartCam.zMeters, 6.8),
+          yawDeg: asFiniteNumberOrDefault(rawStartCam.yawDeg, 0),
         },
         endCameraTransform: {
-          fovDeg: Number.isFinite(Number(rawEndCam.fovDeg))
-            ? Number(rawEndCam.fovDeg)
-            : 34,
-          zMeters: Number.isFinite(Number(rawEndCam.zMeters))
-            ? Number(rawEndCam.zMeters)
-            : 5.4,
-          yawDeg: Number.isFinite(Number(rawEndCam.yawDeg))
-            ? Number(rawEndCam.yawDeg)
-            : 8,
+          fovDeg: asPositiveFiniteNumberOrDefault(rawEndCam.fovDeg, 34),
+          zMeters: asFiniteNumberOrDefault(rawEndCam.zMeters, 5.4),
+          yawDeg: asFiniteNumberOrDefault(rawEndCam.yawDeg, 8),
         },
       },
       pinnedWorldBibleRefs: Array.isArray(payload.pinnedWorldBibleRefs)
@@ -1244,8 +1330,10 @@ export function sanitizeLegacyShotPackToV3(
     const rawCv = isPlainRecord(rawVaceInputs.control_video)
       ? rawVaceInputs.control_video
       : null;
-    const clampedVace = clampVaceStrength(Number(rawCamera.recommendedVaceStrength));
-    const rawFlash = Number(rawBeatFx.maxFlashHz);
+    const clampedVace = clampVaceStrength(
+      asFiniteNumberOrDefault(rawCamera.recommendedVaceStrength, Number.NaN)
+    );
+    const rawFlash = asFiniteNumberOrDefault(rawBeatFx.maxFlashHz, Number.NaN);
     const clampedFlash =
       Number.isFinite(rawFlash) && rawFlash > 0
         ? Math.min(MAX_SAFE_FLASH_HZ, rawFlash)
@@ -1255,15 +1343,19 @@ export function sanitizeLegacyShotPackToV3(
       ...payload,
       camera: {
         ...rawCamera,
-        focalLengthMm: clampFocalLengthMm(Number(rawCamera.focalLengthMm)),
+        focalLengthMm: clampFocalLengthMm(
+          asFiniteNumberOrDefault(rawCamera.focalLengthMm, Number.NaN)
+        ),
         recommendedVaceStrength: clampedVace,
       },
       beatFx: {
         ...rawBeatFx,
-        bpm: clampShotPackBpm(Number(rawBeatFx.bpm)),
-        intensity: clampRuskinLuminance(Number(rawBeatFx.intensity)),
+        bpm: clampShotPackBpm(asFiniteNumberOrDefault(rawBeatFx.bpm, Number.NaN)),
+        intensity: clampRuskinLuminance(
+          asFiniteNumberOrDefault(rawBeatFx.intensity, Number.NaN)
+        ),
         ruskinMaxLuminance: clampRuskinLuminance(
-          Number(rawBeatFx.ruskinMaxLuminance),
+          asFiniteNumberOrDefault(rawBeatFx.ruskinMaxLuminance, Number.NaN),
           RUSKIN_MAX_LUMINANCE
         ),
         maxFlashHz: clampedFlash,
@@ -1274,7 +1366,7 @@ export function sanitizeLegacyShotPackToV3(
           ? {
               ...rawCv,
               vaceControlStrength: clampVaceStrength(
-                Number(rawCv.vaceControlStrength ?? clampedVace)
+                asFiniteNumberOrDefault(rawCv.vaceControlStrength, clampedVace)
               ),
               durationSec:
                 typeof rawCv.durationSec === 'number' &&
@@ -1286,7 +1378,7 @@ export function sanitizeLegacyShotPackToV3(
                 typeof rawCv.frameCount === 'number' &&
                 Number.isFinite(rawCv.frameCount) &&
                 rawCv.frameCount > 0
-                  ? Math.round(rawCv.frameCount)
+                  ? Math.max(1, Math.round(rawCv.frameCount))
                   : SHOT_PACK_FPS,
             }
           : null,
@@ -1297,8 +1389,8 @@ export function sanitizeLegacyShotPackToV3(
   if (payload.schema === 'nbs.runpod-cloud48.v2') {
     const rawBeat = isPlainRecord(payload.beat) ? payload.beat : {};
     const timing = normalizeShotPackTiming(
-      Number(rawBeat.inSec),
-      Number(rawBeat.outSec)
+      asFiniteNumberOrDefault(rawBeat.inSec, Number.NaN),
+      asFiniteNumberOrDefault(rawBeat.outSec, Number.NaN)
     );
     const beatNumber =
       typeof rawBeat.beatNumber === 'number' &&
@@ -1313,12 +1405,15 @@ export function sanitizeLegacyShotPackToV3(
         beatNumber,
         inSec: timing.startSec,
         outSec: timing.endSec,
-        vaceStrength: clampVaceStrength(Number(rawBeat.vaceStrength)),
+        vaceStrength: clampVaceStrength(
+          asFiniteNumberOrDefault(rawBeat.vaceStrength, Number.NaN)
+        ),
         ruskinCap: clampRuskinLuminance(
-          Number(rawBeat.ruskinCap),
+          asFiniteNumberOrDefault(rawBeat.ruskinCap, Number.NaN),
           RUSKIN_MAX_LUMINANCE
         ),
       },
+      shotPack: null,
       shotPackManifest: null,
     });
   }

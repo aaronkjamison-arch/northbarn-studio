@@ -651,19 +651,27 @@ export function buildWan22ShotPackManifest(params: {
     ? {
         ...controlVideo,
         durationSec:
-          Number.isFinite(controlVideo.durationSec) && controlVideo.durationSec > 0
-            ? Number(controlVideo.durationSec.toFixed(2))
+          typeof controlVideo.durationSec === 'number' &&
+          Number.isFinite(controlVideo.durationSec) &&
+          controlVideo.durationSec > 0
+            ? Math.max(0.01, Number(controlVideo.durationSec.toFixed(2)))
             : 1,
         fps:
-          Number.isFinite(controlVideo.fps) && controlVideo.fps > 0
-            ? Math.round(controlVideo.fps)
+          typeof controlVideo.fps === 'number' &&
+          Number.isFinite(controlVideo.fps) &&
+          controlVideo.fps > 0
+            ? Math.max(1, Math.round(controlVideo.fps))
             : SHOT_PACK_FPS,
         frameCount:
-          Number.isFinite(controlVideo.frameCount) && controlVideo.frameCount > 0
-            ? Math.round(controlVideo.frameCount)
+          typeof controlVideo.frameCount === 'number' &&
+          Number.isFinite(controlVideo.frameCount) &&
+          controlVideo.frameCount > 0
+            ? Math.max(1, Math.round(controlVideo.frameCount))
             : SHOT_PACK_FPS,
         byteLength:
-          Number.isFinite(controlVideo.byteLength) && controlVideo.byteLength >= 0
+          typeof controlVideo.byteLength === 'number' &&
+          Number.isFinite(controlVideo.byteLength) &&
+          controlVideo.byteLength >= 0
             ? Math.round(controlVideo.byteLength)
             : 0,
       }

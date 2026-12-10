@@ -11,6 +11,7 @@ import {
   FOCAL_LENGTH_MM_MAX,
   FOCAL_LENGTH_MM_MIN,
   MAX_SAFE_FLASH_HZ,
+  MAX_SHOT_PACK_TIMING_SEC,
   RUSKIN_MAX_LUMINANCE,
   SHOT_PACK_BPM_DEFAULT,
   SHOT_PACK_BPM_MAX,
@@ -207,6 +208,46 @@ test('shared guardrail clamps enforce VACE, BPM, Ruskin luminance, focal length,
       check.valid,
       true,
       `Expected normalized timing [${startSec}, ${endSec}] to pass validation, got: ${JSON.stringify(check.violations)}`
+    );
+  }
+
+  // Regression: extreme timing inputs must clamp to MAX_SHOT_PACK_TIMING_SEC
+  // so durationSec never collapses to 0 and frameCount never overflows to Infinity.
+  const extremeSame = normalizeShotPackTiming(1e20, 1e20);
+  assert.ok(Number.isFinite(extremeSame.durationSec) && extremeSame.durationSec >= 1);
+  assert.ok(
+    Number.isFinite(extremeSame.frameCount) &&
+      Number.isInteger(extremeSame.frameCount) &&
+      extremeSame.frameCount >= 24
+  );
+  assert.ok(extremeSame.endSec <= MAX_SHOT_PACK_TIMING_SEC);
+
+  const extremeEnd = normalizeShotPackTiming(0, 1e308);
+  assert.equal(extremeEnd.startSec, 0);
+  assert.equal(extremeEnd.endSec, MAX_SHOT_PACK_TIMING_SEC);
+  assert.equal(extremeEnd.durationSec, MAX_SHOT_PACK_TIMING_SEC);
+  assert.equal(extremeEnd.frameCount, MAX_SHOT_PACK_TIMING_SEC * 24);
+
+  const extremeBoth = normalizeShotPackTiming(1e308, 1e308);
+  assert.equal(extremeBoth.durationSec, 1);
+  assert.equal(extremeBoth.frameCount, 24);
+
+  const stateForExtreme = createInitialNorthBarnMultiStudioState();
+  for (const [startSec, endSec] of [
+    [1e20, 1e20],
+    [0, 1e308],
+    [MAX_SHOT_PACK_TIMING_SEC - 0.01, MAX_SHOT_PACK_TIMING_SEC],
+  ] as const) {
+    const pack = buildRunPodAntigravityShotPack(stateForExtreme.studios.film, {
+      ...stateForExtreme.studios.film.filmScenes[0],
+      startSec,
+      endSec,
+    });
+    const check = validateNorthBarnShotPackV2(pack);
+    assert.equal(
+      check.valid,
+      true,
+      `Expected extreme timing [${startSec}, ${endSec}] to pass V2 validation, got: ${JSON.stringify(check.violations)}`
     );
   }
 });

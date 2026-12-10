@@ -32,6 +32,7 @@ export const FOCAL_LENGTH_MM_DEFAULT = 35;
 
 export const SHOT_PACK_FPS = 24 as const;
 export const MIN_SCENE_DURATION_SEC = 1;
+export const MAX_SHOT_PACK_TIMING_SEC = 86400;
 
 export interface NormalizedShotPackTiming {
   startSec: number;
@@ -138,14 +139,15 @@ export function normalizeShotPackTiming(
   startSecRaw: number,
   endSecRaw: number
 ): NormalizedShotPackTiming {
+  const maxStartSec = MAX_SHOT_PACK_TIMING_SEC - MIN_SCENE_DURATION_SEC;
   const startSec =
     typeof startSecRaw === 'number' && Number.isFinite(startSecRaw) && startSecRaw >= 0
-      ? Number(startSecRaw.toFixed(2))
+      ? Number(Math.min(maxStartSec, startSecRaw).toFixed(2))
       : 0;
   const minEndSec = Number((startSec + MIN_SCENE_DURATION_SEC).toFixed(2));
   const endSec =
     typeof endSecRaw === 'number' && Number.isFinite(endSecRaw) && endSecRaw >= minEndSec
-      ? Number(endSecRaw.toFixed(2))
+      ? Number(Math.min(MAX_SHOT_PACK_TIMING_SEC, endSecRaw).toFixed(2))
       : minEndSec;
   const durationSec = Number((endSec - startSec).toFixed(2));
   const frameCount = Math.round(durationSec * SHOT_PACK_FPS);

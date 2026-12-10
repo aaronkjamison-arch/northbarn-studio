@@ -6,9 +6,9 @@ import {
 } from '../world/cinemaStageStudio';
 import type { CinemaRigMode } from '../world/worldGenome';
 import {
-  FOCAL_LENGTH_MM_DEFAULT,
   MAX_SAFE_FLASH_HZ,
-  SHOT_PACK_BPM_DEFAULT,
+  clampFocalLengthMm,
+  clampShotPackBpm,
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
 } from './shotPackGuardrails';
@@ -743,7 +743,13 @@ export function buildNorthBarnDriveJobPayload(params: {
   };
 } {
   const safeSlug = params.projectId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
-  const jobId = `job_${safeSlug}_b${params.beat.beatNumber}_${Date.now()}`;
+  const safeBeatNumber =
+    typeof params.beat.beatNumber === 'number' &&
+    Number.isFinite(params.beat.beatNumber) &&
+    params.beat.beatNumber >= 1
+      ? Math.round(params.beat.beatNumber)
+      : 1;
+  const jobId = `job_${safeSlug}_b${safeBeatNumber}_${Date.now()}`;
   const isS2V = params.beat.toolMix.includes('vocal_lipsync_s2v');
   const pipelineId: CanonicalShotPackPipelineId = isS2V
     ? 'wan22_s2v_48gb'
@@ -751,6 +757,12 @@ export function buildNorthBarnDriveJobPayload(params: {
   const createdAt = new Date().toISOString();
   const clampedVace = clampSafeVace(params.beat.vaceStrength);
   const clampedRuskin = clampSafeRuskin(params.beat.fxIntensity);
+  const clampedBpm = clampShotPackBpm(params.beat.bpm);
+  const clampedFocalLengthMm = clampFocalLengthMm(params.beat.focalLengthMm);
+  const safeRigMode =
+    typeof params.beat.rigMode === 'string' && params.beat.rigMode.trim().length > 0
+      ? params.beat.rigMode
+      : 'crane';
   const timing = normalizeShotPackTiming(params.beat.inSec, params.beat.outSec);
   const silentActingLocked = !isS2V;
   const allowSinging = resolveSilentActingAllowSinging(
@@ -786,22 +798,16 @@ export function buildNorthBarnDriveJobPayload(params: {
       pipelineId,
       projectId: params.projectId || norm.shotPack.projectId,
       projectTitle: params.projectTitle || norm.shotPack.projectTitle,
-      beatNumber:
-        typeof params.beat.beatNumber === 'number' &&
-        Number.isFinite(params.beat.beatNumber) &&
-        params.beat.beatNumber >= 1
-          ? Math.round(params.beat.beatNumber)
-          : norm.shotPack.beatNumber,
+      beatNumber: safeBeatNumber,
+      performanceRules: {
+        ...norm.shotPack.performanceRules,
+        silentActingLocked,
+        allowSinging,
+      },
     };
   }
 
   if (!canonicalShotPack) {
-    const safeBeatNumber =
-      typeof params.beat.beatNumber === 'number' &&
-      Number.isFinite(params.beat.beatNumber) &&
-      params.beat.beatNumber >= 1
-        ? Math.round(params.beat.beatNumber)
-        : 1;
     canonicalShotPack = {
       schemaVersion: SHOT_PACK_V3_SCHEMA,
       sourceSchema: 'nbs.runpod-cloud48.v2',
@@ -809,8 +815,8 @@ export function buildNorthBarnDriveJobPayload(params: {
       projectId: params.projectId,
       projectTitle: params.projectTitle,
       songLabel: '',
-      bpm: SHOT_PACK_BPM_DEFAULT,
-      maxFlashHz: MAX_SAFE_FLASH_HZ,
+      bpm: clampedBpm,
+      maxFlashHz: Number(Math.min(MAX_SAFE_FLASH_HZ, clampedBpm / 60).toFixed(2)),
       runnerTargets: [
         'runpod_serverless',
         'antigravity_local',
@@ -836,8 +842,8 @@ export function buildNorthBarnDriveJobPayload(params: {
       spatial3DGuide: {
         sceneKey: 'clearing',
         shotScale: 'Medium Wide',
-        cameraMove: 'crane',
-        focalLengthMm: FOCAL_LENGTH_MM_DEFAULT,
+        cameraMove: safeRigMode,
+        focalLengthMm: clampedFocalLengthMm,
         vaceControlStrength: clampedVace,
         startCameraTransform: { fovDeg: 35, zMeters: 6.8, yawDeg: 0 },
         endCameraTransform: { fovDeg: 34, zMeters: 5.4, yawDeg: 8 },
@@ -880,7 +886,7 @@ export function buildNorthBarnDriveJobPayload(params: {
       projectId: params.projectId,
       projectTitle: params.projectTitle,
       beat: {
-        beatNumber: params.beat.beatNumber,
+        beatNumber: safeBeatNumber,
         sectionLabel: params.beat.sectionLabel,
         inSec: timing.startSec,
         outSec: timing.endSec,

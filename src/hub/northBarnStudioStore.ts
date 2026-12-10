@@ -2713,7 +2713,7 @@ export function buildRunPodAntigravityShotPack(
     typeof scene.controlVideoFrameCount === 'number' &&
     Number.isFinite(scene.controlVideoFrameCount) &&
     scene.controlVideoFrameCount > 0
-      ? Math.round(scene.controlVideoFrameCount)
+      ? Math.max(1, Math.round(scene.controlVideoFrameCount))
       : null;
 
   return {
@@ -2732,7 +2732,10 @@ export function buildRunPodAntigravityShotPack(
     sceneTitle: scene.title,
     timing,
     lockedStyle: {
-      id: activeStyle?.id ?? 'style_mythic_oil_chiaroscuro',
+      id:
+        typeof activeStyle?.id === 'string' && activeStyle.id.trim().length > 0
+          ? activeStyle.id
+          : 'style_mythic_oil_chiaroscuro',
       title: activeStyle?.title ?? 'Mythic Oil & Chiaroscuro',
       mediumPrompt:
         activeStyle?.mediumPrompt ??
