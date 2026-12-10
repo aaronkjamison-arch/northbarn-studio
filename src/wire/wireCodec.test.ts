@@ -61,6 +61,15 @@ test('wireCodecCore escaping, formatting, boolean, and strict number primitives'
   }
   assert.equal(unescapeWireField(escapeWireField('%7C')), '%7C');
   assert.equal(unescapeWireField(escapeWireField('%25')), '%25');
+  assert.equal(escapeWireField('`'), '%60');
+  assert.equal(escapeWireField('```'), '%60%60%60');
+  assert.equal(escapeWireField('%60'), '%2560');
+  assert.equal(unescapeWireField('%60'), '`');
+  assert.equal(unescapeWireField('%60%60%60'), '```');
+  assert.equal(unescapeWireField('%2560'), '%60');
+  assert.equal(unescapeWireField(escapeWireField('`inline` and ```triple``` and %60')), '`inline` and ```triple``` and %60');
+  // Unescaped raw backticks from legacy or LLM output remain unchanged on decode
+  assert.equal(unescapeWireField('Legacy `code` and ```fence```'), 'Legacy `code` and ```fence```');
 
   // Decimal-safe fmtWireNumber never truncates integer trailing zeros
   assert.equal(fmtWireNumber(100, 0), '100');
@@ -98,9 +107,22 @@ test('wireCodecCore escaping, formatting, boolean, and strict number primitives'
   assert.equal(parseStrictFiniteNumber('.15'), 0.15);
   assert.equal(parseStrictFiniteNumber('-120.5'), -120.5);
 
-  // Fence stripping
+  // Fence stripping (outer fence lines only; preserves inline/trailing triple backticks and is idempotent)
   assert.equal(stripWireCodeFences('```smg-wire\n#A|B|0,0|C\n```'), '#A|B|0,0|C');
+  assert.equal(stripWireCodeFences('```smg-wire\r\n#A|B|0,0|C\r\n```'), '#A|B|0,0|C');
+  assert.equal(stripWireCodeFences('```\n```'), '');
+  const interiorBackticks = '#A|B|0,0|Inline ```code``` and trailing ```\nP:1|Part|core|0|S|0.1|#fff,.2,.2,.1|0,0,0,.5,1,C;0,1,0,.4,1,C';
+  assert.equal(stripWireCodeFences(interiorBackticks), interiorBackticks);
+  assert.equal(
+    stripWireCodeFences(`\`\`\`smg-wire\n${interiorBackticks}\n\`\`\``),
+    interiorBackticks
+  );
+  assert.equal(
+    stripWireCodeFences(stripWireCodeFences(`\`\`\`smg-wire\r\n${interiorBackticks}\r\n\`\`\``)),
+    interiorBackticks
+  );
   assert.deepEqual(splitWireLines('```\n#A\n\n  P:1  \n```'), ['#A', 'P:1']);
+  assert.deepEqual(splitWireLines(`\`\`\`\n${interiorBackticks}\n\`\`\``), interiorBackticks.split('\n'));
 });
 
 test('SMG-Wire round-trips all SEED_ARCHETYPES with zero drift on sharpness and 3-decimal radii', () => {
@@ -569,4 +591,88 @@ test('localAiRouter Wire validators fail closed with LocalAiError(422) on empty 
       ),
     is422
   );
+});
+
+test('Inline and trailing triple backticks round-trip losslessly and pass validation across SMG, SWG, SPG, and ECS', () => {
+  const backtickPayloads = [
+    'Use ```code``` inline and literal %60',
+    'Trailing fence ```',
+    'Single `tick` plus ```block``` ending with ```',
+  ];
+
+  for (const text of backtickPayloads) {
+    // 1. SMG
+    const smg = structuredClone(SEED_ARCHETYPES[0]);
+    smg.description = text;
+    const expectedSmg = sanitizeGenome(smg, smg.name);
+    const smgWire = encodeSmgWire(smg);
+    assert.ok(!smgWire.includes('`'), `Encoded SMG-Wire must escape backticks: ${smgWire}`);
+    for (const candidate of [smgWire, `\`\`\`smg-wire\n${smgWire}\n\`\`\``, `\`\`\`smg-wire\r\n${smgWire.replace(/\n/g, '\r\n')}\r\n\`\`\``]) {
+      const validated = assertValidSmgWireOutput(candidate);
+      assert.equal(validated, smgWire);
+      const parsed = parseSmgWire(validated, expectedSmg.name);
+      assert.equal(parsed.description, expectedSmg.description);
+      assert.equal(parsed.parts.length, expectedSmg.parts.length);
+    }
+
+    // 2. SWG
+    const swg = structuredClone(WORLD_ARCHETYPES[0]);
+    swg.description = text;
+    const expectedSwg = sanitizeWorldGenome(swg, swg.name);
+    const swgWire = encodeSwgWire(swg);
+    assert.ok(!swgWire.includes('`'), `Encoded SWG-Wire must escape backticks: ${swgWire}`);
+    for (const candidate of [swgWire, `\`\`\`swg-wire\n${swgWire}\n\`\`\``, `\`\`\`swg-wire\r\n${swgWire.replace(/\n/g, '\r\n')}\r\n\`\`\``]) {
+      const validated = assertValidSwgWireOutput(candidate);
+      assert.equal(validated, swgWire);
+      const parsed = parseSwgWire(validated, expectedSwg.name);
+      assert.equal(parsed.description, expectedSwg.description);
+      assert.deepEqual(parsed.terrain, expectedSwg.terrain);
+      assert.equal(parsed.landmarks.length, expectedSwg.landmarks.length);
+      assert.equal(parsed.actors.length, expectedSwg.actors.length);
+    }
+
+    // 3. SPG
+    const spg = structuredClone(GAME_TEMPLATES[0]);
+    spg.pitch = text;
+    const expectedSpg = sanitizeGameGenome(spg, spg.name);
+    const spgWire = encodeSpgWire(spg);
+    assert.ok(!spgWire.includes('`'), `Encoded SPG-Wire must escape backticks: ${spgWire}`);
+    for (const candidate of [spgWire, `\`\`\`spg-wire\n${spgWire}\n\`\`\``, `\`\`\`spg-wire\r\n${spgWire.replace(/\n/g, '\r\n')}\r\n\`\`\``]) {
+      const validated = assertValidSpgWireOutput(candidate);
+      assert.equal(validated, spgWire);
+      const parsed = parseSpgWire(validated, expectedSpg.name);
+      assert.equal(parsed.pitch, expectedSpg.pitch);
+      assert.deepEqual(parsed.arena, expectedSpg.arena);
+      assert.equal(parsed.props.length, expectedSpg.props.length);
+    }
+
+    // 4. ECS
+    const ecs = structuredClone(ECS_GAME_CARTRIDGES[0]);
+    ecs.controlsHint = text;
+    const expectedEcs = sanitizeEcsGenome(ecs, ecs.name);
+    const ecsWire = encodeEcsWire(ecs);
+    assert.ok(!ecsWire.includes('`'), `Encoded ECS-Wire must escape backticks: ${ecsWire}`);
+    for (const candidate of [ecsWire, `\`\`\`ecs-wire\n${ecsWire}\n\`\`\``, `\`\`\`ecs-wire\r\n${ecsWire.replace(/\n/g, '\r\n')}\r\n\`\`\``]) {
+      const validated = assertValidEcsWireOutput(candidate);
+      assert.equal(validated, ecsWire);
+      const parsed = parseEcsWire(validated, expectedEcs.name);
+      assert.equal(parsed.controlsHint, expectedEcs.controlsHint);
+      assert.deepEqual(parsed.world, expectedEcs.world);
+      assert.equal(parsed.archetypes.length, expectedEcs.archetypes.length);
+      assert.equal(parsed.spawners.length, expectedEcs.spawners.length);
+      assert.equal(parsed.rules.length, expectedEcs.rules.length);
+    }
+  }
+
+  // Raw unescaped LLM output with inline and trailing triple backticks inside outer fences
+  const rawFencedSmg = [
+    '```smg-wire',
+    '#Backtick Lantern|Prop|0.2,-0.1|Inline ```glow``` trailing ```',
+    'P:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H',
+    '```',
+  ].join('\n');
+  const validatedRawSmg = assertValidSmgWireOutput(rawFencedSmg);
+  const parsedRawSmg = parseSmgWire(validatedRawSmg, 'Backtick Lantern');
+  assert.equal(parsedRawSmg.description, 'Inline ```glow``` trailing ```');
+  assert.equal(parsedRawSmg.parts.length, 1);
 });
