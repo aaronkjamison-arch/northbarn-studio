@@ -1078,13 +1078,12 @@ export function JarvisSideSnapDock({
                       <span className="text-[11px] text-[var(--color-ink-primary)] truncate">
                         {df.name}
                       </span>
-                      <button
-                        type="button"
+                      <CompactPillButton
                         onClick={() => onImportDriveFileToVault(df)}
-                        className="px-2 py-1 rounded bg-[var(--color-accent-container)] text-[#09090B] text-[10px] font-bold shrink-0"
+                        className="rounded bg-[var(--color-accent-container)] text-[#09090B] text-[10px] font-bold shrink-0"
                       >
                         + Vault
-                      </button>
+                      </CompactPillButton>
                     </div>
                   ))}
                 </div>
@@ -1306,7 +1305,7 @@ export function JarvisSideSnapDock({
                       onChange={(e) =>
                         onUpdateTeaMix({ [stem.key]: Number(e.target.value) })
                       }
-                      className="w-full accent-[#F59E0B]"
+                      className="studio-slider w-full accent-[#F59E0B]"
                     />
                     <span className="text-right font-mono text-[11px] text-[var(--color-accent-sky)] tabular-nums">
                       {isMuted
@@ -1348,7 +1347,7 @@ export function JarvisSideSnapDock({
                   onChange={(e) =>
                     onUpdateTeaMix({ lookAheadMs: Number(e.target.value) })
                   }
-                  className="w-full accent-[#38BDF8]"
+                  className="studio-slider w-full accent-[#38BDF8]"
                 />
                 <span className="text-right font-mono text-[11px] text-[var(--color-accent-sky)] tabular-nums">
                   {room.teaMix.lookAheadMs}ms
