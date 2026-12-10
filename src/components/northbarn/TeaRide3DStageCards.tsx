@@ -581,7 +581,7 @@ export function TeaRide3DStageCards({
   // Initialize single shared Three.js 3D WebGL stage once on mount
   useEffect(() => {
     const canvas = masterCanvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !stageConfig) return;
     const ctrl = createTeaRide3DStageController(canvas, {
       stageConfig,
       customActorGenome,
@@ -625,7 +625,7 @@ export function TeaRide3DStageCards({
   // Sync per-actor rigged .GLB slots & custom sculpted rig into the Three.js stage and refresh 12-beat snaps
   useEffect(() => {
     const ctrl = controllerRef.current;
-    if (!ctrl) return;
+    if (!ctrl || !stageConfig) return;
     if (shouldSkipInitialCastSync(skipInitialCastSyncRef)) {
       return;
     }

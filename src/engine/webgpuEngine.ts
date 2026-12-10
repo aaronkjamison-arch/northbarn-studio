@@ -61,6 +61,7 @@ export interface WgslRelaxResult {
   elapsedMs: number;
   vertexCount: number;
   rmsDisplacement: number;
+  fallbackReason?: string;
 }
 
 export interface CsrAdjacency {
@@ -277,7 +278,8 @@ export async function probeWebGpuHardware(
       recommendedBackend: hardwareAccelerated ? 'webgpu' : 'webgl2',
       requiredLimits,
     };
-  } catch {
+  } catch (err) {
+    const fallbackReason = formatWebGpuInitFallbackReason(err);
     return {
       supported: false,
       hardwareAccelerated: false,
@@ -288,6 +290,7 @@ export async function probeWebGpuHardware(
       features: [],
       recommendedBackend: 'webgl2',
       requiredLimits: {},
+      fallbackReason,
     };
   }
 }
@@ -506,6 +509,7 @@ export async function runWgslTaubinMeshRelax(
   }
 
   const csr = buildVertexCsrAdjacency(vertexCount, indices);
+  let fallbackReason: string | undefined;
 
   if (!options.preferCpuFallback && typeof navigator !== 'undefined') {
     const nav = navigator as unknown as NavigatorWithGpu;
@@ -528,9 +532,12 @@ export async function runWgslTaubinMeshRelax(
           device = await adapter.requestDevice({ requiredLimits });
 
           let unexpectedLoss = false;
+          let deviceLostMessage = '';
           device.lost.then((info) => {
             if (info.reason === 'unknown') {
               unexpectedLoss = true;
+              deviceLostMessage =
+                typeof info.message === 'string' ? info.message.trim() : '';
             }
           });
 
@@ -667,8 +674,11 @@ export async function runWgslTaubinMeshRelax(
               ),
             };
           }
+          fallbackReason =
+            deviceLostMessage || 'WebGPU device lost during WGSL Taubin relax';
         }
-      } catch {
+      } catch (err) {
+        fallbackReason = formatWebGpuInitFallbackReason(err);
         try {
           device?.destroy();
         } catch {
@@ -687,6 +697,7 @@ export async function runWgslTaubinMeshRelax(
     rmsDisplacement: Number(
       computeRmsDisplacement(positions, cpuOut).toFixed(5)
     ),
+    ...(fallbackReason ? { fallbackReason } : {}),
   };
 }
 

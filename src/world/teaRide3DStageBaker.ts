@@ -5,7 +5,6 @@ import type { SemanticGenome } from '../engine/semanticGenome';
 import type { FilmSceneBlockCard } from '../hub/northBarnStudioStore';
 import { createFusedDepthNormalAovMaterial } from './beatFx3D';
 import {
-  DEFAULT_CINEMA_STAGE_CONFIG,
   type CinemaStageConfig,
   type StageCastMark,
 } from './cinemaStageStudio';
@@ -45,10 +44,125 @@ export interface RecordedBeatControlVideo {
 }
 
 export interface TeaRide3DStageCastInputs {
-  stageConfig?: CinemaStageConfig;
+  stageConfig: CinemaStageConfig;
   customActorGenome?: SemanticGenome | null;
   importedGlb?: ImportedGlbAsset | null;
   markGlbSlots?: Record<string, ImportedGlbAsset>;
+}
+
+export function requireStageConfigForBeat(
+  stageConfig: CinemaStageConfig | undefined,
+  beatScene: Pick<FilmSceneBlockCard, 'beatNumber' | 'sceneKey'>
+): CinemaStageConfig {
+  if (!stageConfig) {
+    throw new Error(
+      `Missing stageConfig in TeaRide3DStageCastInputs for Beat ${beatScene.beatNumber} ("${beatScene.sceneKey}").`
+    );
+  }
+  return stageConfig;
+}
+
+export interface BeatAovVideoCaptureRuntime {
+  scene3D: {
+    background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
+    overrideMaterial: THREE.Material | null;
+  };
+  camera: {
+    aspect: number;
+    fov: number;
+    updateProjectionMatrix: () => void;
+  };
+  aovOverrideMat: THREE.Material;
+  recorder: {
+    state: string;
+    start: () => void;
+    stop: () => void;
+  };
+  stoppedPromise: Promise<Blob>;
+  isDisposed: () => boolean;
+  isVertical: boolean;
+  targetFov: number;
+  totalFrames: number;
+  fps: number;
+  beatScene: FilmSceneBlockCard;
+  renderFrame: (railT: number, worldSec: number) => void;
+  drawMasterNow: () => void;
+  waitFrame: (delayMs: number) => Promise<void>;
+  onProgress?: (pct: number) => void;
+}
+
+export async function runBeatAovControlVideoCapture(
+  rt: BeatAovVideoCaptureRuntime
+): Promise<{ blob: Blob; renderedFrames: number }> {
+  const savedBg = rt.scene3D.background;
+  const origAspect = rt.camera.aspect;
+  let renderedFrames = 0;
+  let aborted = false;
+
+  try {
+    rt.camera.aspect = rt.isVertical ? 9 / 16 : 16 / 9;
+
+    rt.recorder.start();
+    const frameIntervalMs = Math.round(1000 / rt.fps);
+
+    for (let f = 0; f < rt.totalFrames; f++) {
+      if (rt.isDisposed()) {
+        aborted = true;
+        break;
+      }
+      const u = rt.totalFrames <= 1 ? 0.5 : f / (rt.totalFrames - 1);
+      // Lock exactly to [0.02 .. 0.98] matching Start-of-Scene and End-of-Scene anchor frames!
+      const railT = 0.02 + u * 0.96;
+      const worldSec =
+        rt.beatScene.startSec +
+        u * Math.max(1, rt.beatScene.endSec - rt.beatScene.startSec);
+
+      rt.scene3D.background = new THREE.Color(0x141414);
+      rt.scene3D.overrideMaterial = rt.aovOverrideMat;
+      rt.camera.fov = rt.targetFov;
+      rt.camera.updateProjectionMatrix();
+      rt.renderFrame(railT, worldSec);
+
+      renderedFrames += 1;
+      rt.onProgress?.(Math.round((renderedFrames / rt.totalFrames) * 100));
+
+      await rt.waitFrame(frameIntervalMs);
+    }
+
+    if (rt.isDisposed() || renderedFrames < rt.totalFrames) {
+      aborted = true;
+    }
+
+    if (aborted) {
+      if (rt.recorder.state !== 'inactive') {
+        rt.recorder.stop();
+      }
+      throw new Error(
+        `Aborted AOV control_video capture for Beat ${rt.beatScene.beatNumber}: rendered ${renderedFrames} of ${rt.totalFrames} frames before stage disposal.`
+      );
+    }
+
+    if (rt.recorder.state !== 'inactive') {
+      rt.recorder.stop();
+    }
+    const blob = await rt.stoppedPromise;
+    return { blob, renderedFrames };
+  } finally {
+    if (rt.recorder.state !== 'inactive') {
+      try {
+        rt.recorder.stop();
+      } catch {
+        // ignore stop failure during teardown
+      }
+    }
+    rt.scene3D.overrideMaterial = null;
+    rt.scene3D.background = savedBg;
+    rt.camera.aspect = origAspect;
+    rt.camera.updateProjectionMatrix();
+    if (!rt.isDisposed()) {
+      rt.drawMasterNow();
+    }
+  }
 }
 
 const FLAT_STAGE_GRID: HeightfieldGrid = {
@@ -727,7 +841,7 @@ export function createTeaRide3DStageController(
   let renderDirty = false;
 
   const ensureCastForBeat = (beatScene: FilmSceneBlockCard, force = false) => {
-    const baseCfg = castInputs.stageConfig ?? DEFAULT_CINEMA_STAGE_CONFIG;
+    const baseCfg = requireStageConfigForBeat(castInputs.stageConfig, beatScene);
     const glbKeys = Object.keys(castInputs.markGlbSlots ?? {})
       .sort()
       .map((k) => `${k}:${castInputs.markGlbSlots?.[k]?.filename ?? ''}`)
@@ -983,44 +1097,30 @@ export function createTeaRide3DStageController(
       };
     });
 
-    const savedBg = scene3D.background;
-    const origAspect = camera.aspect;
-    camera.aspect = isVertical ? 9 / 16 : 16 / 9;
-
-    recorder.start();
-    const frameIntervalMs = Math.round(1000 / fps);
-
-    for (let f = 0; f < totalFrames; f++) {
-      if (disposed) break;
-      const u = totalFrames <= 1 ? 0.5 : f / (totalFrames - 1);
-      // Lock exactly to [0.02 .. 0.98] matching Start-of-Scene and End-of-Scene anchor frames!
-      const railT = 0.02 + u * 0.96;
-      const worldSec =
-        beatScene.startSec + u * Math.max(1, beatScene.endSec - beatScene.startSec);
-
-      scene3D.background = new THREE.Color(0x141414);
-      scene3D.overrideMaterial = aovOverrideMat;
-      applyScenePoseImmediate(beatScene, railT, worldSec, bpm);
-      camera.fov = targetFov;
-      camera.updateProjectionMatrix();
-      renderer.render(scene3D, camera);
-
-      recCtx.drawImage(renderer.domElement, 0, 0, recW, recH);
-      opts?.onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
-
-      await new Promise<void>((r) => window.setTimeout(r, frameIntervalMs));
-    }
-
-    if (recorder.state !== 'inactive') {
-      recorder.stop();
-    }
-    const blob = await stoppedPromise;
-
-    scene3D.overrideMaterial = null;
-    scene3D.background = savedBg;
-    camera.aspect = origAspect;
-    camera.updateProjectionMatrix();
-    drawMasterNow();
+    const { blob, renderedFrames } = await runBeatAovControlVideoCapture({
+      scene3D,
+      camera,
+      aovOverrideMat,
+      recorder,
+      stoppedPromise,
+      isDisposed: () => disposed,
+      isVertical,
+      targetFov,
+      totalFrames,
+      fps,
+      beatScene,
+      renderFrame: (railT, worldSec) => {
+        applyScenePoseImmediate(beatScene, railT, worldSec, bpm);
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+        renderer.render(scene3D, camera);
+        recCtx.drawImage(renderer.domElement, 0, 0, recW, recH);
+      },
+      drawMasterNow,
+      waitFrame: (delayMs) =>
+        new Promise<void>((r) => window.setTimeout(r, delayMs)),
+      onProgress: opts?.onProgress,
+    });
 
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -1058,7 +1158,7 @@ export function createTeaRide3DStageController(
       filename,
       durationSec,
       fps,
-      frameCount: totalFrames,
+      frameCount: renderedFrames,
       byteLength: blob.size,
     };
   };

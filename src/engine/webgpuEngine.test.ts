@@ -136,3 +136,167 @@ test('StudioViewport re-populates scene groups on WebGPU fallback and guards asy
   assert.match(viewportSrc, /disposeModelGroupChildren\(modelGroup\)/);
   assert.match(viewportSrc, /disposeOwnedGroupChildren\(physicsGroup\)/);
 });
+
+test('probeWebGpuHardware records fallbackReason when requestAdapter throws', async () => {
+  const origDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: {
+        gpu: {
+          async requestAdapter() {
+            throw new Error('GPU adapter blocked by sandbox policy');
+          },
+        },
+      },
+    });
+
+    const report = await probeWebGpuHardware(false);
+    assert.equal(report.supported, false);
+    assert.equal(report.recommendedBackend, 'webgl2');
+    assert.equal(
+      report.fallbackReason,
+      'GPU adapter blocked by sandbox policy'
+    );
+  } finally {
+    if (origDescriptor) {
+      Object.defineProperty(globalThis, 'navigator', origDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'navigator');
+    }
+  }
+});
+
+test('runWgslTaubinMeshRelax records fallbackReason on catch and device loss, but omits it for preferCpuFallback', async () => {
+  const positions = new Float32Array([
+    0, 0, 0,
+    1, 0, 0,
+    1, 1, 0,
+    0, 1, 0,
+  ]);
+  const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
+  const origDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  try {
+    // 1. Adapter/device error populates fallbackReason
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: {
+        gpu: {
+          async requestAdapter() {
+            throw new Error('WGSL compute pipeline OOM');
+          },
+        },
+      },
+    });
+
+    const catchResult = await runWgslTaubinMeshRelax(positions, indices, {
+      iterations: 1,
+    });
+    assert.equal(catchResult.executedOn, 'cpu-fallback');
+    assert.equal(catchResult.fallbackReason, 'WGSL compute pipeline OOM');
+
+    // 2. Explicit preferCpuFallback: true must NOT populate an error fallbackReason
+    const intentionalCpuResult = await runWgslTaubinMeshRelax(
+      positions,
+      indices,
+      {
+        iterations: 1,
+        preferCpuFallback: true,
+      }
+    );
+    assert.equal(intentionalCpuResult.executedOn, 'cpu-fallback');
+    assert.equal(intentionalCpuResult.fallbackReason, undefined);
+
+    // 3. Unexpected device.lost during GPU execution populates fallbackReason
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: {
+        gpu: {
+          async requestAdapter() {
+            return {
+              isFallbackAdapter: false,
+              limits: {
+                maxBufferSize: 256 * 1024 * 1024,
+                maxStorageBufferBindingSize: 128 * 1024 * 1024,
+                maxComputeInvocationsPerWorkgroup: 256,
+              },
+              async requestDevice() {
+                const backing = new Float32Array(positions).buffer;
+                return {
+                  lost: Promise.resolve({
+                    reason: 'unknown',
+                    message: 'WebGPU device lost (TDR reset)',
+                  }),
+                  destroy() {},
+                  createBuffer() {
+                    return {
+                      destroy() {},
+                      async mapAsync() {},
+                      getMappedRange() {
+                        return backing;
+                      },
+                      unmap() {},
+                    };
+                  },
+                  createShaderModule() {
+                    return {};
+                  },
+                  createComputePipeline() {
+                    return {
+                      getBindGroupLayout() {
+                        return {};
+                      },
+                    };
+                  },
+                  createBindGroup() {
+                    return {};
+                  },
+                  createCommandEncoder() {
+                    return {
+                      beginComputePass() {
+                        return {
+                          setPipeline() {},
+                          setBindGroup() {},
+                          dispatchWorkgroups() {},
+                          end() {},
+                        };
+                      },
+                      copyBufferToBuffer() {},
+                      finish() {
+                        return {};
+                      },
+                    };
+                  },
+                  queue: {
+                    writeBuffer() {},
+                    submit() {},
+                  },
+                };
+              },
+            };
+          },
+        },
+      },
+    });
+
+    const lostResult = await runWgslTaubinMeshRelax(positions, indices, {
+      iterations: 1,
+    });
+    assert.equal(lostResult.executedOn, 'cpu-fallback');
+    assert.equal(
+      lostResult.fallbackReason,
+      'WebGPU device lost (TDR reset)'
+    );
+  } finally {
+    if (origDescriptor) {
+      Object.defineProperty(globalThis, 'navigator', origDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'navigator');
+    }
+  }
+});
+

@@ -414,3 +414,70 @@ test('buildWan22ShotPackManifest sanitizes out-of-range, negative, and NaN bpm/i
   assert.equal(validateWan22ShotPackV2(parsedLow).valid, true);
 });
 
+test('cinemaStageStudio fails closed on unknown room, formation, excess marks, and Beat FX presets', () => {
+  assert.throws(
+    () => getIndoorRoomPreset('nonexistent_room' as unknown as 'recording_loft'),
+    /Unknown indoor room preset "nonexistent_room"/i
+  );
+
+  assert.throws(
+    () =>
+      applyBlockingFormationPreset(
+        DEFAULT_STAGE_CAST_MARKS,
+        'nonexistent_formation' as unknown as 'band_triangle',
+        'indoor_room',
+        'recording_loft'
+      ),
+    /Unknown blocking formation preset "nonexistent_formation"/i
+  );
+
+  assert.throws(
+    () =>
+      applyBlockingFormationPreset(
+        DEFAULT_STAGE_CAST_MARKS,
+        'toString' as unknown as 'band_triangle',
+        'indoor_room',
+        'recording_loft'
+      ),
+    /Unknown blocking formation preset "toString"/i
+  );
+
+  const fiveMarks = [
+    ...DEFAULT_STAGE_CAST_MARKS,
+    { ...DEFAULT_STAGE_CAST_MARKS[0]!, id: 'extra_mark_5', roleLabel: 'Extra' },
+  ];
+  assert.throws(
+    () =>
+      applyBlockingFormationPreset(
+        fiveMarks,
+        'band_triangle',
+        'indoor_room',
+        'recording_loft'
+      ),
+    /supports at most 4 stage marks \(received 5\)/i
+  );
+
+  assert.throws(
+    () =>
+      buildWan22ShotPackManifest({
+        world: WORLD_ARCHETYPES[0]!,
+        stage: {
+          ...DEFAULT_CINEMA_STAGE_CONFIG,
+          beatFx: {
+            ...DEFAULT_CINEMA_STAGE_CONFIG.beatFx,
+            preset: 'laser_strobe' as unknown as 'off',
+          },
+        },
+        rigMode: 'orbit',
+        focalLengthMm: 35,
+        sculptLabel: 'Hero Rig',
+        startFrameDataUrl: 'data:image/png;base64,START',
+        midFrameDataUrl: 'data:image/png;base64,MID',
+        endFrameDataUrl: 'data:image/png;base64,END',
+        aovDepthNormalDataUrl: 'data:image/png;base64,AOV',
+      }),
+    /Unknown Beat FX preset "laser_strobe"/i
+  );
+});
+
+
