@@ -278,4 +278,289 @@ test('Surface Nets dense fallback handles degenerate zero-length capsules and ex
   assert.ok(taperMesh.indices.length > 100, 'Extreme taper with harmonic eigen-field meshes cleanly');
 });
 
+function assertWatertightUnitNormalsAndOutwardWinding(
+  mesh: { positions: Float32Array; normals: Float32Array; indices: Uint32Array },
+  label: string
+): void {
+  assert.ok(mesh.positions.length > 0 && mesh.indices.length > 0, `${label} non-empty`);
+  assert.equal(mesh.positions.length, mesh.normals.length, `${label} positions/normals length match`);
+
+  const edgeCounts = new Map<string, number>();
+  let signedVolume6 = 0;
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const a = mesh.indices[i];
+    const b = mesh.indices[i + 1];
+    const c = mesh.indices[i + 2];
+    const tri = [a, b, c];
+    for (let e = 0; e < 3; e++) {
+      const u = tri[e];
+      const v = tri[(e + 1) % 3];
+      const key = u < v ? `${u}:${v}` : `${v}:${u}`;
+      edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + 1);
+    }
+
+    const a3 = a * 3;
+    const b3 = b * 3;
+    const c3 = c * 3;
+    const ax = mesh.positions[a3];
+    const ay = mesh.positions[a3 + 1];
+    const az = mesh.positions[a3 + 2];
+    const bx = mesh.positions[b3];
+    const by = mesh.positions[b3 + 1];
+    const bz = mesh.positions[b3 + 2];
+    const cx = mesh.positions[c3];
+    const cy = mesh.positions[c3 + 1];
+    const cz = mesh.positions[c3 + 2];
+    signedVolume6 +=
+      ax * (by * cz - bz * cy) +
+      ay * (bz * cx - bx * cz) +
+      az * (bx * cy - by * cx);
+  }
+
+  let openBoundaryEdges = 0;
+  for (const count of edgeCounts.values()) {
+    if (count % 2 !== 0) openBoundaryEdges++;
+  }
+  assert.equal(
+    openBoundaryEdges,
+    0,
+    `${label} must be watertight with 0 open boundary edges (got ${openBoundaryEdges})`
+  );
+  assert.ok(
+    signedVolume6 > 0,
+    `${label} must have outward triangle winding (signedVolume6=${signedVolume6})`
+  );
+
+  for (let i = 0; i < mesh.normals.length; i += 3) {
+    const nx = mesh.normals[i];
+    const ny = mesh.normals[i + 1];
+    const nz = mesh.normals[i + 2];
+    assert.ok(
+      Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz),
+      `${label} normal at ${i / 3} must be finite`
+    );
+    const len = Math.hypot(nx, ny, nz);
+    assert.ok(
+      Math.abs(len - 1) < 1e-3,
+      `${label} normal at ${i / 3} should be unit-length (got ${len})`
+    );
+  }
+}
+
+test('Surface Nets mirrors X-symmetric parts when cutters are centered at x=0 or mirrored', () => {
+  const genome = sanitizeGenome({
+    name: 'Symmetric Cutter Test',
+    parts: [
+      {
+        id: 'pod',
+        name: 'Pod',
+        role: 'armor',
+        mirrorX: true,
+        topology: 'sdf_smooth',
+        blendSmoothness: 0.08,
+        nodes: [
+          { id: 'p0', pos: [0.45, 0.3, 0], radius: 0.24 },
+          { id: 'p1', pos: [0.45, 1.1, 0], radius: 0.22 },
+        ],
+      },
+      {
+        id: 'center_cut',
+        name: 'Center Cut',
+        role: 'core',
+        mirrorX: false,
+        topology: 'sdf_smooth',
+        booleanOp: 'subtract',
+        blendSmoothness: 0.05,
+        nodes: [
+          { id: 'cc0', pos: [0, 0.7, -0.4], radius: 0.16 },
+          { id: 'cc1', pos: [0, 0.7, 0.4], radius: 0.16 },
+        ],
+      },
+      {
+        id: 'paired_cut',
+        name: 'Paired Cut',
+        role: 'core',
+        mirrorX: true,
+        topology: 'sdf_smooth',
+        booleanOp: 'subtract',
+        blendSmoothness: 0.05,
+        nodes: [
+          { id: 'pc0', pos: [0.45, 0.7, -0.35], radius: 0.12 },
+          { id: 'pc1', pos: [0.45, 0.7, 0.35], radius: 0.12 },
+        ],
+      },
+    ],
+  });
+
+  const compiled = compileSemanticGenome(
+    genome,
+    { ...DEFAULT_LATENT_MODULATORS, harmonicAmp: 0 },
+    'hybrid'
+  );
+  const right = compiled.parts.find((p) => p.instanceId === 'pod');
+  const left = compiled.parts.find((p) => p.instanceId === 'pod_mirror');
+  assert.ok(right && left, 'Both mirrored pod instances must exist');
+  assert.equal(right.vertexCount, left.vertexCount, 'Mirrored Surface Nets parts share vertex count');
+  assert.equal(right.triangleCount, left.triangleCount, 'Mirrored Surface Nets parts share triangle count');
+
+  for (let i = 0; i < right.positions.length; i += 3) {
+    assert.ok(Math.abs(right.positions[i] + left.positions[i]) < 1e-6, 'X position is exact mirror');
+    assert.ok(Math.abs(right.positions[i + 1] - left.positions[i + 1]) < 1e-6, 'Y position matches');
+    assert.ok(Math.abs(right.positions[i + 2] - left.positions[i + 2]) < 1e-6, 'Z position matches');
+    assert.ok(Math.abs(right.normals[i] + left.normals[i]) < 1e-6, 'X normal is exact mirror');
+    assert.ok(Math.abs(right.normals[i + 1] - left.normals[i + 1]) < 1e-6, 'Y normal matches');
+    assert.ok(Math.abs(right.normals[i + 2] - left.normals[i + 2]) < 1e-6, 'Z normal matches');
+  }
+
+  assertWatertightUnitNormalsAndOutwardWinding(right, 'Symmetric pod (R)');
+  assertWatertightUnitNormalsAndOutwardWinding(left, 'Symmetric pod (L)');
+});
+
+test('Surface Nets bypasses X-mirroring when any cutter is asymmetric', () => {
+  const genome = sanitizeGenome({
+    name: 'Asymmetric Cutter Test',
+    parts: [
+      {
+        id: 'wing_block',
+        name: 'Wing Block',
+        role: 'armor',
+        mirrorX: true,
+        topology: 'sdf_smooth',
+        blendSmoothness: 0.08,
+        nodes: [
+          { id: 'w0', pos: [0.55, 0.3, 0], radius: 0.25 },
+          { id: 'w1', pos: [0.55, 1.1, 0], radius: 0.25 },
+        ],
+      },
+      {
+        id: 'asym_cut',
+        name: 'Asymmetric Cut',
+        role: 'core',
+        mirrorX: false,
+        topology: 'sdf_smooth',
+        booleanOp: 'subtract',
+        blendSmoothness: 0.05,
+        nodes: [
+          { id: 'ac0', pos: [0.55, 0.7, -0.4], radius: 0.16 },
+          { id: 'ac1', pos: [0.55, 0.7, 0.4], radius: 0.16 },
+        ],
+      },
+    ],
+  });
+
+  const compiled = compileSemanticGenome(
+    genome,
+    { ...DEFAULT_LATENT_MODULATORS, harmonicAmp: 0 },
+    'sdf_smooth'
+  );
+  const right = compiled.parts.find((p) => p.instanceId === 'wing_block');
+  const left = compiled.parts.find((p) => p.instanceId === 'wing_block_mirror');
+  assert.ok(right && left, 'Both wing instances must exist');
+  assert.notEqual(
+    right.triangleCount,
+    left.triangleCount,
+    'Asymmetric cutter must carve only the intersected +X side and bypass X-mirroring'
+  );
+  assertWatertightUnitNormalsAndOutwardWinding(right, 'Asymmetric carved pod (R)');
+  assertWatertightUnitNormalsAndOutwardWinding(left, 'Asymmetric uncarved pod (L)');
+});
+
+test('Surface Nets bypasses X-mirroring when harmonicAmp enables odd-X eigen-field', () => {
+  const genome = sanitizeGenome({
+    name: 'Eigen Symmetry Bypass Test',
+    parts: [
+      {
+        id: 'flank',
+        name: 'Flank',
+        role: 'armor',
+        mirrorX: true,
+        topology: 'sdf_smooth',
+        blendSmoothness: 0.08,
+        nodes: [
+          { id: 'f0', pos: [0.5, 0.25, 0], radius: 0.24 },
+          { id: 'f1', pos: [0.5, 1.05, 0], radius: 0.22 },
+        ],
+      },
+    ],
+  });
+
+  const compiled = compileSemanticGenome(
+    genome,
+    { ...DEFAULT_LATENT_MODULATORS, harmonicAmp: 0.8 },
+    'sdf_smooth'
+  );
+  const right = compiled.parts.find((p) => p.instanceId === 'flank');
+  const left = compiled.parts.find((p) => p.instanceId === 'flank_mirror');
+  assert.ok(right && left, 'Both eigen-displaced flank instances must exist');
+
+  let differsFromMirror = right.vertexCount !== left.vertexCount;
+  if (!differsFromMirror) {
+    for (let i = 0; i < right.positions.length; i += 3) {
+      if (
+        Math.abs(right.positions[i] + left.positions[i]) > 1e-3 ||
+        Math.abs(right.positions[i + 1] - left.positions[i + 1]) > 1e-3 ||
+        Math.abs(right.positions[i + 2] - left.positions[i + 2]) > 1e-3
+      ) {
+        differsFromMirror = true;
+        break;
+      }
+    }
+  }
+  assert.ok(
+    differsFromMirror,
+    'Non-zero harmonicAmp (hasEigen) must bypass X-mirroring because sin(14x) is odd in X'
+  );
+  assertWatertightUnitNormalsAndOutwardWinding(right, 'Eigen flank (R)');
+  assertWatertightUnitNormalsAndOutwardWinding(left, 'Eigen flank (L)');
+});
+
+test('Surface Nets block-center caching handles odd-span grids with watertight outward meshes and unit normals', () => {
+  const nodes = [
+    { id: 'o0', pos: [0, 0.2, 0] as [number, number, number], radius: 0.22, aspect: 1.15 },
+    { id: 'o1', pos: [0.12, 0.78, -0.06] as [number, number, number], radius: 0.18, aspect: 0.9 },
+  ];
+  for (const res of [13, 15, 17, 19, 21]) {
+    const mesh = compileSurfaceNetsPart(
+      nodes,
+      [[0, 1]],
+      0.08,
+      DEFAULT_LATENT_MODULATORS,
+      1,
+      0,
+      res
+    );
+    assertWatertightUnitNormalsAndOutwardWinding(mesh, `Odd-span grid res=${res}`);
+  }
+});
+
+test('all 6 seed archetypes preserve determinism, watertightness, outward winding, and unit normals', () => {
+  for (const arch of SEED_ARCHETYPES) {
+    const hybridA = compileSemanticGenome(arch, DEFAULT_LATENT_MODULATORS, 'hybrid');
+    const hybridB = compileSemanticGenome(arch, DEFAULT_LATENT_MODULATORS, 'hybrid');
+    assert.equal(hybridA.parts.length, hybridB.parts.length, `${arch.id} deterministic part count`);
+    for (let p = 0; p < hybridA.parts.length; p++) {
+      assert.deepEqual(
+        hybridA.parts[p].positions,
+        hybridB.parts[p].positions,
+        `${arch.id} part ${p} deterministic positions`
+      );
+      assert.deepEqual(
+        hybridA.parts[p].normals,
+        hybridB.parts[p].normals,
+        `${arch.id} part ${p} deterministic normals`
+      );
+      assert.deepEqual(
+        hybridA.parts[p].indices,
+        hybridB.parts[p].indices,
+        `${arch.id} part ${p} deterministic indices`
+      );
+    }
+
+    const sdfCompiled = compileSemanticGenome(arch, DEFAULT_LATENT_MODULATORS, 'sdf_smooth');
+    for (const part of sdfCompiled.parts) {
+      assertWatertightUnitNormalsAndOutwardWinding(part, `${arch.id}:${part.instanceId}`);
+    }
+  }
+});
+
 

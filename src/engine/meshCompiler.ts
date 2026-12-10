@@ -1176,6 +1176,7 @@ function placeSurfaceNetsCellVertex(
   cellStamp: Uint32Array,
   stamp: number,
   vertPos: number[],
+  vertGrad: number[],
   activeCells: number[]
 ): void {
   const baseIdx = ix + nx * iy + strideZ * iz;
@@ -1236,11 +1237,42 @@ function placeSurfaceNetsCellVertex(
     cellVert[baseIdx] = vid;
     cellStamp[baseIdx] = stamp;
     const invHits = 1 / hits;
+    const u = sumX * invHits;
+    const v = sumY * invHits;
+    const w = sumZ * invHits;
     vertPos.push(
-      minX + (ix + sumX * invHits) * dx,
-      minY + (iy + sumY * invHits) * dy,
-      minZ + (iz + sumZ * invHits) * dz
+      minX + (ix + u) * dx,
+      minY + (iy + v) * dy,
+      minZ + (iz + w) * dz
     );
+    const u1 = 1 - u;
+    const v1m = 1 - v;
+    const w1 = 1 - w;
+    const gx =
+      (v1m * w1 * (v1 - v0) +
+        v * w1 * (v3 - v2) +
+        v1m * w * (v5 - v4) +
+        v * w * (v7 - v6)) /
+      dx;
+    const gy =
+      (u1 * w1 * (v2 - v0) +
+        u * w1 * (v3 - v1) +
+        u1 * w * (v6 - v4) +
+        u * w * (v7 - v5)) /
+      dy;
+    const gz =
+      (u1 * v1m * (v4 - v0) +
+        u * v1m * (v5 - v1) +
+        u1 * v * (v6 - v2) +
+        u * v * (v7 - v3)) /
+      dz;
+    const gl = Math.sqrt(gx * gx + gy * gy + gz * gz);
+    if (gl > 1e-7) {
+      const invGl = 1 / gl;
+      vertGrad.push(gx * invGl, gy * invGl, gz * invGl);
+    } else {
+      vertGrad.push(0, 0, 0);
+    }
     if (ix >= 1 && iy >= 1 && iz >= 1) {
       activeCells.push(baseIdx);
     }
@@ -1379,6 +1411,7 @@ export function compileSurfaceNetsPart(
   const cellStamp = snCellStamp;
   const evalStamp = snEvalStamp;
   const vertPos: number[] = [];
+  const vertGrad: number[] = [];
   const activeCells: number[] = [];
 
   const xs = new Float32Array(nx);
@@ -1395,56 +1428,110 @@ export function compileSurfaceNetsPart(
 
     for (let bz = 0; bz < maxCellZ; bz += SURFACE_NETS_BLOCK_SIZE) {
       const bzEnd = Math.min(bz + SURFACE_NETS_BLOCK_SIZE, maxCellZ);
+      const spanZ = bzEnd - bz;
       const cz = (zs[bz] + zs[bzEnd]) * 0.5;
       const halfZ = (zs[bzEnd] - zs[bz]) * 0.5;
       for (let by = 0; by < maxCellY; by += SURFACE_NETS_BLOCK_SIZE) {
         const byEnd = Math.min(by + SURFACE_NETS_BLOCK_SIZE, maxCellY);
+        const spanY = byEnd - by;
         const cy = (ys[by] + ys[byEnd]) * 0.5;
         const halfY = (ys[byEnd] - ys[by]) * 0.5;
         for (let bx = 0; bx < maxCellX; bx += SURFACE_NETS_BLOCK_SIZE) {
           const bxEnd = Math.min(bx + SURFACE_NETS_BLOCK_SIZE, maxCellX);
+          const spanX = bxEnd - bx;
           const cx = (xs[bx] + xs[bxEnd]) * 0.5;
           const halfX = (xs[bxEnd] - xs[bx]) * 0.5;
           const blockHalfDiag = Math.sqrt(
             halfX * halfX + halfY * halfY + halfZ * halfZ
           );
-          const centerVal = evaluatePreparedSdf(
-            cx,
-            cy,
-            cz,
-            capsules,
-            effK,
-            hasEigen,
-            eigenAmp,
-            preparedCutters
-          );
+          let centerVal: number;
+          if (((spanX | spanY | spanZ) & 1) === 0) {
+            const midX = (bx + bxEnd) >> 1;
+            const midY = (by + byEnd) >> 1;
+            const midZ = (bz + bzEnd) >> 1;
+            const centerIdx = strideZ * midZ + nx * midY + midX;
+            if (evalStamp[centerIdx] === stamp) {
+              centerVal = field[centerIdx];
+            } else {
+              centerVal = evaluatePreparedSdf(
+                xs[midX],
+                ys[midY],
+                zs[midZ],
+                capsules,
+                effK,
+                hasEigen,
+                eigenAmp,
+                preparedCutters
+              );
+              field[centerIdx] = centerVal;
+              evalStamp[centerIdx] = stamp;
+            }
+          } else {
+            centerVal = evaluatePreparedSdf(
+              cx,
+              cy,
+              cz,
+              capsules,
+              effK,
+              hasEigen,
+              eigenAmp,
+              preparedCutters
+            );
+          }
           if (Math.abs(centerVal) > totalLipschitz * blockHalfDiag) {
             continue;
           }
 
           for (let sbz = bz; sbz < bzEnd; sbz += 2) {
             const sbzEnd = sbz + 2 < bzEnd ? sbz + 2 : bzEnd;
+            const subSpanZ = sbzEnd - sbz;
             const scz = (zs[sbz] + zs[sbzEnd]) * 0.5;
             const shz = (zs[sbzEnd] - zs[sbz]) * 0.5;
             for (let sby = by; sby < byEnd; sby += 2) {
               const sbyEnd = sby + 2 < byEnd ? sby + 2 : byEnd;
+              const subSpanY = sbyEnd - sby;
               const scy = (ys[sby] + ys[sbyEnd]) * 0.5;
               const shy = (ys[sbyEnd] - ys[sby]) * 0.5;
               for (let sbx = bx; sbx < bxEnd; sbx += 2) {
                 const sbxEnd = sbx + 2 < bxEnd ? sbx + 2 : bxEnd;
+                const subSpanX = sbxEnd - sbx;
                 const scx = (xs[sbx] + xs[sbxEnd]) * 0.5;
                 const shx = (xs[sbxEnd] - xs[sbx]) * 0.5;
                 const subHalfDiag = Math.sqrt(shx * shx + shy * shy + shz * shz);
-                const subCenterVal = evaluatePreparedSdf(
-                  scx,
-                  scy,
-                  scz,
-                  capsules,
-                  effK,
-                  hasEigen,
-                  eigenAmp,
-                  preparedCutters
-                );
+                let subCenterVal: number;
+                if (((subSpanX | subSpanY | subSpanZ) & 1) === 0) {
+                  const smidX = (sbx + sbxEnd) >> 1;
+                  const smidY = (sby + sbyEnd) >> 1;
+                  const smidZ = (sbz + sbzEnd) >> 1;
+                  const subCenterIdx = strideZ * smidZ + nx * smidY + smidX;
+                  if (evalStamp[subCenterIdx] === stamp) {
+                    subCenterVal = field[subCenterIdx];
+                  } else {
+                    subCenterVal = evaluatePreparedSdf(
+                      xs[smidX],
+                      ys[smidY],
+                      zs[smidZ],
+                      capsules,
+                      effK,
+                      hasEigen,
+                      eigenAmp,
+                      preparedCutters
+                    );
+                    field[subCenterIdx] = subCenterVal;
+                    evalStamp[subCenterIdx] = stamp;
+                  }
+                } else {
+                  subCenterVal = evaluatePreparedSdf(
+                    scx,
+                    scy,
+                    scz,
+                    capsules,
+                    effK,
+                    hasEigen,
+                    eigenAmp,
+                    preparedCutters
+                  );
+                }
                 if (Math.abs(subCenterVal) > totalLipschitz * subHalfDiag) {
                   continue;
                 }
@@ -1494,6 +1581,7 @@ export function compileSurfaceNetsPart(
                         cellStamp,
                         stamp,
                         vertPos,
+                        vertGrad,
                         activeCells
                       );
                     }
@@ -1547,6 +1635,7 @@ export function compileSurfaceNetsPart(
             cellStamp,
             stamp,
             vertPos,
+            vertGrad,
             activeCells
           );
         }
@@ -1631,39 +1720,12 @@ export function compileSurfaceNetsPart(
     taubinSmoothStep(positions, indices, vCount, accum, deg, 0.32);
   }
 
-  const eps = Math.min(dx, dy, dz) * 0.45;
   const normals = new Float32Array(positions.length);
   const uvs = new Float32Array(vCount * 2);
   const invSpanX = 1 / Math.max(0.01, maxX - minX);
   const invSpanY = 1 / Math.max(0.01, maxY - minY);
-  // 4-point tetrahedral central difference (2nd-order accurate, 33% fewer SDF evals than 6-point)
-  for (let i = 0; i < vCount; i++) {
-    const i3 = i * 3;
-    const x = positions[i3];
-    const y = positions[i3 + 1];
-    const z = positions[i3 + 2];
-    const f0 = evaluatePreparedSdf(x + eps, y - eps, z - eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
-    const f1 = evaluatePreparedSdf(x - eps, y - eps, z + eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
-    const f2 = evaluatePreparedSdf(x - eps, y + eps, z - eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
-    const f3 = evaluatePreparedSdf(x + eps, y + eps, z + eps, capsules, effK, hasEigen, eigenAmp, preparedCutters);
-    const gx = f0 - f1 - f2 + f3;
-    const gy = -f0 - f1 + f2 + f3;
-    const gz = -f0 + f1 - f2 + f3;
-    const l = Math.sqrt(gx * gx + gy * gy + gz * gz);
-    if (l > 1e-7) {
-      const invL = 1 / l;
-      normals[i3] = gx * invL;
-      normals[i3 + 1] = gy * invL;
-      normals[i3 + 2] = gz * invL;
-    } else {
-      normals[i3] = 0;
-      normals[i3 + 1] = 1;
-      normals[i3 + 2] = 0;
-    }
-    uvs[i * 2] = (x - minX) * invSpanX;
-    uvs[i * 2 + 1] = (y - minY) * invSpanY;
-  }
 
+  // Orient triangles using cached-grid trilinear gradients and accumulate area-weighted face normals
   for (let i = 0; i < indices.length; i += 3) {
     const i0 = indices[i] * 3;
     const i1 = indices[i + 1] * 3;
@@ -1674,17 +1736,49 @@ export function compileSurfaceNetsPart(
     const e2x = positions[i2] - positions[i0];
     const e2y = positions[i2 + 1] - positions[i0 + 1];
     const e2z = positions[i2 + 2] - positions[i0 + 2];
-    const fnx = e1y * e2z - e1z * e2y;
-    const fny = e1z * e2x - e1x * e2z;
-    const fnz = e1x * e2y - e1y * e2x;
-    const avgNx = normals[i0] + normals[i1] + normals[i2];
-    const avgNy = normals[i0 + 1] + normals[i1 + 1] + normals[i2 + 1];
-    const avgNz = normals[i0 + 2] + normals[i1 + 2] + normals[i2 + 2];
-    if (fnx * avgNx + fny * avgNy + fnz * avgNz < 0) {
+    let fnx = e1y * e2z - e1z * e2y;
+    let fny = e1z * e2x - e1x * e2z;
+    let fnz = e1x * e2y - e1y * e2x;
+    const avgGx = vertGrad[i0] + vertGrad[i1] + vertGrad[i2];
+    const avgGy = vertGrad[i0 + 1] + vertGrad[i1 + 1] + vertGrad[i2 + 1];
+    const avgGz = vertGrad[i0 + 2] + vertGrad[i1 + 2] + vertGrad[i2 + 2];
+    if (fnx * avgGx + fny * avgGy + fnz * avgGz < 0) {
       const tmp = indices[i + 1];
       indices[i + 1] = indices[i + 2];
       indices[i + 2] = tmp;
+      fnx = -fnx;
+      fny = -fny;
+      fnz = -fnz;
     }
+    normals[i0] += fnx;
+    normals[i0 + 1] += fny;
+    normals[i0 + 2] += fnz;
+    normals[i1] += fnx;
+    normals[i1 + 1] += fny;
+    normals[i1 + 2] += fnz;
+    normals[i2] += fnx;
+    normals[i2 + 1] += fny;
+    normals[i2 + 2] += fnz;
+  }
+
+  for (let i = 0; i < vCount; i++) {
+    const i3 = i * 3;
+    const nxVal = normals[i3];
+    const nyVal = normals[i3 + 1];
+    const nzVal = normals[i3 + 2];
+    const l = Math.sqrt(nxVal * nxVal + nyVal * nyVal + nzVal * nzVal);
+    if (l > 1e-7) {
+      const invL = 1 / l;
+      normals[i3] = nxVal * invL;
+      normals[i3 + 1] = nyVal * invL;
+      normals[i3 + 2] = nzVal * invL;
+    } else {
+      normals[i3] = 0;
+      normals[i3 + 1] = 1;
+      normals[i3 + 2] = 0;
+    }
+    uvs[i * 2] = (positions[i3] - minX) * invSpanX;
+    uvs[i * 2 + 1] = (positions[i3 + 1] - minY) * invSpanY;
   }
 
   return { positions, normals, uvs, indices };
@@ -1730,6 +1824,24 @@ function getPartEdges(part: SemanticPart): [number, number][] {
     edges.push([i, i + 1]);
   }
   return edges;
+}
+
+function areCuttersXSymmetric(
+  subtractParts: SemanticPart[],
+  radialOrder: number
+): boolean {
+  if (radialOrder > 1) return false;
+  for (let i = 0; i < subtractParts.length; i++) {
+    const cutter = subtractParts[i];
+    if (cutter.nodes.length < 2) continue;
+    if (cutter.mirrorX) continue;
+    for (let j = 0; j < cutter.nodes.length; j++) {
+      if (Math.abs(cutter.nodes[j].pos[0]) >= 1e-6) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**
@@ -1894,10 +2006,21 @@ export function compileSemanticGenome(
     const canMirrorLoftDirectly =
       modulators.symmetryBreak <= 0.001 &&
       Math.abs(modulators.helicalTwist) < 1e-4;
+    const hasEigen = modulators.harmonicAmp * 0.045 > 0.0005;
+    const canMirrorSdfDirectly =
+      canMirrorLoftDirectly &&
+      !hasEigen &&
+      areCuttersXSymmetric(subtractSourceParts, radialOrder);
 
     for (let cIdx = 0; cIdx < copies; cIdx++) {
       const radialAngle = copies > 1 ? (cIdx / copies) * Math.PI * 2 : 0;
       let rightLoftMesh: {
+        positions: Float32Array;
+        normals: Float32Array;
+        uvs: Float32Array;
+        indices: Uint32Array;
+      } | null = null;
+      let rightSdfMesh: {
         positions: Float32Array;
         normals: Float32Array;
         uvs: Float32Array;
@@ -1947,16 +2070,28 @@ export function compileSemanticGenome(
           indices: Uint32Array;
         };
         if (useSdf) {
-          meshData = compileSurfaceNetsPart(
-            part.nodes,
-            edges,
-            part.blendSmoothness,
-            modulators,
-            sign,
-            radialAngle,
-            sdfRes,
-            activeCutters
-          );
+          if (
+            sign < 0 &&
+            rightSdfMesh !== null &&
+            canMirrorSdfDirectly &&
+            Math.abs(radialAngle) < 1e-7
+          ) {
+            meshData = mirrorLoftMeshX(rightSdfMesh);
+          } else {
+            meshData = compileSurfaceNetsPart(
+              part.nodes,
+              edges,
+              part.blendSmoothness,
+              modulators,
+              sign,
+              radialAngle,
+              sdfRes,
+              activeCutters
+            );
+            if (sign > 0 && meshData.indices.length > 0) {
+              rightSdfMesh = meshData;
+            }
+          }
         } else if (
           sign < 0 &&
           rightLoftMesh !== null &&
