@@ -1758,3 +1758,52 @@ test('upsertStudioRoom and PUT /api/hub/rooms/film reject unvalidated stitchedMa
     });
   }
 });
+
+test('NorthBarnSqliteHubStore.getStatus reflects live PRAGMA values and live sqlite_schema STRICT tables', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-live-status-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+
+  const store = new NorthBarnSqliteHubStore(dbFile);
+  try {
+    const initial = store.getStatus();
+    assert.equal(initial.journalMode, 'wal');
+    assert.equal(initial.foreignKeysEnabled, true);
+    assert.deepEqual(initial.strictTables, [
+      'studio_rooms',
+      'continuity_entities',
+      'agent_memories',
+    ]);
+
+    // Mutate PRAGMAs and replace agent_memories with a non-STRICT table via the underlying db handle
+    const rawDb = (store as unknown as { db: DatabaseSync }).db;
+    rawDb.exec(`
+      PRAGMA foreign_keys = OFF;
+      PRAGMA journal_mode = DELETE;
+      DROP TABLE agent_memories;
+      CREATE TABLE agent_memories (
+        id TEXT PRIMARY KEY,
+        target_scope TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        role TEXT NOT NULL,
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        stage_context INTEGER NOT NULL,
+        pinned INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+
+    const degraded = store.getStatus();
+    assert.equal(degraded.journalMode, 'delete');
+    assert.equal(degraded.foreignKeysEnabled, false);
+    assert.deepEqual(degraded.strictTables, [
+      'studio_rooms',
+      'continuity_entities',
+    ]);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

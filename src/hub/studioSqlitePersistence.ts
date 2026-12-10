@@ -54,10 +54,369 @@ export type SqlitePersistenceResult<T = ClientSqliteHubStatus> =
   | { ok: true; status: T }
   | SqlitePersistenceError;
 
+export type SqliteStrictTableName =
+  | 'studio_rooms'
+  | 'continuity_entities'
+  | 'agent_memories';
+
+export const CANONICAL_SQLITE_STRICT_TABLES: readonly SqliteStrictTableName[] = [
+  'studio_rooms',
+  'continuity_entities',
+  'agent_memories',
+] as const;
+
+export type SqlitePersistenceHealth =
+  | 'error'
+  | 'read_only'
+  | 'unsaved'
+  | 'offline'
+  | 'synced';
+
+export type SqlitePersistenceTone = 'danger' | 'warn' | 'healthy';
+
+export interface SqlitePersistenceActionResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface SqliteTableStatusModel {
+  tableName: SqliteStrictTableName;
+  countLabel: string;
+  badgeLabel: string;
+  badgeTone: SqlitePersistenceTone;
+  dotClass: string;
+  badgeClass: string;
+  verifiedInSchema: boolean;
+}
+
+export interface SqlitePersistenceStatusModel {
+  health: SqlitePersistenceHealth;
+  tone: SqlitePersistenceTone;
+  dotClass: string;
+  textClass: string;
+  pillClass: string;
+  shortLabel: string;
+  heroLabel: string;
+  summaryLabel: string;
+  isError: boolean;
+  isBootLoadError: boolean;
+  hasUnsavedChanges: boolean;
+  isOffline: boolean;
+  readOnlyMode: boolean;
+  tables: SqliteTableStatusModel[];
+}
+
+export interface DeriveSqlitePersistenceStatusInput {
+  sqliteStatus: ClientSqliteHubStatus | null;
+  sqliteSaveError: string | null;
+  sqliteErrorKind?: 'boot_load' | 'save' | null;
+  unsavedRoomStudios?: IsolatedStudioId[];
+  unsavedEntityCount?: number;
+  failedTable?: SqliteStrictTableName | null;
+  readOnlyMode: boolean;
+  syncedRowCount?: number;
+}
+
+function toneToDotClass(tone: SqlitePersistenceTone): string {
+  if (tone === 'danger') return 'bg-[var(--color-status-danger)]';
+  if (tone === 'warn') return 'bg-[var(--color-accent-container)]';
+  return 'bg-[var(--color-status-emerald)]';
+}
+
+function toneToTextClass(tone: SqlitePersistenceTone): string {
+  if (tone === 'danger') return 'text-[var(--color-status-danger)]';
+  if (tone === 'warn') return 'text-[var(--color-accent-amber-ink)]';
+  return 'text-[var(--color-status-healthy)]';
+}
+
+function toneToPillClass(tone: SqlitePersistenceTone): string {
+  if (tone === 'danger') {
+    return 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)]/50 text-[var(--color-status-danger-ink)]';
+  }
+  if (tone === 'warn') {
+    return 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)]';
+  }
+  return 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)]/40 text-[var(--color-status-ok-ink)]';
+}
+
+/**
+ * Derives one canonical SQLite persistence status model shared across
+ * SqliteSyncInspectorDrawer, UnifiedHubLanding, and ContinuityVaultInspectorModal.
+ */
+export function deriveSqlitePersistenceStatus(
+  input: DeriveSqlitePersistenceStatusInput
+): SqlitePersistenceStatusModel {
+  const {
+    sqliteStatus,
+    sqliteSaveError,
+    sqliteErrorKind = null,
+    unsavedRoomStudios = [],
+    unsavedEntityCount = 0,
+    failedTable = null,
+    readOnlyMode,
+    syncedRowCount,
+  } = input;
+
+  const isError = Boolean(sqliteSaveError);
+  const isBootLoadError = isError && sqliteErrorKind === 'boot_load';
+  const hasUnsavedRooms = unsavedRoomStudios.length > 0;
+  const hasUnsavedEntities = unsavedEntityCount > 0;
+  const hasUnsavedChanges = hasUnsavedRooms || hasUnsavedEntities;
+  const isOffline = sqliteStatus === null;
+  const verifiedSet = new Set(sqliteStatus?.strictTables ?? []);
+  const rowCount = sqliteStatus?.counts.total ?? syncedRowCount ?? 0;
+  const modeTag = (sqliteStatus?.journalMode || 'unknown').toUpperCase();
+
+  const health: SqlitePersistenceHealth = isError
+    ? 'error'
+    : readOnlyMode
+      ? 'read_only'
+      : hasUnsavedChanges
+        ? 'unsaved'
+        : isOffline
+          ? 'offline'
+          : 'synced';
+
+  const tone: SqlitePersistenceTone =
+    health === 'error'
+      ? 'danger'
+      : health === 'synced'
+        ? 'healthy'
+        : 'warn';
+
+  const shortLabel = isError
+    ? isBootLoadError
+      ? `${modeTag} · Load Failed`
+      : `${modeTag} · Save Failed`
+    : readOnlyMode
+      ? `${modeTag} · Read-Only`
+      : hasUnsavedChanges
+        ? `${modeTag} · ${unsavedRoomStudios.length + unsavedEntityCount} Unsaved`
+        : isOffline
+          ? 'SQLite · Offline'
+          : `${modeTag} · Synced`;
+
+  const heroLabel = isError
+    ? isBootLoadError
+      ? 'SQLite Load Failed'
+      : 'SQLite Save Failed'
+    : readOnlyMode
+      ? `SQLite Read-Only (${rowCount})`
+      : hasUnsavedChanges
+        ? `SQLite Unsaved (${unsavedRoomStudios.length + unsavedEntityCount})`
+        : isOffline
+          ? 'SQLite Offline'
+          : `SQLite Sync (${rowCount})`;
+
+  const summaryLabel = isError
+    ? isBootLoadError
+      ? 'SQLite Load Failed'
+      : 'SQLite Save Failed'
+    : readOnlyMode
+      ? 'SQLite Read-Only'
+      : hasUnsavedChanges
+        ? `SQLite Unsaved (${unsavedRoomStudios.length + unsavedEntityCount})`
+        : isOffline
+          ? 'SQLite Offline'
+          : `SQLite ${modeTag} Active`;
+
+  const buildTableStatus = (
+    tableName: SqliteStrictTableName
+  ): SqliteTableStatusModel => {
+    const verifiedInSchema = !isOffline && verifiedSet.has(tableName);
+    const countLabel =
+      tableName === 'studio_rooms'
+        ? sqliteStatus
+          ? `${sqliteStatus.counts.rooms} Isolated Studios`
+          : 'Offline — studio count unavailable'
+        : tableName === 'continuity_entities'
+          ? sqliteStatus
+            ? `${sqliteStatus.counts.entities} Persisted Sheets`
+            : 'Offline — vault count unavailable'
+          : sqliteStatus
+            ? `${sqliteStatus.counts.memories} Scoped Rules & Turns`
+            : 'Offline — memory count unavailable';
+
+    let badgeLabel = 'Synced';
+    let badgeTone: SqlitePersistenceTone = 'healthy';
+
+    if (isBootLoadError) {
+      badgeLabel = 'Load Failed';
+      badgeTone = 'danger';
+    } else if (isError && (!failedTable || failedTable === tableName)) {
+      badgeLabel = 'Save Failed';
+      badgeTone = 'danger';
+    } else if (!isOffline && !verifiedInSchema) {
+      badgeLabel = 'Schema Missing';
+      badgeTone = 'danger';
+    } else if (
+      (tableName === 'studio_rooms' && hasUnsavedRooms) ||
+      (tableName === 'continuity_entities' && hasUnsavedEntities)
+    ) {
+      badgeLabel = 'Unsaved';
+      badgeTone = 'warn';
+    } else if (readOnlyMode) {
+      badgeLabel = 'Read-Only';
+      badgeTone = 'warn';
+    } else if (isOffline) {
+      badgeLabel = 'Offline';
+      badgeTone = 'warn';
+    } else if (isError) {
+      badgeLabel = 'Sync Paused';
+      badgeTone = 'warn';
+    } else if (hasUnsavedChanges) {
+      badgeLabel = 'Pending Sync';
+      badgeTone = 'warn';
+    }
+
+    return {
+      tableName,
+      countLabel,
+      badgeLabel,
+      badgeTone,
+      dotClass: toneToDotClass(badgeTone),
+      badgeClass: toneToPillClass(badgeTone),
+      verifiedInSchema,
+    };
+  };
+
+  return {
+    health,
+    tone,
+    dotClass: toneToDotClass(tone),
+    textClass: toneToTextClass(tone),
+    pillClass: toneToPillClass(tone),
+    shortLabel,
+    heroLabel,
+    summaryLabel,
+    isError,
+    isBootLoadError,
+    hasUnsavedChanges,
+    isOffline,
+    readOnlyMode,
+    tables: CANONICAL_SQLITE_STRICT_TABLES.map(buildTableStatus),
+  };
+}
+
+export type VaultEntityPersistenceState =
+  | 'persisted'
+  | 'stock_default'
+  | 'unsaved'
+  | 'read_only_unsaved';
+
+export function describeVaultEntityPersistence(
+  entityState: VaultEntityPersistenceState,
+  persistenceStatus?: SqlitePersistenceStatusModel | null
+): { label: string; tone: SqlitePersistenceTone } {
+  if (entityState === 'read_only_unsaved') {
+    return {
+      label: 'Unsaved local sheet — SQLite writes paused (Read-Only)',
+      tone: 'warn',
+    };
+  }
+  if (entityState === 'unsaved') {
+    return {
+      label: 'Unsaved local sheet — not yet persisted to SQLite',
+      tone: 'warn',
+    };
+  }
+  if (entityState === 'stock_default') {
+    return {
+      label: 'Stock World Bible default (not yet written to SQLite)',
+      tone: 'warn',
+    };
+  }
+  if (persistenceStatus?.isError) {
+    return {
+      label: 'Persisted in SQLite — recent sync error active',
+      tone: 'danger',
+    };
+  }
+  if (persistenceStatus?.readOnlyMode) {
+    return {
+      label: 'Persisted SQLite record (Read-Only Recovery active)',
+      tone: 'warn',
+    };
+  }
+  if (persistenceStatus?.isOffline) {
+    return {
+      label: 'Previously persisted record — SQLite status offline',
+      tone: 'warn',
+    };
+  }
+  return {
+    label: 'Verified SQLite WAL + STRICT continuity record',
+    tone: 'healthy',
+  };
+}
+
+export interface PerStudioDebounceScheduler {
+  schedule: (studioId: IsolatedStudioId, task: () => void, delayMs?: number) => void;
+  clear: (studioId: IsolatedStudioId) => void;
+  clearAll: () => void;
+  hasPending: (studioId: IsolatedStudioId) => boolean;
+}
+
+/**
+ * Independent per-studio debounce timer map so editing two studios within
+ * 350 ms saves both rooms independently without canceling sibling timers.
+ */
+export function createPerStudioDebounceScheduler(
+  defaultDelayMs = 350,
+  timerApi: {
+    setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    clearTimeout: (handle: ReturnType<typeof setTimeout>) => void;
+  } = {
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (handle) => globalThis.clearTimeout(handle),
+  }
+): PerStudioDebounceScheduler {
+  const timers: Record<
+    IsolatedStudioId,
+    ReturnType<typeof setTimeout> | null
+  > = {
+    film: null,
+    game: null,
+    app: null,
+  };
+
+  const clear = (studioId: IsolatedStudioId): void => {
+    const existing = timers[studioId];
+    if (existing !== null) {
+      timerApi.clearTimeout(existing);
+      timers[studioId] = null;
+    }
+  };
+
+  const clearAll = (): void => {
+    clear('film');
+    clear('game');
+    clear('app');
+  };
+
+  const schedule = (
+    studioId: IsolatedStudioId,
+    task: () => void,
+    delayMs = defaultDelayMs
+  ): void => {
+    clear(studioId);
+    timers[studioId] = timerApi.setTimeout(() => {
+      timers[studioId] = null;
+      task();
+    }, delayMs);
+  };
+
+  const hasPending = (studioId: IsolatedStudioId): boolean =>
+    timers[studioId] !== null;
+
+  return { schedule, clear, clearAll, hasPending };
+}
+
 export interface SqliteHydrationSuccess {
   ok: true;
   hydratedState: NorthBarnMultiStudioState;
   loadedDocsCount: number;
+  persistedEntityIds: string[];
   status: ClientSqliteHubStatus;
 }
 
@@ -383,7 +742,7 @@ export async function saveStudioRoomBlueprintToSqlite(
     armedMagicTrickIds: sanitizedMagicIds,
     teaMix: room.teaMix,
     filmScenes: room.filmScenes,
-    ...(typeof room.filmColorLook === 'string' && room.filmColorLook.trim()
+    ...(typeof room.filmColorLook === 'string'
       ? { filmColorLook: room.filmColorLook }
       : {}),
     ...(room.stitchedMasters ? { stitchedMasters: room.stitchedMasters } : {}),
@@ -918,14 +1277,21 @@ export async function loadAllPersistedStudioStateFromSqlite(
 
     const rawHydratedRoom: IsolatedStudioRoomState = {
       ...nextStudios[sId],
-      projectTitle: r.projectTitle || nextStudios[sId].projectTitle,
-      kindTag: r.kindTag || nextStudios[sId].kindTag,
-      activeStage: Number(r.activeStage) || 1,
-      highestApprovedStage: Number(r.highestApprovedStage) || 0,
+      projectTitle: r.projectTitle ?? nextStudios[sId].projectTitle,
+      kindTag: r.kindTag ?? nextStudios[sId].kindTag,
+      activeStage:
+        typeof r.activeStage === 'number' && Number.isFinite(r.activeStage)
+          ? r.activeStage
+          : Number(r.activeStage) || 1,
+      highestApprovedStage:
+        typeof r.highestApprovedStage === 'number' &&
+        Number.isFinite(r.highestApprovedStage)
+          ? r.highestApprovedStage
+          : 0,
       directorMode: r.directorMode === 'one_shot' ? 'one_shot' : 'co_direct',
       storyOrConceptText:
-        r.storyOrConceptText || nextStudios[sId].storyOrConceptText,
-      lockedStyleId: r.lockedStyleId || nextStudios[sId].lockedStyleId,
+        r.storyOrConceptText ?? nextStudios[sId].storyOrConceptText,
+      lockedStyleId: r.lockedStyleId ?? nextStudios[sId].lockedStyleId,
       gameRuleFence: hydratedRuleFence,
       appHeadline: r.appHeadline ?? nextStudios[sId].appHeadline,
       appPrimaryCta: r.appPrimaryCta ?? nextStudios[sId].appPrimaryCta,
@@ -945,12 +1311,11 @@ export async function loadAllPersistedStudioStateFromSqlite(
         extra.teaMix && typeof extra.teaMix === 'object'
           ? { ...nextStudios[sId].teaMix, ...extra.teaMix }
           : nextStudios[sId].teaMix,
-      filmScenes:
-        Array.isArray(extra.filmScenes) && extra.filmScenes.length > 0
-          ? extra.filmScenes
-          : nextStudios[sId].filmScenes,
+      filmScenes: Array.isArray(extra.filmScenes)
+        ? extra.filmScenes
+        : nextStudios[sId].filmScenes,
       filmColorLook:
-        typeof extra.filmColorLook === 'string' && extra.filmColorLook.trim()
+        typeof extra.filmColorLook === 'string'
           ? extra.filmColorLook
           : nextStudios[sId].filmColorLook,
       stitchedMasters:
@@ -959,10 +1324,9 @@ export async function loadAllPersistedStudioStateFromSqlite(
         !Array.isArray(extra.stitchedMasters)
           ? sanitizeHydratedStitchedMasters(extra.stitchedMasters)
           : nextStudios[sId].stitchedMasters,
-      historyLog:
-        Array.isArray(extra.historyLog) && extra.historyLog.length > 0
-          ? extra.historyLog
-          : nextStudios[sId].historyLog,
+      historyLog: Array.isArray(extra.historyLog)
+        ? extra.historyLog
+        : nextStudios[sId].historyLog,
       selectedCartridgeOrClub:
         typeof extra.selectedCartridgeOrClub === 'string'
           ? extra.selectedCartridgeOrClub
@@ -995,7 +1359,7 @@ export async function loadAllPersistedStudioStateFromSqlite(
             : nextStudios[sId].gameAuditReceipt
           : null,
       appAccentHex:
-        typeof extra.appAccentHex === 'string' && extra.appAccentHex.trim()
+        typeof extra.appAccentHex === 'string'
           ? extra.appAccentHex
           : nextStudios[sId].appAccentHex,
       appSvgBadgeText:
@@ -1016,15 +1380,15 @@ export async function loadAllPersistedStudioStateFromSqlite(
       .map((e) => ({
         id: e.id,
         studioId: sId,
-        kind: e.kind || 'prop',
-        name: e.name || 'Saved Sheet',
-        angleLabel: e.angleLabel || 'Front',
-        description: e.description || '',
-        reasonWhy: e.reasonWhy || '',
+        kind: e.kind ?? 'prop',
+        name: e.name ?? 'Saved Sheet',
+        angleLabel: e.angleLabel ?? 'Front',
+        description: e.description ?? '',
+        reasonWhy: e.reasonWhy ?? '',
         // No stock-image substitution: an empty imageUrl renders "No image yet".
         imageUrl: typeof e.imageUrl === 'string' ? e.imageUrl : '',
         pinnedToWorldBible: Boolean(e.pinnedToWorldBible),
-        sourceLabel: e.sourceLabel || 'SQLite Vault',
+        sourceLabel: e.sourceLabel ?? 'SQLite Vault',
       }));
 
     if (studioEntities.length > 0) {
@@ -1043,14 +1407,23 @@ export async function loadAllPersistedStudioStateFromSqlite(
   if (memories.length > 0) {
     const persistedRules: PermanentStudioNote[] = [];
     for (const m of memories) {
-      const scope = m.targetScope || 'hub';
+      const scope = m.targetScope ?? 'hub';
+      const resolvedTimestamp =
+        typeof m.createdAt === 'string' && m.createdAt.trim().length > 0
+          ? m.createdAt
+          : typeof m.updatedAt === 'string' && m.updatedAt.trim().length > 0
+            ? m.updatedAt
+            : '';
       if (m.kind === 'chat_turn') {
         const entry: StudioChatEntry = {
           id: m.id,
           role: m.role === 'user' ? 'user' : 'jarvis',
-          text: m.text || '',
-          stageContext: Number(m.stageContext) || 1,
-          timestamp: 'SQLite WAL',
+          text: m.text ?? '',
+          stageContext:
+            typeof m.stageContext === 'number' && Number.isFinite(m.stageContext)
+              ? m.stageContext
+              : Number(m.stageContext) || 1,
+          timestamp: resolvedTimestamp,
         };
         if (scope === 'hub') {
           if (!nextHubChat.some((c) => c.id === entry.id)) {
@@ -1069,10 +1442,10 @@ export async function loadAllPersistedStudioStateFromSqlite(
           id: m.id,
           targetScope: scope,
           kind: m.kind === 'rule' ? 'rule' : 'note',
-          title: m.title || 'Studio Rule',
-          text: m.text || '',
+          title: m.title ?? 'Studio Rule',
+          text: m.text ?? '',
           pinned: Boolean(m.pinned),
-          createdAt: 'SQLite WAL',
+          createdAt: resolvedTimestamp,
         });
       }
     }
@@ -1085,6 +1458,7 @@ export async function loadAllPersistedStudioStateFromSqlite(
   }
 
   const loadedDocsCount = rooms.length + entities.length + memories.length;
+  const persistedEntityIds = entities.map((e) => e.id);
 
   return {
     ok: true,
@@ -1095,6 +1469,7 @@ export async function loadAllPersistedStudioStateFromSqlite(
       studios: nextStudios,
     },
     loadedDocsCount,
+    persistedEntityIds,
     status: data.status,
   };
 }

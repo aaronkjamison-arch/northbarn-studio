@@ -22,6 +22,11 @@ import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
 import type { StudioDriveFileItem } from '../../hub/studioHubPlanner';
+import {
+  deriveSqlitePersistenceStatus,
+  type ClientSqliteHubStatus,
+  type SqlitePersistenceStatusModel,
+} from '../../hub/studioSqlitePersistence';
 
 export function computeHitStopShake(
   frozen: boolean,
@@ -43,6 +48,8 @@ export interface UnifiedHubLandingProps {
   driveScan: DriveWorkspaceScanResult | null;
   driveSearchResults: StudioDriveFileItem[] | null;
   sqliteSyncedCount: number;
+  sqliteStatus?: ClientSqliteHubStatus | null;
+  persistenceStatus?: SqlitePersistenceStatusModel;
   sqliteDbPath?: string;
   sqliteSaveError?: string | null;
   sqliteErrorKind?: 'boot_load' | 'save' | null;
@@ -102,6 +109,8 @@ export function UnifiedHubLanding({
   driveScan,
   driveSearchResults,
   sqliteSyncedCount,
+  sqliteStatus = null,
+  persistenceStatus,
   sqliteDbPath = '/workspace/data/northbarn-hub.db',
   sqliteSaveError = null,
   sqliteErrorKind = null,
@@ -473,6 +482,28 @@ export function UnifiedHubLanding({
 
   const driveDisplayList =
     driveSearchResults ?? driveScan?.recentStudioFiles ?? [];
+  const resolvedPersistenceStatus = useMemo(
+    () =>
+      persistenceStatus ??
+      deriveSqlitePersistenceStatus({
+        sqliteStatus,
+        sqliteSaveError,
+        sqliteErrorKind,
+        unsavedRoomStudios,
+        readOnlyMode,
+        syncedRowCount: sqliteSyncedCount,
+      }),
+    [
+      persistenceStatus,
+      readOnlyMode,
+      sqliteErrorKind,
+      sqliteSaveError,
+      sqliteStatus,
+      sqliteSyncedCount,
+      unsavedRoomStudios,
+    ]
+  );
+
   const hasRecoveryBanner = Boolean(
     sqliteSaveError || unsavedRoomStudios.length > 0 || readOnlyMode
   );
@@ -683,10 +714,10 @@ export function UnifiedHubLanding({
               >
                 <span
                   aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0"
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${resolvedPersistenceStatus.dotClass}`}
                 />
                 <span className="tabular-nums">
-                  SQLite Sync ({sqliteSyncedCount})
+                  {resolvedPersistenceStatus.heroLabel}
                 </span>
               </button>
             )}
@@ -1146,8 +1177,10 @@ export function UnifiedHubLanding({
             <span>
               Built-In SQLite (WAL + STRICT) Agent Memory & Optional Google Drive Reference Bridge
             </span>
-            <span className="text-xs text-[var(--color-status-healthy)] font-semibold tabular-nums">
-              SQLite WAL Active · {sqliteSyncedCount} persisted rows ({sqliteDbPath})
+            <span
+              className={`text-xs font-semibold tabular-nums ${resolvedPersistenceStatus.textClass}`}
+            >
+              {resolvedPersistenceStatus.summaryLabel} · {sqliteSyncedCount} persisted rows ({sqliteDbPath})
             </span>
           </summary>
 
