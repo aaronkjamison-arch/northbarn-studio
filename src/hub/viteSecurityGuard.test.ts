@@ -436,7 +436,10 @@ test('package.json start script invokes server.ts in production mode without cro
   };
 
   assert.equal(pkg.scripts.start, 'tsx server.ts --production');
-  assert.equal(pkg.scripts.dev, 'tsx server.ts');
+  assert.equal(
+    pkg.scripts.dev,
+    'tsx watch --clear-screen=false --exclude ./data/** --exclude ./dist/** server.ts'
+  );
   assert.equal(pkg.dependencies?.['cross-env'], undefined);
   assert.equal(pkg.devDependencies?.['cross-env'], undefined);
 });

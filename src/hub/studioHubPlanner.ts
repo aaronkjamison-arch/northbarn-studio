@@ -84,7 +84,7 @@ export const NORTH_BARN_HUB_STUDIOS: HubStudioSummary[] = [
     capabilities: [
       '6-Stem Song Sections & Downbeat Map',
       'Character Voice Lock & Singing Lip-Sync Cues',
-      'Google Drive Cloud Folder Sync & Stuck-Job Watch',
+      'Optional Read-Only Google Drive Reference Import',
       'Task Guard Hard Cages (Zero Fake Scores)',
     ],
     actionLabel: 'Open Song & Voice Setup',

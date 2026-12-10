@@ -481,15 +481,6 @@ test('audited studio components enforce 44x44px primitives, drag isolation, 320p
     'FilmDirectorPanel must have no undersized raw buttons'
   );
 
-  const studioHub = readRepoFile('src', 'components', 'StudioHubWorkspace.tsx');
-  assert.match(studioHub, /<IconButton\b/);
-  assert.match(studioHub, /<CompactPillButton\b/);
-  assert.deepEqual(
-    findRawButtonsMatching(studioHub, /\bpy-0\.5\b/),
-    [],
-    'StudioHubWorkspace must have no raw <button> with py-0.5'
-  );
-
   const aiXray = readRepoFile('src', 'components', 'AiXRayDrawer.tsx');
   assert.match(aiXray, /<CompactPillButton\b/);
   assert.deepEqual(

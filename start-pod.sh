@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# North Barn Studio Hub v1.0.0 — RunPod 48 GB Boot Script
-# Starts Headless ComfyUI (127.0.0.1:8189) + Bearer Auth Proxy (0.0.0.0:8188) + North Barn Studio Hub (:3000)
+# North Barn Studio — RunPod 48 GB Boot Script
+# Default mode: Pure Headless ComfyUI (127.0.0.1:8189) + Bearer Auth Proxy (0.0.0.0:8188)
+# Opt-in Hub mode (START_POD_HOST_HUB=1): also builds and hosts North Barn Studio Hub (:3000)
 set -euo pipefail
+
+trim_ws() {
+  local val="$1"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  printf '%s' "${val}"
+}
 
 export WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,13 +39,25 @@ if [ "${VRAM_MIB}" -lt 44000 ]; then
   exit 1
 fi
 
-if [ -z "${NORTHBARN_API_TOKEN:-}" ]; then
-  echo "ERROR: NORTHBARN_API_TOKEN must be set before launching North Barn Studio Hub on RunPod." >&2
-  echo "Set NORTHBARN_API_TOKEN in your RunPod Pod Environment Variables and restart the pod." >&2
+COMFY_AUTH_TOKEN="$(trim_ws "${CLOUD_GPU_AUTH_TOKEN:-}")"
+if [ -z "${COMFY_AUTH_TOKEN}" ]; then
+  COMFY_AUTH_TOKEN="$(trim_ws "${NORTHBARN_API_TOKEN:-}")"
+fi
+
+if [ -z "${COMFY_AUTH_TOKEN}" ]; then
+  echo "ERROR: CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN must be set before launching ComfyUI on RunPod." >&2
+  echo "Set CLOUD_GPU_AUTH_TOKEN (or NORTHBARN_API_TOKEN) in your RunPod Pod Environment Variables and restart the pod." >&2
   exit 1
 fi
 
-export HF_USER="${HF_USER:-AJ83}"
+START_POD_HOST_HUB="$(trim_ws "${START_POD_HOST_HUB:-0}")"
+if [ "${START_POD_HOST_HUB}" = "1" ] && [ -z "$(trim_ws "${NORTHBARN_API_TOKEN:-}")" ]; then
+  echo "ERROR: NORTHBARN_API_TOKEN must be set when START_POD_HOST_HUB=1 is enabled to host North Barn Studio Hub (:3000) on RunPod." >&2
+  echo "Set NORTHBARN_API_TOKEN in your RunPod Pod Environment Variables or omit START_POD_HOST_HUB=1 for pure headless :8188 worker mode." >&2
+  exit 1
+fi
+
+export HF_USER="${HF_USER:-}"
 export HF_HOME="${WORKSPACE_DIR}/cache/huggingface"
 export HF_HUB_ENABLE_HF_TRANSFER=1
 export TORCHINDUCTOR_CACHE_DIR="${WORKSPACE_DIR}/cache/torchinductor"
@@ -258,20 +278,12 @@ nohup python3 "${COMFY_DIR}/main.py" \
   > "${WORKSPACE_DIR}/comfyui.log" 2>&1 &
 COMFY_PID=$!
 
-# Configure same-pod loopback ComfyUI URL automatically so the authenticated backend reaches ComfyUI directly on 127.0.0.1:8189
-if [ -z "${CLOUD_GPU_COMFY_URL:-}" ]; then
-  export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8189"
-  echo "==> Auto-linked ComfyUI URL: ${CLOUD_GPU_COMFY_URL}"
-fi
-
-echo "==> Starting North Barn Studio Hub in ${HUB_DIR}..."
+echo "==> Preparing North Barn Studio proxy runtime in ${HUB_DIR}..."
 cd "${HUB_DIR}"
 if [ ! -d "node_modules" ] || [ "package-lock.json" -nt "node_modules" ] || [ "package.json" -nt "node_modules" ]; then
   npm ci
   touch node_modules
 fi
-
-npm run build
 
 wait_for_service \
   "Headless ComfyUI" \
@@ -292,7 +304,7 @@ wait_for_service \
   "${WORKSPACE_DIR}/comfyui-proxy.log"
 
 if ! kill -0 "${COMFY_PID}" 2>/dev/null; then
-  echo "ERROR: Headless ComfyUI (PID ${COMFY_PID}) exited before hub startup." >&2
+  echo "ERROR: Headless ComfyUI (PID ${COMFY_PID}) exited before pod worker startup completed." >&2
   if [ -f "${WORKSPACE_DIR}/comfyui.log" ]; then
     echo "--- Tail of ${WORKSPACE_DIR}/comfyui.log ---" >&2
     tail -n 40 "${WORKSPACE_DIR}/comfyui.log" >&2 || true
@@ -301,9 +313,54 @@ if ! kill -0 "${COMFY_PID}" 2>/dev/null; then
   exit 1
 fi
 
-export NODE_ENV=production
-export HOST=0.0.0.0
-export PORT="${PORT:-3000}"
+if [ "${START_POD_HOST_HUB}" = "1" ]; then
+  # Configure same-pod loopback ComfyUI URL automatically so the opt-in Hub backend reaches ComfyUI directly on 127.0.0.1:8189
+  if [ -z "${CLOUD_GPU_COMFY_URL:-}" ]; then
+    export CLOUD_GPU_COMFY_URL="http://127.0.0.1:8189"
+    echo "==> Auto-linked ComfyUI URL: ${CLOUD_GPU_COMFY_URL}"
+  fi
 
-echo "==> North Barn Studio Hub listening on http://0.0.0.0:${PORT}"
-exec npm start
+  echo "==> START_POD_HOST_HUB=1 enabled; building and starting North Barn Studio Hub (:3000)..."
+  npm run build
+
+  export NODE_ENV=production
+  export HOST=0.0.0.0
+  export PORT="${PORT:-3000}"
+
+  echo "==> North Barn Studio Hub listening on http://0.0.0.0:${PORT}"
+  exec npm start
+fi
+
+echo "==> Pure Headless 48 GB RunPod Worker ready: ComfyUI (127.0.0.1:8189) + Bearer Proxy (0.0.0.0:8188)."
+echo "==> Remote :3000 Hub is disabled by default (set START_POD_HOST_HUB=1 with NORTHBARN_API_TOKEN to opt in)."
+
+if [ "$(trim_ws "${START_POD_EXIT_AFTER_READY:-0}")" = "1" ]; then
+  stop_background_processes
+  exit 0
+fi
+
+trap 'stop_background_processes; exit 0' INT TERM
+
+while true; do
+  if ! kill -0 "${COMFY_PID}" 2>/dev/null; then
+    echo "ERROR: Headless ComfyUI (PID ${COMFY_PID}) exited unexpectedly." >&2
+    if [ -f "${WORKSPACE_DIR}/comfyui.log" ]; then
+      echo "--- Tail of ${WORKSPACE_DIR}/comfyui.log ---" >&2
+      tail -n 40 "${WORKSPACE_DIR}/comfyui.log" >&2 || true
+    fi
+    stop_background_processes
+    exit 1
+  fi
+
+  if ! kill -0 "${PROXY_PID}" 2>/dev/null; then
+    echo "ERROR: ComfyUI Bearer-token proxy (PID ${PROXY_PID}) exited unexpectedly." >&2
+    if [ -f "${WORKSPACE_DIR}/comfyui-proxy.log" ]; then
+      echo "--- Tail of ${WORKSPACE_DIR}/comfyui-proxy.log ---" >&2
+      tail -n 40 "${WORKSPACE_DIR}/comfyui-proxy.log" >&2 || true
+    fi
+    stop_background_processes
+    exit 1
+  fi
+
+  sleep "${POD_READY_POLL_INTERVAL_SEC}"
+done

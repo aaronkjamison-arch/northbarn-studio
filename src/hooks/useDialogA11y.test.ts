@@ -500,7 +500,6 @@ test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/
 
   const migratedFiles = [
     'src/App.tsx',
-    'src/components/StudioHubWorkspace.tsx',
     'src/components/EcsGraphViewport.tsx',
     'src/components/PhysicsEngineViewport.tsx',
     'src/components/northbarn/UnifiedHubLanding.tsx',

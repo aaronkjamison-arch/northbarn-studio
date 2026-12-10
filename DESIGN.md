@@ -62,7 +62,7 @@ Styling is powered by **Tailwind CSS v4** (`@import "tailwindcss";` in `src/inde
 - Non-essential pulses (`animate-pulse`), spring/slide transitions, and ambient motion effects must degrade cleanly to instant or static state updates when reduced motion is requested.
 
 ### 3.5 High-Contrast `focus-visible` Rings
-- Every focusable element (`button`, `a`, `input`, `select`, `textarea`, custom slider, tab) must render a clear, high-contrast **`focus-visible`** outline or ring (for example, `focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]` as used in `src/components/northbarn/StudioAuthGate.tsx`, or `focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400` as used in `src/components/StudioHubWorkspace.tsx`, and `.studio-slider:focus-visible` in `src/index.css`).
+- Every focusable element (`button`, `a`, `input`, `select`, `textarea`, custom slider, tab) must render a clear, high-contrast **`focus-visible`** outline or ring (for example, `.studio-focus-ring` in `src/index.css`, `focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]` as used in `src/components/northbarn/StudioAuthGate.tsx`, and `.studio-slider:focus-visible` in `src/index.css`).
 - **Never use bare `outline-none`** (or `focus:outline-none`) without an accompanying visible `focus-visible` ring/outline indicator.
 
 ### 3.6 Modal & Drawer Keyboard Accessibility (`useDialogA11y`)

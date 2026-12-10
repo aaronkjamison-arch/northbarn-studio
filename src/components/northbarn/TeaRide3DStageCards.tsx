@@ -34,7 +34,7 @@ import { ControlVideoPreview } from '../ui/ControlVideoPreview';
 
 export interface TeaRide3DStageCardsProps {
   room: IsolatedStudioRoomState;
-  driveConnected: boolean;
+  driveConnected?: boolean;
   runpodConfigured: boolean;
   /** Honest RunPod state from /api/runpod/config-status. */
   runpodState?: RunpodUiState;
@@ -54,7 +54,7 @@ export interface TeaRide3DStageCardsProps {
   onOpenLive3DStage: () => void;
   onExportOrQueueShotPack: (
     scene: FilmSceneBlockCard,
-    mode: 'download_and_runpod' | 'drive_queue'
+    mode: 'download_and_runpod'
   ) => Promise<string>;
 }
 
@@ -952,7 +952,7 @@ export function TeaRide3DStageCards({
 
   const handleDispatchOrExport = async (
     scene: FilmSceneBlockCard,
-    mode: 'download_and_runpod' | 'drive_queue'
+    mode: 'download_and_runpod'
   ) => {
     setBusyDispatchBeat(scene.beatNumber);
     try {
@@ -1603,18 +1603,6 @@ export function TeaRide3DStageCards({
                         ? 'RunPod Render + JSON'
                         : `Export Shot Pack B${scene.beatNumber}`}
                   </button>
-                  {driveConnected && (
-                    <button
-                      type="button"
-                      disabled={isDispatchBusy}
-                      onClick={() =>
-                        void handleDispatchOrExport(scene, 'drive_queue')
-                      }
-                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 studio-focus-ring"
-                    >
-                      + Drive
-                    </button>
-                  )}
                 </div>
               </div>
             </article>

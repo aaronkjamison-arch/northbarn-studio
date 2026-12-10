@@ -163,11 +163,6 @@ export interface FilmStudioWorkspaceProps {
   onOpenCharacterForge?: () => void;
   onCapture3DShotPack: () => void;
   onOpenRunpodGpu?: () => void;
-  onQueueBeatToDrive: (beat: VideoBeatCard) => void;
-  onQueueShotPackJsonToDrive?: (
-    fileName: string,
-    jsonPayload: unknown
-  ) => Promise<string>;
 }
 
 const SCENE_PREVIEW_METADATA: Record<
@@ -528,7 +523,6 @@ export function FilmStudioWorkspace({
   onOpenCharacterForge,
   onCapture3DShotPack,
   onOpenRunpodGpu,
-  onQueueShotPackJsonToDrive,
 }: FilmStudioWorkspaceProps) {
   const [popOutReaderOpen, setPopOutReaderOpen] = useState(false);
   const [sampleModalStyle, setSampleModalStyle] =
@@ -1438,7 +1432,7 @@ export function FilmStudioWorkspace({
 
   const handleExportOrQueueShotPack = async (
     scene: FilmSceneBlockCard,
-    mode: 'download_and_runpod' | 'drive_queue'
+    _mode: 'download_and_runpod' = 'download_and_runpod'
   ): Promise<string> => {
     const hydratedScene = await hydrateSceneMediaForShotPack(scene);
     const legacyShotPack = buildRunPodAntigravityShotPack(room, hydratedScene);
@@ -1454,15 +1448,6 @@ export function FilmStudioWorkspace({
     const fileName = `${slugifyFilmFilename(room.projectTitle)}-beat-${String(
       scene.beatNumber
     ).padStart(2, '0')}-shotpack.json`;
-
-    if (mode === 'drive_queue' && onQueueShotPackJsonToDrive) {
-      const msg = await onQueueShotPackJsonToDrive(fileName, shotPack);
-      onUpdateFilmScene(scene.beatNumber, {
-        criticStatus: 'queued_runpod',
-        runpodJobId: 'Google Drive Queue',
-      });
-      return msg;
-    }
 
     // Dispatch to /api/runpod/dispatch if configured, and download portable JSON Shot Pack
     try {
@@ -4312,27 +4297,26 @@ export function FilmStudioWorkspace({
       )}
 
       {/* =====================================================================
-          STAGE 5 — RUNPOD SERVERLESS & ANTIGRAVITY / DRIVE SHOT PACK QUEUE
+          STAGE 5 — ON-DEMAND 48 GB RUNPOD (:8188) & LOCAL SHOTPACK v3 JSON
          ===================================================================== */}
       {room.activeStage === 5 && (
         <section
           data-stage-panel="5"
-          aria-label="Stage 5 — RunPod Serverless and Shot Pack Video Queue"
+          aria-label="Stage 5 — On-Demand 48 GB RunPod ComfyUI Pod and Portable ShotPack v3 JSON"
           className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
-                Step 2 Painted Cinema Renders — RunPod Serverless ($0/hr Idle) +
-                Google Drive / Antigravity Bridge
+                Step 2 Painted Cinema Renders — On-Demand 48 GB RunPod ComfyUI
+                Pod (:8188 · wan22_vace_48gb) + Portable northbarn.shotpack.v3
+                (.JSON)
               </h2>
               <p className="text-xs text-[var(--color-text-muted)]">
                 Dial Wan 2.2 VACE adherence per scene (0.62 close-up silent
-                acting, 0.72 balanced motion, 0.82 wide 3D lock). Dispatch
-                straight to RunPod Serverless when a RunPod API key is set on
-                the Hub server (RUNPOD_API_KEY or the RunPod CLI config), or
-                export portable Shot Pack manifests for Google Drive /
-                Antigravity.
+                acting, 0.72 balanced motion, 0.82 wide 3D lock). Render
+                directly on your on-demand 48 GB RunPod ComfyUI Pod (:8188) or
+                export portable northbarn.shotpack.v3 (.JSON) manifests locally.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -4342,7 +4326,7 @@ export function FilmStudioWorkspace({
                 onClick={() => {
                   void handleExportAllShotPacksBundle('stage5');
                 }}
-                className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold disabled:opacity-50 studio-focus-ring"
               >
                 {shotPackBundleBusy
                   ? 'Hydrating Shot Packs…'
@@ -4352,7 +4336,7 @@ export function FilmStudioWorkspace({
                 <button
                   type="button"
                   onClick={onOpenRunpodGpu}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-status-ok-bg)] hover:bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-status-ok-bg)] hover:bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)] text-xs font-bold studio-focus-ring"
                 >
                   Open RunPod GPU Bridge
                 </button>
@@ -4369,12 +4353,10 @@ export function FilmStudioWorkspace({
                 {runpodState === 'connected'
                   ? `RunPod Connected · ${runpodRunningPods} Pod(s) Running`
                   : runpodState === 'unreachable'
-                    ? 'RunPod Unreachable · Shot Pack JSON export still works'
+                    ? 'RunPod Unreachable · Local ShotPack v3 JSON export ready'
                     : runpodState === 'status_error'
-                      ? 'RunPod status check failed · Shot Pack JSON export still works'
-                      : driveConnected
-                        ? 'Google Drive Shot Pack Bridge Connected'
-                        : 'Portable Shot Pack JSON Bridge Ready'}
+                      ? 'RunPod status check failed · Local ShotPack v3 JSON export ready'
+                      : 'RunPod Not Configured · Local ShotPack v3 JSON Export Ready'}
               </span>
             </div>
             <StatusRegion
@@ -4573,27 +4555,12 @@ export function FilmStudioWorkspace({
                         );
                         setStage5Notice(msg);
                       }}
-                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold cursor-pointer studio-focus-ring"
                     >
                       {runpodConfigured
-                        ? 'Dispatch RunPod →'
-                        : 'Export Shot Pack →'}
+                        ? 'Dispatch RunPod + JSON →'
+                        : 'Export ShotPack v3 (.JSON) →'}
                     </button>
-                    {driveConnected && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const msg = await handleExportOrQueueShotPack(
-                            sc,
-                            'drive_queue'
-                          );
-                          setStage5Notice(msg);
-                        }}
-                        className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                      >
-                        Queue Drive
-                      </button>
-                    )}
                   </div>
                 </div>
               </article>
