@@ -13,7 +13,10 @@ import {
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
-import { KeyboardResizableSplitter } from '../a11y/KeyboardResizableSplitter';
+import {
+  KeyboardResizableSplitter,
+  SplitterStepControls,
+} from '../a11y/KeyboardResizableSplitter';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ModalDialog } from '../ui/ModalDialog';
 import { IconButton } from '../ui/IconButton';
@@ -427,6 +430,7 @@ export function JarvisSideSnapDock({
           step={20}
           growDirection="left"
           label="Resize Jarvis Side Snap Dock"
+          showStepControls={false}
           onChange={onChangeWidthPx}
         />
       )}
@@ -514,6 +518,23 @@ export function JarvisSideSnapDock({
             </button>
           </div>
         </div>
+
+        {/* Keyboard & Single-Pointer Dock Width Controls (in-flow inside dock chrome) */}
+        {!floating && (
+          <div className="hidden md:flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--border-divider)] bg-[var(--color-surface-container)]/60">
+            <span className="text-[11px] font-medium text-[var(--color-text-muted)]">
+              Dock width
+            </span>
+            <SplitterStepControls
+              value={widthPx}
+              min={300}
+              max={560}
+              step={20}
+              label="Resize Jarvis Side Snap Dock"
+              onChange={onChangeWidthPx}
+            />
+          </div>
+        )}
 
         {/* Keyboard & Single-Pointer Floating Dock Position Nudge Controls */}
         {floating && (

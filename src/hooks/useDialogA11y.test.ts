@@ -533,3 +533,25 @@ test('repo-wide guard: every role="dialog" in src/App.tsx and src/components/**/
     );
   }
 });
+
+test('UnifiedHubLanding renders expanded Hub Jarvis drawer inside ModalDialog (useDialogA11y) with trigger focus restoration', () => {
+  const hubSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/UnifiedHubLanding.tsx'),
+    'utf8'
+  );
+  assert.match(
+    hubSource,
+    /<ModalDialog[\s\S]*?open=\{state\.hubJarvisOpen\}[\s\S]*?onClose=\{onToggleHubJarvis\}[\s\S]*?ariaLabel="Hub Jarvis Chat Window"[\s\S]*?>[\s\S]*?<ViewportOverlayFrame/,
+    'Expanded Hub Jarvis drawer must be wrapped in shared ModalDialog (backed by useDialogA11y) around ViewportOverlayFrame'
+  );
+  assert.match(
+    hubSource,
+    /aria-haspopup="dialog"/,
+    'Collapsed Hub Jarvis trigger button must declare aria-haspopup="dialog"'
+  );
+  assert.match(
+    hubSource,
+    /hubJarvisTriggerRef\.current\?\.focus\(\)/,
+    'UnifiedHubLanding must restore focus to the bottom command bar button when Hub Jarvis closes'
+  );
+});

@@ -34,7 +34,11 @@ import { ContinuityVaultInspectorModal } from '../northbarn/ContinuityVaultInspe
 import { NorthBarnTopBar } from '../northbarn/NorthBarnTopBar';
 import { GameStudioWorkspace } from '../northbarn/GameStudioWorkspace';
 import { AppWebStudioWorkspace } from '../northbarn/AppWebStudioWorkspace';
-import { StudioPageShell } from '../northbarn/StudioPageShell';
+import {
+  StudioPageShell,
+  focusMainLandmark,
+  resolveMainLandmarkId,
+} from '../northbarn/StudioPageShell';
 import { UnifiedHubLanding } from '../northbarn/UnifiedHubLanding';
 import {
   clampFloatPosition,
@@ -47,6 +51,7 @@ import {
 } from '../a11y/Accessible2DPad';
 import {
   KeyboardResizableSplitter,
+  SplitterStepControls,
   resolveSplitterKey,
 } from '../a11y/KeyboardResizableSplitter';
 import { LatentManifoldPad } from '../LatentManifoldPad';
@@ -1788,5 +1793,177 @@ test('WCAG 2.2 SC 2.5.3 Label in Name: Film Studio Stage 6 overrides and Hub mem
     hubSrc,
     /aria-label=\{`Delete memory /,
     'UnifiedHubLanding.tsx must not use mismatched Delete memory aria-label'
+  );
+});
+
+test('route and stage transitions resolve and focus the active main landmark (WCAG 2.4.3)', () => {
+  assert.equal(resolveMainLandmarkId('hub'), 'studio-main');
+  assert.equal(resolveMainLandmarkId('world'), 'loom-main');
+  assert.equal(resolveMainLandmarkId('asset'), 'loom-main');
+  assert.equal(resolveMainLandmarkId('engine'), 'loom-main');
+
+  let focusCount = 0;
+  const attrs = new Map<string, string>();
+  const mockMain = {
+    focus: () => {
+      focusCount += 1;
+      mockDoc.activeElement = mockMain;
+    },
+    hasAttribute: (name: string) => attrs.has(name),
+    setAttribute: (name: string, value: string) => {
+      attrs.set(name, value);
+    },
+  };
+  const mockDoc: {
+    activeElement: unknown;
+    getElementById: (id: string) => typeof mockMain | null;
+  } = {
+    activeElement: null,
+    getElementById: (id: string) => (id === 'studio-main' ? mockMain : null),
+  };
+
+  assert.equal(focusMainLandmark('missing-main', mockDoc), false);
+  assert.equal(focusMainLandmark('studio-main', mockDoc), true);
+  assert.equal(attrs.get('tabindex'), '-1');
+  assert.equal(focusCount, 1);
+  assert.equal(mockDoc.activeElement, mockMain);
+
+  // Calling again while already focused is a no-op
+  assert.equal(focusMainLandmark('studio-main', mockDoc), true);
+  assert.equal(focusCount, 1);
+
+  const appSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appSrc,
+    /useRouteMainFocus\(\s*`\$\{workspace\}:\$\{nbState\.activeRoute\}:\$\{activeStudioRoom\?\.activeStage \?\? ''\}`\s*,\s*resolveMainLandmarkId\(workspace\)\s*\)/,
+    'App.tsx must wire useRouteMainFocus across workspace, activeRoute, and activeStage transitions'
+  );
+
+  const shellSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/StudioPageShell.tsx'),
+    'utf8'
+  );
+  assert.match(
+    shellSrc,
+    /useRouteMainFocus\(`\$\{studioName\}:\$\{activeStage\}`\s*,\s*'studio-main'\)/,
+    'StudioPageShell.tsx must wire useRouteMainFocus for studio stage transitions'
+  );
+});
+
+test('KeyboardResizableSplitter and JarvisSideSnapDock keep step controls in flow with zero floating overlay over #studio-main (WCAG 2.4.11)', () => {
+  const splitterHtml = renderToStaticMarkup(
+    React.createElement(KeyboardResizableSplitter, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+      label: 'Resize Jarvis Side Snap Dock',
+      onChange: () => {},
+    })
+  );
+  assert.doesNotMatch(
+    splitterHtml,
+    /\babsolute\b/,
+    'KeyboardResizableSplitter must not render any absolute-positioned floating overlay'
+  );
+  assert.doesNotMatch(
+    splitterHtml,
+    /\bright-7\b/,
+    'KeyboardResizableSplitter must not float step controls over #studio-main with right-7'
+  );
+
+  const separatorOnlyHtml = renderToStaticMarkup(
+    React.createElement(KeyboardResizableSplitter, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+      label: 'Resize Jarvis Side Snap Dock',
+      showStepControls: false,
+      onChange: () => {},
+    })
+  );
+  assert.match(separatorOnlyHtml, /role="separator"/);
+  assert.doesNotMatch(separatorOnlyHtml, /aria-label="Decrease dock width"/);
+
+  const stepControlsHtml = renderToStaticMarkup(
+    React.createElement(SplitterStepControls, {
+      value: 340,
+      min: 300,
+      max: 560,
+      step: 20,
+      label: 'Resize Jarvis Side Snap Dock',
+      onChange: () => {},
+    })
+  );
+  assert.match(stepControlsHtml, /role="group"/);
+  assert.match(stepControlsHtml, /aria-label="Decrease dock width"/);
+  assert.match(stepControlsHtml, /aria-label="Increase dock width"/);
+  assert.match(stepControlsHtml, /w-11 h-11 min-w-\[44px\] min-h-\[44px\]/);
+  assert.doesNotMatch(stepControlsHtml, /\babsolute\b/);
+
+  const dockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/JarvisSideSnapDock.tsx'),
+    'utf8'
+  );
+  assert.match(
+    dockSrc,
+    /<KeyboardResizableSplitter[\s\S]*?showStepControls=\{false\}/,
+    'JarvisSideSnapDock must render KeyboardResizableSplitter with showStepControls={false}'
+  );
+  assert.match(
+    dockSrc,
+    /<SplitterStepControls[\s\S]*?value=\{widthPx\}/,
+    'JarvisSideSnapDock must render SplitterStepControls in flow inside dock chrome'
+  );
+});
+
+test('UnifiedHubLanding renders modal Hub Jarvis dialog with role="dialog" and aria-modal="true" when open', () => {
+  const noop = () => {};
+  const openState = {
+    ...createInitialNorthBarnMultiStudioState(),
+    hubJarvisOpen: true,
+  };
+  const hubOpenHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: openState,
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+  assert.match(
+    hubOpenHtml,
+    /role="dialog"[^>]*aria-modal="true"[^>]*aria-label="Hub Jarvis Chat Window"[^>]*tabindex="-1"/,
+    'Open Hub Jarvis drawer must render as an accessible modal dialog'
   );
 });

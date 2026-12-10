@@ -177,8 +177,17 @@ export function UnifiedHubLanding({
   const [clearCupReveal, setClearCupReveal] = useState(false);
   const [illusionIntensity, setIllusionIntensity] = useState(76);
 
-  // Hub Floating Jarvis composer
+  // Hub Floating Jarvis composer & modal dialog trigger focus restoration
   const [hubDraft, setHubDraft] = useState('');
+  const hubJarvisTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const openedFromBottomBarRef = useRef(false);
+
+  useEffect(() => {
+    if (!state.hubJarvisOpen && openedFromBottomBarRef.current) {
+      openedFromBottomBarRef.current = false;
+      hubJarvisTriggerRef.current?.focus();
+    }
+  }, [state.hubJarvisOpen]);
 
   const osBounceValidation = useFieldValidation<HTMLInputElement>({
     validate: (value) =>
@@ -1840,12 +1849,18 @@ export function UnifiedHubLanding({
         </details>
       </main>
 
-      {/* FLOATING JARVIS COMMAND BAR (COLLAPSED) & EXPANDED DRAWER */}
-      {!state.hubJarvisOpen ? (
+      {/* FLOATING JARVIS COMMAND BAR (COLLAPSED) & EXPANDED MODAL DIALOG */}
+      {!state.hubJarvisOpen && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[min(540px,calc(100vw-2rem))]">
           <button
+            ref={hubJarvisTriggerRef}
             type="button"
-            onClick={onToggleHubJarvis}
+            aria-haspopup="dialog"
+            aria-expanded={state.hubJarvisOpen}
+            onClick={() => {
+              openedFromBottomBarRef.current = true;
+              onToggleHubJarvis();
+            }}
             className="w-full min-h-[52px] px-4 py-2 rounded-full bg-[var(--color-surface-container)]/90 backdrop-blur-xl border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] shadow-2xl flex items-center justify-between gap-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
           >
             <span className="flex items-center gap-2.5 min-w-0">
@@ -1862,11 +1877,19 @@ export function UnifiedHubLanding({
             </span>
           </button>
         </div>
-      ) : (
+      )}
+
+      <ModalDialog
+        open={state.hubJarvisOpen}
+        onClose={onToggleHubJarvis}
+        ariaLabel="Hub Jarvis Chat Window"
+        backdropClassName="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] flex items-end justify-center sm:justify-end p-3 sm:p-5"
+        panelClassName="w-full sm:w-[420px] max-w-full flex flex-col rounded-2xl studio-focus-ring"
+      >
         <ViewportOverlayFrame
           as="aside"
           aria-label="Hub Jarvis Chat Window"
-          className="fixed inset-x-3 sm:inset-x-auto sm:right-5 bottom-4 w-auto sm:w-[420px] h-[min(520px,calc(100vh-2rem))] h-[min(520px,calc(100dvh-2rem))] rounded-2xl bg-[var(--color-surface-low)]/95 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl z-40"
+          className="w-full h-[min(520px,calc(100vh-2rem))] h-[min(520px,calc(100dvh-2rem))] rounded-2xl bg-[var(--color-surface-low)]/95 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl"
         >
           <div className="px-4 py-3 border-b border-[var(--border-divider)] flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -1970,7 +1993,7 @@ export function UnifiedHubLanding({
             </FormField>
           </form>
         </ViewportOverlayFrame>
-      )}
+      </ModalDialog>
 
       {/* STAGE MAGIC 60FPS LIVE SANDBOX MODAL */}
       <ModalDialog
