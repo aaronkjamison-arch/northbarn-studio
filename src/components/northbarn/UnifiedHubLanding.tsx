@@ -1730,7 +1730,12 @@ export function UnifiedHubLanding({
               Stage Magic & Illusions Library · 10 Executable 60fps Optical, Audio & Timing Tricks
             </span>
             <span className="text-xs text-[var(--color-accent-sky)] tabular-nums">
-              10 Tricks · HBHL Honest Sim Guard Active
+              10 Tricks ·{' '}
+              {state.studios.game.gameRuleFence === 'hbhl_sim'
+                ? 'HBHL Honest Sim Guard Active'
+                : state.studios.game.gameRuleFence === 'pure_beef'
+                  ? 'Pure Beef Arcade Fence'
+                  : 'Standard Division Fence'}
             </span>
           </summary>
 

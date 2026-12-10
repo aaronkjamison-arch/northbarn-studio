@@ -601,6 +601,87 @@ export function canApproveFilmStage7(
   return getFilmStage7MissingRequirements(room).length === 0;
 }
 
+export interface StageApprovalGateResult {
+  allowed: boolean;
+  reason: string | null;
+}
+
+/**
+ * Pure helper evaluating whether the target stage (default: room.activeStage)
+ * can be approved/signed off, returning a plain-English reason when blocked.
+ */
+export function getStageApprovalGate(
+  room: Pick<
+    IsolatedStudioRoomState,
+    | 'studioId'
+    | 'activeStage'
+    | 'highestApprovedStage'
+    | 'selectedCartridgeOrClub'
+    | 'gameRuleFence'
+    | 'ageTier'
+    | 'iceFriction'
+    | 'passSnapAssist'
+    | 'gameAuditReceipt'
+    | 'appAccentHex'
+    | 'stitchedMasters'
+  > & { armedMagicTrickIds?: string[] },
+  stageToApprove?: number
+): StageApprovalGateResult {
+  const maxStages = STUDIO_STAGE_DEFINITIONS[room.studioId].length;
+  const target = stageToApprove ?? room.activeStage;
+
+  if (!isStudioStageUnlocked(room, target)) {
+    return {
+      allowed: false,
+      reason: `Stage ${target} is locked: approve Stage ${Math.max(1, target - 1)} first.`,
+    };
+  }
+
+  if (room.studioId === 'game' && target === maxStages && !canApproveGameStage6(room)) {
+    const audit = evaluateGameAuditReceipt(room);
+    if (audit.status === 'stale') {
+      return {
+        allowed: false,
+        reason:
+          'Stage 6 sign-off blocked: Physics, age tier, or rule-fence settings changed since the last audit. Re-run the 90-tick Fair-Play Anti-Cheat sweep to unlock sign-off.',
+      };
+    }
+    if (audit.status === 'flagged') {
+      return {
+        allowed: false,
+        reason:
+          'Stage 6 sign-off blocked: Fair-Play Anti-Cheat sweep flagged violations. Clear blocked tricks or hidden assist and re-run the sweep to unlock sign-off.',
+      };
+    }
+    return {
+      allowed: false,
+      reason:
+        'Stage 6 sign-off blocked: Run the 90-tick Fair-Play Anti-Cheat sweep in Stage 6 before signing off.',
+    };
+  }
+
+  if (room.studioId === 'app' && target === maxStages && !canApproveAppStage7(room)) {
+    const failures = getRequiredContrastFailures(
+      computeAppThemeContrastAudit(room.appAccentHex)
+    );
+    const pairWord = failures.length === 1 ? 'token pair' : 'token pairs';
+    return {
+      allowed: false,
+      reason: `Stage 7 sign-off blocked: Dual-Theme WCAG AA contrast check has ${failures.length} failing ${pairWord}. Fix the accent color to unlock sign-off.`,
+    };
+  }
+
+  if (room.studioId === 'film' && target === maxStages && !canApproveFilmStage7(room)) {
+    const missing = getFilmStage7MissingRequirements(room);
+    return {
+      allowed: false,
+      reason: `Stage 7 sign-off blocked: Missing verified stitched master receipt${missing.length === 1 ? '' : 's'} (${missing.join(', ')}).`,
+    };
+  }
+
+  return { allowed: true, reason: null };
+}
+
 /**
  * Revokes Film Studio Stage 7 sign-off (`highestApprovedStage: 7 -> 6`)
  * whenever required stitched master receipts (`master16x9` and `master9x16`)
@@ -1698,6 +1779,58 @@ export interface FrameAnnotationStroke {
   color: string;
 }
 
+export interface AppPrototypeTask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface AppConnectedScreen {
+  id: 'nav_workspace' | 'nav_inventory' | 'nav_settings';
+  menuLabel: string;
+  title: string;
+  connectsTo: string;
+}
+
+export const DEFAULT_APP_PROTOTYPE_TASKS: AppPrototypeTask[] = [
+  {
+    id: 'task_ship_clock_drift',
+    title: 'Verify offline ship-vs-port clock drift',
+    done: true,
+  },
+  {
+    id: 'task_walkback_buffer',
+    title: 'Check P90 walk-back buffer alert',
+    done: false,
+  },
+  {
+    id: 'task_dual_theme_contrast',
+    title: 'Verify Dual-Theme WCAG AA contrast tokens',
+    done: false,
+  },
+];
+
+export const DEFAULT_APP_CONNECTED_SCREENS: AppConnectedScreen[] = [
+  {
+    id: 'nav_workspace',
+    menuLabel: 'Workspace',
+    title: '1. Field Checklist & Offline Tasks',
+    connectsTo: 'Persists directly to local SQLite studio_rooms',
+  },
+  {
+    id: 'nav_inventory',
+    menuLabel: 'Saved Vault',
+    title: '2. Equipment & Brand Asset Library',
+    connectsTo: 'Feeds Stage 2 SVG Vectors & Field Reports',
+  },
+  {
+    id: 'nav_settings',
+    menuLabel: 'Offline & Theme',
+    title: '3. Dual-Theme & Offline Sync Controls',
+    connectsTo: 'Switches #0B0E14 Dark / #F4F5F7 Sunlight',
+  },
+];
+
 export interface IsolatedStudioRoomState {
   studioId: IsolatedStudioId;
   activeProjectId: string;
@@ -1748,6 +1881,8 @@ export interface IsolatedStudioRoomState {
   appAccentHex: string;
   appSvgBadgeText: string;
   appOfflineReady: boolean;
+  appPrototypeTasks?: AppPrototypeTask[];
+  appConnectedScreens?: AppConnectedScreen[];
 }
 
 export interface NorthBarnMultiStudioState {
@@ -3227,7 +3362,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
       description:
         'Regulation honest-friction HBHL ice sheet + isolated Cyborg DJ 4-stem chromatic stage deck.',
       reasonWhy: 'Zero cross-project physics bleed between HBHL Sim and Cyborg DJ.',
-      imageUrl: STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
+      imageUrl: '',
       pinnedToWorldBible: true,
       sourceLabel: 'Game Vault',
     },
@@ -3240,7 +3375,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
       description:
         'Watertight 3D skater rig with stick-blade collision capsule + 4-stem rhythm deck hands.',
       reasonWhy: 'Mounted directly in Loom3D 60fps Physics & ECS Engine.',
-      imageUrl: STUDIO_VISUAL_ASSETS.castTwilightRanger,
+      imageUrl: '',
       pinnedToWorldBible: true,
       sourceLabel: 'Loom3D Rig',
     },
@@ -3528,14 +3663,14 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
             title: 'Timber Barn Arena PBR',
             subtitle: 'Warm stadium rafters · Crisp ice specular',
             mediumPrompt: 'Laminated timber barn hockey arena with clean crease markings.',
-            previewUrl: STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
+            previewUrl: '',
           },
           {
             id: 'game_nebula_arcade',
             title: 'Chromatic Resonator 3D Stage',
             subtitle: '4-Stem reactive stage · 60fps readability',
             mediumPrompt: 'Readable high-contrast 3D rhythm & action arena.',
-            previewUrl: STUDIO_VISUAL_ASSETS.starlightCrownBridge,
+            previewUrl: '',
           },
         ],
         vaultEntities: gameVault,
@@ -3683,6 +3818,8 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         appAccentHex: appPreset.appAccentHex ?? '#F59E0B',
         appSvgBadgeText: appPreset.appSvgBadgeText ?? 'PORT COMPANION',
         appOfflineReady: false,
+        appPrototypeTasks: DEFAULT_APP_PROTOTYPE_TASKS.map((t) => ({ ...t })),
+        appConnectedScreens: DEFAULT_APP_CONNECTED_SCREENS.map((s) => ({ ...s })),
       },
     },
   };

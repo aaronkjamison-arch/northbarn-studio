@@ -9,6 +9,7 @@ import {
   approveStudioStage,
   autoFinishStudioStages,
   bounceBackStudioStage,
+  buildGameAntiCheatReceipt,
   buildRunPodAntigravityShotPack,
   canApproveFilmStage7,
   createInitialNorthBarnMultiStudioState,
@@ -16,6 +17,7 @@ import {
   generateMultiAngleVaultSuite,
   getFilmStage7MissingRequirements,
   getScopedPermanentNotes,
+  getStageApprovalGate,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
   reconcileFilmStudioRoomState,
@@ -32,8 +34,13 @@ import {
   type StitchedMasterReceipt,
 } from './northBarnStudioStore';
 import { FilmStudioWorkspace } from '../components/northbarn/FilmStudioWorkspace';
+import { JarvisSideSnapDock } from '../components/northbarn/JarvisSideSnapDock';
+import { NorthBarnTopBar } from '../components/northbarn/NorthBarnTopBar';
 import { TeaRide3DStageCards } from '../components/northbarn/TeaRide3DStageCards';
 import { UnifiedHubLanding } from '../components/northbarn/UnifiedHubLanding';
+import { VaultImage } from '../components/northbarn/VaultImage';
+import { copyTextToClipboard } from '../components/EngineDock';
+import { mapRigAngleLabelToCameraPreset } from '../components/StudioViewport';
 import { loadAllPersistedStudioStateFromSqlite } from './studioSqlitePersistence';
 import {
   RUSKIN_MAX_LUMINANCE,
@@ -1014,4 +1021,279 @@ test('Film Stage 1 uses Save Style Draft and honest project thumbnail placeholde
   const stage1ArtHtml = renderStage1('art_style');
   assert.ok(stage1ArtHtml.includes('Save Style Draft'));
   assert.equal(stage1ArtHtml.includes('Generate Style Sample'), false);
+});
+
+test('getStageApprovalGate returns plain-English reasons for blocked Game Stage 6, App Stage 7, and Film Stage 7 and allows passing rooms', () => {
+  const base = createInitialNorthBarnMultiStudioState();
+
+  // Game Stage 6: unaudited
+  const gameStage6 = {
+    ...base.studios.game,
+    activeStage: 6,
+    highestApprovedStage: 5,
+    gameAuditReceipt: null,
+  };
+  const gameUnaudited = getStageApprovalGate(gameStage6);
+  assert.equal(gameUnaudited.allowed, false);
+  assert.match(gameUnaudited.reason ?? '', /90-tick Fair-Play Anti-Cheat sweep/i);
+
+  // Game Stage 6: passing receipt
+  const passingReceipt = buildGameAntiCheatReceipt(gameStage6);
+  const gamePassing = getStageApprovalGate({
+    ...gameStage6,
+    gameAuditReceipt: passingReceipt,
+  });
+  assert.equal(gamePassing.allowed, true);
+  assert.equal(gamePassing.reason, null);
+
+  // Game Stage 6: stale receipt after parameter change
+  const gameStale = getStageApprovalGate({
+    ...gameStage6,
+    iceFriction: 0.99,
+    gameAuditReceipt: passingReceipt,
+  });
+  assert.equal(gameStale.allowed, false);
+  assert.match(gameStale.reason ?? '', /changed since the last audit/i);
+
+  // App Stage 7: failing contrast accent
+  const appBlocked = getStageApprovalGate({
+    ...base.studios.app,
+    activeStage: 7,
+    highestApprovedStage: 6,
+    appAccentHex: '#1E1B4B',
+  });
+  assert.equal(appBlocked.allowed, false);
+  assert.match(appBlocked.reason ?? '', /WCAG AA contrast check/i);
+
+  // App Stage 7: passing contrast accent
+  const appPassing = getStageApprovalGate({
+    ...base.studios.app,
+    activeStage: 7,
+    highestApprovedStage: 6,
+    appAccentHex: '#F59E0B',
+  });
+  assert.equal(appPassing.allowed, true);
+  assert.equal(appPassing.reason, null);
+});
+
+test('NorthBarnTopBar renders blocked sign-off styling and pre-mounted StatusRegion alert when final stage gate fails', () => {
+  const base = createInitialNorthBarnMultiStudioState();
+  const noop = () => {};
+  const blockedAppRoom = {
+    ...base.studios.app,
+    activeStage: 7,
+    highestApprovedStage: 6,
+    appAccentHex: '#1E1B4B',
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(NorthBarnTopBar, {
+      activeRoute: 'app',
+      activeRoom: blockedAppRoom,
+      onNavigateRoute: noop,
+      onSelectStage: noop,
+      onApproveCurrentStage: noop,
+      onToggleGuide: noop,
+      snapDockOpen: false,
+      snapDockTab: 'jarvis',
+      onToggleSnapTab: noop,
+      hubJarvisOpen: false,
+      onToggleHubJarvis: noop,
+      onOpenHistoryModal: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      driveConnected: false,
+      onGoogleSignIn: noop,
+    })
+  );
+
+  assert.match(html, /Sign Off Stage 7 \(Blocked\)/);
+  assert.match(html, /aria-disabled="true"/);
+  assert.match(html, /data-testid="stage-gate-alert-region"/);
+  assert.match(html, /role="alert"/);
+  assert.match(html, /WCAG AA contrast check/);
+});
+
+test('Game Studio vault entries and style packs start with empty image paths and render honest No image yet tiles', () => {
+  const base = createInitialNorthBarnMultiStudioState();
+  for (const entity of base.studios.game.vaultEntities) {
+    assert.equal(
+      entity.imageUrl,
+      '',
+      `expected Game Studio vault entity ${entity.id} to have empty imageUrl`
+    );
+    const tileHtml = renderToStaticMarkup(
+      React.createElement(VaultImage, { src: entity.imageUrl, alt: entity.name })
+    );
+    assert.match(tileHtml, /No image yet/);
+    assert.match(tileHtml, /data-vault-image-state="empty"/);
+  }
+  for (const pack of base.studios.game.stylePacks) {
+    assert.equal(
+      pack.previewUrl,
+      '',
+      `expected Game Studio style pack ${pack.id} to have empty previewUrl`
+    );
+  }
+});
+
+test('UnifiedHubLanding computes Stage Magic summary guard badge from gameRuleFence', () => {
+  const base = createInitialNorthBarnMultiStudioState();
+  const noop = () => {};
+  const renderHub = (gameRuleFence: IsolatedStudioRoomState['gameRuleFence']) =>
+    renderToStaticMarkup(
+      React.createElement(UnifiedHubLanding, {
+        state: {
+          ...base,
+          studios: {
+            ...base.studios,
+            game: { ...base.studios.game, gameRuleFence },
+          },
+        },
+        driveConnected: false,
+        driveUserEmail: null,
+        driveAuthBusy: false,
+        driveScanBusy: false,
+        driveError: null,
+        driveScan: null,
+        driveSearchResults: null,
+        sqliteSyncedCount: 0,
+        hubJarvisBusy: false,
+        onOpenStudio: noop,
+        onOpen3DCinemaStage: noop,
+        onOpen3DSculptor: noop,
+        onOpen3DGameEngine: noop,
+        onGoogleSignIn: noop,
+        onGoogleSignOut: noop,
+        onScanDrive: noop,
+        onSearchDrive: noop,
+        onImportDriveToStudio: noop,
+        onAddPermanentNote: noop,
+        onDeletePermanentNote: noop,
+        onCreateOrAutoProduceProject: noop,
+        onToggleStageMagicArm: () => null,
+        onChangeGameRuleFence: noop,
+        onMarkOsProofDone: noop,
+        onBounceOsProof: noop,
+        onTestTaskGuardSpoofBlock: noop,
+        onToggleHubJarvis: noop,
+        onSendHubJarvisMessage: noop,
+        onStopHubJarvis: noop,
+      })
+    );
+
+  assert.match(renderHub('hbhl_sim'), /10 Tricks · HBHL Honest Sim Guard Active/);
+  assert.match(renderHub('pure_beef'), /10 Tricks · Pure Beef Arcade Fence/);
+  assert.match(renderHub('standard'), /10 Tricks · Standard Division Fence/);
+});
+
+test('JarvisSideSnapDock disables voice when SpeechRecognition is absent and marks only the active rig angle', () => {
+  const base = createInitialNorthBarnMultiStudioState();
+  const noop = () => {};
+  const chatHtml = renderToStaticMarkup(
+    React.createElement(JarvisSideSnapDock, {
+      open: true,
+      floating: false,
+      activeTab: 'jarvis',
+      widthPx: 380,
+      room: base.studios.film,
+      permanentNotes: [],
+      driveFiles: [],
+      driveConnected: false,
+      jarvisBusy: false,
+      jarvisError: null,
+      onSelectTab: noop,
+      onChangeWidthPx: noop,
+      onToggleFloating: noop,
+      onClose: noop,
+      onSendMessage: noop,
+      onStopJarvis: noop,
+      onAddPermanentMemory: noop,
+      onAutoFinishAllStages: noop,
+      onImportDriveFileToVault: noop,
+      onTogglePinVaultEntity: noop,
+      onUpdateTeaMix: noop,
+      onOpen3DSculptorWithAngle: noop,
+      onGoogleSignIn: noop,
+    })
+  );
+
+  assert.match(chatHtml, /Voice N\/A/);
+  assert.match(chatHtml, /Browser dictation is unavailable in this browser\./);
+  assert.equal(
+    chatHtml.includes('Plan every scene and character connection for this stage.'),
+    false
+  );
+
+  const toolsHtml = renderToStaticMarkup(
+    React.createElement(JarvisSideSnapDock, {
+      open: true,
+      floating: false,
+      activeTab: 'tools',
+      widthPx: 380,
+      room: base.studios.film,
+      permanentNotes: [],
+      driveFiles: [],
+      driveConnected: false,
+      jarvisBusy: false,
+      jarvisError: null,
+      onSelectTab: noop,
+      onChangeWidthPx: noop,
+      onToggleFloating: noop,
+      onClose: noop,
+      onSendMessage: noop,
+      onStopJarvis: noop,
+      onAddPermanentMemory: noop,
+      onAutoFinishAllStages: noop,
+      onImportDriveFileToVault: noop,
+      onTogglePinVaultEntity: noop,
+      onUpdateTeaMix: noop,
+      onOpen3DSculptorWithAngle: noop,
+      onGoogleSignIn: noop,
+    })
+  );
+
+  const rigSection = toolsHtml.slice(toolsHtml.indexOf('Open 3D Sculptor') - 2500);
+  const checkmarks = rigSection.match(/aria-hidden="true">✓<\/span>/g) ?? [];
+  assert.equal(
+    checkmarks.length,
+    1,
+    'expected checkmark only on the single selected rig view button'
+  );
+});
+
+test('mapRigAngleLabelToCameraPreset maps all six rig angles to distinct StudioViewport presets', () => {
+  assert.equal(mapRigAngleLabelToCameraPreset('Front'), 'front');
+  assert.equal(mapRigAngleLabelToCameraPreset('Left Side'), 'left');
+  assert.equal(mapRigAngleLabelToCameraPreset('Right Side'), 'right');
+  assert.equal(mapRigAngleLabelToCameraPreset('Back'), 'back');
+  assert.equal(mapRigAngleLabelToCameraPreset('3/4 Hero'), 'three_quarter');
+  assert.equal(mapRigAngleLabelToCameraPreset('Close-Up'), 'closeup');
+});
+
+test('EngineDock copyTextToClipboard confirms only after writeText resolves and reports rejection or missing API', async () => {
+  let written = '';
+  const okRes = await copyTextToClipboard('ECS-WIRE-TEST', {
+    writeText: async (val) => {
+      written = val;
+    },
+  });
+  assert.deepEqual(okRes, { ok: true });
+  assert.equal(written, 'ECS-WIRE-TEST');
+
+  const failRes = await copyTextToClipboard('ECS-WIRE-TEST', {
+    writeText: async () => {
+      throw new Error('Permission denied');
+    },
+  });
+  assert.equal(failRes.ok, false);
+  if (!failRes.ok) {
+    assert.match(failRes.error, /Permission denied/);
+  }
+
+  const missingRes = await copyTextToClipboard('ECS-WIRE-TEST', null);
+  assert.equal(missingRes.ok, false);
+  if (!missingRes.ok) {
+    assert.match(missingRes.error, /unavailable/i);
+  }
 });

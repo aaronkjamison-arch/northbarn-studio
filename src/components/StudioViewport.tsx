@@ -42,7 +42,46 @@ import {
   type WgslRelaxResult,
 } from '../engine/webgpuEngine';
 
-export type CameraPreset = 'studio' | 'front' | 'side' | 'top';
+export type CameraPreset =
+  | 'studio'
+  | 'front'
+  | 'side'
+  | 'top'
+  | 'left'
+  | 'right'
+  | 'back'
+  | 'three_quarter'
+  | 'closeup';
+
+/**
+ * Maps a 6-View 3D Rig angle label from JarvisSideSnapDock to a StudioViewport CameraPreset.
+ */
+export function mapRigAngleLabelToCameraPreset(angle: string): CameraPreset {
+  switch (angle.trim().toLowerCase()) {
+    case 'front':
+      return 'front';
+    case 'left side':
+    case 'left':
+      return 'left';
+    case 'right side':
+    case 'right':
+      return 'right';
+    case 'back':
+      return 'back';
+    case '3/4 hero':
+    case 'three_quarter':
+      return 'three_quarter';
+    case 'close-up':
+    case 'closeup':
+      return 'closeup';
+    case 'side':
+      return 'side';
+    case 'top':
+      return 'top';
+    default:
+      return 'studio';
+  }
+}
 
 export interface StudioViewportHandle {
   setCameraPreset: (preset: CameraPreset) => void;
@@ -727,8 +766,25 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             _camGoalTarget.set(0, yTarget, 0);
             break;
           case 'side':
+          case 'right':
             _camGoalPos.set(5.4, 1.15, 0);
             _camGoalTarget.set(0, yTarget, 0);
+            break;
+          case 'left':
+            _camGoalPos.set(-5.4, 1.15, 0);
+            _camGoalTarget.set(0, yTarget, 0);
+            break;
+          case 'back':
+            _camGoalPos.set(0, 1.15, -5.4);
+            _camGoalTarget.set(0, yTarget, 0);
+            break;
+          case 'three_quarter':
+            _camGoalPos.set(3.8, 1.75, 4.1);
+            _camGoalTarget.set(0, yTarget, 0);
+            break;
+          case 'closeup':
+            _camGoalPos.set(0.45, 1.38, 2.25);
+            _camGoalTarget.set(0, 1.18, 0);
             break;
           case 'top':
             _camGoalPos.set(0, 5.8, 0.35);
