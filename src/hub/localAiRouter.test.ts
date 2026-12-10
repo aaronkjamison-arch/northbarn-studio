@@ -271,6 +271,58 @@ test('Wire structural validators fail closed on invalid payloads and pass valid 
   assert.ok(assertValidEcsWireOutput(validEcs).includes('A:hero'));
 });
 
+test('Wire structural validators accept inline and trailing triple backticks both raw and wrapped in outer fences', () => {
+  const smgRaw = [
+    '#Lantern|Prop|0.2,-0.1|Iron ```lantern``` trailing ```',
+    'P:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H',
+  ].join('\n');
+  const swgRaw = [
+    '#Starlight Basin|Mythic|-0.2,0.5|Alpine ```basin``` trailing ```',
+    'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+    'A:22.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+    'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+    'L:arch_1|Mirror Arch|MA|0,-16,1.3,0',
+  ].join('\n');
+  const spgRaw = [
+    '#Barn Ice|Hockey|Fast ```3v3``` pond hockey ```',
+    'A:stadium_rink|ice|54|26|6|1.4|22|3.2|1.2|1.8|#0b1020|#38bdf8',
+    'W:9.8|0.18|7.5|0.12|0.82|0.76',
+    'C:skater|78|14|32|1.35|7.5|16|10|18',
+    'B:puck|0.28|0.32|0.4|0.2',
+    'R:goals|3|1|180|5|0.7|0.6|balanced_122',
+  ].join('\n');
+  const ecsRaw = [
+    '#Star Skirmish|Space 6DoF|Dogfight ```belt```|WASD + Space ```',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+    'S:s_hero|hero|origin|1|0|0|0',
+    'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
+  ].join('\n');
+
+  const cases: Array<{
+    tag: string;
+    raw: string;
+    validate: (input: string) => string;
+  }> = [
+    { tag: 'smg-wire', raw: smgRaw, validate: assertValidSmgWireOutput },
+    { tag: 'swg-wire', raw: swgRaw, validate: assertValidSwgWireOutput },
+    { tag: 'spg-wire', raw: spgRaw, validate: assertValidSpgWireOutput },
+    { tag: 'ecs-wire', raw: ecsRaw, validate: assertValidEcsWireOutput },
+  ];
+
+  for (const { tag, raw, validate } of cases) {
+    assert.equal(validate(raw), raw);
+    const fencedLf = `\`\`\`${tag}\n${raw}\n\`\`\``;
+    const fencedCrlf = `\`\`\`${tag}\r\n${raw.replace(/\n/g, '\r\n')}\r\n\`\`\``;
+    const cleanedLf = validate(fencedLf);
+    const cleanedCrlf = validate(fencedCrlf);
+    assert.equal(cleanedLf, raw);
+    assert.equal(cleanedCrlf, raw);
+    // Idempotent across repeated validation
+    assert.equal(validate(cleanedLf), raw);
+  }
+});
+
 test('getOllamaStatus and unloadOllamaModels inspect /api/tags, /api/ps, and unload active models', async () => {
   let psCalls = 0;
   const unloadedModels: Array<Record<string, unknown>> = [];

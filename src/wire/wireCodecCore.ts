@@ -10,6 +10,7 @@ const ESCAPE_MAP: Record<string, string> = {
   '|': '%7C',
   ',': '%2C',
   ';': '%3B',
+  '`': '%60',
 };
 
 const UNESCAPE_MAP: Record<string, string> = {
@@ -19,25 +20,26 @@ const UNESCAPE_MAP: Record<string, string> = {
   '7C': '|',
   '2C': ',',
   '3B': ';',
+  '60': '`',
 };
 
 /**
- * Losslessly percent-escapes reserved Wire DSL delimiters (%, \r, \n, |, ,, ;)
+ * Losslessly percent-escapes reserved Wire DSL delimiters (%, \r, \n, |, ,, ;, `)
  * in a single pass. Plain text without reserved delimiters is returned unchanged.
  */
 export function escapeWireField(value: string): string {
   if (!value) return '';
-  return value.replace(/[%\r\n|,;]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
+  return value.replace(/[%\r\n|,;`]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
 }
 
 /**
  * Losslessly decodes Wire DSL percent-escapes in a single pass.
- * Unescaped plain LLM output (e.g. "100% pure") is preserved as-is.
+ * Unescaped plain LLM output (e.g. "100% pure" or raw backticks) is preserved as-is.
  */
 export function unescapeWireField(value: string): string {
   if (!value) return '';
   return value.replace(
-    /%(25|0D|0A|7C|2C|3B)/gi,
+    /%(25|0D|0A|7C|2C|3B|60)/gi,
     (match, hex: string) => UNESCAPE_MAP[hex.toUpperCase()] ?? match
   );
 }
@@ -93,13 +95,20 @@ export function parseWireBoolean(
 }
 
 /**
- * Strips optional markdown code fences around emitted Wire DSL text.
+ * Strips optional outer markdown code fence lines around emitted Wire DSL text
+ * without altering inline or trailing triple backticks on interior record lines.
  */
 export function stripWireCodeFences(raw: string): string {
-  return raw
-    .replace(/```[a-zA-Z0-9_-]*\r?\n?/g, '')
-    .replace(/```/g, '')
-    .trim();
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const lines = trimmed.split(/\r?\n/);
+  if (lines.length > 0 && /^```[a-zA-Z0-9_-]*[ \t]*$/.test(lines[0])) {
+    lines.shift();
+  }
+  if (lines.length > 0 && /^[ \t]*```[ \t]*$/.test(lines[lines.length - 1])) {
+    lines.pop();
+  }
+  return lines.join('\n').trim();
 }
 
 /**
