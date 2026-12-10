@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import * as THREE_WEBGPU from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { downloadViewportGlb } from '../engine/viewportGlbExporter';
 import {
   buildBeatFxRig3D,
   createFusedDepthNormalAovMaterial,
@@ -1853,22 +1853,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         async exportGLB(filename: string) {
           const ctx = ctxRef.current;
           if (!ctx) return;
-          const exportRoot = new THREE.Group();
-          exportRoot.add(ctx.worldGroup.clone(true));
-          exportRoot.add(ctx.castGroup.clone(true));
-          const exporter = new GLTFExporter();
-          const buffer = await exporter.parseAsync(exportRoot, { binary: true });
-          const blob = new Blob([buffer as ArrayBuffer], {
-            type: 'model/gltf-binary',
-          });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          await downloadViewportGlb([ctx.worldGroup, ctx.castGroup], filename);
         },
         captureWan22ShotPack(sculptLabel: string): Wan22ShotPack {
           const ctx = ctxRef.current;
