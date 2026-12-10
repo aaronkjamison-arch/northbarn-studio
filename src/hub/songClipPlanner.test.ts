@@ -332,7 +332,7 @@ test('App.tsx mounts <CharacterForgeModal in BOTH Hub (workspace === "hub") and 
   );
 });
 
-test('cloudGpuBridge.ts contains zero occurrences of personal HF_USER fallback AJ83', () => {
+test('cloudGpuBridge.ts and start-pod.sh contain zero occurrences of personal HF_USER fallback AJ83', () => {
   const bridgeSource = fs.readFileSync(
     path.join(REPO_ROOT, 'src', 'cloud-gpu', 'cloudGpuBridge.ts'),
     'utf8'
@@ -345,6 +345,20 @@ test('cloudGpuBridge.ts contains zero occurrences of personal HF_USER fallback A
   assert.ok(
     bridgeSource.includes('export HF_USER="\\${HF_USER:-}"'),
     'Expected empty HF_USER fallback in generated pod bootstrap script'
+  );
+
+  const startPodSource = fs.readFileSync(
+    path.join(REPO_ROOT, 'start-pod.sh'),
+    'utf8'
+  );
+  assert.equal(
+    startPodSource.includes('AJ83'),
+    false,
+    'start-pod.sh must not contain hardcoded personal username AJ83'
+  );
+  assert.ok(
+    startPodSource.includes('export HF_USER="${HF_USER:-}"'),
+    'Expected empty HF_USER fallback in start-pod.sh'
   );
 });
 

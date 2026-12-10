@@ -1171,11 +1171,11 @@ export function UnifiedHubLanding({
           </div>
         </details>
 
-        {/* 4. BUILT-IN SQLITE WAL PERSISTENCE & OPTIONAL GOOGLE DRIVE BRIDGE DRAWER */}
+        {/* 4. BUILT-IN SQLITE WAL PERSISTENCE & OPTIONAL READ-ONLY GOOGLE DRIVE ASSET IMPORT */}
         <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5">
-          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] rounded-lg">
+          <summary className="cursor-pointer font-display font-semibold text-sm text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 studio-focus-ring rounded-lg">
             <span>
-              Built-In SQLite (WAL + STRICT) Agent Memory & Optional Google Drive Reference Bridge
+              Built-In SQLite (WAL + STRICT) Persistence &amp; Optional Read-Only Google Drive Asset Import
             </span>
             <span
               className={`text-xs font-semibold tabular-nums ${resolvedPersistenceStatus.textClass}`}
@@ -1187,10 +1187,10 @@ export function UnifiedHubLanding({
           <div className="pt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-4 space-y-3">
               <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
-                Zero-Firebase Local & RunPod SQLite Persistence + Optional Drive Link
+                Zero-Firebase Local &amp; RunPod SQLite Persistence + Optional Read-Only Drive Import
               </h3>
               <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                All studio blueprints, Continuity Vault sheets, and permanent Jarvis rules persist automatically to <code className="text-[var(--color-accent-sky)]">{sqliteDbPath}</code> via <code className="text-[var(--color-accent-sky)]">node:sqlite</code> (WAL + STRICT tables) with zero login required. Optionally connect Google Drive (`NorthBarn-Cloud-GPU`) to import external sheets, songs, and 3D `.glb` models.
+                All studio blueprints, Continuity Vault sheets, and permanent Jarvis rules persist automatically to <code className="text-[var(--color-accent-sky)]">{sqliteDbPath}</code> via <code className="text-[var(--color-accent-sky)]">node:sqlite</code> (WAL + STRICT tables) with zero login required. Google Drive is strictly an optional read-only external reference asset importer (never persistence and never a GPU job queue) for pulling external sheets, audio, and 3D <code>.glb</code> models into a studio vault.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1199,11 +1199,11 @@ export function UnifiedHubLanding({
                     type="button"
                     disabled={driveAuthBusy}
                     onClick={onGoogleSignIn}
-                    className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold studio-focus-ring"
                   >
                     {driveAuthBusy
                       ? 'Connecting Google Drive...'
-                      : 'Connect Optional Google Drive Bridge'}
+                      : 'Connect Google Drive (Read-Only Import)'}
                   </button>
                 ) : (
                   <>
@@ -1211,14 +1211,14 @@ export function UnifiedHubLanding({
                       type="button"
                       disabled={driveScanBusy}
                       onClick={onScanDrive}
-                      className="min-h-[40px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold studio-focus-ring"
                     >
                       {driveScanBusy ? 'Scanning Drive...' : `Rescan Google Drive (${driveUserEmail ?? 'signed in · account email unavailable'})`}
                     </button>
                     <button
                       type="button"
                       onClick={onGoogleSignOut}
-                      className="min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] studio-focus-ring"
                     >
                       Disconnect Drive
                     </button>
@@ -1238,41 +1238,6 @@ export function UnifiedHubLanding({
                 {driveScan?.duplicateWarning && (
                   <p className="text-xs text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)] rounded-lg p-2.5">
                     {driveScan.duplicateWarning.message}
-                  </p>
-                )}
-              </StatusRegion>
-
-              {driveScan?.workerHeartbeat && (
-                <div
-                  data-testid="drive-worker-heartbeat"
-                  className={`text-xs rounded-lg p-2.5 tabular-nums border ${
-                    driveScan.workerHeartbeat.comfyReady
-                      ? 'text-[var(--color-status-ok-ink)] bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)]/50'
-                      : 'text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)]/60'
-                  }`}
-                >
-                  Cloud GPU Worker heartbeat:{' '}
-                  {driveScan.workerHeartbeat.gpuName ?? 'GPU not reported'}
-                  {driveScan.workerHeartbeat.totalVramMib
-                    ? ` (${Math.round(driveScan.workerHeartbeat.totalVramMib / 1024)} GB)`
-                    : ''}{' '}
-                  ·{' '}
-                  {driveScan.workerHeartbeat.comfyReady
-                    ? 'ComfyUI ready'
-                    : 'ComfyUI NOT ready'}
-                  {driveScan.workerHeartbeat.freeVramMib
-                    ? ` · ${Math.round(driveScan.workerHeartbeat.freeVramMib / 1024)} GB free VRAM`
-                    : ''}
-                  {driveScan.workerHeartbeat.updatedAt
-                    ? ` · updated ${driveScan.workerHeartbeat.updatedAt}`
-                    : ' · update time not reported'}
-                </div>
-              )}
-
-              <StatusRegion variant="alert" collapseWhenEmpty>
-                {driveScan?.heartbeatError && (
-                  <p className="text-xs text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)] rounded-lg p-2.5">
-                    {driveScan.heartbeatError}
                   </p>
                 )}
               </StatusRegion>

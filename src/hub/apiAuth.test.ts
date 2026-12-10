@@ -465,26 +465,32 @@ test('server.ts preserves zero-friction local 127.0.0.1 development when no NORT
   }
 });
 
-test('start-pod.sh validates NORTHBARN_API_TOKEN fail-fast, pins upstream dependencies, binds ComfyUI to 127.0.0.1:8189, and launches the :8188 Bearer proxy', () => {
+test('start-pod.sh validates CLOUD_GPU_AUTH_TOKEN / NORTHBARN_API_TOKEN fail-fast, pins upstream dependencies, defaults to headless :8188 worker mode, and gates :3000 Hub behind START_POD_HOST_HUB=1', () => {
   const scriptPath = path.join(REPO_ROOT, 'start-pod.sh');
   const script = fs.readFileSync(scriptPath, 'utf8');
 
   // Preserve LF line endings
   assert.equal(script.includes('\r\n'), false);
 
-  // Fail-fast NORTHBARN_API_TOKEN validation right after VRAM check and before downloading/cloning/installing/launching
+  // Fail-fast CLOUD_GPU_AUTH_TOKEN / NORTHBARN_API_TOKEN validation right after VRAM check and before downloading/cloning/installing/launching
   const vramCheckIdx = script.indexOf('nvidia-smi');
+  const cloudTokenIdx = script.indexOf('CLOUD_GPU_AUTH_TOKEN');
   const tokenCheckIdx = script.indexOf('NORTHBARN_API_TOKEN');
   const curlIdx = script.indexOf('curl ');
   const gitCloneIdx = script.indexOf('git clone');
   const comfyLaunchIdx = script.indexOf('main.py');
   const npmCiIdx = script.indexOf('npm ci');
   assert.ok(vramCheckIdx >= 0);
-  assert.ok(tokenCheckIdx > vramCheckIdx);
+  assert.ok(cloudTokenIdx > vramCheckIdx);
+  assert.ok(tokenCheckIdx > cloudTokenIdx);
   assert.ok(curlIdx > tokenCheckIdx);
   assert.ok(tokenCheckIdx < gitCloneIdx);
   assert.ok(tokenCheckIdx < comfyLaunchIdx);
   assert.ok(tokenCheckIdx < npmCiIdx);
+
+  // Zero hardcoded AJ83 fallback
+  assert.equal(script.includes('AJ83'), false);
+  assert.equal(script.includes('export HF_USER="${HF_USER:-}"'), true);
 
   // No unverified curl | bash or NodeSource setup script
   assert.equal(/curl[^\n|]*\|\s*(?:ba)?sh/i.test(script), false);
@@ -528,9 +534,10 @@ test('start-pod.sh validates NORTHBARN_API_TOKEN fail-fast, pins upstream depend
     true
   );
 
-  // Starts the :8188 -> :8189 Bearer-token reverse proxy
+  // Starts the :8188 -> :8189 Bearer-token reverse proxy and gates :3000 Hub behind START_POD_HOST_HUB=1
   assert.equal(script.includes('src/cloud-gpu/comfyAuthProxy.ts'), true);
   assert.equal(script.includes('0.0.0.0:8188 -> 127.0.0.1:8189'), true);
+  assert.match(script, /if \[ "\$\{START_POD_HOST_HUB\}" = "1" \]; then[\s\S]*?npm run build[\s\S]*?exec npm start/);
 });
 
 async function rawHttpRequest(options: {

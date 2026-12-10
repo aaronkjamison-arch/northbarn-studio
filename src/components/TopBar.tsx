@@ -9,16 +9,12 @@ import {
 import type { EngineDockTab } from './EngineDock';
 import type { WorldDockTab } from './WorldTopBar';
 
-import type { HubSectionTab } from './StudioHubWorkspace';
-
 export type StudioWorkspace = 'hub' | 'asset' | 'world' | 'engine';
 export type DockTab = 'synthesize' | 'latent' | 'anatomy' | 'physics' | 'render';
 
 interface TopBarProps {
   workspace: StudioWorkspace;
   onSelectWorkspace: (ws: StudioWorkspace) => void;
-  hubTab: HubSectionTab;
-  onSelectHubTab: (tab: HubSectionTab) => void;
   assetTab: DockTab;
   onSelectAssetTab: (tab: DockTab) => void;
   worldTab: WorldDockTab;
@@ -36,12 +32,6 @@ interface TopBarProps {
   returnToStudioLabel?: string;
   onReturnToStudio?: () => void;
 }
-
-const HUB_TABS: { id: HubSectionTab; label: string }[] = [
-  { id: 'planner', label: 'Plan Video (Jarvis)' },
-  { id: 'drive', label: 'Google Drive' },
-  { id: 'overview', label: 'All 4 Studios' },
-];
 
 const ASSET_TABS: { id: DockTab; label: string }[] = [
   { id: 'synthesize', label: 'Synthesize' },
@@ -71,8 +61,6 @@ const ENGINE_TABS: { id: EngineDockTab; label: string }[] = [
 export function TopBar({
   workspace,
   onSelectWorkspace,
-  hubTab,
-  onSelectHubTab,
   assetTab,
   onSelectAssetTab,
   worldTab,
@@ -184,12 +172,7 @@ export function TopBar({
 
   const activeNavList =
     workspace === 'hub'
-      ? HUB_TABS.map((t) => ({
-          id: t.id,
-          label: t.label,
-          active: hubTab === t.id,
-          onClick: () => onSelectHubTab(t.id),
-        }))
+      ? []
       : workspace === 'asset'
         ? ASSET_TABS.map((t) => ({
             id: t.id,

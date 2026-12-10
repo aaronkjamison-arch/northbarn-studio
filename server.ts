@@ -2151,10 +2151,9 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     res.json({
       ...report,
       runnerModes: [
-        'runpod_serverless',
         'runpod_pod_comfyui',
-        'google_drive_bridge',
-        'antigravity_shotpack',
+        'runpod_serverless',
+        'local_shotpack_v3',
       ],
     });
   });
@@ -2187,7 +2186,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
           schemaVersion: canonicalShotPack.schemaVersion,
           sourceSchema: normalized.sourceSchema,
           message:
-            'RunPod API key is not attached yet — Shot Pack JSON is packaged for 1-click Google Drive / Antigravity worker pickup.',
+            'RunPod API key is not configured yet — portable northbarn.shotpack.v3 JSON was exported locally. Connect an on-demand 48 GB RunPod ComfyUI Pod (:8188) or configure RUNPOD_API_KEY + RUNPOD_ENDPOINT_ID.',
         });
         return;
       }

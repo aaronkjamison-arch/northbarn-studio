@@ -1141,8 +1141,6 @@ test('useKeyboardShortcuts helpers enforce single-key, alt-shift, and off modes 
     React.createElement(TopBar, {
       workspace: 'world',
       onSelectWorkspace: () => {},
-      hubTab: 'planner',
-      onSelectHubTab: () => {},
       assetTab: 'synthesize',
       onSelectAssetTab: () => {},
       worldTab: 'director',

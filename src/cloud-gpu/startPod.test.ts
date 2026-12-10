@@ -421,7 +421,110 @@ test('start-pod.sh exits 1, prints proxy log tail, and terminates surviving Comf
   }
 });
 
-test('start-pod.sh treats HTTP 401 on proxy port as ready and reaches exec npm start', async (t) => {
+test('start-pod.sh defaults to pure headless :8188 worker mode with CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN without starting :3000 Hub', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
+
+  for (const tokenEnv of [
+    { label: 'CLOUD_GPU_AUTH_TOKEN', env: { CLOUD_GPU_AUTH_TOKEN: '  cloud-gpu-secret  ' } },
+    { label: 'NORTHBARN_API_TOKEN fallback', env: { NORTHBARN_API_TOKEN: '  northbarn-secret  ' } },
+  ]) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-headless-'));
+    try {
+      const upstreamPort = await getFreePort();
+      const proxyPort = await getFreePort();
+      const { binDir, workspaceDir, hubDir } = createFakeWorkspaceAndHub(tmpDir, {
+        comfyMode: 'healthy',
+        proxyMode: 'healthy-401',
+        depsInstalled: true,
+      });
+
+      const result = spawnSync('bash', [path.join(hubDir, 'start-pod.sh')], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${SYSTEM_BASE_PATH}`,
+          WORKSPACE_DIR: workspaceDir,
+          ...tokenEnv.env,
+          START_POD_EXIT_AFTER_READY: '1',
+          MOCK_COMFY_PORT: String(upstreamPort),
+          MOCK_PROXY_PORT: String(proxyPort),
+          COMFY_PROBE_URL: `http://127.0.0.1:${upstreamPort}/`,
+          PROXY_PROBE_URL: `http://127.0.0.1:${proxyPort}/`,
+          POD_READY_TIMEOUT_SEC: '5',
+          POD_READY_POLL_INTERVAL_SEC: '0.1',
+        },
+      });
+
+      assert.equal(
+        result.status,
+        0,
+        `${tokenEnv.label} failed:\nstderr:\n${result.stderr}\nstdout:\n${result.stdout}`
+      );
+      assert.match(result.stdout, /Headless ComfyUI is ready/);
+      assert.match(result.stdout, /ComfyUI Bearer-token proxy is ready/);
+      assert.match(result.stdout, /Pure Headless 48 GB RunPod Worker ready/);
+      assert.doesNotMatch(
+        result.stdout,
+        /MOCK_HUB_STARTED/,
+        'Default headless worker mode must NOT start :3000 Hub'
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('start-pod.sh fails closed when neither CLOUD_GPU_AUTH_TOKEN nor NORTHBARN_API_TOKEN is set, or when START_POD_HOST_HUB=1 lacks NORTHBARN_API_TOKEN', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
+    return;
+  }
+
+  const cases = [
+    {
+      label: 'missing both tokens',
+      env: {},
+      expected: /CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN must be set/i,
+    },
+    {
+      label: 'whitespace-only tokens',
+      env: { CLOUD_GPU_AUTH_TOKEN: '   ', NORTHBARN_API_TOKEN: '\t' },
+      expected: /CLOUD_GPU_AUTH_TOKEN or NORTHBARN_API_TOKEN must be set/i,
+    },
+    {
+      label: 'START_POD_HOST_HUB=1 without NORTHBARN_API_TOKEN',
+      env: { CLOUD_GPU_AUTH_TOKEN: 'only-proxy-token', START_POD_HOST_HUB: '1' },
+      expected: /NORTHBARN_API_TOKEN must be set when START_POD_HOST_HUB=1/i,
+    },
+  ];
+
+  for (const tc of cases) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-startpod-notoken-'));
+    try {
+      const { binDir, workspaceDir, hubDir } = createFakeWorkspaceAndHub(tmpDir, {
+        comfyMode: 'healthy',
+        proxyMode: 'healthy-401',
+        depsInstalled: true,
+      });
+      const result = spawnSync('bash', [path.join(hubDir, 'start-pod.sh')], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${SYSTEM_BASE_PATH}`,
+          WORKSPACE_DIR: workspaceDir,
+          ...tc.env,
+        },
+      });
+      assert.equal(result.status, 1, `Expected exit 1 for ${tc.label}`);
+      assert.match(result.stderr, tc.expected);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('start-pod.sh treats HTTP 401 on proxy port as ready and reaches exec npm start when START_POD_HOST_HUB=1', async (t) => {
   if (process.platform === 'win32') {
     t.skip('POSIX bash pod boot test requires Linux/POSIX bash');
     return;
@@ -445,6 +548,7 @@ test('start-pod.sh treats HTTP 401 on proxy port as ready and reaches exec npm s
         PATH: `${binDir}:${SYSTEM_BASE_PATH}`,
         WORKSPACE_DIR: workspaceDir,
         NORTHBARN_API_TOKEN: 'test-token',
+        START_POD_HOST_HUB: '1',
         MOCK_COMFY_PORT: String(upstreamPort),
         MOCK_PROXY_PORT: String(proxyPort),
         COMFY_PROBE_URL: `http://127.0.0.1:${upstreamPort}/`,

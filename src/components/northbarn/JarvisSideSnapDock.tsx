@@ -1133,23 +1133,23 @@ export function JarvisSideSnapDock({
               ))}
             </div>
 
-            {/* Google Drive Quick Import to THIS Studio Only */}
+            {/* Optional Read-Only Google Drive Reference Import to THIS Studio Only */}
             <div className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <strong className="text-xs text-[var(--color-ink-primary)]">
-                  Google Drive Reference Sheets
+                  Google Drive Reference Import (Read-Only)
                 </strong>
                 <span className="text-[11px] text-[var(--color-text-muted)]">
-                  {driveConnected ? `${driveFiles.length} found` : 'Not connected'}
+                  {driveConnected ? `${driveFiles.length} found` : 'Optional'}
                 </span>
               </div>
               {!driveConnected ? (
                 <button
                   type="button"
                   onClick={onGoogleSignIn}
-                  className="w-full min-h-[40px] rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-bold text-[var(--color-accent-sky-ink)] hover:opacity-90"
+                  className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-bold text-[var(--color-accent-sky-ink)] hover:opacity-90 studio-focus-ring"
                 >
-                  Sign in with Google Drive & Cloud Memory
+                  Connect Google Drive (Read-Only Reference Import)
                 </button>
               ) : driveFiles.length === 0 ? (
                 <p className="text-[11px] text-[var(--color-text-muted)]">

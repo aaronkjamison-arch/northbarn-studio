@@ -102,7 +102,6 @@ import {
 import { getWorkspaceCompilationFlags } from './hub/workspaceCompilationGate';
 import { MAX_BEAT_NUMBER } from './hub/studioValidators';
 import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
-import type { HubSectionTab } from './components/StudioHubWorkspace';
 import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
 import {
   JarvisSideSnapDock,
@@ -175,7 +174,6 @@ import {
   type VaultSaveErrorDetail,
 } from './hub/studioSqlitePersistence';
 import {
-  buildNorthBarnDriveJobPayload,
   clampSafeVace,
   createDefaultSisterVideoPlan,
   runContinuityCriticAudit,
@@ -191,7 +189,6 @@ import {
   googleDriveLogout,
   googleDriveSignIn,
   initDriveAuth,
-  saveConfirmedJobAndShotPackToDrive,
   scanNorthBarnDriveWorkspace,
   searchStudioDriveFiles,
   type DriveWorkspaceScanResult,
@@ -331,7 +328,6 @@ export default function App() {
     if (params.get('autostart') === '1') return 'engine';
     return 'hub';
   });
-  const [hubTab, setHubTab] = useState<HubSectionTab>('planner');
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
   // =========================================================================
@@ -498,16 +494,6 @@ export default function App() {
   const [driveSearchResults, setDriveSearchResults] = useState<
     StudioDriveFileItem[] | null
   >(null);
-  const [pendingDriveSave, setPendingDriveSave] = useState<{
-    beat: VideoBeatCard;
-    targetFolderLabel: string;
-    filesToCreate: string[];
-    jobFilename: string;
-    jobPayload: Record<string, unknown>;
-    shotFrames: Array<{ filename: string; dataUrl: string }>;
-  } | null>(null);
-  const [driveSaveBusy, setDriveSaveBusy] = useState(false);
-  const [driveSaveReceipt, setDriveSaveReceipt] = useState<string | null>(null);
 
   // =========================================================================
   // ASSET SCULPT WORKSPACE STATE (Blender-like 3D Sculptor & Auto-Rigger)
@@ -3076,87 +3062,6 @@ export default function App() {
     }
   };
 
-  const handleRequestSaveBeatToDrive = (beat: VideoBeatCard) => {
-    setDriveSaveReceipt(null);
-    if (!driveConnected) {
-      setHubTab('drive');
-      setDriveError(
-        'Sign in with Google first so Loom3D can save this beat and Shot Pack to your NorthBarn-Cloud-GPU folder.'
-      );
-      return;
-    }
-
-    const pack = latestShotPack;
-    const jobSpec = buildNorthBarnDriveJobPayload({
-      projectId: videoPlan.projectId,
-      projectTitle: videoPlan.title,
-      beat,
-      shotPackManifestJson: pack?.manifestJson ?? null,
-    });
-
-    const shotFrames: Array<{ filename: string; dataUrl: string }> = pack
-      ? [
-          {
-            filename: `${jobSpec.jobId}_start.png`,
-            dataUrl: pack.startFrameDataUrl,
-          },
-          {
-            filename: `${jobSpec.jobId}_mid.png`,
-            dataUrl: pack.midFrameDataUrl,
-          },
-          {
-            filename: `${jobSpec.jobId}_end.png`,
-            dataUrl: pack.endFrameDataUrl,
-          },
-          {
-            filename: `${jobSpec.jobId}_aov_depth_normal.png`,
-            dataUrl: pack.aovDepthNormalDataUrl,
-          },
-        ]
-      : [];
-
-    const filesToCreate = [
-      ...shotFrames.map((f) => `inputs/${f.filename}`),
-      `jobs/pending/${jobSpec.filename}`,
-    ];
-
-    setPendingDriveSave({
-      beat,
-      targetFolderLabel:
-        driveScan?.northBarnFolder?.name ?? 'NorthBarn-Cloud-GPU',
-      filesToCreate,
-      jobFilename: jobSpec.filename,
-      jobPayload: jobSpec.payload,
-      shotFrames,
-    });
-  };
-
-  const handleConfirmSaveBeatToDrive = async () => {
-    if (!pendingDriveSave) return;
-    setDriveSaveBusy(true);
-    setDriveError(null);
-    try {
-      const saved = await saveConfirmedJobAndShotPackToDrive({
-        northBarnRootFolderId: driveScan?.northBarnFolder?.id ?? null,
-        jobFilename: pendingDriveSave.jobFilename,
-        jobPayload: pendingDriveSave.jobPayload,
-        shotFrames: pendingDriveSave.shotFrames,
-      });
-      setDriveSaveReceipt(
-        `Saved ${saved.savedFiles.length} file(s) into Google Drive ${saved.rootFolderName} (${saved.savedFiles.join(', ')}).`
-      );
-      setPendingDriveSave(null);
-    } catch (err) {
-      setDriveError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to save Shot Pack and job spec to Google Drive.'
-      );
-    } finally {
-      setDriveSaveBusy(false);
-    }
-  };
-
   const handleSynthesizeWorld = async (
     prompt: string,
     mode: 'generate' | 'mutate'
@@ -4876,23 +4781,6 @@ export default function App() {
                   handleStageBeatIn3DCinema(videoPlan.beats[0], true);
                 }}
                 onOpenRunpodGpu={() => setCloudGpuOpen(true)}
-                onQueueBeatToDrive={handleRequestSaveBeatToDrive}
-                onQueueShotPackJsonToDrive={async (fileName, jsonPayload) => {
-                  if (!driveConnected) {
-                    throw new Error(
-                      'Sign in with Google Drive first, or download the Shot Pack JSON directly for RunPod / Antigravity.'
-                    );
-                  }
-                  const saved = await saveConfirmedJobAndShotPackToDrive({
-                    northBarnRootFolderId:
-                      driveScan?.northBarnFolder?.id ?? null,
-                    jobFilename: fileName,
-                    jobPayload: (jsonPayload ?? {}) as Record<string, unknown>,
-                  });
-                  const msg = `Saved ${saved.savedFiles.join(', ')} to Google Drive (${saved.rootFolderName}).`;
-                  setDriveSaveReceipt(msg);
-                  return msg;
-                }}
               />
             )}
 
@@ -5130,73 +5018,6 @@ export default function App() {
           )}
         </ModalDialog>
 
-        {/* Explicit Google Drive Write Confirmation Modal */}
-        <ModalDialog
-          open={Boolean(pendingDriveSave)}
-          onClose={() => setPendingDriveSave(null)}
-          canClose={!driveSaveBusy}
-          ariaLabelledBy="drive-confirm-title"
-          backdropClassName="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          panelClassName="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4"
-        >
-          {pendingDriveSave && (
-            <>
-              <h2
-                id="drive-confirm-title"
-                className="font-display text-base font-semibold text-[var(--color-ink-primary)]"
-              >
-                Confirm Google Drive Cloud GPU Queue Write
-              </h2>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Save Scene {pendingDriveSave.beat.beatNumber} (
-                {pendingDriveSave.beat.sectionLabel}) Shot Pack into{' '}
-                <strong className="text-[var(--color-accent-primary)]">
-                  MyDrive/{pendingDriveSave.targetFolderLabel}
-                </strong>
-                :
-              </p>
-              <ul className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3.5 text-xs font-mono text-[var(--color-status-ok-ink)] space-y-1">
-                {pendingDriveSave.filesToCreate.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-              <div className="flex items-center justify-end gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={driveSaveBusy}
-                  onClick={() => setPendingDriveSave(null)}
-                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] studio-focus-ring disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={driveSaveBusy}
-                  onClick={() => void handleConfirmSaveBeatToDrive()}
-                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 studio-focus-ring disabled:opacity-50"
-                >
-                  {driveSaveBusy ? 'Saving to Drive...' : 'Confirm & Save to Drive'}
-                </button>
-              </div>
-            </>
-          )}
-        </ModalDialog>
-
-        <StatusRegion variant="status">
-          {driveSaveReceipt && (
-            <div className="fixed bottom-4 right-4 z-40 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-status-emerald)] px-4 py-2.5 text-xs text-[var(--color-ink-primary)] flex items-center gap-3 shadow-xl">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-emerald)] shrink-0" />
-              <span>{driveSaveReceipt}</span>
-              <button
-                type="button"
-                onClick={() => setDriveSaveReceipt(null)}
-                className="min-h-[44px] px-2 font-semibold underline text-[var(--color-status-healthy)] studio-focus-ring"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-        </StatusRegion>
         <CloudGpuDrawer
           open={cloudGpuOpen}
           onClose={() => setCloudGpuOpen(false)}
@@ -5306,8 +5127,6 @@ export default function App() {
           setWorkspace(ws);
           setDockCollapsed(false);
         }}
-        hubTab={hubTab}
-        onSelectHubTab={setHubTab}
         assetTab={assetTab}
         onSelectAssetTab={handleSelectAssetTab}
         worldTab={worldTab}

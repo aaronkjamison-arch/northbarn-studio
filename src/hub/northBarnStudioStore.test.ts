@@ -622,7 +622,6 @@ test('SSR verification of FilmStudioWorkspace, TeaRide3DStageCards, and UnifiedH
         onOpenLive3DStage: noop,
         onOpen3DSculptor: noop,
         onCapture3DShotPack: noop,
-        onQueueBeatToDrive: noop,
       })
     );
 

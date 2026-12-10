@@ -1624,6 +1624,7 @@ test('start-pod.sh offline PATH-shim verification blocks curl|bash, fails fast o
       PATH: `${podBin}:${process.env.PATH ?? ''}`,
       WORKSPACE_DIR: podWorkspace,
       NORTHBARN_API_TOKEN: 'test-pod-token-1234',
+      START_POD_EXIT_AFTER_READY: '1',
     };
     const podRes = await runProcessToCompletion('bash', [path.join(hubDir, 'start-pod.sh')], podEnv);
     assert.equal(podRes.code, 0, `start-pod.sh failed: ${podRes.stderr}\n${podRes.stdout}`);
