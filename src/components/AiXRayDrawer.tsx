@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { ToggleButton } from './ui/ToggleButton';
 import { CompactPillButton } from './ui/CompactPillButton';
 import {
   Activity,
@@ -172,32 +173,27 @@ export function AiXRayDrawer({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
+          <ToggleButton
+            pressed={paired}
             onClick={onTogglePaired}
-            aria-pressed={paired}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
               paired
                 ? isDarkTheme
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-2 border-emerald-500/70 hover:bg-emerald-500/25 underline underline-offset-2'
+                  : 'bg-emerald-50 text-emerald-700 border-2 border-emerald-500 hover:bg-emerald-100 underline underline-offset-2'
                 : isDarkTheme
                   ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
                   : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
             }`}
           >
             {paired ? (
-              <>
-                <PlugZap className="w-3 h-3" />
-                Disconnect
-              </>
+              <PlugZap className="w-3 h-3" aria-hidden="true" />
             ) : (
-              <>
-                <Plug className="w-3 h-3" />
-                Reconnect
-              </>
+              <Plug className="w-3 h-3" aria-hidden="true" />
             )}
-          </button>
+            <span>Live Pair</span>
+            {paired && <span aria-hidden="true">✓</span>}
+          </ToggleButton>
 
           <button
             type="button"
@@ -623,18 +619,26 @@ export function AiXRayDrawer({
                           Math.min(100 - leftPct, (Math.max(8, span.durationMs) / maxMs) * 100)
                         );
                         const isExpanded = expandedSpanId === span.id;
+                        const spanPanelId = `xray-span-detail-${span.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
                         return (
                           <div key={span.id} className="space-y-1">
                             <button
                               type="button"
+                              aria-expanded={isExpanded}
+                              aria-controls={isExpanded ? spanPanelId : undefined}
                               onClick={() =>
                                 setExpandedSpanId(isExpanded ? null : span.id)
                               }
-                              className="w-full text-left cursor-pointer group"
+                              className={`w-full text-left cursor-pointer group rounded-sm studio-focus-ring ${
+                                isExpanded ? 'border-l-2 border-[var(--color-accent-sky)] pl-1.5' : ''
+                              }`}
                             >
                               <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                                <span className="truncate group-hover:text-[var(--color-accent-sky)] transition-colors">
-                                  {span.tool}
+                                <span className="inline-flex items-center gap-1 truncate group-hover:text-[var(--color-accent-sky)] transition-colors">
+                                  <span aria-hidden="true" className="shrink-0">
+                                    {isExpanded ? '▾' : '▸'}
+                                  </span>
+                                  <span className="truncate">{span.tool}</span>
                                 </span>
                                 <span className={mutedText}>
                                   {Math.round(span.durationMs)}ms
@@ -663,6 +667,7 @@ export function AiXRayDrawer({
 
                             {isExpanded && (
                               <div
+                                id={spanPanelId}
                                 className={`p-2 rounded text-[10px] font-mono-tabular space-y-1 ${
                                   isDarkTheme ? 'bg-[#0b101b]' : 'bg-white border border-slate-200'
                                 }`}

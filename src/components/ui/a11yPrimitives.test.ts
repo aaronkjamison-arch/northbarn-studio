@@ -13,6 +13,7 @@ import {
   Tabs,
 } from './Tabs';
 import { ToggleButton } from './ToggleButton';
+import { CompactPillButton } from './CompactPillButton';
 import { StatusRegion, isStatusRegionContentEmpty } from './StatusRegion';
 import {
   FormField,
@@ -30,6 +31,9 @@ import { handleDialogKeyDown } from '../../hooks/useDialogA11y';
 import { AiXRayDrawer } from '../AiXRayDrawer';
 import { CloudGpuDrawer } from '../CloudGpuDrawer';
 import { AgentManualModal } from '../northbarn/AgentManualModal';
+import { TeaRide3DStageCards } from '../northbarn/TeaRide3DStageCards';
+import { CharacterForgeModal } from '../CharacterForgeModal';
+import { FilmDirectorPanel } from '../FilmDirectorPanel';
 import { ContinuityVaultInspectorModal } from '../northbarn/ContinuityVaultInspectorModal';
 import { NorthBarnTopBar } from '../northbarn/NorthBarnTopBar';
 import { GameStudioWorkspace } from '../northbarn/GameStudioWorkspace';
@@ -2240,4 +2244,247 @@ test('WorldViewport Playtest keydown respects useKeyboardShortcuts modes, ignore
   assert.match(viewportSrc, /document\.addEventListener\('visibilitychange',\s*clearPlaytestKeys\)/);
   assert.match(viewportSrc, /window\.removeEventListener\('blur',\s*clearPlaytestKeys\)/);
   assert.match(viewportSrc, /document\.removeEventListener\('visibilitychange',\s*clearPlaytestKeys\)/);
+});
+
+test('CompactPillButton pressed prop emits aria-pressed="true" / "false" and omits it when undefined', () => {
+  const onHtml = renderToStaticMarkup(
+    React.createElement(CompactPillButton, { pressed: true }, 'KEEP')
+  );
+  assert.match(onHtml, /aria-pressed="true"/);
+
+  const offHtml = renderToStaticMarkup(
+    React.createElement(CompactPillButton, { pressed: false }, 'CUT')
+  );
+  assert.match(offHtml, /aria-pressed="false"/);
+
+  const plainHtml = renderToStaticMarkup(
+    React.createElement(CompactPillButton, null, 'Apply')
+  );
+  assert.doesNotMatch(plainHtml, /aria-pressed=/);
+});
+
+test('All nine migrated components adopt ToggleButton, non-color cues, role="group", and state-invariant labels (WCAG 4.1.2 & 1.4.1)', () => {
+  const noop = () => {};
+  const asyncNoop = async () => {};
+
+  // 1. AgentManualModal: aria-current="page" on active chapter, omitted on inactive, non-color ✓ cue
+  const manualHtml = renderToStaticMarkup(
+    React.createElement(AgentManualModal, {
+      open: true,
+      sqliteStatus: null,
+      onClose: noop,
+    })
+  );
+  const currentPageBtns = manualHtml.match(/<button\b[^>]*aria-current="page"[^>]*>/g) ?? [];
+  assert.equal(currentPageBtns.length, 1, 'AgentManualModal must emit exactly one aria-current="page" chapter button');
+  assert.doesNotMatch(manualHtml, /aria-current="false"/, 'Inactive chapters must omit aria-current');
+  assert.match(manualHtml, /aria-hidden="true"[^>]*>✓<\/span>/);
+
+  // 2. TeaRide3DStageCards: aria-current="step" on active beat, omitted on inactive, non-color ✓ cue
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const teaHtml = renderToStaticMarkup(
+    React.createElement(TeaRide3DStageCards, {
+      room: initialState.studios.film,
+      driveConnected: false,
+      runpodConfigured: false,
+      onUpdateScene: noop,
+      onSeekPlayhead: noop,
+      onOpenLive3DStage: noop,
+      onExportOrQueueShotPack: async () => 'ok',
+    })
+  );
+  const currentStepBtns = teaHtml.match(/<button\b[^>]*aria-current="step"[^>]*>/g) ?? [];
+  assert.equal(currentStepBtns.length, 1, 'TeaRide3DStageCards must emit exactly one aria-current="step" beat button');
+  assert.doesNotMatch(teaHtml, /aria-current="false"/, 'Inactive beat buttons must omit aria-current');
+  assert.match(teaHtml, /<span aria-hidden="true">✓ <\/span>B1/);
+
+  // 3. AiXRayDrawer: state-invariant "Live Pair" label with aria-pressed="true" / "false" and non-color cue
+  const baseXrayProps = {
+    open: true,
+    docked: true,
+    onClose: noop,
+    isDarkTheme: true,
+    onTogglePaired: noop,
+    driving: false,
+    activeStepLabel: null,
+    onStopDriving: noop,
+    onRunDirectorPrompt: noop,
+    onRunMissionPreset: noop,
+    onTestCheaterCatch: noop,
+    guardHistory: [],
+    turns: [],
+    onClearTurns: noop,
+    contextBreakdown: {
+      maxWindowTokens: 128000,
+      totalTokens: 1000,
+      cachedTokens: 0,
+      utilizationPct: 1,
+      estimatedCostUsd: 0,
+      buckets: [],
+    },
+    toolStats: [],
+    groundTruthSummary: null,
+  };
+  const xrayPairedHtml = renderToStaticMarkup(
+    React.createElement(AiXRayDrawer, { ...baseXrayProps, paired: true })
+  );
+  const xrayUnpairedHtml = renderToStaticMarkup(
+    React.createElement(AiXRayDrawer, { ...baseXrayProps, paired: false })
+  );
+  assert.match(
+    xrayPairedHtml,
+    /<button[^>]*aria-pressed="true"[^>]*>[\s\S]*?<span>Live Pair<\/span><span aria-hidden="true">✓<\/span><\/button>/
+  );
+  assert.match(
+    xrayUnpairedHtml,
+    /<button[^>]*aria-pressed="false"[^>]*>[\s\S]*?<span>Live Pair<\/span><\/button>/
+  );
+  assert.doesNotMatch(xrayPairedHtml, />Disconnect</);
+  assert.doesNotMatch(xrayUnpairedHtml, />Reconnect</);
+
+  // 4. WorldDock: aria-pressed on venue mode, room presets, and cast slots + non-color ✓ cue
+  const sampleWorld = WORLD_ARCHETYPES[0]!;
+  const compiledWorld = compileWorldScene(sampleWorld);
+  const worldHtml = renderToStaticMarkup(
+    React.createElement(WorldDock, {
+      activeTab: 'stage',
+      onSelectTab: noop,
+      collapsed: false,
+      onToggleCollapsed: noop,
+      world: sampleWorld,
+      compiled: compiledWorld,
+      isDarkSky: true,
+      stageConfig: DEFAULT_CINEMA_STAGE_CONFIG,
+      onChangeStageConfig: noop,
+      sculptActorLabel: 'Hero Sculpt',
+      latestShotPack: null,
+      onCaptureShotPack: noop,
+      onSendShotPackToCloudGpu: noop,
+      onReplaceWorld: noop,
+      onSampleLatent: noop,
+      latentBlendSummary: 'Default',
+      onSynthesizeWorld: asyncNoop,
+      synthesizing: false,
+      synthError: null,
+      lastSynthMeta: null,
+      showDiagnostics: false,
+      onToggleDiagnostics: noop,
+      onCoEvolveGeology: noop,
+      lastGeologyResult: null,
+      cinema: DEFAULT_CINEMA_STATE,
+      onChangeCinema: noop,
+      onToggleCinemaPlay: noop,
+      liveActors: false,
+      onToggleLiveActors: noop,
+      onResetOverview: noop,
+      onFocusLandmark: noop,
+      onExitPlaytest: noop,
+      onSendWorldToGameEngine: noop,
+      filmProject: createDefaultMusicVideoFilmProject(),
+      onChangeFilmProject: noop,
+      filmPlaying: false,
+      onToggleFilmPlay: noop,
+      onSeekFilmPlayhead: noop,
+      onBakeSceneToRealismOverlay: asyncNoop,
+      onExportDirectedMovie: asyncNoop,
+    })
+  );
+  assert.match(worldHtml, /aria-label="Cinema stage venue mode"/);
+  assert.match(worldHtml, /aria-label="Indoor room presets"/);
+  assert.match(worldHtml, /aria-label="Cast stage marks"/);
+  assert.match(worldHtml, /aria-pressed="true"/);
+  assert.match(worldHtml, /aria-pressed="false"/);
+  assert.match(worldHtml, /<span aria-hidden="true">✓ <\/span>Indoor Stage/);
+
+  // 5. FilmDirectorPanel: aria-pressed on cuts, actors, and waypoint endpoints + non-color ✓ cue
+  const directorHtml = renderToStaticMarkup(
+    React.createElement(FilmDirectorPanel, {
+      project: createDefaultMusicVideoFilmProject(),
+      onChangeProject: noop,
+      playing: false,
+      onTogglePlay: noop,
+      onSeekPlayhead: noop,
+      stageMarks: DEFAULT_CINEMA_STAGE_CONFIG.marks,
+      onBakeSceneToRealismOverlay: asyncNoop,
+      onExportDirectedMovie: asyncNoop,
+      recordingMovie: false,
+      recordingPct: 0,
+      isDarkSky: true,
+    })
+  );
+  assert.match(directorHtml, /aria-label="Scene cuts"/);
+  assert.match(directorHtml, /aria-label="Scene cast actors"/);
+  assert.match(directorHtml, /aria-label="Waypoint drag endpoint"/);
+  assert.match(directorHtml, /aria-pressed="true"/);
+  assert.match(directorHtml, /aria-pressed="false"/);
+  assert.match(directorHtml, /<span aria-hidden="true">✓ <\/span>● Drag End/);
+
+  // 6. CharacterForgeModal: aria-pressed on reference view slot cards + non-color ✓ cue
+  const forgeHtml = renderToStaticMarkup(
+    React.createElement(CharacterForgeModal, {
+      open: true,
+      onClose: noop,
+      onMountForgedGlbToWorldSlot: asyncNoop,
+    })
+  );
+  assert.match(forgeHtml, /aria-label="Reference camera view slots"/);
+  assert.match(forgeHtml, /aria-pressed="true"/);
+  assert.match(forgeHtml, /aria-pressed="false"/);
+  assert.match(forgeHtml, /<span aria-hidden="true">✓ <\/span>Front \(0°\)/);
+
+  // 7. Static source guardrails across all 9 migrated files
+  const migratedToggleFiles = [
+    'src/components/northbarn/FilmStudioWorkspace.tsx',
+    'src/components/northbarn/AgentManualModal.tsx',
+    'src/components/StudioDock.tsx',
+    'src/components/WorldDock.tsx',
+    'src/components/EngineDock.tsx',
+    'src/components/FilmDirectorPanel.tsx',
+    'src/components/CharacterForgeModal.tsx',
+    'src/components/AiXRayDrawer.tsx',
+  ];
+  for (const rel of migratedToggleFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.match(src, /import\s+\{[^}]*\bToggleButton\b[^}]*\}\s+from/, `${rel} must import ToggleButton`);
+    assert.match(src, /<ToggleButton\b/, `${rel} must render <ToggleButton>`);
+  }
+  const teaRideSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/TeaRide3DStageCards.tsx'),
+    'utf8'
+  );
+  assert.match(teaRideSrc, /aria-current=\{isCurrent \? 'step' : undefined\}/);
+  assert.match(teaRideSrc, /<span aria-hidden="true">✓ <\/span>/);
+
+  // State-invariant labels in StudioDock.tsx and AiXRayDrawer.tsx
+  const studioDockSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/StudioDock.tsx'), 'utf8');
+  assert.doesNotMatch(studioDockSrc, /3D Skeleton Drag: On|3D Skeleton Drag: Off/);
+  assert.doesNotMatch(studioDockSrc, /Physics Overlay: On|Physics Overlay: Off/);
+  assert.match(studioDockSrc, /3D Skeleton Drag/);
+  assert.match(studioDockSrc, /Physics Overlay/);
+
+  const xraySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AiXRayDrawer.tsx'), 'utf8');
+  assert.doesNotMatch(xraySrc, />\s*(Disconnect|Reconnect)\s*</);
+  assert.match(xraySrc, /Live Pair/);
+  assert.match(xraySrc, /aria-expanded=\{isExpanded\}/);
+  assert.match(xraySrc, /aria-controls=\{isExpanded \? spanPanelId : undefined\}/);
+  assert.match(xraySrc, /id=\{spanPanelId\}/);
+  assert.match(xraySrc, /isExpanded \? '▾' : '▸'/);
+
+  // FilmStudioWorkspace thought tuner CompactPillButton pressed prop
+  const filmSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'), 'utf8');
+  assert.match(filmSrc, /<CompactPillButton[\s\S]*?pressed=\{active\}/);
+  assert.match(filmSrc, /aria-label="Monitor aspect ratio"/);
+  assert.match(filmSrc, /aria-label="Filter continuity vault by category"/);
+  assert.match(filmSrc, /aria-label="Production tool mix overrides"/);
+  assert.match(filmSrc, /aria-label="Draw-over-frame annotation tools"/);
+  assert.match(filmSrc, /aria-label="Camera motion presets"/);
+
+  // EngineDock groups
+  const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/EngineDock.tsx'), 'utf8');
+  assert.match(engineSrc, /aria-label="ECS game cartridges"/);
+  assert.match(engineSrc, /aria-label="ECS camera rig"/);
+  assert.match(engineSrc, /aria-label="Physics game templates"/);
+  assert.match(engineSrc, /aria-label="Engine camera mode"/);
+  assert.match(engineSrc, /aria-label="ECS synthesis mode"/);
+  assert.match(engineSrc, /aria-label="Physics synthesis mode"/);
 });

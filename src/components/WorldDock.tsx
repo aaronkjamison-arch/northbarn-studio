@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { ToggleButton } from './ui/ToggleButton';
 import { CompactPillButton } from './ui/CompactPillButton';
 import {
   ArrowRight,
@@ -390,8 +391,8 @@ export function WorldDock({
                     aria-label="Cinema stage venue mode"
                     className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
                   >
-                    <button
-                      type="button"
+                    <ToggleButton
+                      pressed={stageConfig.mode === 'indoor_room'}
                       onClick={() => {
                         const clamped = stageConfig.marks.map((m) =>
                           clampMarkToStageBounds(m, 'indoor_room', stageConfig.roomId)
@@ -402,18 +403,21 @@ export function WorldDock({
                           marks: clamped,
                         });
                       }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                         stageConfig.mode === 'indoor_room'
                           ? isDarkSky
-                            ? 'bg-slate-100 text-slate-950 font-semibold'
-                            : 'bg-slate-900 text-white font-semibold'
+                            ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                            : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                           : mutedText
                       }`}
                     >
+                      {stageConfig.mode === 'indoor_room' && (
+                        <span aria-hidden="true">✓ </span>
+                      )}
                       Indoor Stage
-                    </button>
-                    <button
-                      type="button"
+                    </ToggleButton>
+                    <ToggleButton
+                      pressed={stageConfig.mode === 'outdoor_world'}
                       onClick={() => {
                         const clamped = stageConfig.marks.map((m) =>
                           clampMarkToStageBounds(m, 'outdoor_world', stageConfig.roomId)
@@ -424,49 +428,60 @@ export function WorldDock({
                           marks: clamped,
                         });
                       }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                         stageConfig.mode === 'outdoor_world'
                           ? isDarkSky
-                            ? 'bg-slate-100 text-slate-950 font-semibold'
-                            : 'bg-slate-900 text-white font-semibold'
+                            ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                            : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                           : mutedText
                       }`}
                     >
+                      {stageConfig.mode === 'outdoor_world' && (
+                        <span aria-hidden="true">✓ </span>
+                      )}
                       Outdoor World
-                    </button>
+                    </ToggleButton>
                   </div>
 
-                  {stageConfig.mode === 'indoor_room' &&
-                    INDOOR_ROOM_PRESETS.map((room) => {
-                      const active = stageConfig.roomId === room.id;
-                      return (
-                        <button
-                          key={room.id}
-                          type="button"
-                          onClick={() => {
-                            const nextRoomId: IndoorRoomPresetId = room.id;
-                            const clamped = stageConfig.marks.map((m) =>
-                              clampMarkToStageBounds(m, 'indoor_room', nextRoomId)
-                            );
-                            onChangeStageConfig({
-                              ...stageConfig,
-                              mode: 'indoor_room',
-                              roomId: nextRoomId,
-                              marks: clamped,
-                            });
-                          }}
-                          className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors ${
-                            active
-                              ? isDarkSky
-                                ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
-                                : 'bg-slate-900 text-white border-slate-900 font-semibold'
-                              : `${subtleSurface} hover:border-slate-500`
-                          }`}
-                        >
-                          {room.name}
-                        </button>
-                      );
-                    })}
+                  {stageConfig.mode === 'indoor_room' && (
+                    <div
+                      role="group"
+                      aria-label="Indoor room presets"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      {INDOOR_ROOM_PRESETS.map((room) => {
+                        const active = stageConfig.roomId === room.id;
+                        return (
+                          <ToggleButton
+                            key={room.id}
+                            pressed={active}
+                            onClick={() => {
+                              const nextRoomId: IndoorRoomPresetId = room.id;
+                              const clamped = stageConfig.marks.map((m) =>
+                                clampMarkToStageBounds(m, 'indoor_room', nextRoomId)
+                              );
+                              onChangeStageConfig({
+                                ...stageConfig,
+                                mode: 'indoor_room',
+                                roomId: nextRoomId,
+                                marks: clamped,
+                              });
+                            }}
+                            className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap transition-colors studio-focus-ring ${
+                              active
+                                ? isDarkSky
+                                  ? 'bg-sky-400 text-slate-950 border-2 border-sky-200 font-semibold underline underline-offset-2'
+                                  : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
+                                : `${subtleSurface} hover:border-slate-500`
+                            }`}
+                          >
+                            {active && <span aria-hidden="true">✓ </span>}
+                            {room.name}
+                          </ToggleButton>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* 1-Click Blocking Formations */}
@@ -638,29 +653,35 @@ export function WorldDock({
                 {/* Cast Slot Selector + Actor Picker + Sliders */}
                 <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="Cast stage marks"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
                       {stageConfig.marks.map((mark) => {
                         const isSel = mark.id === selectedMark.id;
                         const hasDedicatedGlb = Boolean(markGlbSlots?.[mark.id]);
                         return (
-                          <button
+                          <ToggleButton
                             key={mark.id}
-                            type="button"
+                            pressed={isSel}
                             onClick={() =>
                               onChangeStageConfig({
                                 ...stageConfig,
                                 selectedMarkId: mark.id,
                               })
                             }
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap transition-colors studio-focus-ring ${
                               isSel
                                 ? isDarkSky
-                                  ? 'bg-slate-100 text-slate-950 border-slate-100 font-semibold'
-                                  : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                                  ? 'bg-slate-100 text-slate-950 border-2 border-slate-100 font-semibold underline underline-offset-2'
+                                  : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
                                 : subtleSurface
                             }`}
                           >
+                            {isSel && <span aria-hidden="true">✓</span>}
                             <span
+                              aria-hidden="true"
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{
                                 backgroundColor: mark.badgeColorHex,
@@ -681,7 +702,7 @@ export function WorldDock({
                                 .GLB
                               </span>
                             )}
-                          </button>
+                          </ToggleButton>
                         );
                       })}
 
@@ -980,28 +1001,32 @@ export function WorldDock({
                         ['orbit', '360° Flyby'],
                         ['canyon', stageConfig.mode === 'indoor_room' ? 'Push-In' : 'Canyon'],
                       ] as [CinemaRigMode, string][]
-                    ).map(([rigId, label]) => (
-                      <button
-                        key={rigId}
-                        type="button"
-                        onClick={() =>
-                          onChangeCinema({
-                            ...cinema,
-                            rigMode: rigId,
-                            playing: rigId !== 'free',
-                          })
-                        }
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap transition-colors ${
-                          cinema.rigMode === rigId
-                            ? isDarkSky
-                              ? 'bg-slate-100 text-slate-950 font-semibold'
-                              : 'bg-slate-900 text-white font-semibold'
-                            : mutedText
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    ).map(([rigId, label]) => {
+                      const active = cinema.rigMode === rigId;
+                      return (
+                        <ToggleButton
+                          key={rigId}
+                          pressed={active}
+                          onClick={() =>
+                            onChangeCinema({
+                              ...cinema,
+                              rigMode: rigId,
+                              playing: rigId !== 'free',
+                            })
+                          }
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap transition-colors studio-focus-ring ${
+                            active
+                              ? isDarkSky
+                                ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                                : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
+                              : mutedText
+                          }`}
+                        >
+                          {active && <span aria-hidden="true">✓ </span>}
+                          {label}
+                        </ToggleButton>
+                      );
+                    })}
                   </div>
 
                   <button
@@ -1022,40 +1047,49 @@ export function WorldDock({
                     )}
                   </button>
 
-                  <div className="flex items-center gap-1">
-                    {([24, 35, 50, 85] as const).map((mm) => (
-                      <button
-                        key={mm}
-                        type="button"
-                        onClick={() => onChangeCinema({ ...cinema, focalLengthMm: mm })}
-                        className={`px-2 py-1 text-xs font-mono-tabular rounded-md border cursor-pointer whitespace-nowrap ${
-                          cinema.focalLengthMm === mm
-                            ? isDarkSky
-                              ? 'bg-slate-100 text-slate-950 border-slate-100 font-semibold'
-                              : 'bg-slate-900 text-white border-slate-900 font-semibold'
-                            : subtleSurface
-                        }`}
-                      >
-                        {mm}mm
-                      </button>
-                    ))}
+                  <div
+                    role="group"
+                    aria-label="Camera focal length"
+                    className="flex items-center gap-1"
+                  >
+                    {([24, 35, 50, 85] as const).map((mm) => {
+                      const active = cinema.focalLengthMm === mm;
+                      return (
+                        <ToggleButton
+                          key={mm}
+                          pressed={active}
+                          onClick={() => onChangeCinema({ ...cinema, focalLengthMm: mm })}
+                          className={`px-2 py-1 text-xs font-mono-tabular rounded-md border cursor-pointer whitespace-nowrap studio-focus-ring ${
+                            active
+                              ? isDarkSky
+                                ? 'bg-slate-100 text-slate-950 border-2 border-slate-100 font-semibold underline underline-offset-2'
+                                : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
+                              : subtleSurface
+                          }`}
+                        >
+                          {active && <span aria-hidden="true">✓ </span>}
+                          {mm}mm
+                        </ToggleButton>
+                      );
+                    })}
                   </div>
 
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={cinema.letterbox}
                     onClick={() =>
                       onChangeCinema({ ...cinema, letterbox: !cinema.letterbox })
                     }
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap studio-focus-ring ${
                       cinema.letterbox
                         ? isDarkSky
-                          ? 'bg-slate-100 text-slate-950 border-slate-100'
-                          : 'bg-slate-900 text-white border-slate-900'
+                          ? 'bg-slate-100 text-slate-950 border-2 border-slate-100 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
                         : subtleSurface
                     }`}
                   >
+                    {cinema.letterbox && <span aria-hidden="true">✓ </span>}
                     2.39:1 Scope
-                  </button>
+                  </ToggleButton>
                 </div>
 
                 {/* 1-Click Blender-Free Wan 2.2 Shot Pack + Continuous AOV control_video & 48 GB GPU Handoff */}
@@ -1108,16 +1142,20 @@ export function WorldDock({
                   isDarkSky ? 'border-slate-800' : 'border-slate-200'
                 }`}
               >
-                <div className="flex flex-wrap items-center gap-1">
+                <div
+                  role="group"
+                  aria-label="Beat-reactive FX presets"
+                  className="flex flex-wrap items-center gap-1"
+                >
                   <span className={`text-xs font-medium mr-1 ${mutedText}`}>
                     60fps Beat FX:
                   </span>
                   {BEAT_FX_PRESETS.map((fx) => {
                     const active = stageConfig.beatFx.preset === fx.id;
                     return (
-                      <button
+                      <ToggleButton
                         key={fx.id}
-                        type="button"
+                        pressed={active}
                         onClick={() =>
                           onChangeStageConfig({
                             ...stageConfig,
@@ -1128,16 +1166,17 @@ export function WorldDock({
                             },
                           })
                         }
-                        className={`px-2 py-1 text-xs font-medium rounded-md border cursor-pointer whitespace-nowrap transition-colors ${
+                        className={`px-2 py-1 text-xs font-medium rounded-md border cursor-pointer whitespace-nowrap transition-colors studio-focus-ring ${
                           active
                             ? isDarkSky
-                              ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
-                              : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                              ? 'bg-sky-400 text-slate-950 border-2 border-sky-200 font-semibold underline underline-offset-2'
+                              : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
                             : subtleSurface
                         }`}
                       >
+                        {active && <span aria-hidden="true">✓ </span>}
                         {fx.label}
-                      </button>
+                      </ToggleButton>
                     );
                   })}
                 </div>
@@ -1259,32 +1298,38 @@ export function WorldDock({
                   role="group"
                   aria-label="World synthesis mode"
                 >
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={synthMode === 'generate'}
                     onClick={() => setSynthMode('generate')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                       synthMode === 'generate'
                         ? isDarkSky
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {synthMode === 'generate' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     New World
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    pressed={synthMode === 'mutate'}
                     onClick={() => setSynthMode('mutate')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                       synthMode === 'mutate'
                         ? isDarkSky
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {synthMode === 'mutate' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Evolve Current
-                  </button>
+                  </ToggleButton>
                 </div>
 
                 <label htmlFor="world-prompt-input" className="sr-only">
@@ -1332,15 +1377,19 @@ export function WorldDock({
 
               {/* Seed Worlds + Zero-Token Mutator */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Outdoor world archetypes"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
                   <span className={`text-xs font-medium mr-1 ${mutedText}`}>Outdoor Worlds:</span>
                   {WORLD_ARCHETYPES.map((arch) => {
                     const isCurrent =
                       stageConfig.mode === 'outdoor_world' && world.id === arch.id;
                     return (
-                      <button
+                      <ToggleButton
                         key={arch.id}
-                        type="button"
+                        pressed={isCurrent}
                         onClick={() => {
                           setVariants([]);
                           onChangeStageConfig({
@@ -1349,18 +1398,19 @@ export function WorldDock({
                           });
                           onReplaceWorld(structuredClone(arch));
                         }}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                           isCurrent
                             ? isDarkSky
-                              ? 'bg-slate-100 text-slate-950 border-slate-100'
-                              : 'bg-slate-900 text-white border-slate-900'
+                              ? 'bg-slate-100 text-slate-950 border-2 border-slate-100 font-semibold underline underline-offset-2'
+                              : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
                             : isDarkSky
                               ? 'bg-[#212633] border-slate-700 text-slate-200 hover:bg-[#2a3142]'
                               : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
+                        {isCurrent && <span aria-hidden="true">✓ </span>}
                         {arch.name.split(' ')[0]}
-                      </button>
+                      </ToggleButton>
                     );
                   })}
                 </div>
@@ -1441,52 +1491,65 @@ export function WorldDock({
           {/* TAB 3: WORLD MANIFOLD, GEOLOGY & SWG-WIRE */}
           <TabPanel value="latent" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}>
-                  <button
-                    type="button"
+                <div
+                  role="group"
+                  aria-label="World manifold sub-view"
+                  className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                >
+                  <ToggleButton
+                    pressed={latentSubView === 'manifold'}
                     onClick={() => {
                       onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
                       setLatentSubView('manifold');
                     }}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                       latentSubView === 'manifold'
                         ? isDarkSky
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {latentSubView === 'manifold' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Biome &amp; Sliders
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    pressed={latentSubView === 'geology'}
                     onClick={() => {
                       onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
                       setLatentSubView('geology');
                     }}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                       latentSubView === 'geology'
                         ? isDarkSky
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {latentSubView === 'geology' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Geology &amp; NavMesh
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    pressed={latentSubView === 'wire'}
                     onClick={() => setLatentSubView('wire')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                       latentSubView === 'wire'
                         ? isDarkSky
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {latentSubView === 'wire' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     SWG-Wire
-                  </button>
+                  </ToggleButton>
                 </div>
 
                 <div className="flex items-center gap-2">

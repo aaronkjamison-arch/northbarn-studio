@@ -342,13 +342,15 @@ function TeaRideBeatJumpStrip({
           <button
             key={sc.id}
             type="button"
+            aria-current={isCurrent ? 'step' : undefined}
             onClick={() => onSeekPlayhead(sc.startSec + 0.5)}
-            className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold border tabular-nums ${
+            className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold border tabular-nums studio-focus-ring ${
               isCurrent
-                ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
+                ? 'bg-[#F59E0B] border-2 border-[#F59E0B] text-[#09090B] underline underline-offset-2'
                 : 'bg-[#17171F] border-[#252530] text-[#A1A1AA] hover:text-[#F4F4F5]'
             }`}
           >
+            {isCurrent && <span aria-hidden="true">✓ </span>}
             B{sc.beatNumber}
             <span className="sr-only"> Jump 3D Stage to Beat {sc.beatNumber} {sc.title}</span>
           </button>
