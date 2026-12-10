@@ -20,25 +20,33 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+const STRICT_HEX_COLOR_PATTERN = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
 export function parseHexRgb(hex: string): [number, number, number] {
-  const clean = hex.trim().replace(/^#/, '');
+  if (typeof hex !== 'string') {
+    throw new Error(
+      `Invalid hex color: expected a 3-digit or 6-digit hex string (received ${String(hex)}).`
+    );
+  }
+  const trimmed = hex.trim();
+  if (!STRICT_HEX_COLOR_PATTERN.test(trimmed)) {
+    throw new Error(
+      `Invalid hex color "${hex}": expected a 3-digit or 6-digit hex string (e.g. "#174866" or "#abc").`
+    );
+  }
+  const clean = trimmed.replace(/^#/, '');
   if (clean.length === 3) {
-    const r = parseInt(clean[0]! + clean[0]!, 16);
-    const g = parseInt(clean[1]! + clean[1]!, 16);
-    const b = parseInt(clean[2]! + clean[2]!, 16);
-    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-      return [r, g, b];
-    }
+    return [
+      parseInt(clean[0]! + clean[0]!, 16),
+      parseInt(clean[1]! + clean[1]!, 16),
+      parseInt(clean[2]! + clean[2]!, 16),
+    ];
   }
-  if (clean.length >= 6) {
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-      return [r, g, b];
-    }
-  }
-  return [220, 200, 185];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
 }
 
 export interface UnwrappedCharacterMesh {
@@ -313,7 +321,15 @@ export function resolveReferenceCamera(
   slot: ReferenceViewSlot,
   override?: Partial<ReferenceCameraAlignment>
 ): ReferenceCameraAlignment {
-  const base = DEFAULT_REFERENCE_CAMERAS[slot] ?? DEFAULT_REFERENCE_CAMERAS.front;
+  if (
+    typeof slot !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(DEFAULT_REFERENCE_CAMERAS, slot)
+  ) {
+    throw new Error(
+      `Unknown reference view slot "${String(slot)}": expected one of ${Object.keys(DEFAULT_REFERENCE_CAMERAS).join(', ')}.`
+    );
+  }
+  const base = DEFAULT_REFERENCE_CAMERAS[slot];
   return {
     yawDeg: override?.yawDeg ?? base.yawDeg,
     pitchDeg: override?.pitchDeg ?? base.pitchDeg,

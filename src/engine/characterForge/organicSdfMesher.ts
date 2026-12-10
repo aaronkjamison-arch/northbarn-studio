@@ -1061,7 +1061,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 `;
 
 interface MinimalWebGpuDevice {
-  lost: Promise<{ reason?: string }>;
+  lost: Promise<{ reason?: string; message?: string }>;
   destroy(): void;
   createBuffer(desc: { size: number; usage: number }): {
     destroy(): void;
@@ -1108,8 +1108,10 @@ async function tryEvaluateBricksWebGpu(
   cellSize: number,
   brickCoords: Uint32Array,
   brickCount: number
-): Promise<Float32Array | null> {
-  if (typeof navigator === 'undefined' || brickCount === 0) return null;
+): Promise<{ values: Float32Array | null; fallbackReason?: string }> {
+  if (typeof navigator === 'undefined' || brickCount === 0) {
+    return { values: null };
+  }
   const nav = navigator as unknown as {
     gpu?: {
       requestAdapter(opts?: {
@@ -1121,25 +1123,40 @@ async function tryEvaluateBricksWebGpu(
       } | null>;
     };
   };
-  if (!nav.gpu || typeof nav.gpu.requestAdapter !== 'function') return null;
+  if (!nav.gpu || typeof nav.gpu.requestAdapter !== 'function') {
+    return { values: null };
+  }
 
   let device: MinimalWebGpuDevice | null = null;
   try {
     const adapter = await nav.gpu.requestAdapter({
       powerPreference: 'high-performance',
     });
+    if (!adapter) {
+      return {
+        values: null,
+        fallbackReason: 'WebGPU hardware adapter unavailable',
+      };
+    }
     if (
-      !adapter ||
       adapter.isFallbackAdapter ||
       adapter.info?.isFallbackAdapter ||
       /SwiftShader|llvmpipe|Software/i.test(adapter.info?.description ?? '')
     ) {
-      return null;
+      return {
+        values: null,
+        fallbackReason: 'Software WebGPU fallback adapter rejected',
+      };
     }
     device = await adapter.requestDevice();
     let deviceLost = false;
+    let deviceLostMessage = '';
     device.lost.then((info) => {
-      if (info.reason === 'unknown') deviceLost = true;
+      if (info.reason === 'unknown') {
+        deviceLost = true;
+        deviceLostMessage =
+          typeof info.message === 'string' ? info.message.trim() : '';
+      }
     });
 
     const USAGE = {
@@ -1230,14 +1247,27 @@ async function tryEvaluateBricksWebGpu(
     device.destroy();
     device = null;
 
-    return deviceLost ? null : result;
-  } catch {
+    return deviceLost
+      ? {
+          values: null,
+          fallbackReason:
+            deviceLostMessage ||
+            'WebGPU device lost during sparse SDF brick evaluation',
+        }
+      : { values: result };
+  } catch (err) {
     try {
       device?.destroy();
     } catch {
       // ignore
     }
-    return null;
+    const reason =
+      err instanceof Error && err.message.trim().length > 0
+        ? err.message.trim()
+        : typeof err === 'string' && err.trim().length > 0
+          ? err.trim()
+          : 'WebGPU sparse SDF brick evaluation failed';
+    return { values: null, fallbackReason: reason };
   }
 }
 
@@ -1248,6 +1278,7 @@ interface SparseExtractedPatch {
   indices: Uint32Array;
   activeBricks: number;
   usedWebGpu: boolean;
+  fallbackReason?: string;
   quadCount: number;
 }
 
@@ -1494,9 +1525,10 @@ async function extractSparseHermiteBrickSurface(options: {
 
   let brickValues: Float32Array | null = null;
   let usedWebGpu = false;
+  let fallbackReason: string | undefined;
 
   if (!preferCpu) {
-    brickValues = await tryEvaluateBricksWebGpu(
+    const gpuEval = await tryEvaluateBricksWebGpu(
       prims,
       startOp,
       endOp,
@@ -1505,6 +1537,8 @@ async function extractSparseHermiteBrickSurface(options: {
       brickCoords,
       brickCount
     );
+    brickValues = gpuEval.values;
+    fallbackReason = gpuEval.fallbackReason;
     if (brickValues) {
       usedWebGpu = true;
     }
@@ -1992,6 +2026,7 @@ async function extractSparseHermiteBrickSurface(options: {
     indices,
     activeBricks: brickCount,
     usedWebGpu,
+    ...(fallbackReason ? { fallbackReason } : {}),
     quadCount,
   };
 }
@@ -2870,7 +2905,7 @@ export async function forgeHighResOrganicCharacterMesh(
   const totalQuads =
     bodyPatch.quadCount + headPatch.quadCount + hairGeo.quadCount;
   const quadDominantRatio = Number(
-    clamp((totalQuads * 2) / Math.max(1, rawExtractedTriangles), 0.75, 0.99).toFixed(3)
+    clamp((totalQuads * 2) / Math.max(1, rawExtractedTriangles), 0, 1).toFixed(3)
   );
 
   // Ground bottom-most vertex flush at y = 0.0000
@@ -2902,6 +2937,8 @@ export async function forgeHighResOrganicCharacterMesh(
   );
 
   const usedWebGpu = bodyPatch.usedWebGpu || headPatch.usedWebGpu;
+  const meshingFallbackReason =
+    bodyPatch.fallbackReason ?? headPatch.fallbackReason;
 
   return {
     positions: remeshed.positions,
@@ -2915,6 +2952,7 @@ export async function forgeHighResOrganicCharacterMesh(
     effectiveGridResolution: requestedGrid,
     activeSparseBricks: bodyPatch.activeBricks + headPatch.activeBricks,
     meshingBackend: usedWebGpu ? 'webgpu-compute-256' : 'cpu-sparse-256',
+    ...(meshingFallbackReason ? { meshingFallbackReason } : {}),
     facialReliefMetrics,
   };
 }

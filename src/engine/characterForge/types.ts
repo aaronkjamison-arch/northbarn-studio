@@ -94,6 +94,7 @@ export interface ForgedOrganicMesh {
   effectiveGridResolution: number;
   activeSparseBricks: number;
   meshingBackend: 'webgpu-compute-256' | 'cpu-sparse-256';
+  meshingFallbackReason?: string;
   facialReliefMetrics: {
     noseTipOverCheekM: number;
     eyeSocketDepthM: number;
@@ -107,6 +108,7 @@ export interface CharacterForgeReport {
   name: string;
   prompt: string;
   meshingBackend: 'webgpu-compute-256' | 'cpu-sparse-256';
+  meshingFallbackReason?: string;
   clothBackend: 'webgpu-pbd' | 'cpu-pbd';
   effectiveGridResolution: number;
   activeSparseBricks: number;

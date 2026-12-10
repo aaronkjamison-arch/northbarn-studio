@@ -563,4 +563,67 @@ test('all 6 seed archetypes preserve determinism, watertightness, outward windin
   }
 });
 
+test('compileSemanticGenome fails closed on unknown cross-section profiles instead of coercing to circle', () => {
+  const genome = structuredClone(SEED_ARCHETYPES[0]!);
+  (genome.parts[0]!.nodes[0] as { profile?: string }).profile = 'unknown_starburst';
+
+  assert.throws(
+    () => compileSemanticGenome(genome, DEFAULT_LATENT_MODULATORS, 'loft'),
+    /Unknown cross-section profile "unknown_starburst"/i
+  );
+});
+
+test('compileSemanticGenome fails closed when boolean CSG subtraction produces 0 triangles', () => {
+  const envelopedGenome = {
+    id: 'empty_csg_test',
+    name: 'Empty CSG Test',
+    category: 'Prop' as const,
+    description: 'Solid completely engulfed by subtract cutter',
+    latentCoords: [0, 0] as [number, number],
+    parts: [
+      {
+        id: 'core_solid',
+        name: 'Core Solid',
+        role: 'core' as const,
+        mirrorX: false,
+        topology: 'sdf_smooth' as const,
+        blendSmoothness: 0.08,
+        material: {
+          color: '#8899aa',
+          roughness: 0.5,
+          metalness: 0.2,
+        },
+        nodes: [
+          { id: 's0', pos: [0, 0.2, 0] as [number, number, number], radius: 0.12 },
+          { id: 's1', pos: [0, 0.5, 0] as [number, number, number], radius: 0.12 },
+        ],
+      },
+      {
+        id: 'engulfing_cutter',
+        name: 'Engulfing Cutter',
+        role: 'armor' as const,
+        mirrorX: false,
+        topology: 'sdf_smooth' as const,
+        booleanOp: 'subtract' as const,
+        blendSmoothness: 0.05,
+        material: {
+          color: '#ff3344',
+          roughness: 0.5,
+          metalness: 0.2,
+        },
+        nodes: [
+          { id: 'c0', pos: [0, -0.5, 0] as [number, number, number], radius: 1.5 },
+          { id: 'c1', pos: [0, 1.5, 0] as [number, number, number], radius: 1.5 },
+        ],
+      },
+    ],
+  };
+
+  assert.throws(
+    () => compileSemanticGenome(envelopedGenome, DEFAULT_LATENT_MODULATORS, 'hybrid'),
+    /Boolean CSG subtraction for part "core_solid" produced 0 triangles/i
+  );
+});
+
+
 

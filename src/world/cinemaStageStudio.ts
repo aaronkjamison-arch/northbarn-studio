@@ -340,7 +340,13 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 export function getIndoorRoomPreset(id: IndoorRoomPresetId): IndoorRoomPreset {
-  return INDOOR_ROOM_PRESETS.find((r) => r.id === id) ?? INDOOR_ROOM_PRESETS[0];
+  const preset = INDOOR_ROOM_PRESETS.find((r) => r.id === id);
+  if (!preset) {
+    throw new Error(
+      `Unknown indoor room preset "${String(id)}": expected one of ${INDOOR_ROOM_PRESETS.map((r) => r.id).join(', ')}.`
+    );
+  }
+  return preset;
 }
 
 export function getStageHalfBounds(
@@ -412,9 +418,19 @@ export function applyBlockingFormationPreset(
     ],
   };
 
-  const chosen = templates[formationId] ?? templates.band_triangle;
+  if (!Object.prototype.hasOwnProperty.call(templates, formationId)) {
+    throw new Error(
+      `Unknown blocking formation preset "${String(formationId)}": expected one of ${Object.keys(templates).join(', ')}.`
+    );
+  }
+  const chosen = templates[formationId];
+  if (marks.length > chosen.length) {
+    throw new Error(
+      `Blocking formation "${formationId}" supports at most ${chosen.length} stage marks (received ${marks.length}).`
+    );
+  }
   return marks.map((m, idx) => {
-    const slot = chosen[idx] ?? chosen[chosen.length - 1];
+    const slot = chosen[idx]!;
     return clampMarkToStageBounds(
       {
         ...m,
@@ -641,8 +657,12 @@ export function buildWan22ShotPackManifest(params: {
   const activeMarks = (Array.isArray(stage.marks) ? stage.marks : []).filter(
     (m) => Boolean(m && m.enabled)
   );
-  const fxMeta =
-    BEAT_FX_PRESETS.find((f) => f.id === safeBeatFxPreset) ?? BEAT_FX_PRESETS[0];
+  const fxMeta = BEAT_FX_PRESETS.find((f) => f.id === safeBeatFxPreset);
+  if (!fxMeta) {
+    throw new Error(
+      `Unknown Beat FX preset "${String(safeBeatFxPreset)}": expected one of ${BEAT_FX_PRESETS.map((f) => f.id).join(', ')}.`
+    );
+  }
   const recommendedVaceStrength = clampVaceStrength(
     recommendWan22VaceStrength(safeFocalLengthMm, rigMode)
   );

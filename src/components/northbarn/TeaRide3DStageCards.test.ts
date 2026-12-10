@@ -4,7 +4,13 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as THREE from 'three';
 import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
+import { DEFAULT_CINEMA_STAGE_CONFIG } from '../../world/cinemaStageStudio';
+import {
+  requireStageConfigForBeat,
+  runBeatAovControlVideoCapture,
+} from '../../world/teaRide3DStageBaker';
 import {
   TeaRide3DStageCards,
   cancelPendingStageBake,
@@ -645,3 +651,126 @@ test('TeaRide3DStageCards marks WebM recording failures as error alerts and fail
     'handleRunLiveBlindCritic must validate HTTP 200 payloads with parseBlindCriticResponsePayload'
   );
 });
+
+test('requireStageConfigForBeat fails closed when stageConfig is missing instead of substituting defaults', () => {
+  const beatScene = createInitialNorthBarnMultiStudioState().studios.film.filmScenes[0]!;
+  assert.throws(
+    () => requireStageConfigForBeat(undefined, beatScene),
+    /Missing stageConfig in TeaRide3DStageCastInputs/i
+  );
+
+  const resolved = requireStageConfigForBeat(DEFAULT_CINEMA_STAGE_CONFIG, beatScene);
+  assert.equal(resolved, DEFAULT_CINEMA_STAGE_CONFIG);
+});
+
+test('runBeatAovControlVideoCapture rejects on early disposal and restores scene/camera state in finally', async () => {
+  const beatScene = createInitialNorthBarnMultiStudioState().studios.film.filmScenes[0]!;
+  const initialBg = new THREE.Color(0x081224);
+  const aovMat = new THREE.MeshBasicMaterial();
+  const scene3D: {
+    background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
+    overrideMaterial: THREE.Material | null;
+  } = {
+    background: initialBg,
+    overrideMaterial: null,
+  };
+  let projectionUpdates = 0;
+  const camera = {
+    aspect: 2.19,
+    fov: 38,
+    updateProjectionMatrix() {
+      projectionUpdates += 1;
+    },
+  };
+  let recorderStopped = 0;
+  let recorderState = 'inactive';
+  const recorder = {
+    get state() {
+      return recorderState;
+    },
+    start() {
+      recorderState = 'recording';
+    },
+    stop() {
+      recorderStopped += 1;
+      recorderState = 'inactive';
+    },
+  };
+
+  let disposed = false;
+  let renderedCount = 0;
+  let drawMasterCalls = 0;
+
+  await assert.rejects(
+    runBeatAovControlVideoCapture({
+      scene3D,
+      camera,
+      aovOverrideMat: aovMat,
+      recorder,
+      stoppedPromise: Promise.resolve(new Blob(['partial'], { type: 'video/webm' })),
+      isDisposed: () => disposed,
+      isVertical: true,
+      targetFov: 40,
+      totalFrames: 6,
+      fps: 24,
+      beatScene,
+      renderFrame() {
+        renderedCount += 1;
+        if (renderedCount === 2) {
+          disposed = true;
+        }
+      },
+      drawMasterNow() {
+        drawMasterCalls += 1;
+      },
+      waitFrame: async () => {},
+    }),
+    /Aborted AOV control_video capture for Beat 1: rendered 2 of 6 frames/i
+  );
+
+  assert.equal(scene3D.overrideMaterial, null, 'overrideMaterial must be cleared in finally');
+  assert.equal(scene3D.background, initialBg, 'scene background must be restored in finally');
+  assert.equal(camera.aspect, 2.19, 'camera.aspect must be restored in finally');
+  assert.ok(projectionUpdates >= 3, 'camera.updateProjectionMatrix must be called on restore');
+  assert.equal(recorderStopped, 1, 'active MediaRecorder must be stopped on abort');
+  assert.equal(drawMasterCalls, 0, 'drawMasterNow must not run after stage disposal');
+
+  // Happy path resolves with truthful renderedFrames and restores scene state
+  disposed = false;
+  renderedCount = 0;
+  drawMasterCalls = 0;
+  recorderStopped = 0;
+  recorderState = 'inactive';
+  const expectedBlob = new Blob(['complete-webm'], { type: 'video/webm' });
+
+  const completed = await runBeatAovControlVideoCapture({
+    scene3D,
+    camera,
+    aovOverrideMat: aovMat,
+    recorder,
+    stoppedPromise: Promise.resolve(expectedBlob),
+    isDisposed: () => disposed,
+    isVertical: false,
+    targetFov: 34,
+    totalFrames: 4,
+    fps: 24,
+    beatScene,
+    renderFrame() {
+      renderedCount += 1;
+    },
+    drawMasterNow() {
+      drawMasterCalls += 1;
+    },
+    waitFrame: async () => {},
+  });
+
+  assert.equal(completed.renderedFrames, 4);
+  assert.equal(completed.blob, expectedBlob);
+  assert.equal(scene3D.overrideMaterial, null);
+  assert.equal(scene3D.background, initialBg);
+  assert.equal(camera.aspect, 2.19);
+  assert.equal(drawMasterCalls, 1);
+
+  aovMat.dispose();
+});
+

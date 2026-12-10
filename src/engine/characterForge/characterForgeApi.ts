@@ -4,6 +4,7 @@ import {
 } from './organicSdfMesher';
 import {
   bakeCharacterAlbedo2048,
+  parseHexRgb,
   unwrapCharacterMeshUvs,
 } from './referenceTextureBaker';
 import {
@@ -58,8 +59,28 @@ const UNSUPPORTED_SPEC_GUIDANCE =
   'Procedural Character Forge only supports its built-in humanoid/elven silk-gown archetype and will not silently fall back to ELVEN_QUEEN_SAMPLE_SPEC. ' +
   'For other characters, creatures, props, or silhouettes, import an external .glb asset or generate one with TRELLIS.2 (.glb).';
 
-const SUPPORTED_ARCHETYPE_PATTERN =
-  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|starlight|queen|princess|empress|monarch|sovereign|duchess|lady|maiden|noblewoman|sorceress|enchantress|priestess|oracle|gown|dress|robe|robes|silk|circlet|tiara|braid|braids|pointed ears)\b/i;
+const EXPLICIT_ELVEN_ARCHETYPE_PATTERN =
+  /\b(elven|elf|elves|elfin|fae|fey|fairy|sylvan|pointed ears)\b/i;
+
+const REGAL_FIGURE_ARCHETYPE_PATTERN =
+  /\b(regal|royal|queen|princess|empress|monarch|sovereign|duchess|maiden|noblewoman|sorceress|enchantress|priestess|oracle)\b/i;
+
+const GOWN_GARMENT_ARCHETYPE_PATTERN =
+  /\b(gown|dress|silk gown|silk dress)\b/i;
+
+const BRAID_OR_CIRCLET_ARCHETYPE_PATTERN =
+  /\b(braid|braids|braided|circlet|tiara)\b/i;
+
+function matchesSupportedArchetype(normalizedText: string): boolean {
+  if (EXPLICIT_ELVEN_ARCHETYPE_PATTERN.test(normalizedText)) {
+    return true;
+  }
+  return (
+    REGAL_FIGURE_ARCHETYPE_PATTERN.test(normalizedText) &&
+    GOWN_GARMENT_ARCHETYPE_PATTERN.test(normalizedText) &&
+    BRAID_OR_CIRCLET_ARCHETYPE_PATTERN.test(normalizedText)
+  );
+}
 
 const INCOMPATIBLE_ARCHETYPE_PATTERN =
   /\b(mech|mecha|robot|robots|robotic|android|cyborg|automaton|droid|drone|cyberpunk|sci fi|scifi|futuristic|spaceship|starship|starfighter|aircraft|vehicle|car|truck|tank|motorcycle|hovercraft|spacesuit|astronaut|exosuit|exo suit|power armor|space marine|dragon|wyvern|griffin|phoenix|wolf|dog|cat|horse|bear|lion|tiger|shark|eagle|bird|snake|serpent|spider|insect|fish|whale|dino|dinosaur|monster|beast|creature|alien|demon|devil|gargoyle|golem|zombie|skeleton|ghoul|orc|goblin|troll|ogre|dwarf|dwarven|minotaur|centaur|werewolf|hockey|goalie|skater|football|basketball|baseball|soccer|boxer|athlete|soldier|marine|trooper|commando|sniper|pilot|firefighter|police|cop|detective|cowboy|pirate|viking|samurai|ninja|knight|paladin|barbarian|gladiator|blacksmith|lumberjack|fisherman|chef|doctor|surgeon|skateboarder|guitarist|drummer|rockstar|rapper|business|businessman|tuxedo|suit|jeans|hoodie|jacket|sneakers|tactical|helmet|armor|armour|armored|armoured|plate mail|chainmail|shield|rifle|gun|blaster|weapon|beard|bearded|mustache|moustache|building|castle|house|barn|stadium|arena|chair|table|tree)\b/i;
@@ -82,6 +103,14 @@ const NUMERIC_SCULPT_FIELDS = [
   'gownFoldDepth',
   'braidLengthM',
   'backHairLengthM',
+] as const;
+
+const HEX_SCULPT_FIELDS = [
+  'skinToneHex',
+  'gownSilkHex',
+  'gownTrimHex',
+  'hairHex',
+  'eyeIrisHex',
 ] as const;
 
 function assertFiniteNumericField(
@@ -156,6 +185,19 @@ export function validateCharacterForgeSpec(
         inputSpec.sculpt[field]
       );
     }
+    for (const field of HEX_SCULPT_FIELDS) {
+      const hexValue = inputSpec.sculpt[field];
+      if (hexValue !== undefined) {
+        try {
+          parseHexRgb(hexValue);
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `Invalid Character Forge spec ("${label}"): "sculpt.${field}" ${detail}`
+          );
+        }
+      }
+    }
   }
 
   if (rawName.length === 0 && rawPrompt.length === 0) {
@@ -171,7 +213,7 @@ export function validateCharacterForgeSpec(
   const hasCustomPrompt =
     rawPrompt.length > 0 && rawPrompt.toLowerCase() !== defaultPromptLower;
 
-  if (hasCustomPrompt && !SUPPORTED_ARCHETYPE_PATTERN.test(normalizedPrompt)) {
+  if (hasCustomPrompt && !matchesSupportedArchetype(normalizedPrompt)) {
     throw new Error(
       `Unsupported Character Forge spec ("${label}"): prompt does not match the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
     );
@@ -180,7 +222,7 @@ export function validateCharacterForgeSpec(
   if (
     !hasCustomPrompt &&
     hasCustomName &&
-    !SUPPORTED_ARCHETYPE_PATTERN.test(normalizedName)
+    !matchesSupportedArchetype(normalizedName)
   ) {
     throw new Error(
       `Unsupported Character Forge spec ("${label}"): character name does not match the built-in humanoid/elven silk-gown archetype. ${UNSUPPORTED_SPEC_GUIDANCE}`
@@ -267,6 +309,9 @@ export async function buildCharacterForgeGlb(
     name: spec.name,
     prompt: spec.prompt,
     meshingBackend: forgedMesh.meshingBackend,
+    ...(forgedMesh.meshingFallbackReason
+      ? { meshingFallbackReason: forgedMesh.meshingFallbackReason }
+      : {}),
     clothBackend: walkClip.clothBackend,
     effectiveGridResolution: forgedMesh.effectiveGridResolution,
     activeSparseBricks: forgedMesh.activeSparseBricks,

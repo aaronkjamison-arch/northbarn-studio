@@ -210,6 +210,12 @@ function sampleCrossSectionXY(
       py = s * 0.58 + bend;
       break;
     }
+    default: {
+      const unknownProfile: never = profile;
+      throw new Error(
+        `Unknown cross-section profile "${String(unknownProfile)}" in sampleCrossSectionXY.`
+      );
+    }
   }
 
   if (organicHardness < 0) {
@@ -2102,6 +2108,12 @@ export function compileSemanticGenome(
         } else {
           meshData = compileLoftPart(part.nodes, modulators, sign, radialAngle);
           if (sign > 0) rightLoftMesh = meshData;
+        }
+
+        if (useSdf && activeCutters.length > 0 && meshData.indices.length === 0) {
+          throw new Error(
+            `Boolean CSG subtraction for part "${part.id}" produced 0 triangles (cutter removed all solid geometry).`
+          );
         }
 
         const finalMesh =

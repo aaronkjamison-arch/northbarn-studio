@@ -27,6 +27,7 @@ import {
   decodeReferenceImages,
   encodeRgbaToPngBytes,
   parseHexRgb,
+  resolveReferenceCamera,
   unwrapCharacterMeshUvs,
 } from './referenceTextureBaker';
 import {
@@ -1751,6 +1752,129 @@ test('Tiered spatial clustering keeps 256..384 grids and 42k..78k budgets within
         true,
         `${label}: expected valid glTF-Validator result`
       );
+      assert.equal(
+        report.meshingFallbackReason,
+        undefined,
+        `${label}: explicit preferCpuBackend: true must not populate meshingFallbackReason`
+      );
+      assert.ok(
+        report.quadDominantRatio >= 0 && report.quadDominantRatio <= 1,
+        `${label}: quadDominantRatio must be in [0, 1], got ${report.quadDominantRatio}`
+      );
     }
   }
 });
+
+test('validateCharacterForgeSpec rejects generic single-word prompts and invalid sculpt hex colors', () => {
+  for (const genericPrompt of [
+    'queen',
+    'lady',
+    'dress',
+    'robe',
+    'silk',
+    'A modern lady in a red dress',
+    'A silk robe on a hanger',
+  ]) {
+    assert.throws(
+      () =>
+        validateCharacterForgeSpec({
+          name: 'Generic Prompt Test',
+          prompt: genericPrompt,
+        }),
+      /Unsupported Character Forge spec/i,
+      `Expected generic prompt "${genericPrompt}" to be rejected`
+    );
+  }
+
+  for (const badHex of ['', '#12', '#1234', '#1234567', '#gggggg', 'not-a-hex']) {
+    assert.throws(
+      () => parseHexRgb(badHex),
+      /Invalid hex color/i,
+      `Expected parseHexRgb("${badHex}") to throw`
+    );
+    assert.throws(
+      () =>
+        validateCharacterForgeSpec({
+          ...ELVEN_QUEEN_SAMPLE_SPEC,
+          sculpt: {
+            ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
+            gownSilkHex: badHex,
+          },
+        }),
+      /sculpt\.gownSilkHex/i,
+      `Expected validateCharacterForgeSpec to reject invalid gownSilkHex "${badHex}"`
+    );
+  }
+
+  assert.deepEqual(parseHexRgb('#abc'), [0xaa, 0xbb, 0xcc]);
+  assert.deepEqual(parseHexRgb('174866'), [0x17, 0x48, 0x66]);
+});
+
+test('resolveReferenceCamera fails closed on unknown or prototype view slots', () => {
+  for (const badSlot of ['top', 'bottom', 'toString', 'constructor', '']) {
+    assert.throws(
+      () =>
+        resolveReferenceCamera(
+          badSlot as unknown as keyof typeof DEFAULT_REFERENCE_CAMERAS
+        ),
+      /Unknown reference view slot/i,
+      `Expected resolveReferenceCamera("${badSlot}") to throw`
+    );
+  }
+  const front = resolveReferenceCamera('front');
+  assert.equal(front.yawDeg, DEFAULT_REFERENCE_CAMERAS.front.yawDeg);
+});
+
+test('forgeHighResOrganicCharacterMesh surfaces WebGPU fallbackReason on GPU error and omits it for preferCpuBackend', async () => {
+  const origDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: {
+        gpu: {
+          async requestAdapter() {
+            throw new Error('Synthetic WebGPU adapter init failure');
+          },
+        },
+      },
+    });
+
+    const gpuFailureMesh = await forgeHighResOrganicCharacterMesh({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      effectiveGridResolution: 256,
+      targetTriangles: 44000,
+      preferCpuBackend: false,
+    });
+    assert.equal(gpuFailureMesh.meshingBackend, 'cpu-sparse-256');
+    assert.equal(
+      gpuFailureMesh.meshingFallbackReason,
+      'Synthetic WebGPU adapter init failure'
+    );
+    assert.ok(
+      gpuFailureMesh.quadDominantRatio >= 0 &&
+        gpuFailureMesh.quadDominantRatio <= 1,
+      `Expected raw quadDominantRatio in [0, 1], got ${gpuFailureMesh.quadDominantRatio}`
+    );
+
+    const explicitCpuMesh = await forgeHighResOrganicCharacterMesh({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      effectiveGridResolution: 256,
+      targetTriangles: 44000,
+      preferCpuBackend: true,
+    });
+    assert.equal(explicitCpuMesh.meshingBackend, 'cpu-sparse-256');
+    assert.equal(
+      explicitCpuMesh.meshingFallbackReason,
+      undefined,
+      'Intentional preferCpuBackend: true must not record an error fallbackReason'
+    );
+  } finally {
+    if (origDescriptor) {
+      Object.defineProperty(globalThis, 'navigator', origDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'navigator');
+    }
+  }
+});
+
