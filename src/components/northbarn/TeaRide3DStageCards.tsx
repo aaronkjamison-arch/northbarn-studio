@@ -20,6 +20,7 @@ import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
 import {
   createTeaRide3DStageController,
   type Beat3DSnapBundle,
+  type CaptureAspect,
   type RecordedBeatControlVideo,
   type TeaRide3DStageController,
 } from '../../world/teaRide3DStageBaker';
@@ -93,7 +94,8 @@ function TeaRideActiveBeatOverlay({
   return (
     <div className="pointer-events-none absolute top-3 left-3 rounded-lg bg-[#09090B]/90 border border-[#252530] px-3 py-1.5">
       <div className="text-[10px] font-mono font-bold text-[#F59E0B] tabular-nums">
-        THREE.JS 3D STAGE · BEAT {activeSceneCard.beatNumber}/12 (
+        THREE.JS 3D STAGE · BEAT {activeSceneCard.beatNumber}/
+        {filmScenes.length} (
         {activeSceneCard.startSec.toFixed(1)}s–
         {activeSceneCard.endSec.toFixed(1)}s)
       </div>
@@ -211,7 +213,7 @@ function TeaRideBeatJumpStrip({
   return (
     <div
       role="group"
-      aria-label="Jump 3D Stage to Beat 1 through 12"
+      aria-label={`Jump 3D Stage to Beat 1 through ${filmScenes.length}`}
       className="flex flex-wrap items-center gap-1"
     >
       {filmScenes.map((sc) => {
@@ -338,10 +340,18 @@ export function TeaRide3DStageCards({
   const [busyControlVideoBeat, setBusyControlVideoBeat] = useState<
     number | null
   >(null);
+  const [busyControlVideoAspect, setBusyControlVideoAspect] =
+    useState<CaptureAspect | null>(null);
   const [controlVideoPct, setControlVideoPct] = useState<number>(0);
 
   const [snapsByBeat, setSnapsByBeat] = useState<
     Record<number, Beat3DSnapBundle>
+  >({});
+  const [snaps9x16ByBeat, setSnaps9x16ByBeat] = useState<
+    Record<number, Beat3DSnapBundle>
+  >({});
+  const [videos9x16ByBeat, setVideos9x16ByBeat] = useState<
+    Record<number, RecordedBeatControlVideo>
   >({});
   const [videosByBeat, setVideosByBeat] = useState<
     Record<number, RecordedBeatControlVideo>
@@ -465,10 +475,25 @@ export function TeaRide3DStageCards({
     };
   }, [isStageAdvancing, room.activeProjectId]);
 
-  const handleResnapSingleBeat = (scene: FilmSceneBlockCard) => {
+  const handleResnapSingleBeat = (
+    scene: FilmSceneBlockCard,
+    aspect: CaptureAspect = '16:9'
+  ) => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
-    const bundle = ctrl.bakeBeatSnaps(scene);
+    const bundle = ctrl.bakeBeatSnaps(scene, { aspect });
+    if (aspect === '9:16') {
+      setSnaps9x16ByBeat((prev) => ({ ...prev, [scene.beatNumber]: bundle }));
+      onUpdateScene(scene.beatNumber, {
+        start3DSnapUrl9x16: bundle.start3DSnapUrl,
+        end3DSnapUrl9x16: bundle.end3DSnapUrl,
+        aov3DSnapUrl9x16: bundle.aov3DSnapUrl,
+      });
+      setStatusBanner(
+        `Captured native 9:16 (1080×1920 · FOV 40) 3D Start, End, and Depth+Normal AOV snaps for Beat ${scene.beatNumber} ("${scene.title}").`
+      );
+      return;
+    }
     setSnapsByBeat((prev) => ({ ...prev, [scene.beatNumber]: bundle }));
     onUpdateScene(scene.beatNumber, {
       start3DSnapUrl: bundle.start3DSnapUrl,
@@ -476,45 +501,75 @@ export function TeaRide3DStageCards({
       aov3DSnapUrl: bundle.aov3DSnapUrl,
     });
     setStatusBanner(
-      `Captured live Three.js 3D Start, End, and Depth+Normal AOV snaps for Beat ${scene.beatNumber} ("${scene.title}").`
+      `Captured live 16:9 (FOV 34) Three.js 3D Start, End, and Depth+Normal AOV snaps for Beat ${scene.beatNumber} ("${scene.title}").`
     );
   };
 
   const handleRecordBeatControlVideo = async (
     scene: FilmSceneBlockCard,
-    downloadFile: boolean
+    downloadFile: boolean,
+    aspect: CaptureAspect = '16:9'
   ) => {
     const ctrl = controllerRef.current;
     if (!ctrl || busyControlVideoBeat !== null) return;
     setBusyControlVideoBeat(scene.beatNumber);
+    setBusyControlVideoAspect(aspect);
     setControlVideoPct(0);
     setStatusBanner(
-      `Recording 24fps continuous Fused Depth+Normal control_video (.WebM) for Beat ${scene.beatNumber} along 3D camera rail...`
+      aspect === '9:16'
+        ? `Recording 24fps native 9:16 (1080×1920 · FOV 40) Depth+Normal control_video (.WebM) for Beat ${scene.beatNumber}...`
+        : `Recording 24fps continuous 16:9 (FOV 34) Fused Depth+Normal control_video (.WebM) for Beat ${scene.beatNumber} along 3D camera rail...`
     );
     try {
-      const snap = snapsByBeat[scene.beatNumber] ?? ctrl.bakeBeatSnaps(scene);
-      setSnapsByBeat((prev) => ({ ...prev, [scene.beatNumber]: snap }));
+      const snap =
+        aspect === '9:16'
+          ? (snaps9x16ByBeat[scene.beatNumber] ??
+            ctrl.bakeBeatSnaps(scene, { aspect: '9:16' }))
+          : (snapsByBeat[scene.beatNumber] ??
+            ctrl.bakeBeatSnaps(scene, { aspect: '16:9' }));
+      if (aspect === '9:16') {
+        setSnaps9x16ByBeat((prev) => ({ ...prev, [scene.beatNumber]: snap }));
+      } else {
+        setSnapsByBeat((prev) => ({ ...prev, [scene.beatNumber]: snap }));
+      }
 
       const clip = await ctrl.recordBeatAovControlVideo(scene, {
         durationSec: 2.5,
         fps: 24,
         bpm: room.bpm,
+        aspect,
         download: downloadFile,
         onProgress: (pct) => setControlVideoPct(pct),
       });
-      setVideosByBeat((prev) => ({ ...prev, [scene.beatNumber]: clip }));
-      onUpdateScene(scene.beatNumber, {
-        start3DSnapUrl: snap.start3DSnapUrl,
-        end3DSnapUrl: snap.end3DSnapUrl,
-        aov3DSnapUrl: snap.aov3DSnapUrl,
-        controlVideoDataUrl: clip.dataUrl,
-        controlVideoFilename: clip.filename,
-        controlVideoDurationSec: clip.durationSec,
-        controlVideoFrameCount: clip.frameCount,
-      });
-      setStatusBanner(
-        `Locked ${clip.frameCount}-frame (${clip.fps}fps) continuous Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) onto Beat ${scene.beatNumber} for Wan 2.2 VACE.`
-      );
+      if (aspect === '9:16') {
+        setVideos9x16ByBeat((prev) => ({ ...prev, [scene.beatNumber]: clip }));
+        onUpdateScene(scene.beatNumber, {
+          start3DSnapUrl9x16: snap.start3DSnapUrl,
+          end3DSnapUrl9x16: snap.end3DSnapUrl,
+          aov3DSnapUrl9x16: snap.aov3DSnapUrl,
+          controlVideoDataUrl9x16: clip.dataUrl,
+          controlVideoFilename9x16: clip.filename,
+          controlVideoDurationSec9x16: clip.durationSec,
+          controlVideoFrameCount9x16: clip.frameCount,
+        });
+        setStatusBanner(
+          `Locked native 9:16 (FOV 40) ${clip.frameCount}-frame (${clip.fps}fps) Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) onto Beat ${scene.beatNumber}.`
+        );
+      } else {
+        setVideosByBeat((prev) => ({ ...prev, [scene.beatNumber]: clip }));
+        onUpdateScene(scene.beatNumber, {
+          start3DSnapUrl: snap.start3DSnapUrl,
+          end3DSnapUrl: snap.end3DSnapUrl,
+          aov3DSnapUrl: snap.aov3DSnapUrl,
+          controlVideoDataUrl: clip.dataUrl,
+          controlVideoFilename: clip.filename,
+          controlVideoDurationSec: clip.durationSec,
+          controlVideoFrameCount: clip.frameCount,
+        });
+        setStatusBanner(
+          `Locked 16:9 (FOV 34) ${clip.frameCount}-frame (${clip.fps}fps) continuous Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) onto Beat ${scene.beatNumber} for Wan 2.2 VACE.`
+        );
+      }
     } catch (err) {
       setStatusBanner(
         err instanceof Error
@@ -523,6 +578,7 @@ export function TeaRide3DStageCards({
       );
     } finally {
       setBusyControlVideoBeat(null);
+      setBusyControlVideoAspect(null);
       setControlVideoPct(0);
     }
   };
@@ -750,7 +806,7 @@ export function TeaRide3DStageCards({
               onClick={bakeAllTwelveBeats}
               className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-bold text-[#F4F4F5]"
             >
-              Re-Snap All 12 Beats (3D)
+              Re-Snap All {room.filmScenes.length} Beats (3D)
             </button>
             {onOpenRunpodGpu && (
               <button
@@ -848,13 +904,26 @@ export function TeaRide3DStageCards({
         {room.filmScenes.map((scene) => {
           const isCriticBusy = busyCriticBeat === scene.beatNumber;
           const isDispatchBusy = busyDispatchBeat === scene.beatNumber;
-          const isVideoBusy = busyControlVideoBeat === scene.beatNumber;
+          const isVideoBusy16x9 =
+            busyControlVideoBeat === scene.beatNumber &&
+            busyControlVideoAspect !== '9:16';
+          const isVideoBusy9x16 =
+            busyControlVideoBeat === scene.beatNumber &&
+            busyControlVideoAspect === '9:16';
           const snapBundle = snapsByBeat[scene.beatNumber];
+          const snap9x16Bundle = snaps9x16ByBeat[scene.beatNumber];
           const recordedVideo = videosByBeat[scene.beatNumber];
+          const recordedVideo9x16 = videos9x16ByBeat[scene.beatNumber];
+          const aovFrames16x9 =
+            recordedVideo?.frameCount ?? scene.controlVideoFrameCount;
+          const aovFrames9x16 =
+            recordedVideo9x16?.frameCount ?? scene.controlVideoFrameCount9x16;
 
           const startUrl = snapBundle?.start3DSnapUrl ?? scene.start3DSnapUrl;
           const endUrl = snapBundle?.end3DSnapUrl ?? scene.end3DSnapUrl;
           const aovUrl = snapBundle?.aov3DSnapUrl ?? scene.aov3DSnapUrl;
+          const start9x16Url =
+            snap9x16Bundle?.start3DSnapUrl ?? scene.start3DSnapUrl9x16;
 
           return (
             <article
@@ -866,8 +935,9 @@ export function TeaRide3DStageCards({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#F59E0B] tabular-nums">
-                    BEAT {scene.beatNumber} OF 12 · {scene.actLabel} ·{' '}
-                    {scene.startSec.toFixed(1)}s – {scene.endSec.toFixed(1)}s
+                    BEAT {scene.beatNumber} OF {room.filmScenes.length} ·{' '}
+                    {scene.actLabel} · {scene.startSec.toFixed(1)}s –{' '}
+                    {scene.endSec.toFixed(1)}s
                   </span>
                   <h3 className="text-sm font-bold text-[#F4F4F5]">
                     {scene.title}
@@ -932,35 +1002,67 @@ export function TeaRide3DStageCards({
                     LIVE THREE.JS 3D CAMERA ANCHORS · VACE{' '}
                     {scene.vaceStrength.toFixed(2)}
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleResnapSingleBeat(scene)}
-                      className="min-h-[26px] px-2 rounded bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-[10px] font-bold text-[#E0F2FE]"
+                      onClick={() => handleResnapSingleBeat(scene, '16:9')}
+                      className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
-                      Re-Snap 3D
+                      Re-Snap 16:9 (FOV 34)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleResnapSingleBeat(scene, '9:16')}
+                      className="min-h-[44px] px-2.5 rounded-lg bg-[#0C2233] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      {start9x16Url
+                        ? '✓ 9:16 Anchor (FOV 40)'
+                        : 'Capture 9:16 (FOV 40)'}
                     </button>
                     <button
                       type="button"
                       disabled={busyControlVideoBeat !== null}
                       onClick={() =>
-                        void handleRecordBeatControlVideo(scene, false)
+                        void handleRecordBeatControlVideo(scene, false, '16:9')
                       }
-                      className="min-h-[26px] px-2.5 rounded bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-[10px] font-bold text-[#D1FAE5] disabled:opacity-50"
+                      className="min-h-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
-                      {isVideoBusy
-                        ? `Recording AOV ${controlVideoPct}%`
-                        : recordedVideo
-                          ? `✓ AOV control_video (${recordedVideo.frameCount}f)`
-                          : '● Record AOV control_video'}
+                      {isVideoBusy16x9
+                        ? `Recording 16:9 AOV ${controlVideoPct}%`
+                        : aovFrames16x9
+                          ? `✓ 16:9 AOV (${aovFrames16x9}f)`
+                          : '● Record 16:9 AOV'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyControlVideoBeat !== null}
+                      onClick={() =>
+                        void handleRecordBeatControlVideo(scene, false, '9:16')
+                      }
+                      className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      {isVideoBusy9x16
+                        ? `Recording 9:16 AOV ${controlVideoPct}%`
+                        : aovFrames9x16
+                          ? `✓ 9:16 AOV (${aovFrames9x16}f)`
+                          : '● Record 9:16 AOV'}
                     </button>
                     {recordedVideo && (
                       <a
                         href={recordedVideo.objectUrl}
                         download={recordedVideo.filename}
-                        className="min-h-[26px] px-2 inline-flex items-center rounded bg-[#17171F] border border-[#38BDF8]/60 text-[10px] font-bold text-[#38BDF8]"
+                        className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-[11px] font-bold text-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                       >
-                        ⬇ .WebM
+                        ⬇ 16:9 .WebM
+                      </a>
+                    )}
+                    {recordedVideo9x16 && (
+                      <a
+                        href={recordedVideo9x16.objectUrl}
+                        download={recordedVideo9x16.filename}
+                        className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-[11px] font-bold text-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      >
+                        ⬇ 9:16 .WebM
                       </a>
                     )}
                   </div>

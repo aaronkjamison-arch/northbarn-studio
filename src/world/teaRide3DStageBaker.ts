@@ -16,8 +16,13 @@ import {
 } from './indoorStage3D';
 import type { HeightfieldGrid } from './terrainSolver';
 
+export type CaptureAspect = '16:9' | '9:16';
+
 export interface Beat3DSnapBundle {
   beatNumber: number;
+  aspect?: CaptureAspect;
+  fovDeg?: number;
+  targetResolution?: '3840x2160' | '1080x1920';
   start3DSnapUrl: string;
   end3DSnapUrl: string;
   aov3DSnapUrl: string;
@@ -26,6 +31,9 @@ export interface Beat3DSnapBundle {
 }
 
 export interface RecordedBeatControlVideo {
+  aspect?: CaptureAspect;
+  fovDeg?: number;
+  targetResolution?: '3840x2160' | '1080x1920';
   dataUrl: string;
   objectUrl: string;
   filename: string;
@@ -597,13 +605,17 @@ export interface TeaRide3DStageController {
     playheadSec: number,
     bpm: number
   ) => void;
-  bakeBeatSnaps: (scene: FilmSceneBlockCard) => Beat3DSnapBundle;
+  bakeBeatSnaps: (
+    scene: FilmSceneBlockCard,
+    opts?: { aspect?: CaptureAspect }
+  ) => Beat3DSnapBundle;
   recordBeatAovControlVideo: (
     scene: FilmSceneBlockCard,
     opts?: {
       durationSec?: number;
       fps?: number;
       bpm?: number;
+      aspect?: CaptureAspect;
       download?: boolean;
       onProgress?: (pct: number) => void;
     }
@@ -835,11 +847,21 @@ export function createTeaRide3DStageController(
     });
   };
 
-  const bakeBeatSnaps = (beatScene: FilmSceneBlockCard): Beat3DSnapBundle => {
+  const bakeBeatSnaps = (
+    beatScene: FilmSceneBlockCard,
+    opts?: { aspect?: CaptureAspect }
+  ): Beat3DSnapBundle => {
+    const aspect: CaptureAspect = opts?.aspect === '9:16' ? '9:16' : '16:9';
+    const isVertical = aspect === '9:16';
+    const targetFov = isVertical ? 40 : 34;
+    const snapW = isVertical ? 180 : 320;
+    const snapH = isVertical ? 320 : 180;
     const origW = canvas.width || 920;
     const origH = canvas.height || 420;
 
-    camera.aspect = 16 / 9;
+    snapCanvas.width = snapW;
+    snapCanvas.height = snapH;
+    camera.aspect = isVertical ? 9 / 16 : 16 / 9;
     scene3D.overrideMaterial = null;
 
     // 1. Start-of-Scene (t = 0.02)
@@ -849,9 +871,11 @@ export function createTeaRide3DStageController(
       beatScene.startSec + 0.1,
       latestBpm
     );
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
     renderer.render(scene3D, camera);
-    snapCtx.clearRect(0, 0, 320, 180);
-    snapCtx.drawImage(renderer.domElement, 0, 0, 320, 180);
+    snapCtx.clearRect(0, 0, snapW, snapH);
+    snapCtx.drawImage(renderer.domElement, 0, 0, snapW, snapH);
     const start3DSnapUrl = snapCanvas.toDataURL('image/jpeg', 0.86);
 
     // 2. End-of-Scene (t = 0.98)
@@ -861,9 +885,11 @@ export function createTeaRide3DStageController(
       Math.max(beatScene.startSec + 0.5, beatScene.endSec - 0.1),
       latestBpm
     );
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
     renderer.render(scene3D, camera);
-    snapCtx.clearRect(0, 0, 320, 180);
-    snapCtx.drawImage(renderer.domElement, 0, 0, 320, 180);
+    snapCtx.clearRect(0, 0, snapW, snapH);
+    snapCtx.drawImage(renderer.domElement, 0, 0, snapW, snapH);
     const end3DSnapUrl = snapCanvas.toDataURL('image/jpeg', 0.86);
 
     // 3. Fused View-Space Normal + Linear Depth AOV (t = 0.50)
@@ -876,9 +902,11 @@ export function createTeaRide3DStageController(
       (beatScene.startSec + beatScene.endSec) * 0.5,
       latestBpm
     );
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
     renderer.render(scene3D, camera);
-    snapCtx.clearRect(0, 0, 320, 180);
-    snapCtx.drawImage(renderer.domElement, 0, 0, 320, 180);
+    snapCtx.clearRect(0, 0, snapW, snapH);
+    snapCtx.drawImage(renderer.domElement, 0, 0, snapW, snapH);
     const aov3DSnapUrl = snapCanvas.toDataURL('image/png');
 
     scene3D.overrideMaterial = null;
@@ -891,6 +919,9 @@ export function createTeaRide3DStageController(
 
     return {
       beatNumber: beatScene.beatNumber,
+      aspect,
+      fovDeg: targetFov,
+      targetResolution: isVertical ? '1080x1920' : '3840x2160',
       start3DSnapUrl,
       end3DSnapUrl,
       aov3DSnapUrl,
@@ -905,18 +936,24 @@ export function createTeaRide3DStageController(
       durationSec?: number;
       fps?: number;
       bpm?: number;
+      aspect?: CaptureAspect;
       download?: boolean;
       onProgress?: (pct: number) => void;
     }
   ): Promise<RecordedBeatControlVideo> => {
+    const aspect: CaptureAspect = opts?.aspect === '9:16' ? '9:16' : '16:9';
+    const isVertical = aspect === '9:16';
+    const targetFov = isVertical ? 40 : 34;
+    const recW = isVertical ? 360 : 640;
+    const recH = isVertical ? 640 : 360;
     const durationSec = Math.max(1.5, Math.min(6, opts?.durationSec ?? 2.5));
     const fps = Math.max(12, Math.min(30, opts?.fps ?? 24));
     const bpm = opts?.bpm ?? latestBpm;
     const totalFrames = Math.max(12, Math.round(durationSec * fps));
 
     const recCanvas = document.createElement('canvas');
-    recCanvas.width = 640;
-    recCanvas.height = 360;
+    recCanvas.width = recW;
+    recCanvas.height = recH;
     const recCtx = recCanvas.getContext('2d')!;
 
     if (typeof MediaRecorder === 'undefined' || !recCanvas.captureStream) {
@@ -947,7 +984,7 @@ export function createTeaRide3DStageController(
 
     const savedBg = scene3D.background;
     const origAspect = camera.aspect;
-    camera.aspect = 16 / 9;
+    camera.aspect = isVertical ? 9 / 16 : 16 / 9;
 
     recorder.start();
     const frameIntervalMs = Math.round(1000 / fps);
@@ -963,9 +1000,11 @@ export function createTeaRide3DStageController(
       scene3D.background = new THREE.Color(0x141414);
       scene3D.overrideMaterial = aovOverrideMat;
       applyScenePoseImmediate(beatScene, railT, worldSec, bpm);
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
       renderer.render(scene3D, camera);
 
-      recCtx.drawImage(renderer.domElement, 0, 0, 640, 360);
+      recCtx.drawImage(renderer.domElement, 0, 0, recW, recH);
       opts?.onProgress?.(Math.round(((f + 1) / totalFrames) * 100));
 
       await new Promise<void>((r) => window.setTimeout(r, frameIntervalMs));
@@ -993,10 +1032,11 @@ export function createTeaRide3DStageController(
     });
 
     const objectUrl = URL.createObjectURL(blob);
+    const aspectTag = isVertical ? '-9x16' : '';
     const filename = `beat-${String(beatScene.beatNumber).padStart(
       2,
       '0'
-    )}-depth-normal-control_video.webm`;
+    )}${aspectTag}-depth-normal-control_video.webm`;
 
     if (opts?.download) {
       const a = document.createElement('a');
@@ -1008,6 +1048,9 @@ export function createTeaRide3DStageController(
     }
 
     return {
+      aspect,
+      fovDeg: targetFov,
+      targetResolution: isVertical ? '1080x1920' : '3840x2160',
       dataUrl,
       objectUrl,
       filename,

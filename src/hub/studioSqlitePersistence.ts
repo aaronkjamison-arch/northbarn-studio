@@ -14,6 +14,7 @@ import {
   type PermanentStudioNote,
   type PersistedGameAntiCheatReceipt,
   type RevisionHistoryEntry,
+  type StitchedMasterReceipt,
   type StudioChatEntry,
   type TeaStemMixLevels,
   type VaultEntitySheet,
@@ -111,6 +112,11 @@ interface PersistedRoomExtra {
   armedMagicTrickIds?: string[];
   teaMix?: TeaStemMixLevels;
   filmScenes?: FilmSceneBlockCard[];
+  filmColorLook?: string;
+  stitchedMasters?: {
+    master16x9?: StitchedMasterReceipt | null;
+    master9x16?: StitchedMasterReceipt | null;
+  };
   historyLog?: RevisionHistoryEntry[];
   selectedCartridgeOrClub?: string;
   iceFriction?: number;
@@ -351,6 +357,10 @@ export async function saveStudioRoomBlueprintToSqlite(
     armedMagicTrickIds: sanitizedMagicIds,
     teaMix: room.teaMix,
     filmScenes: room.filmScenes,
+    ...(typeof room.filmColorLook === 'string' && room.filmColorLook.trim()
+      ? { filmColorLook: room.filmColorLook }
+      : {}),
+    ...(room.stitchedMasters ? { stitchedMasters: room.stitchedMasters } : {}),
     historyLog: room.historyLog,
     ...(isGameRoom
       ? {
@@ -913,6 +923,14 @@ export async function loadAllPersistedStudioStateFromSqlite(
         Array.isArray(extra.filmScenes) && extra.filmScenes.length > 0
           ? extra.filmScenes
           : nextStudios[sId].filmScenes,
+      filmColorLook:
+        typeof extra.filmColorLook === 'string' && extra.filmColorLook.trim()
+          ? extra.filmColorLook
+          : nextStudios[sId].filmColorLook,
+      stitchedMasters:
+        extra.stitchedMasters && typeof extra.stitchedMasters === 'object'
+          ? extra.stitchedMasters
+          : nextStudios[sId].stitchedMasters,
       historyLog:
         Array.isArray(extra.historyLog) && extra.historyLog.length > 0
           ? extra.historyLog

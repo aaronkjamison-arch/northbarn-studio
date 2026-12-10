@@ -85,7 +85,13 @@ export type ValidMemoryRole = (typeof VALID_MEMORY_ROLES)[number];
 export const VALID_MEMORY_ROLE_SET: ReadonlySet<string> = new Set(VALID_MEMORY_ROLES);
 
 export const MIN_BEAT_NUMBER = 1;
-export const MAX_BEAT_NUMBER = 12;
+export const MAX_BEAT_NUMBER = 96;
+
+export const VALID_MASTER_ASPECTS = ['16:9', '9:16'] as const;
+export type ValidMasterAspect = (typeof VALID_MASTER_ASPECTS)[number];
+export const VALID_MASTER_ASPECT_SET: ReadonlySet<string> = new Set(
+  VALID_MASTER_ASPECTS
+);
 
 // =========================================================================
 // 2. 48 GB CLOUD GPU CANONICAL ALLOWLISTS
@@ -412,7 +418,7 @@ export function parseMemoryRole(
 }
 
 /**
- * Requires an integer beatNumber in [1, 12].
+ * Requires an integer beatNumber in [1, MAX_BEAT_NUMBER].
  * Rejects missing, null, non-numeric, non-integer, and out-of-range values.
  */
 export function parseBeatNumber(raw: unknown, field = 'beatNumber'): number {
@@ -429,6 +435,20 @@ export function parseBeatNumber(raw: unknown, field = 'beatNumber'): number {
     );
   }
   return raw;
+}
+
+export function parseMasterAspect(
+  raw: unknown,
+  field = 'aspect',
+  options?: EnumParseOptions<ValidMasterAspect>
+): ValidMasterAspect {
+  return parseAllowlistedEnum(
+    raw,
+    field,
+    VALID_MASTER_ASPECTS,
+    VALID_MASTER_ASPECT_SET,
+    options
+  );
 }
 
 export function parseCloudGpuCardId(

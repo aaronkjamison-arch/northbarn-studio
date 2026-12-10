@@ -66,7 +66,18 @@ import { VaultImage } from './VaultImage';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ToggleButton } from '../ui/ToggleButton';
 import { StatusRegion } from '../ui/StatusRegion';
+import { FormField, useFieldValidation } from '../ui/FormField';
 import { CompactPillButton } from '../ui/CompactPillButton';
+import {
+  VALID_FILM_COLOR_LOOKS,
+  applyAiTimelineEditOps,
+  createAiTimelineUndoSnapshot,
+  normalizeColorLook,
+  restoreAiTimelineUndoSnapshot,
+  type AiTimelineEditProposal,
+  type AiTimelineUndoSnapshot,
+} from '../../hub/aiTimelineEditor';
+import type { StitchedMasterReceipt } from '../../hub/northBarnStudioStore';
 import { WaveformScrubberSlider } from '../ui/WaveformScrubberSlider';
 import { Accessible2DPad } from '../a11y/Accessible2DPad';
 import {
@@ -215,6 +226,21 @@ function formatTimecode(sec: number): string {
   const m = Math.floor(clean / 60);
   const s = clean % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatMasterStreamUrl(
+  master: StitchedMasterReceipt,
+  options?: { download?: boolean }
+): string {
+  const params = new URLSearchParams();
+  if (master.stitchedAtIso) {
+    params.set('v', master.stitchedAtIso);
+  }
+  if (options?.download) {
+    params.set('download', '1');
+  }
+  const qs = params.toString();
+  return qs ? `${master.url}?${qs}` : master.url;
 }
 
 function downloadJsonFile(fileName: string, payload: unknown) {
@@ -531,10 +557,257 @@ export function FilmStudioWorkspace({
   const [annotationLiveMessage, setAnnotationLiveMessage] = useState<string>('');
   const [showDraftWipeOverlay, setShowDraftWipeOverlay] = useState(false);
 
-  // Stage 6 & 7 Screening controls
-  const [selectedColorLook, setSelectedColorLook] = useState(
-    'Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)'
+  // Stage 6 & 7 Screening controls (synced with persisted room.filmColorLook)
+  const [selectedColorLook, setSelectedColorLook] = useState<string>(() =>
+    normalizeColorLook(room.filmColorLook)
   );
+  useEffect(() => {
+    setSelectedColorLook(normalizeColorLook(room.filmColorLook));
+  }, [room.activeProjectId, room.filmColorLook]);
+
+  // Stage 6 AI Creative Editor (Propose-then-Apply + 1-click Undo)
+  const [aiEditDirection, setAiEditDirection] = useState('');
+  const [aiEditBusy, setAiEditBusy] = useState(false);
+  const [aiEditStatusMsg, setAiEditStatusMsg] = useState<string | null>(null);
+  const [aiEditErrorMsg, setAiEditErrorMsg] = useState<string | null>(null);
+  const [pendingAiEdit, setPendingAiEdit] =
+    useState<AiTimelineEditProposal | null>(null);
+  const [lastAiEditUndo, setLastAiEditUndo] =
+    useState<AiTimelineUndoSnapshot | null>(null);
+  const aiDirectionValidation = useFieldValidation<HTMLInputElement>({
+    validate: (val) =>
+      val.trim().length === 0
+        ? 'Enter an editing direction (for example: "Cut faster when the drums hit" or "Use Take 2 on clip 5").'
+        : null,
+  });
+
+  // Stage 6 & 7 Local FFmpeg Dual-Master Stitcher (16:9 + 9:16)
+  const [stitchedMasters, setStitchedMasters] = useState<{
+    master16x9: StitchedMasterReceipt | null;
+    master9x16: StitchedMasterReceipt | null;
+  }>({
+    master16x9: room.stitchedMasters?.master16x9 ?? null,
+    master9x16: room.stitchedMasters?.master9x16 ?? null,
+  });
+  const [stitchBusyAspect, setStitchBusyAspect] = useState<
+    '16:9' | '9:16' | null
+  >(null);
+  const [stitchStatusMsg, setStitchStatusMsg] = useState<string | null>(null);
+  const [stitchErrorMsg, setStitchErrorMsg] = useState<string | null>(null);
+
+  // Clear project-scoped pending AI proposals, undo history, and transient stitch banners on project switch
+  const prevEditorProjectIdRef = useRef(room.activeProjectId);
+  useEffect(() => {
+    if (prevEditorProjectIdRef.current !== room.activeProjectId) {
+      prevEditorProjectIdRef.current = room.activeProjectId;
+      setPendingAiEdit(null);
+      setLastAiEditUndo(null);
+      setAiEditDirection('');
+      setAiEditStatusMsg(null);
+      setAiEditErrorMsg(null);
+      setStitchStatusMsg(null);
+      setStitchErrorMsg(null);
+      setStitchedMasters({
+        master16x9: room.stitchedMasters?.master16x9 ?? null,
+        master9x16: room.stitchedMasters?.master9x16 ?? null,
+      });
+    }
+  }, [room.activeProjectId, room.stitchedMasters]);
+
+  useEffect(() => {
+    if (room.activeStage !== 6 && room.activeStage !== 7) return;
+    let cancelled = false;
+    void fetch(
+      `/api/film/${encodeURIComponent(room.activeProjectId)}/masters`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            master16x9?: StitchedMasterReceipt | null;
+            master9x16?: StitchedMasterReceipt | null;
+          } | null
+        ) => {
+          if (cancelled || !data) return;
+          setStitchedMasters({
+            master16x9: data.master16x9 ?? null,
+            master9x16: data.master9x16 ?? null,
+          });
+        }
+      )
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [room.activeStage, room.activeProjectId]);
+
+  const handleRequestAiTimelineEdit = async (params: {
+    direction: string;
+    ops?: Array<{ op: 'pace_to_song_energy'; intensity?: 'gentle' | 'balanced' | 'punchy' }>;
+  }) => {
+    setAiEditBusy(true);
+    setAiEditErrorMsg(null);
+    setAiEditStatusMsg(null);
+    try {
+      const res = await fetch('/api/jarvis/edit-timeline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          direction: params.direction,
+          scenes: room.filmScenes,
+          durationSec: displayDurationSec,
+          bpm: room.bpm,
+          currentColorLook: selectedColorLook,
+          stemEnvelopes: audioSnap.stemEnvelopes44 ?? null,
+          ...(params.ops ? { ops: params.ops } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        proposal?: AiTimelineEditProposal;
+        error?: string;
+      };
+      if (!res.ok || !data.proposal) {
+        setAiEditErrorMsg(
+          data.error || `AI timeline edit request failed (HTTP ${res.status}).`
+        );
+        return;
+      }
+      setPendingAiEdit(data.proposal);
+      setAiEditStatusMsg(
+        `${data.proposal.headline}. Review the cut summary below and click Apply Edit to save to SQLite.`
+      );
+    } catch (err) {
+      setAiEditErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not reach Jarvis AI timeline editor.'
+      );
+    } finally {
+      setAiEditBusy(false);
+    }
+  };
+
+  const handleApplyPendingAiEdit = () => {
+    if (!pendingAiEdit) return;
+    const undoSnap = createAiTimelineUndoSnapshot(
+      room.filmScenes,
+      selectedColorLook,
+      pendingAiEdit.direction
+    );
+    setLastAiEditUndo(undoSnap);
+    setSelectedColorLook(pendingAiEdit.afterColorLook);
+    onUpdateRoom({
+      filmScenes: pendingAiEdit.afterScenes,
+      filmColorLook: pendingAiEdit.afterColorLook,
+    });
+    setAiEditStatusMsg(
+      `Applied "${pendingAiEdit.direction}" (${pendingAiEdit.cutsAdjustedCount} cut${pendingAiEdit.cutsAdjustedCount === 1 ? '' : 's'} adjusted) and saved to SQLite.`
+    );
+    setPendingAiEdit(null);
+  };
+
+  const handleUndoLastAiEdit = () => {
+    if (!lastAiEditUndo) return;
+    const restored = restoreAiTimelineUndoSnapshot(lastAiEditUndo);
+    setSelectedColorLook(restored.colorLook);
+    onUpdateRoom({
+      filmScenes: restored.scenes,
+      filmColorLook: restored.colorLook,
+    });
+    setAiEditStatusMsg(
+      `Undid "${lastAiEditUndo.label}" and restored previous ${restored.scenes.length}-clip timeline.`
+    );
+    setLastAiEditUndo(null);
+  };
+
+  const handleManualClipOverride = (
+    ops: Parameters<typeof applyAiTimelineEditOps>[0]['ops'],
+    label: string
+  ) => {
+    const undoSnap = createAiTimelineUndoSnapshot(
+      room.filmScenes,
+      selectedColorLook,
+      label
+    );
+    const result = applyAiTimelineEditOps({
+      scenes: room.filmScenes,
+      durationSec: displayDurationSec,
+      bpm: room.bpm,
+      currentColorLook: selectedColorLook,
+      stemEnvelopes: audioSnap.stemEnvelopes44 ?? null,
+      ops,
+    });
+    if (result.appliedOps.length === 0) {
+      setAiEditErrorMsg(
+        result.skippedNotes[0] ?? 'That clip override could not be applied.'
+      );
+      return;
+    }
+    setAiEditErrorMsg(null);
+    setLastAiEditUndo(undoSnap);
+    setPendingAiEdit(null);
+    onUpdateRoom({
+      filmScenes: result.scenes,
+      filmColorLook: result.colorLook,
+    });
+    setAiEditStatusMsg(result.summaryLines[0] ?? `Applied ${label}.`);
+  };
+
+  const handleStitchMaster = async (aspect: '16:9' | '9:16') => {
+    setStitchBusyAspect(aspect);
+    setStitchErrorMsg(null);
+    setStitchStatusMsg(
+      `Stitching local ${aspect} full-song .MP4 master via FFmpeg (${room.filmScenes.length} clips · ${selectedColorLook})...`
+    );
+    try {
+      const res = await fetch(
+        `/api/film/${encodeURIComponent(room.activeProjectId)}/stitch-master`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            aspect,
+            scenes: room.filmScenes,
+            colorLook: selectedColorLook,
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        master?: StitchedMasterReceipt;
+        error?: string;
+      };
+      if (!res.ok || !data.master) {
+        setStitchStatusMsg(null);
+        setStitchErrorMsg(
+          data.error ||
+            `Could not stitch ${aspect} master (HTTP ${res.status}).`
+        );
+        return;
+      }
+      const nextMasters = {
+        ...stitchedMasters,
+        ...(aspect === '16:9'
+          ? { master16x9: data.master }
+          : { master9x16: data.master }),
+      };
+      setStitchedMasters(nextMasters);
+      onUpdateRoom({ stitchedMasters: nextMasters });
+      setStitchStatusMsg(
+        `Stitched ${aspect} master (${data.master.fileName}, ${Math.max(1, Math.round(data.master.sizeBytes / 1024))} KB) ready for playback and download.`
+      );
+    } catch (err) {
+      setStitchStatusMsg(null);
+      setStitchErrorMsg(
+        err instanceof Error
+          ? err.message
+          : `Failed to reach local FFmpeg stitcher for ${aspect}.`
+      );
+    } finally {
+      setStitchBusyAspect(null);
+    }
+  };
 
   // Non-destructive Review Bounce-Back state (Stages 2..7)
   const [bounceTargetStage, setBounceTargetStage] = useState(1);
@@ -1832,7 +2105,8 @@ export function FilmStudioWorkspace({
                       <div className="px-3 py-1.5 rounded-lg bg-[#09090B]/85 backdrop-blur-md border border-[#252530] flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
                         <span className="text-xs font-semibold text-[#F4F4F5]">
-                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}/12 ·{' '}
+                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}/
+                          {room.filmScenes.length} ·{' '}
                           {lockedStylePack?.title ?? 'Mythic Oil & Chiaroscuro'}
                         </span>
                       </div>
@@ -1999,7 +2273,8 @@ export function FilmStudioWorkspace({
                 <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
-                      12-Scene Chronological Story Reel (4 Acts · 0:00 → 3:00)
+                      {room.filmScenes.length}-Scene Chronological Story Reel (0:00 →{' '}
+                      {formatTimecode(displayDurationSec)})
                     </strong>
                     <span className="text-[11px] text-[var(--color-accent-sky-ink)] font-semibold tabular-nums">
                       Click any beat to jump playhead
@@ -3376,12 +3651,12 @@ export function FilmStudioWorkspace({
                     bundle
                   );
                   setStage5Notice(
-                    'Downloaded complete 12-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.'
+                    `Downloaded complete ${room.filmScenes.length}-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.`
                   );
                 }}
                 className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
               >
-                ⬇ Export All 12 Shot Packs (.JSON)
+                ⬇ Export All {room.filmScenes.length} Shot Packs (.JSON)
               </button>
               {onOpenRunpodGpu && (
                 <button
@@ -3544,24 +3819,24 @@ export function FilmStudioWorkspace({
       )}
 
       {/* =====================================================================
-          STAGE 6 — 12-SCENE BEAT-LOCKED EDIT & SHARED KODAK 2383 COLOR GRADE
+          STAGE 6 — AI CREATIVE EDITOR, BEAT-LOCKED TIMELINE & DUAL-MASTER STITCHER
          ===================================================================== */}
       {room.activeStage === 6 && (
         <section
           data-stage-panel="6"
-          aria-label="Stage 6 — Beat-Locked Edit and Shared Film Color across 12 Scenes"
+          aria-label="Stage 6 — AI Creative Editor, Beat-Locked Timeline and Dual-Master Stitcher"
           className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[var(--color-ink-primary)]">
-                Full 3:00 Song Assembly ({room.filmScenes.length} Scenes @{' '}
-                {room.bpm} BPM) &amp; Shared Chiaroscuro Color Grade
+                Full Song Assembly ({room.filmScenes.length} Scenes @ {room.bpm}{' '}
+                BPM) &amp; Shared Chiaroscuro Color Grade
               </h2>
               <p className="text-xs text-[var(--color-text-muted)]">
-                One shared color LUT across all 12 scenes guarantees zero
-                palette drift between Indigo Starlight Mirror Pond and Warm
-                Birch-Amber memories.
+                Direct Jarvis in plain English on the song waveform and scene
+                timeline, review proposed cuts before saving, then stitch real
+                local 16:9 and 9:16 .MP4 masters.
               </p>
             </div>
 
@@ -3575,36 +3850,466 @@ export function FilmStudioWorkspace({
               <select
                 id="film-color-grade"
                 value={selectedColorLook}
-                onChange={(e) => setSelectedColorLook(e.target.value)}
+                onChange={(e) => {
+                  const nextLook = normalizeColorLook(e.target.value);
+                  setSelectedColorLook(nextLook);
+                  onUpdateRoom({ filmColorLook: nextLook });
+                }}
                 className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
-                <option>
-                  Mythic Oil Kodak 2383 Chiaroscuro (Ruskin &le; 80%)
-                </option>
-                <option>Indigo Starlight &amp; Warm Birch-Amber Split</option>
-                <option>Silver Moonlight High-Contrast Chiaroscuro</option>
+                {VALID_FILM_COLOR_LOOKS.map((look) => (
+                  <option key={look} value={look}>
+                    {look}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            {room.filmScenes.map((sc) => (
-              <div
-                key={sc.id}
-                className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5 max-w-2xl">
-                  <span className="text-xs font-extrabold text-[var(--color-accent-amber-ink)] tabular-nums">
-                    Beat {sc.beatNumber} · {formatTimecode(sc.startSec)}–
-                    {formatTimecode(sc.endSec)} · {sc.title}
-                  </span>
-                  <p className="text-xs text-[var(--color-ink-primary)]">{sc.continuityLock}</p>
-                </div>
-                <span className="px-2.5 py-1 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
-                  {room.bpm} BPM Downbeat Locked · {sc.shotScale}
-                </span>
+          {/* Calm Jarvis AI Edit Director Bar (Propose-then-Apply + Undo) */}
+          <div
+            data-testid="jarvis-ai-edit-director"
+            className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
+                  Jarvis AI Creative Editor
+                </h3>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Propose-then-Apply: edits are previewed on the timeline first
+                  and only written to SQLite when you click Apply Edit.
+                </p>
               </div>
-            ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={aiEditBusy}
+                  onClick={() =>
+                    void handleRequestAiTimelineEdit({
+                      direction: 'Auto-Edit Song to Beat',
+                      ops: [
+                        {
+                          op: 'pace_to_song_energy',
+                          intensity: 'balanced',
+                        },
+                      ],
+                    })
+                  }
+                  className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                >
+                  {aiEditBusy
+                    ? 'Analyzing Song Energy...'
+                    : 'Let Jarvis Auto-Edit Song to Beat'}
+                </button>
+                {lastAiEditUndo && (
+                  <button
+                    type="button"
+                    onClick={handleUndoLastAiEdit}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  >
+                    ↶ Undo Last AI Edit
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!aiDirectionValidation.validateOnSubmit(aiEditDirection)) {
+                  return;
+                }
+                void handleRequestAiTimelineEdit({
+                  direction: aiEditDirection.trim(),
+                });
+              }}
+              className="flex flex-col sm:flex-row sm:items-end gap-2.5"
+              noValidate
+            >
+              <FormField
+                id="jarvis-ai-edit-direction"
+                label="Plain-English Edit Direction"
+                hint='Try: "Cut faster when the drums hit", "Hold longer on the opening scene", or "Use Take 2 on clip 5".'
+                error={aiDirectionValidation.error}
+                required
+                className="flex-1 space-y-1"
+              >
+                {(controlProps) => (
+                  <input
+                    {...controlProps}
+                    ref={aiDirectionValidation.inputRef}
+                    type="text"
+                    value={aiEditDirection}
+                    onChange={(e) => {
+                      setAiEditDirection(e.target.value);
+                      if (aiDirectionValidation.error) {
+                        aiDirectionValidation.clearError();
+                      }
+                    }}
+                    placeholder='e.g. "Cut faster when the drums hit" or "Use Take 2 on clip 5"'
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  />
+                )}
+              </FormField>
+              <button
+                type="submit"
+                disabled={aiEditBusy}
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-high)] border border-[var(--color-accent-sky)]/60 hover:border-[var(--color-accent-sky)] text-xs font-bold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+              >
+                Propose AI Edit
+              </button>
+            </form>
+
+            <StatusRegion variant="status" collapseWhenEmpty>
+              {aiEditStatusMsg && (
+                <div className="rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 px-3 py-2 text-xs text-[var(--color-accent-sky-ink)]">
+                  {aiEditStatusMsg}
+                </div>
+              )}
+            </StatusRegion>
+
+            <StatusRegion variant="alert" collapseWhenEmpty>
+              {aiEditErrorMsg && (
+                <div className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3 py-2 text-xs text-[var(--color-status-danger-ink)]">
+                  {aiEditErrorMsg}
+                </div>
+              )}
+            </StatusRegion>
+
+            {/* Propose-then-Apply Cut Diff Card */}
+            {pendingAiEdit && (
+              <div
+                data-testid="pending-ai-edit-card"
+                className="rounded-xl bg-[var(--color-surface-canvas)] border-2 border-[#F59E0B]/70 p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong className="text-xs font-extrabold text-[var(--color-accent-amber-ink)]">
+                      {pendingAiEdit.headline}
+                    </strong>
+                    <p className="text-[11px] text-[var(--color-text-muted)]">
+                      Direction: “{pendingAiEdit.direction}” · Not saved to
+                      SQLite yet
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleApplyPendingAiEdit}
+                      className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      Apply Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingAiEdit(null);
+                        setAiEditStatusMsg('Dismissed pending AI edit proposal.');
+                      }}
+                      className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+                <ul className="list-disc pl-4 space-y-1 text-xs text-[var(--color-ink-primary)]">
+                  {pendingAiEdit.summaryLines.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Existing Song Waveform Scrubber wired directly into Stage 6 */}
+            <FilmWaveformScrubber
+              audioCanPlay={audioCanPlay}
+              audioIsLoading={audioIsLoading}
+              waveformBars64={audioSnap.waveformBars64}
+              displayDurationSec={displayDurationSec}
+              onPreviewPlayhead={setPlayheadSec}
+              onJumpPlayhead={handleJumpPlayhead}
+            />
+          </div>
+
+          {/* Contiguous Beat-Snapped Clip Strip with Lightweight Human Overrides */}
+          <div className="space-y-2.5">
+            {room.filmScenes.map((sc) => {
+              const activeTakeLabel =
+                sc.takes?.find((t) => t.id === sc.activeTakeId)?.label ??
+                'Take 1';
+              const nextTakeIndex =
+                activeTakeLabel === 'Take 1'
+                  ? 2
+                  : activeTakeLabel === 'Take 2'
+                    ? 3
+                    : 1;
+              const pendingMatch = pendingAiEdit?.afterScenes.find(
+                (p) => p.id === sc.id
+              );
+              const hasTimingChange =
+                Boolean(pendingMatch) &&
+                (Math.abs((pendingMatch?.startSec ?? 0) - sc.startSec) >= 0.01 ||
+                  Math.abs((pendingMatch?.endSec ?? 0) - sc.endSec) >= 0.01);
+              const pendingTakeLabel =
+                pendingMatch?.takes?.find(
+                  (t) => t.id === pendingMatch.activeTakeId
+                )?.label ?? 'Take 1';
+              const hasTakeChange =
+                Boolean(pendingMatch) && pendingTakeLabel !== activeTakeLabel;
+              const hasReorderChange =
+                Boolean(pendingMatch) &&
+                pendingMatch?.beatNumber !== sc.beatNumber;
+
+              return (
+                <div
+                  key={sc.id}
+                  className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5 max-w-xl">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold text-[var(--color-accent-amber-ink)] tabular-nums">
+                        Beat {sc.beatNumber} · {formatTimecode(sc.startSec)}–
+                        {formatTimecode(sc.endSec)} · {sc.title}
+                      </span>
+                      {hasTimingChange && pendingMatch && (
+                        <span className="px-2 py-0.5 rounded bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-[11px] font-mono text-[var(--color-accent-sky-ink)] tabular-nums">
+                          Proposed: {formatTimecode(pendingMatch.startSec)}–
+                          {formatTimecode(pendingMatch.endSec)}
+                        </span>
+                      )}
+                      {hasTakeChange && (
+                        <span className="px-2 py-0.5 rounded bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-[11px] font-mono text-[var(--color-accent-sky-ink)]">
+                          Proposed: {pendingTakeLabel}
+                        </span>
+                      )}
+                      {hasReorderChange && pendingMatch && (
+                        <span className="px-2 py-0.5 rounded bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-[11px] font-mono text-[var(--color-accent-sky-ink)] tabular-nums">
+                          Proposed: Beat {pendingMatch.beatNumber}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
+                        {room.bpm} BPM Downbeat Locked · {sc.shotScale}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--color-ink-primary)]">
+                      {sc.continuityLock}
+                    </p>
+                  </div>
+
+                  {/* Lightweight Human Overrides: Take Picker + -1/+1 Beat Nudge + Split on Beat */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <CompactPillButton
+                      type="button"
+                      onClick={() =>
+                        handleManualClipOverride(
+                          [
+                            {
+                              op: 'select_clip_take',
+                              beatNumber: sc.beatNumber,
+                              takeIndex: nextTakeIndex,
+                            },
+                          ],
+                          `Switch Beat ${sc.beatNumber} to Take ${nextTakeIndex}`
+                        )
+                      }
+                      aria-label={`Cycle active take on Beat ${sc.beatNumber} (currently ${activeTakeLabel})`}
+                      className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-[11px] font-bold text-[var(--color-ink-primary)]"
+                    >
+                      {activeTakeLabel}
+                    </CompactPillButton>
+                    <CompactPillButton
+                      type="button"
+                      onClick={() =>
+                        handleManualClipOverride(
+                          [
+                            {
+                              op: 'nudge_cut_beats',
+                              beatNumber: sc.beatNumber,
+                              deltaBeats: -1,
+                            },
+                          ],
+                          `Nudge Beat ${sc.beatNumber} by -1 beat`
+                        )
+                      }
+                      aria-label={`Nudge Beat ${sc.beatNumber} cut earlier by 1 beat`}
+                      className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-[11px] font-mono font-bold text-[var(--color-ink-primary)]"
+                    >
+                      -1 Beat
+                    </CompactPillButton>
+                    <CompactPillButton
+                      type="button"
+                      onClick={() =>
+                        handleManualClipOverride(
+                          [
+                            {
+                              op: 'nudge_cut_beats',
+                              beatNumber: sc.beatNumber,
+                              deltaBeats: 1,
+                            },
+                          ],
+                          `Nudge Beat ${sc.beatNumber} by +1 beat`
+                        )
+                      }
+                      aria-label={`Nudge Beat ${sc.beatNumber} cut later by 1 beat`}
+                      className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-[11px] font-mono font-bold text-[var(--color-ink-primary)]"
+                    >
+                      +1 Beat
+                    </CompactPillButton>
+                    <CompactPillButton
+                      type="button"
+                      onClick={() =>
+                        handleManualClipOverride(
+                          [
+                            {
+                              op: 'split_clip_at_beat',
+                              beatNumber: sc.beatNumber,
+                            },
+                          ],
+                          `Split Beat ${sc.beatNumber} on beat`
+                        )
+                      }
+                      aria-label={`Split Beat ${sc.beatNumber} on beat`}
+                      className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-bold text-[var(--color-accent-amber-ink)]"
+                    >
+                      Split on Beat
+                    </CompactPillButton>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Local FFmpeg Full-Song Dual-Master (.MP4) Stitcher */}
+          <div
+            data-testid="stage6-dual-master-stitcher"
+            className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
+                  Local FFmpeg Full-Song Dual-Master Stitcher (.MP4)
+                </h3>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Stitches rendered timeline clips + shared Ruskin-safe color
+                  grade (&le; 0.84) + master song audio into real `.mp4` files.
+                  Fails closed if any clip is unrendered or FFmpeg is missing.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={stitchBusyAspect !== null}
+                  onClick={() => void handleStitchMaster('16:9')}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                >
+                  {stitchBusyAspect === '16:9'
+                    ? 'Stitching 16:9 .MP4...'
+                    : 'Stitch 16:9 Master (.MP4)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={stitchBusyAspect !== null}
+                  onClick={() => void handleStitchMaster('9:16')}
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-canvas)] border border-[var(--color-accent-sky)]/70 hover:border-[var(--color-accent-sky)] text-xs font-bold text-[var(--color-accent-sky-ink)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                >
+                  {stitchBusyAspect === '9:16'
+                    ? 'Stitching 9:16 .MP4...'
+                    : 'Stitch 9:16 Master (.MP4)'}
+                </button>
+              </div>
+            </div>
+
+            <StatusRegion variant="status" collapseWhenEmpty>
+              {stitchStatusMsg && (
+                <div className="rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 px-3 py-2 text-xs text-[var(--color-status-ok-ink)]">
+                  {stitchStatusMsg}
+                </div>
+              )}
+            </StatusRegion>
+
+            <StatusRegion variant="alert" collapseWhenEmpty>
+              {stitchErrorMsg && (
+                <div className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3 py-2 text-xs text-[var(--color-status-danger-ink)]">
+                  {stitchErrorMsg}
+                </div>
+              )}
+            </StatusRegion>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {/* 16:9 Master Output Slot */}
+              <div className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
+                    16:9 Cinema Master (master-16x9.mp4)
+                  </strong>
+                  {stitchedMasters.master16x9 ? (
+                    <a
+                      href={formatMasterStreamUrl(stitchedMasters.master16x9, {
+                        download: true,
+                      })}
+                      download={stitchedMasters.master16x9.fileName}
+                      className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      ⬇ Download .MP4
+                    </a>
+                  ) : (
+                    <span className="text-[11px] text-[var(--color-text-muted)]">
+                      Not stitched yet
+                    </span>
+                  )}
+                </div>
+                {stitchedMasters.master16x9 ? (
+                  <video
+                    controls
+                    src={formatMasterStreamUrl(stitchedMasters.master16x9)}
+                    className="w-full aspect-video rounded-lg bg-black border border-[var(--border-hairline)]"
+                  />
+                ) : (
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    Unrendered — render timeline clips and click “Stitch 16:9
+                    Master (.MP4)” to assemble a playable video.
+                  </p>
+                )}
+              </div>
+
+              {/* 9:16 Master Output Slot */}
+              <div className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
+                    9:16 Vertical Master (master-9x16.mp4)
+                  </strong>
+                  {stitchedMasters.master9x16 ? (
+                    <a
+                      href={formatMasterStreamUrl(stitchedMasters.master9x16, {
+                        download: true,
+                      })}
+                      download={stitchedMasters.master9x16.fileName}
+                      className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      ⬇ Download .MP4
+                    </a>
+                  ) : (
+                    <span className="text-[11px] text-[var(--color-text-muted)]">
+                      Not stitched yet
+                    </span>
+                  )}
+                </div>
+                {stitchedMasters.master9x16 ? (
+                  <video
+                    controls
+                    src={formatMasterStreamUrl(stitchedMasters.master9x16)}
+                    className="w-full max-w-[200px] mx-auto aspect-[9/16] rounded-lg bg-black border border-[var(--border-hairline)]"
+                  />
+                ) : (
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    Unrendered — capture native 9:16 (FOV 40) clips and click
+                    “Stitch 9:16 Master (.MP4)” to assemble a playable vertical
+                    master.
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
         </section>
       )}
@@ -3691,66 +4396,123 @@ export function FilmStudioWorkspace({
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center bg-[#09090B] rounded-2xl border border-[#252530] p-4">
             {/* Master Video A: 16:9 4K Cinema (FOV 32–35) */}
             <div className="xl:col-span-8 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <strong className="text-xs font-extrabold text-[#FEF3C7]">
-                  Master Video A · 16:9 4K Cinema Master (3840×2160 · FOV 32–35)
+                  Master Video A · 16:9 4K Cinema Master (3840×2160 · FOV 34)
                 </strong>
-                <span className="text-[11px] font-mono text-[#38BDF8]">
-                  YouTube / TV / Festival 4K
-                </span>
-              </div>
-              <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60">
-                <img
-                  src={
-                    currentBeatFromPlayhead?.paintedPreviewUrl ??
-                    activeScene.imageUrl
-                  }
-                  alt="Master Video A 16:9 4K Cinema Screening Frame"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
-                  <p className="text-xs font-bold text-[#FEF3C7]">
-                    Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
-                    {currentBeatFromPlayhead?.title ?? activeScene.title}
-                  </p>
-                  <p className="text-[11px] text-[#D1FAE5]">
-                    {selectedColorLook} · Native Wide Horizon Rig
-                  </p>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono text-[#38BDF8]">
+                    {stitchedMasters.master16x9
+                      ? `Stitched .MP4 Ready (${Math.max(1, Math.round(stitchedMasters.master16x9.sizeBytes / 1024))} KB)`
+                      : 'Unrendered · Preview Still Only'}
+                  </span>
+                  {stitchedMasters.master16x9 && (
+                    <a
+                      href={formatMasterStreamUrl(stitchedMasters.master16x9, {
+                        download: true,
+                      })}
+                      download={stitchedMasters.master16x9.fileName}
+                      className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      ⬇ Download 16:9 .MP4
+                    </a>
+                  )}
                 </div>
+              </div>
+              <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black">
+                {stitchedMasters.master16x9 ? (
+                  <video
+                    controls
+                    src={formatMasterStreamUrl(stitchedMasters.master16x9)}
+                    className="w-full h-full object-contain bg-black"
+                  />
+                ) : (
+                  <>
+                    <img
+                      src={
+                        currentBeatFromPlayhead?.paintedPreviewUrl ??
+                        activeScene.imageUrl
+                      }
+                      alt="Master Video A 16:9 4K Cinema Screening Frame"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
+                      <p className="text-xs font-bold text-[#FEF3C7]">
+                        Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
+                        {currentBeatFromPlayhead?.title ?? activeScene.title}
+                      </p>
+                      <p className="text-[11px] text-[#D1FAE5]">
+                        {selectedColorLook} · Native Wide Horizon Rig (Unrendered)
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* Master Video B: 9:16 Vertical Preview Crop (Awaiting Native 3D Reframe) */}
+            {/* Master Video B: 9:16 Vertical (Native 3D Reframe or Stitched .MP4) */}
             <div className="xl:col-span-4 flex flex-col items-center space-y-2">
-              <div className="w-full flex items-center justify-between gap-2">
+              <div className="w-full flex flex-wrap items-center justify-between gap-2">
                 <strong className="text-xs font-extrabold text-[#38BDF8]">
                   Master Video B · 9:16 Vertical (1080×1920 · FOV 40)
                 </strong>
                 <span className="text-[10px] font-mono text-[#A1A1AA]">
-                  Preview Crop · Awaiting Native 3D Reframe
+                  {stitchedMasters.master9x16
+                    ? 'Stitched 9:16 .MP4 Ready'
+                    : currentBeatFromPlayhead?.start3DSnapUrl9x16
+                      ? 'Native 9:16 3D Frame (FOV 40)'
+                      : 'Preview Crop · Awaiting Native 3D Reframe'}
                 </span>
               </div>
               <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
-                <img
-                  src={
-                    currentBeatFromPlayhead?.paintedPreviewUrl ??
-                    STUDIO_VISUAL_ASSETS.castAiylaSinger
-                  }
-                  alt="Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center"
-                />
-                {/* Dedicated Mobile UI Safe Box Overlay */}
-                <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
-                  <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                    FOV 40 · MOBILE SAFE BOX
-                  </span>
-                  <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                    Preview Crop · Awaiting Native 3D Reframe
-                  </span>
-                </div>
+                {stitchedMasters.master9x16 ? (
+                  <video
+                    controls
+                    src={formatMasterStreamUrl(stitchedMasters.master9x16)}
+                    className="w-full h-full object-contain bg-black"
+                  />
+                ) : (
+                  <>
+                    <img
+                      src={
+                        currentBeatFromPlayhead?.start3DSnapUrl9x16 ??
+                        currentBeatFromPlayhead?.paintedPreviewUrl ??
+                        STUDIO_VISUAL_ASSETS.castAiylaSinger
+                      }
+                      alt={
+                        currentBeatFromPlayhead?.start3DSnapUrl9x16
+                          ? 'Master Video B Native 9:16 3D Anchor Frame (FOV 40)'
+                          : 'Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe'
+                      }
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                    {/* Dedicated Mobile UI Safe Box Overlay */}
+                    <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
+                      <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                        FOV 40 · MOBILE SAFE BOX
+                      </span>
+                      <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                        {currentBeatFromPlayhead?.start3DSnapUrl9x16
+                          ? 'Native 9:16 3D Anchor Locked'
+                          : 'Preview Crop · Awaiting Native 3D Reframe'}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
+              {stitchedMasters.master9x16 && (
+                <a
+                  href={formatMasterStreamUrl(stitchedMasters.master9x16, {
+                    download: true,
+                  })}
+                  download={stitchedMasters.master9x16.fileName}
+                  className="min-h-[44px] px-3.5 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                >
+                  ⬇ Download 9:16 .MP4
+                </a>
+              )}
             </div>
           </div>
 
