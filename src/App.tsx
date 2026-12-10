@@ -95,6 +95,7 @@ import {
   type ReferenceImagePayload,
 } from './components/StudioDock';
 import {
+  mapRigAngleLabelToCameraPreset,
   StudioViewport,
   type CameraPreset,
   type StudioViewportHandle,
@@ -123,6 +124,7 @@ import {
   canApproveFilmStage7,
   canApproveGameStage6,
   createInitialNorthBarnMultiStudioState,
+  getStageApprovalGate,
   generateMultiAngleVaultSuite,
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
@@ -600,6 +602,8 @@ export default function App() {
   const [ecsCameraOverride, setEcsCameraOverride] =
     useState<EcsCameraRig | null>(null);
   const [ecsAudit, setEcsAudit] = useState<EcsPlayabilityAudit | null>(null);
+  const [stageGateAlert, setStageGateAlert] = useState<string | null>(null);
+  const pendingSculptCameraPresetRef = useRef<CameraPreset | null>(null);
   const [ecsSynthesizing, setEcsSynthesizing] = useState(false);
   const [ecsSynthError, setEcsSynthError] = useState<string | null>(null);
   const [lastEcsSynthMeta, setLastEcsSynthMeta] = useState<{
@@ -1551,6 +1555,9 @@ export default function App() {
       };
       nbStateRef.current = nextState;
       setNbState(nextState);
+      if (getStageApprovalGate(nextRoom).allowed) {
+        setStageGateAlert(null);
+      }
       if (!isTransientTransportOnly) {
         scheduleSaveRoomBlueprint(nextRoom);
       }
@@ -1562,27 +1569,12 @@ export default function App() {
     (studioId: IsolatedStudioId) => {
       const current = nbStateRef.current;
       const room = current.studios[studioId];
-      if (
-        studioId === 'game' &&
-        room.activeStage === STUDIO_STAGE_DEFINITIONS.game.length &&
-        !canApproveGameStage6(room)
-      ) {
+      const gate = getStageApprovalGate(room);
+      if (!gate.allowed) {
+        setStageGateAlert(gate.reason);
         return;
       }
-      if (
-        studioId === 'app' &&
-        room.activeStage === STUDIO_STAGE_DEFINITIONS.app.length &&
-        !canApproveAppStage7(room)
-      ) {
-        return;
-      }
-      if (
-        studioId === 'film' &&
-        room.activeStage === STUDIO_STAGE_DEFINITIONS.film.length &&
-        !canApproveFilmStage7(room)
-      ) {
-        return;
-      }
+      setStageGateAlert(null);
       const next = approveStudioStage(current, studioId);
       if (next === current) return;
       nbStateRef.current = next;
@@ -1593,6 +1585,24 @@ export default function App() {
     },
     [guardSqliteWrite, persistRoomBlueprint]
   );
+
+  useEffect(() => {
+    if (workspace !== 'asset') return;
+    const pendingPreset = pendingSculptCameraPresetRef.current;
+    if (!pendingPreset) return;
+    const apply = () => {
+      if (assetViewportRef.current) {
+        assetViewportRef.current.setCameraPreset(pendingPreset);
+        pendingSculptCameraPresetRef.current = null;
+      }
+    };
+    if (assetViewportRef.current) {
+      apply();
+      return;
+    }
+    const rafId = window.requestAnimationFrame(apply);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [workspace]);
 
   const handleToggleStageMagicArm = useCallback(
     (studioId: IsolatedStudioId, trickId: string): string | null => {
@@ -3201,7 +3211,7 @@ export default function App() {
           `Synthesize ECS-Wire: ${prompt.slice(0, 44)}`,
           'synthesize_ecs_wire',
           `mode=${mode}`,
-          `${data.ecsGenome.name} (${data.ecsGenome.genre}) · ${data.audit?.status ?? 'PASS'}`,
+          `${data.ecsGenome.name} (${data.ecsGenome.genre}) · ${data.audit?.status ?? 'UNVERIFIED'}`,
           Number(data.latencyMs) || 120,
           'engine',
           Number(data.outputTokens) || 180
@@ -4223,7 +4233,7 @@ export default function App() {
 
   const groundTruthSummary = useMemo(() => {
     if (workspace === 'engine' && engineMode === 'ecs') {
-      return `ECS: ${ecsGenome.name} (${ecsGenome.genre}) · ${ecsGenome.archetypes.length} Archetypes · ${ecsGenome.rules.filter((r) => r.enabled).length} Rules · 3s Sensor ${ecsAudit?.status ?? 'PASS'}`;
+      return `ECS: ${ecsGenome.name} (${ecsGenome.genre}) · ${ecsGenome.archetypes.length} Archetypes · ${ecsGenome.rules.filter((r) => r.enabled).length} Rules · 3s Sensor ${ecsAudit?.status ?? 'UNRUN'}`;
     }
     if (groundTruthPacket && workspace === 'engine') {
       return `Score ${groundTruthPacket.score.home}-${groundTruthPacket.score.away} · Puck ${groundTruthPacket.ball.speedKmh} km/h · Teamwork IQ ${groundTruthPacket.fairPlay.teamworkIQ} · Invariants ${groundTruthPacket.invariants.status}`;
@@ -4431,12 +4441,15 @@ export default function App() {
         <NorthBarnTopBar
           activeRoute={nbState.activeRoute}
           activeRoom={activeStudioRoom}
-          onNavigateRoute={(route) =>
-            setNbState((prev) => ({ ...prev, activeRoute: route }))
-          }
+          stageGateAlert={stageGateAlert}
+          onNavigateRoute={(route) => {
+            setStageGateAlert(null);
+            setNbState((prev) => ({ ...prev, activeRoute: route }));
+          }}
           onSelectStage={(stage) => {
             if (!activeStudioRoom) return;
             if (isStudioStageUnlocked(activeStudioRoom, stage)) {
+              setStageGateAlert(null);
               handleUpdateStudioRoom(activeStudioRoom.studioId, {
                 activeStage: stage,
               });
@@ -5023,9 +5036,15 @@ export default function App() {
                     teaMix: { ...activeStudioRoom.teaMix, ...patch },
                   })
                 }
-                onOpen3DSculptorWithAngle={() => {
+                onOpen3DSculptorWithAngle={(angle) => {
+                  const preset = mapRigAngleLabelToCameraPreset(angle);
+                  pendingSculptCameraPresetRef.current = preset;
                   setWorkspace('asset');
                   setAssetTab('synthesize');
+                  if (assetViewportRef.current) {
+                    assetViewportRef.current.setCameraPreset(preset);
+                    pendingSculptCameraPresetRef.current = null;
+                  }
                 }}
                 onGoogleSignIn={() => void handleSignInGoogleDrive()}
               />

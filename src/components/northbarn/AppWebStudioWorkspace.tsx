@@ -5,9 +5,12 @@ import {
   computeRelativeLuminance,
   computeWcagContrastRatio,
   DEFAULT_APP_ACCENT_HEX,
+  DEFAULT_APP_CONNECTED_SCREENS,
+  DEFAULT_APP_PROTOTYPE_TASKS,
   getRequiredContrastFailures,
   sanitizeAccentHex,
   STUDIO_STAGE_DEFINITIONS,
+  type AppPrototypeTask,
   type AppThemeContrastAudit,
   type DirectorMode,
   type IsolatedStudioRoomState,
@@ -252,27 +255,6 @@ export interface AppWebStudioWorkspaceProps {
   onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
 }
 
-const CONNECTED_APP_SCREENS = [
-  {
-    id: 'nav_workspace',
-    menuLabel: 'Workspace',
-    title: '1. Field Checklist & Offline Tasks',
-    connectsTo: 'Syncs straight to IndexedDB & Cloud Vault',
-  },
-  {
-    id: 'nav_inventory',
-    menuLabel: 'Saved Vault',
-    title: '2. Equipment & Brand Asset Library',
-    connectsTo: 'Feeds Stage 2 SVG Vectors & Field Reports',
-  },
-  {
-    id: 'nav_settings',
-    menuLabel: 'Offline & Theme',
-    title: '3. Dual-Theme & Offline Sync Controls',
-    connectsTo: 'Switches #0B0E14 Dark / #F4F5F7 Sunlight',
-  },
-] as const;
-
 export function AppWebStudioWorkspace({
   room,
   onUpdateRoom,
@@ -291,6 +273,7 @@ export function AppWebStudioWorkspace({
   const [uiStateMode, setUiStateMode] = useState<
     'populated' | 'empty' | 'loading' | 'error'
   >('populated');
+  const [verifierFeedback, setVerifierFeedback] = useState<string | null>(null);
   const [previewActiveMenu, setPreviewActiveMenu] = useState<
     'nav_workspace' | 'nav_inventory' | 'nav_settings'
   >('nav_workspace');
@@ -303,11 +286,28 @@ export function AppWebStudioWorkspace({
       setPreviewActiveMenu(value);
     }
   };
-  const [prototypeTasks, setPrototypeTasks] = useState([
-    { id: 't1', title: 'Inspect North Barn solar battery bank', done: true },
-    { id: 't2', title: 'Verify offline field manifest cache', done: false },
-    { id: 't3', title: 'Export Dual-Theme client build bundle', done: false },
-  ]);
+  const connectedScreens = useMemo(
+    () =>
+      room.appConnectedScreens && room.appConnectedScreens.length > 0
+        ? room.appConnectedScreens
+        : DEFAULT_APP_CONNECTED_SCREENS,
+    [room.appConnectedScreens]
+  );
+  const prototypeTasks = useMemo(
+    () => room.appPrototypeTasks ?? DEFAULT_APP_PROTOTYPE_TASKS,
+    [room.appPrototypeTasks]
+  );
+  const updatePrototypeTasks = (nextTasks: AppPrototypeTask[]) => {
+    onUpdateRoom({ appPrototypeTasks: nextTasks });
+  };
+  const togglePrototypeTask = (taskId: string) => {
+    updatePrototypeTasks(
+      prototypeTasks.map((x) => (x.id === taskId ? { ...x, done: !x.done } : x))
+    );
+  };
+  const removePrototypeTask = (taskId: string) => {
+    updatePrototypeTasks(prototypeTasks.filter((x) => x.id !== taskId));
+  };
   const [newTaskText, setNewTaskText] = useState('');
   const taskValidation = useFieldValidation<HTMLInputElement>({
     validate: (value) =>
@@ -404,8 +404,8 @@ export function AppWebStudioWorkspace({
   );
 
   const activePreviewScreen =
-    CONNECTED_APP_SCREENS.find((s) => s.id === previewActiveMenu) ??
-    CONNECTED_APP_SCREENS[0];
+    connectedScreens.find((s) => s.id === previewActiveMenu) ??
+    connectedScreens[0];
 
   const handlePreviewCtaClick = (
     surface: 'desktop_dark' | 'mobile_sunlight'
@@ -1019,7 +1019,7 @@ export function AppWebStudioWorkspace({
             Connected Screen &amp; Navigation Wireframes (40px+ Touch Targets)
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {CONNECTED_APP_SCREENS.map((scr) => (
+            {connectedScreens.map((scr) => (
               <div
                 key={scr.id}
                 className="rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-4 space-y-2"
@@ -1072,28 +1072,204 @@ export function AppWebStudioWorkspace({
             </div>
           </div>
 
-          <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4">
+          <div
+            data-testid="stage4-live-preview"
+            data-preview-mode={uiStateMode}
+            className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2.5">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                Live Component Preview · {room.appHeadline || room.projectTitle}
+              </span>
+              {uiStateMode === 'populated' && (
+                <span className="rounded px-2 py-0.5 font-mono text-[11px] bg-[var(--color-status-ok-bg)] text-[var(--color-status-ok-ink)]">
+                  {prototypeTasks.length}{' '}
+                  {prototypeTasks.length === 1 ? 'Item' : 'Items'}
+                </span>
+              )}
+              {uiStateMode === 'empty' && (
+                <span className="rounded px-2 py-0.5 font-mono text-[11px] bg-[var(--color-surface-high)] text-[var(--color-text-muted)]">
+                  0 Items
+                </span>
+              )}
+              {uiStateMode === 'loading' && (
+                <span className="rounded px-2 py-0.5 font-mono text-[11px] bg-[var(--color-accent-amber-bg)] text-[var(--color-accent-amber-ink)]">
+                  Syncing…
+                </span>
+              )}
+              {uiStateMode === 'error' && (
+                <span className="rounded px-2 py-0.5 font-mono text-[11px] bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-ink)]">
+                  Error
+                </span>
+              )}
+            </div>
+
             {uiStateMode === 'populated' && (
-              <p className="text-xs text-[var(--color-status-ok-ink)]">
-                Populated State: {prototypeTasks.length}{' '}
-                {room.appOfflineReady ? 'offline-ready' : 'local session'} field records rendered with clear primary CTA hierarchy.
-              </p>
+              <div className="space-y-3">
+                <p className="text-xs text-[var(--color-status-ok-ink)]">
+                  {prototypeTasks.length}{' '}
+                  {room.appOfflineReady ? 'offline-ready' : 'local session'} field records ready in live preview.
+                </p>
+                {prototypeTasks.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--color-surface-high)] p-4 text-center space-y-2">
+                    <p className="text-xs font-medium text-[var(--color-ink-primary)]">
+                      No prototype checklist items persisted yet.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updatePrototypeTasks([
+                          {
+                            id: `task_${Date.now()}`,
+                            title: `Verify ${room.projectTitle} offline flow`,
+                            done: false,
+                          },
+                        ]);
+                        setVerifierFeedback(
+                          'Added a persisted prototype checklist record to SQLite room state.'
+                        );
+                      }}
+                      className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
+                    >
+                      + Add First Verification Check
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="space-y-2">
+                    {prototypeTasks.map((item) => (
+                      <li key={item.id}>
+                        <ToggleButton
+                          pressed={item.done}
+                          onClick={() => {
+                            togglePrototypeTask(item.id);
+                            setVerifierFeedback(
+                              `Marked "${item.title}" ${item.done ? 'open' : 'complete'} in persisted room state.`
+                            );
+                          }}
+                          className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--color-surface-high)] hover:border-[var(--border-hairline-hover)] text-xs text-[var(--color-ink-primary)] flex items-center justify-between gap-2.5 text-left studio-focus-ring"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-bold ${
+                                item.done
+                                  ? 'bg-[#F59E0B] text-[#09090B]'
+                                  : 'border border-[var(--border-hairline)] bg-[var(--color-surface-lowest)]'
+                              }`}
+                            >
+                              {item.done ? '✓' : ''}
+                            </span>
+                            <span
+                              className={
+                                item.done
+                                  ? 'line-through text-[var(--color-text-muted)]'
+                                  : 'text-[var(--color-ink-primary)]'
+                              }
+                            >
+                              {item.title}
+                            </span>
+                          </span>
+                          <span className="text-[11px] font-mono text-[var(--color-text-muted)] shrink-0">
+                            {item.done ? 'Done' : 'Open'}
+                          </span>
+                        </ToggleButton>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="pt-2 border-t border-[var(--border-hairline)]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVerifierFeedback(
+                        `Triggered "${room.appPrimaryCta}" with ${completedTasksCount}/${prototypeTasks.length} persisted checklist items complete.`
+                      )
+                    }
+                    style={{ backgroundColor: safeAccentHex }}
+                    className="w-full min-h-[44px] px-4 rounded-xl text-[#09090B] text-xs font-bold studio-focus-ring"
+                  >
+                    {room.appPrimaryCta}
+                  </button>
+                </div>
+              </div>
             )}
+
             {uiStateMode === 'empty' && (
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Empty State: Calm zero-data onboarding prompt with single &ldquo;+ Add First Field Record&rdquo; CTA.
-              </p>
+              <div className="flex flex-col items-center justify-center py-6 px-4 text-center space-y-2.5 rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--color-surface-high)]">
+                <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                  No verification checks persisted
+                </p>
+                <p className="text-xs text-[var(--color-text-muted)] max-w-md">
+                  Calm zero-data onboarding preview for {room.projectTitle}. Add a live record to populate the workspace view.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updatePrototypeTasks([
+                      ...prototypeTasks,
+                      {
+                        id: `task_${Date.now()}`,
+                        title: `Verify ${room.projectTitle} primary flow`,
+                        done: false,
+                      },
+                    ]);
+                    setUiStateMode('populated');
+                    setVerifierFeedback(
+                      'Added starter verification check and switched preview to Populated.'
+                    );
+                  }}
+                  className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
+                >
+                  + Add First Field Record
+                </button>
+              </div>
             )}
+
             {uiStateMode === 'loading' && (
-              <p className="text-xs text-[var(--color-accent-sky)]">
-                Loading State: Zero-layout-shift skeleton shimmer with optimistic pre-frame curtain.
-              </p>
+              <div
+                aria-busy="true"
+                aria-label="Loading prototype records preview"
+                className="space-y-2.5 py-2"
+              >
+                <p className="text-xs text-[var(--color-accent-sky)]">
+                  Hydrating persisted prototype checklist from local SQLite…
+                </p>
+                <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                <div className="h-11 w-2/3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+              </div>
             )}
+
             {uiStateMode === 'error' && (
-              <p className="text-xs text-[var(--color-status-danger-ink)]">
-                Validation / Offline Alert State: Plain-English recovery banner with local offline queue fallback.
-              </p>
+              <div className="rounded-lg border border-[var(--color-status-danger)]/50 bg-[var(--color-status-danger-bg)] p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-[var(--color-status-danger-ink)]">
+                  SQLite read timeout: Unable to hydrate offline checklist state.
+                </p>
+                <p className="text-xs text-[var(--color-status-danger-ink)]">
+                  Local changes stay queued safely in memory until the database responds.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUiStateMode('populated');
+                    setVerifierFeedback(
+                      'Recovered preview from local SQLite room state.'
+                    );
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-lg border border-[var(--color-status-danger)]/60 bg-[var(--color-surface-low)] text-[var(--color-status-danger-ink)] text-xs font-semibold studio-focus-ring"
+                >
+                  Retry Local Hydration
+                </button>
+              </div>
             )}
+
+            <StatusRegion
+              variant="status"
+              collapseWhenEmpty
+              className="text-xs text-[var(--color-status-ok-ink)]"
+            >
+              {verifierFeedback}
+            </StatusRegion>
           </div>
         </section>
       )}
@@ -1105,16 +1281,25 @@ export function AppWebStudioWorkspace({
           aria-label="App Stage 5 — Live Functional Prototype Take"
           className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-3.5"
         >
-          <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
-            Live Interactive Prototype Take — Test Connected Menus &amp; Records
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
+              Persisted Prototype Checklist — Test Connected Menus &amp; Records
+            </h2>
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--color-surface-high)] px-2.5 py-1 font-mono text-[11px] text-[var(--color-text-muted)]">
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-[var(--color-status-emerald)]"
+                aria-hidden="true"
+              />
+              Saved to SQLite
+            </span>
+          </div>
           <form
             noValidate
             onSubmit={(e) => {
               e.preventDefault();
               if (!taskValidation.validateOnSubmit(newTaskText)) return;
-              setPrototypeTasks((prev) => [
-                ...prev,
+              updatePrototypeTasks([
+                ...prototypeTasks,
                 {
                   id: `task_${Date.now()}`,
                   title: newTaskText.trim(),
@@ -1159,33 +1344,44 @@ export function AppWebStudioWorkspace({
           </form>
 
           <div className="space-y-2">
-            {prototypeTasks.map((item) => (
-              <label
-                key={item.id}
-                className="flex items-center gap-3 min-h-[44px] p-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  onChange={() =>
-                    setPrototypeTasks((prev) =>
-                      prev.map((x) =>
-                        x.id === item.id ? { ...x, done: !x.done } : x
-                      )
-                    )
-                  }
-                />
-                <span
-                  className={
-                    item.done
-                      ? 'line-through text-[var(--color-text-muted)]'
-                      : 'text-[var(--color-ink-primary)]'
-                  }
+            {prototypeTasks.length === 0 ? (
+              <p className="text-xs text-[var(--color-text-muted)] p-3 rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--color-surface-high)]">
+                No prototype tasks yet. Add a verification check above to persist it to SQLite.
+              </p>
+            ) : (
+              prototypeTasks.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-1.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs"
                 >
-                  {item.title}
-                </span>
-              </label>
-            ))}
+                  <label className="flex items-center gap-3 flex-1 min-w-0 min-h-[44px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onChange={() => togglePrototypeTask(item.id)}
+                      className="h-4 w-4 shrink-0"
+                    />
+                    <span
+                      className={
+                        item.done
+                          ? 'line-through text-[var(--color-text-muted)] break-words'
+                          : 'text-[var(--color-ink-primary)] break-words'
+                      }
+                    >
+                      {item.title}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.title}`}
+                    onClick={() => removePrototypeTask(item.id)}
+                    className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--color-surface-low)] text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)] hover:border-[var(--color-status-danger)]/60 text-xs font-semibold shrink-0 studio-focus-ring"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </section>
       )}
@@ -1405,7 +1601,7 @@ export function AppWebStudioWorkspace({
                     aria-label="Desktop Dark Preview Navigation"
                     className="flex flex-wrap items-center gap-1.5"
                   >
-                    {CONNECTED_APP_SCREENS.map((m) => (
+                    {connectedScreens.map((m) => (
                       <Tab
                         key={m.id}
                         value={m.id}
@@ -1442,13 +1638,7 @@ export function AppWebStudioWorkspace({
                     <ToggleButton
                       key={t.id}
                       pressed={t.done}
-                      onClick={() =>
-                        setPrototypeTasks((prev) =>
-                          prev.map((x) =>
-                            x.id === t.id ? { ...x, done: !x.done } : x
-                          )
-                        )
-                      }
+                      onClick={() => togglePrototypeTask(t.id)}
                       className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-[#141923] border border-[#64748B] hover:border-[#38BDF8] text-xs text-[#F4F5F7] flex items-center justify-between gap-2 studio-focus-ring"
                     >
                       <span className={t.done ? 'line-through text-[#9CA3AF]' : ''}>
@@ -1591,7 +1781,7 @@ export function AppWebStudioWorkspace({
                   aria-label="Mobile Sunlight Preview Navigation"
                   className="grid grid-cols-3 gap-1.5"
                 >
-                  {CONNECTED_APP_SCREENS.map((m) => (
+                  {connectedScreens.map((m) => (
                     <Tab
                       key={m.id}
                       value={m.id}
@@ -1615,13 +1805,7 @@ export function AppWebStudioWorkspace({
                     <ToggleButton
                       key={t.id}
                       pressed={t.done}
-                      onClick={() =>
-                        setPrototypeTasks((prev) =>
-                          prev.map((x) =>
-                            x.id === t.id ? { ...x, done: !x.done } : x
-                          )
-                        )
-                      }
+                      onClick={() => togglePrototypeTask(t.id)}
                       className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-white border border-[#64748B] text-xs text-[#111827] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
                     >
                       <span

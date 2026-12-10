@@ -4,6 +4,8 @@ import {
   normalizeGameIceFriction,
   reconcileGameStudioRoomState,
   sanitizeGameArmedMagicTricks,
+  type AppConnectedScreen,
+  type AppPrototypeTask,
   type FilmSceneBlockCard,
   type GameDivisionRuleFence,
   type GameStudioAgeTier,
@@ -562,6 +564,60 @@ interface PersistedRoomExtra {
   gameAuditReceipt?: PersistedGameAntiCheatReceipt | null;
   appAccentHex?: string;
   appSvgBadgeText?: string;
+  appPrototypeTasks?: AppPrototypeTask[];
+  appConnectedScreens?: AppConnectedScreen[];
+}
+
+function sanitizeHydratedAppPrototypeTasks(
+  val: unknown
+): AppPrototypeTask[] | undefined {
+  if (!Array.isArray(val)) return undefined;
+  const tasks: AppPrototypeTask[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const candidate = item as Partial<AppPrototypeTask>;
+    if (
+      typeof candidate.id !== 'string' ||
+      candidate.id.trim().length === 0 ||
+      typeof candidate.title !== 'string'
+    ) {
+      continue;
+    }
+    tasks.push({
+      id: candidate.id,
+      title: candidate.title,
+      done: Boolean(candidate.done),
+    });
+  }
+  return tasks;
+}
+
+function sanitizeHydratedAppConnectedScreens(
+  val: unknown
+): AppConnectedScreen[] | undefined {
+  if (!Array.isArray(val)) return undefined;
+  const screens: AppConnectedScreen[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const candidate = item as Partial<AppConnectedScreen>;
+    if (
+      (candidate.id !== 'nav_workspace' &&
+        candidate.id !== 'nav_inventory' &&
+        candidate.id !== 'nav_settings') ||
+      typeof candidate.menuLabel !== 'string' ||
+      typeof candidate.title !== 'string' ||
+      typeof candidate.connectsTo !== 'string'
+    ) {
+      continue;
+    }
+    screens.push({
+      id: candidate.id,
+      menuLabel: candidate.menuLabel,
+      title: candidate.title,
+      connectsTo: candidate.connectsTo,
+    });
+  }
+  return screens.length > 0 ? screens : undefined;
 }
 
 function sanitizeHydratedStitchedMasterReceipt(
@@ -841,6 +897,12 @@ export async function saveStudioRoomBlueprintToSqlite(
       : {}),
     appAccentHex: room.appAccentHex,
     appSvgBadgeText: room.appSvgBadgeText,
+    ...(room.studioId === 'app' && Array.isArray(room.appPrototypeTasks)
+      ? { appPrototypeTasks: room.appPrototypeTasks }
+      : {}),
+    ...(room.studioId === 'app' && Array.isArray(room.appConnectedScreens)
+      ? { appConnectedScreens: room.appConnectedScreens }
+      : {}),
   };
 
   let body: string;
@@ -1443,6 +1505,16 @@ export async function loadAllPersistedStudioStateFromSqlite(
         typeof extra.appSvgBadgeText === 'string'
           ? extra.appSvgBadgeText
           : nextStudios[sId].appSvgBadgeText,
+      appPrototypeTasks:
+        sId === 'app'
+          ? (sanitizeHydratedAppPrototypeTasks(extra.appPrototypeTasks) ??
+            nextStudios[sId].appPrototypeTasks)
+          : nextStudios[sId].appPrototypeTasks,
+      appConnectedScreens:
+        sId === 'app'
+          ? (sanitizeHydratedAppConnectedScreens(extra.appConnectedScreens) ??
+            nextStudios[sId].appConnectedScreens)
+          : nextStudios[sId].appConnectedScreens,
     };
     nextStudios[sId] =
       sId === 'game'

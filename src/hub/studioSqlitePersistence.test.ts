@@ -880,3 +880,114 @@ test('SSR renders honest persistence states across Inspector Drawer, Landing, Ja
   assert.match(persistedDesc.label, /recent sync error active/);
 });
 
+test('App Studio appPrototypeTasks and appConnectedScreens round-trip through SQLite and remain backward-compatible when omitted', async () => {
+  setSqliteReadOnlyMode(false);
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const savedRoomPayloads: Record<string, unknown> = {};
+
+  const originalFetch = globalThis.fetch;
+  try {
+    // 1. Round-trip persisted tasks (including toggling and deleting down to empty array)
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'PUT' && url === '/api/hub/rooms/app') {
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        savedRoomPayloads.app = parsed;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: MOCK_STATUS,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (method === 'GET' && url === '/api/hub/state') {
+        const saved = savedRoomPayloads.app as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            status: MOCK_STATUS,
+            rooms: [
+              {
+                studioId: 'app',
+                projectTitle: saved.projectTitle,
+                kindTag: saved.kindTag,
+                activeStage: saved.activeStage,
+                highestApprovedStage: saved.highestApprovedStage,
+                directorMode: saved.directorMode,
+                storyOrConceptText: saved.storyOrConceptText,
+                lockedStyleId: saved.lockedStyleId,
+                gameRuleFence: saved.gameRuleFence,
+                appHeadline: saved.appHeadline,
+                appPrimaryCta: saved.appPrimaryCta,
+                roomExtraJson: JSON.stringify(saved.roomExtra ?? {}),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+            entities: [],
+            memories: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ error: 'unexpected' }), { status: 404 });
+    }) as typeof fetch;
+
+    const customTasks = [
+      { id: 't_persist_1', title: 'Verify port walk-back countdown', done: true },
+    ];
+    const saveRes = await saveStudioRoomBlueprintToSqlite({
+      ...initialState.studios.app,
+      appPrototypeTasks: customTasks,
+    });
+    assert.equal(saveRes.ok, true);
+
+    const hydratedRes = await loadAllPersistedStudioStateFromSqlite(
+      createInitialNorthBarnMultiStudioState()
+    );
+    assert.equal(hydratedRes.ok, true);
+    if (hydratedRes.ok) {
+      assert.deepEqual(
+        hydratedRes.hydratedState.studios.app.appPrototypeTasks,
+        customTasks
+      );
+    }
+
+    // Empty array persists as empty array (does not resurrect default tasks)
+    const emptySaveRes = await saveStudioRoomBlueprintToSqlite({
+      ...initialState.studios.app,
+      appPrototypeTasks: [],
+    });
+    assert.equal(emptySaveRes.ok, true);
+    const emptyHydrated = await loadAllPersistedStudioStateFromSqlite(
+      createInitialNorthBarnMultiStudioState()
+    );
+    assert.equal(emptyHydrated.ok, true);
+    if (emptyHydrated.ok) {
+      assert.deepEqual(emptyHydrated.hydratedState.studios.app.appPrototypeTasks, []);
+    }
+
+    // 2. Legacy SQLite record omitting appPrototypeTasks/appConnectedScreens loads cleanly with defaults
+    savedRoomPayloads.app = {
+      ...((savedRoomPayloads.app as Record<string, unknown>) ?? {}),
+      roomExtra: { appAccentHex: '#F59E0B' },
+    };
+    const legacyHydrated = await loadAllPersistedStudioStateFromSqlite(
+      createInitialNorthBarnMultiStudioState()
+    );
+    assert.equal(legacyHydrated.ok, true);
+    if (legacyHydrated.ok) {
+      assert.ok(
+        (legacyHydrated.hydratedState.studios.app.appPrototypeTasks?.length ?? 0) > 0,
+        'legacy room without appPrototypeTasks should keep default tasks'
+      );
+      assert.ok(
+        (legacyHydrated.hydratedState.studios.app.appConnectedScreens?.length ?? 0) === 3,
+        'legacy room without appConnectedScreens should keep default screens'
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

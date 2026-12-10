@@ -149,6 +149,41 @@ const SYNTH_EXAMPLES = [
   'Zero-G thruster orb heist in an orbital neon arena',
 ];
 
+export type ClipboardCopyResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+/**
+ * Awaits navigator.clipboard.writeText and reports unavailable/rejected writes cleanly.
+ */
+export async function copyTextToClipboard(
+  text: string,
+  clipboardOverride?: { writeText?: (value: string) => Promise<void> } | null
+): Promise<ClipboardCopyResult> {
+  const clipboard =
+    clipboardOverride !== undefined
+      ? clipboardOverride
+      : typeof navigator !== 'undefined'
+        ? navigator.clipboard
+        : undefined;
+  if (!clipboard || typeof clipboard.writeText !== 'function') {
+    return {
+      ok: false,
+      error: 'Clipboard API is unavailable in this browser context.',
+    };
+  }
+  try {
+    await clipboard.writeText(text);
+    return { ok: true };
+  } catch (err) {
+    const detail =
+      err instanceof Error && err.message.trim().length > 0
+        ? err.message
+        : 'Clipboard write was rejected.';
+    return { ok: false, error: detail };
+  }
+}
+
 export function EngineDock({
   activeTab,
   onSelectTab,
@@ -234,6 +269,23 @@ export function EngineDock({
   const [playWireCopied, setPlayWireCopied] = useState(false);
   const [showBusJson, setShowBusJson] = useState(false);
   const [busCopied, setBusCopied] = useState(false);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
+
+  const handleVerifiedCopy = async (
+    text: string,
+    label: string,
+    setCopiedFlag: (value: boolean) => void
+  ) => {
+    const result = await copyTextToClipboard(text);
+    if (!result.ok) {
+      setCopiedFlag(false);
+      setClipboardError(`Could not copy ${label}: ${result.error}`);
+      return;
+    }
+    setClipboardError(null);
+    setCopiedFlag(true);
+    setTimeout(() => setCopiedFlag(false), 1400);
+  };
 
   // Quick live WHEN -> DO rule composer state
   const [newRuleTrigger, setNewRuleTrigger] =
@@ -375,6 +427,19 @@ export function EngineDock({
           })}
         </TabList>
       )}
+
+      <StatusRegion
+        variant="alert"
+        collapseWhenEmpty
+        data-testid="engine-dock-clipboard-alert"
+        className={
+          clipboardError
+            ? 'px-4 py-2 border-b border-rose-500/40 bg-rose-950/40 text-xs text-rose-200 shrink-0'
+            : 'shrink-0'
+        }
+      >
+        {clipboardError}
+      </StatusRegion>
 
       {/* Scrollable Sidebar Controls Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
@@ -778,9 +843,11 @@ export function EngineDock({
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(encodedPlayWire);
-                    setPlayWireCopied(true);
-                    setTimeout(() => setPlayWireCopied(false), 1400);
+                    void handleVerifiedCopy(
+                      encodedPlayWire,
+                      'Play-Wire DSL',
+                      setPlayWireCopied
+                    );
                   }}
                   className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono-tabular text-sky-300 hover:bg-slate-700 cursor-pointer"
                 >
@@ -929,9 +996,11 @@ export function EngineDock({
                           <button
                             type="button"
                             onClick={() => {
-                              navigator.clipboard?.writeText(ecsWireDraft);
-                              setWireCopied(true);
-                              setTimeout(() => setWireCopied(false), 1400);
+                              void handleVerifiedCopy(
+                                ecsWireDraft,
+                                'ECS-Wire',
+                                setWireCopied
+                              );
                             }}
                             className="px-2.5 py-1 rounded-md bg-slate-800 text-slate-200 hover:bg-slate-700 cursor-pointer"
                           >
@@ -1079,9 +1148,11 @@ export function EngineDock({
                           <button
                             type="button"
                             onClick={() => {
-                              navigator.clipboard?.writeText(wireDraft);
-                              setWireCopied(true);
-                              setTimeout(() => setWireCopied(false), 1400);
+                              void handleVerifiedCopy(
+                                wireDraft,
+                                'SPG-Wire',
+                                setWireCopied
+                              );
                             }}
                             className="px-2.5 py-1 rounded-md bg-slate-800 text-slate-200 hover:bg-slate-700 cursor-pointer"
                           >
@@ -1633,11 +1704,11 @@ export function EngineDock({
                         disabled={!groundTruthPacket}
                         onClick={() => {
                           if (!groundTruthPacket) return;
-                          navigator.clipboard?.writeText(
-                            JSON.stringify(groundTruthPacket, null, 2)
+                          void handleVerifiedCopy(
+                            JSON.stringify(groundTruthPacket, null, 2),
+                            'Bus Packet JSON',
+                            setBusCopied
                           );
-                          setBusCopied(true);
-                          setTimeout(() => setBusCopied(false), 1400);
                         }}
                         className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono-tabular text-sky-300 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
                       >

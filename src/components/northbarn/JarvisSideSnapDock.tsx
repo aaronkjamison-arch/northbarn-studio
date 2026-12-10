@@ -203,6 +203,13 @@ export function JarvisSideSnapDock({
         : 'Enter a message or attach media before sending to Jarvis.',
   });
   const [listening, setListening] = useState(false);
+  const [voiceStatusMessage, setVoiceStatusMessage] = useState<string | null>(null);
+  const speechRecognitionSupported =
+    typeof window !== 'undefined' &&
+    (typeof (window as unknown as Record<string, unknown>).SpeechRecognition ===
+      'function' ||
+      typeof (window as unknown as Record<string, unknown>)
+        .webkitSpeechRecognition === 'function');
   const [researchQuery, setResearchQuery] = useState('twilight pine lantern cinema');
   const [newRuleTitle, setNewRuleTitle] = useState('');
   const [newRuleText, setNewRuleText] = useState('');
@@ -328,16 +335,18 @@ export function JarvisSideSnapDock({
       return;
     }
     const SpeechRec =
-      (window as unknown as Record<string, unknown>).SpeechRecognition ||
-      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+      typeof window !== 'undefined'
+        ? (window as unknown as Record<string, unknown>).SpeechRecognition ||
+          (window as unknown as Record<string, unknown>).webkitSpeechRecognition
+        : undefined;
     if (typeof SpeechRec !== 'function') {
-      setDraftText((prev) =>
-        prev
-          ? prev
-          : 'Plan every scene and character connection for this stage.'
+      setListening(false);
+      setVoiceStatusMessage(
+        'Browser voice dictation is unavailable in this browser.'
       );
       return;
     }
+    setVoiceStatusMessage(null);
     const rec = new (SpeechRec as new () => {
       continuous: boolean;
       interimResults: boolean;
@@ -1000,14 +1009,26 @@ export function JarvisSideSnapDock({
                   <button
                     type="button"
                     aria-pressed={listening}
+                    disabled={!speechRecognitionSupported}
+                    title={
+                      speechRecognitionSupported
+                        ? listening
+                          ? 'Stop voice dictation'
+                          : 'Start browser voice dictation'
+                        : 'Browser voice dictation is unavailable in this browser'
+                    }
                     onClick={handleToggleVoice}
-                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg border text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
+                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg border text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] disabled:opacity-50 disabled:cursor-not-allowed ${
                       listening
                         ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
                         : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--color-accent-sky)]/60'
                     }`}
                   >
-                    {listening ? 'Listening...' : 'Speak'}
+                    {!speechRecognitionSupported
+                      ? 'Voice N/A'
+                      : listening
+                        ? 'Listening...'
+                        : 'Speak'}
                   </button>
                   <button
                     type="button"
@@ -1036,6 +1057,16 @@ export function JarvisSideSnapDock({
                   </button>
                 )}
               </div>
+              <StatusRegion
+                variant="status"
+                collapseWhenEmpty
+                className="text-[11px] text-[var(--color-text-muted)]"
+              >
+                {voiceStatusMessage ??
+                  (!speechRecognitionSupported
+                    ? 'Browser dictation is unavailable in this browser.'
+                    : null)}
+              </StatusRegion>
             </form>
         </TabPanel>
 
@@ -1456,22 +1487,25 @@ export function JarvisSideSnapDock({
                 Inspect orthographic turnaround angles or open Loom3D&apos;s watertight 3D Sculptor & Auto-Rigger.
               </p>
               <div className="grid grid-cols-2 gap-1.5">
-                {SIX_RIG_VIEWS.map((view) => (
-                  <button
-                    key={view}
-                    type="button"
-                    aria-pressed={selectedRigAngle === view}
-                    onClick={() => setSelectedRigAngle(view)}
-                    className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border flex items-center justify-between ${
-                      selectedRigAngle === view
-                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
-                        : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
-                    }`}
-                  >
-                    <span>{view}</span>
-                    <span>✓</span>
-                  </button>
-                ))}
+                {SIX_RIG_VIEWS.map((view) => {
+                  const isSelected = selectedRigAngle === view;
+                  return (
+                    <button
+                      key={view}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedRigAngle(view)}
+                      className={`min-h-[44px] px-2.5 rounded-lg text-xs font-semibold border flex items-center justify-between focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
+                        isSelected
+                          ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
+                          : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
+                      }`}
+                    >
+                      <span>{view}</span>
+                      {isSelected && <span aria-hidden="true">✓</span>}
+                    </button>
+                  );
+                })}
               </div>
               <button
                 type="button"

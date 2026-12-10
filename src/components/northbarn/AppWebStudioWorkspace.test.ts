@@ -1072,3 +1072,67 @@ test('AppWebStudioWorkspace Stage 2 and bounce-back forms render persistent visi
     /role="alert"[^>]*aria-live="assertive"[^>]*id="app-bounce-note-input-error"/
   );
 });
+
+test('AppWebStudioWorkspace reads persisted appPrototypeTasks without solar battery demo text and renders live Stage 4 previews', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const customTasks = [
+    { id: 'custom_1', title: 'Verify ship-vs-port offline clock', done: true },
+    { id: 'custom_2', title: 'Audit walk-back buffer alert', done: false },
+  ];
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  const stage4Html = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      ...baseHandlers,
+      room: {
+        ...initialState.studios.app,
+        activeStage: 4,
+        appPrototypeTasks: customTasks,
+      },
+    })
+  );
+  assert.match(stage4Html, /data-testid="stage4-live-preview"/);
+  assert.match(stage4Html, /Live Component Preview/);
+  assert.match(stage4Html, /2 Items/);
+  assert.match(stage4Html, /Verify ship-vs-port offline clock/);
+  assert.match(stage4Html, /Audit walk-back buffer alert/);
+  assert.equal(
+    stage4Html.includes('Inspect North Barn solar battery bank'),
+    false
+  );
+
+  const stage5Html = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      ...baseHandlers,
+      room: {
+        ...initialState.studios.app,
+        activeStage: 5,
+        appPrototypeTasks: customTasks,
+      },
+    })
+  );
+  assert.match(stage5Html, /Saved to SQLite/);
+  assert.match(stage5Html, /aria-label="Remove Verify ship-vs-port offline clock"/);
+  assert.match(stage5Html, /aria-label="Remove Audit walk-back buffer alert"/);
+
+  const stage5EmptyHtml = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      ...baseHandlers,
+      room: {
+        ...initialState.studios.app,
+        activeStage: 5,
+        appPrototypeTasks: [],
+      },
+    })
+  );
+  assert.match(stage5EmptyHtml, /No prototype tasks yet/);
+});

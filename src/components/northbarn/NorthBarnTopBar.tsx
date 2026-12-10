@@ -1,5 +1,6 @@
-import { Moon, Sun } from 'lucide-react';
+import { AlertCircle, Lock, Moon, Sun } from 'lucide-react';
 import {
+  getStageApprovalGate,
   isStudioStageUnlocked,
   STUDIO_STAGE_DEFINITIONS,
   type IsolatedStudioId,
@@ -43,6 +44,7 @@ export interface NorthBarnTopBarProps {
   backendDriftWarning?: string | null;
   onRecheckSync?: () => void | Promise<unknown>;
   recheckingSync?: boolean;
+  stageGateAlert?: string | null;
 }
 
 const FOCUS_RING =
@@ -79,6 +81,7 @@ export function NorthBarnTopBar({
   backendDriftWarning = null,
   onRecheckSync,
   recheckingSync = false,
+  stageGateAlert = null,
 }: NorthBarnTopBarProps) {
   const hasUnsavedRooms = unsavedRoomCount > 0;
   const sqliteDotClass = sqliteSaveError
@@ -113,6 +116,13 @@ export function NorthBarnTopBar({
   const stages = activeRoom ? STUDIO_STAGE_DEFINITIONS[activeRoom.studioId] : [];
   const maxStages = stages.length;
   const isFinalStage = activeRoom ? activeRoom.activeStage === maxStages : false;
+  const approvalGate = activeRoom
+    ? getStageApprovalGate(activeRoom)
+    : { allowed: true, reason: null };
+  const isSignOffBlocked = isFinalStage && !approvalGate.allowed;
+  const activeStageGateBanner = !isHubTopBar
+    ? stageGateAlert || (isSignOffBlocked ? approvalGate.reason : null)
+    : null;
 
   return (
     <>
@@ -471,16 +481,53 @@ export function NorthBarnTopBar({
 
         <button
           type="button"
+          aria-disabled={isSignOffBlocked ? 'true' : undefined}
+          title={
+            isSignOffBlocked && approvalGate.reason
+              ? approvalGate.reason
+              : undefined
+          }
           onClick={onApproveCurrentStage}
-          className={`min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] hover:brightness-105 text-xs font-bold transition-all tabular-nums ${FOCUS_RING}`}
+          className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold transition-all tabular-nums inline-flex items-center gap-1.5 ${FOCUS_RING} ${
+            isSignOffBlocked
+              ? 'cursor-not-allowed bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] opacity-80'
+              : 'bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] hover:brightness-105'
+          }`}
         >
-          {isFinalStage
-            ? `Sign Off Stage ${maxStages} ✓`
-            : `Approve Stage ${activeRoom.activeStage} →`}
+          {isSignOffBlocked && (
+            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>
+            {isFinalStage
+              ? isSignOffBlocked
+                ? `Sign Off Stage ${maxStages} (Blocked)`
+                : `Sign Off Stage ${maxStages} ✓`
+              : `Approve Stage ${activeRoom.activeStage} →`}
+          </span>
         </button>
       </div>
     </ResponsiveTopBar>
       )}
+      <StatusRegion
+        variant="alert"
+        collapseWhenEmpty
+        data-testid="stage-gate-alert-region"
+        className={
+          activeStageGateBanner
+            ? 'relative z-20 w-full shrink-0 bg-[var(--color-status-danger-bg)] border-b border-[var(--color-status-danger)]/40 px-4 sm:px-6 py-2'
+            : 'w-full shrink-0'
+        }
+      >
+        {activeStageGateBanner && (
+          <div className="w-full max-w-7xl mx-auto flex items-center gap-2.5 text-xs font-medium text-[var(--color-status-danger-ink)]">
+            <AlertCircle
+              className="w-4 h-4 shrink-0 text-[var(--color-status-danger)]"
+              aria-hidden="true"
+            />
+            <p className="break-words">{activeStageGateBanner}</p>
+          </div>
+        )}
+      </StatusRegion>
       <StatusRegion
         variant="alert"
         collapseWhenEmpty
