@@ -1,7 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { encodeSmgWire, parseSmgWire } from './src/engine/smgWire';
@@ -36,8 +39,9 @@ import { MAX_CLOUD_GPU_ARTIFACT_BYTES } from './src/cloud-gpu/artifactDownload';
 import {
   PinnedCloudGpuResponseTooLargeError,
   fetchPinnedCloudGpu,
+  openPinnedCloudGpuStream,
   resolveSafeCloudGpuOriginWithLookup,
-  type PinnedCloudGpuResponse,
+  type PinnedCloudGpuStreamResponse,
   type ResolvedCloudGpuTarget,
 } from './src/cloud-gpu/pinnedCloudGpuClient';
 import {
@@ -1326,9 +1330,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       });
 
       const MAX_ARTIFACT_BYTES = MAX_CLOUD_GPU_ARTIFACT_BYTES;
-      let viewRes: PinnedCloudGpuResponse;
+      let viewRes: PinnedCloudGpuStreamResponse;
       try {
-        viewRes = await fetchPinnedCloudGpu(
+        viewRes = await openPinnedCloudGpuStream(
           target,
           `/view?${params.toString()}`,
           {
@@ -1348,14 +1352,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         throw err;
       }
 
+      if (req.aborted || res.destroyed || res.writableEnded) {
+        viewRes.abort();
+        viewRes.cleanup();
+        return;
+      }
+
       if (!viewRes.ok) {
+        viewRes.abort();
+        viewRes.cleanup();
         res.status(502).json({
           error: `ComfyUI /view returned HTTP ${viewRes.status}.`,
         });
         return;
       }
-
-      const buf = await viewRes.buffer();
 
       const lower = filename.toLowerCase();
       const contentType = lower.endsWith('.glb')
@@ -1367,14 +1377,145 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
             : lower.endsWith('.png')
               ? 'image/png'
               : 'application/octet-stream';
+      const contentDisposition = `attachment; filename="${filename.replace(/"/g, '')}"`;
 
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${filename.replace(/"/g, '')}"`
-      );
-      res.send(buf);
+      const createByteLimitTransform = (maxBytes: number) => {
+        let totalBytes = 0;
+        const transform = new Transform({
+          transform(chunk: Buffer | string, _encoding, callback) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            totalBytes += buf.byteLength;
+            if (totalBytes > maxBytes) {
+              callback(
+                new PinnedCloudGpuResponseTooLargeError(maxBytes, 'stream')
+              );
+              return;
+            }
+            callback(null, buf);
+          },
+        });
+        return { transform, getTotalBytes: () => totalBytes };
+      };
+
+      let clientDisconnected = false;
+      const onClientAbort = () => {
+        clientDisconnected = true;
+        viewRes.abort();
+      };
+      const onResClose = () => {
+        if (!res.writableEnded) {
+          clientDisconnected = true;
+          viewRes.abort();
+        }
+      };
+
+      req.on('aborted', onClientAbort);
+      res.on('close', onResClose);
+
+      try {
+        if (viewRes.declaredLength !== null) {
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Content-Disposition', contentDisposition);
+          res.setHeader('Content-Length', String(viewRes.declaredLength));
+          res.flushHeaders();
+
+          const { transform: byteLimiter } = createByteLimitTransform(
+            Math.min(MAX_ARTIFACT_BYTES, viewRes.declaredLength)
+          );
+
+          try {
+            await pipeline(viewRes.stream, byteLimiter, res);
+          } catch (err: unknown) {
+            viewRes.abort();
+            if (res.headersSent) {
+              if (!res.destroyed) {
+                res.destroy();
+              }
+              return;
+            }
+            if (clientDisconnected) {
+              return;
+            }
+            throw err;
+          }
+          return;
+        }
+
+        // Unknown-length (chunked) response: spool through 120 MiB limiter to a private temp file
+        // so HTTP 413 JSON can still be returned cleanly before any response headers are sent.
+        const tempFilePath = path.join(
+          os.tmpdir(),
+          `northbarn-gpu-artifact-${process.pid}-${crypto.randomUUID()}.tmp`
+        );
+
+        try {
+          const { transform: byteLimiter, getTotalBytes } =
+            createByteLimitTransform(MAX_ARTIFACT_BYTES);
+          const writeStream = fs.createWriteStream(tempFilePath, {
+            flags: 'wx',
+            mode: 0o600,
+          });
+
+          try {
+            await pipeline(viewRes.stream, byteLimiter, writeStream);
+          } catch (err: unknown) {
+            viewRes.abort();
+            if (err instanceof PinnedCloudGpuResponseTooLargeError) {
+              await fs.promises
+                .rm(tempFilePath, { force: true, maxRetries: 5, retryDelay: 100 })
+                .catch(() => {});
+              if (!res.headersSent) {
+                res.status(413).json({
+                  error: 'Output artifact exceeds 120 MB proxy limit.',
+                });
+              }
+              return;
+            }
+            if (clientDisconnected) {
+              return;
+            }
+            throw err;
+          }
+
+          viewRes.cleanup();
+
+          if (clientDisconnected || res.destroyed || res.writableEnded) {
+            return;
+          }
+
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Content-Disposition', contentDisposition);
+          res.setHeader('Content-Length', String(getTotalBytes()));
+          res.flushHeaders();
+
+          const readStream = fs.createReadStream(tempFilePath);
+          const onSendClose = () => {
+            if (!res.writableEnded) {
+              readStream.destroy();
+            }
+          };
+          res.on('close', onSendClose);
+          try {
+            await pipeline(readStream, res);
+          } catch {
+            if (res.headersSent && !res.destroyed) {
+              res.destroy();
+            }
+          } finally {
+            res.off('close', onSendClose);
+          }
+        } finally {
+          await fs.promises
+            .rm(tempFilePath, { force: true, maxRetries: 5, retryDelay: 100 })
+            .catch(() => {});
+        }
+      } finally {
+        req.off('aborted', onClientAbort);
+        res.off('close', onResClose);
+        viewRes.cleanup();
+      }
     } catch (err: unknown) {
       if (res.headersSent) return;
       if (err instanceof DomainValidationError) {

@@ -7,6 +7,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {
   POD_PINNED_REPOS,
   build48GbComfyWorkflow,
@@ -28,8 +30,10 @@ import {
   readBoundedResponseBody,
 } from './artifactDownload';
 import {
+  PinnedCloudGpuResponseTooLargeError,
   createPinnedLookup,
   fetchPinnedCloudGpu,
+  openPinnedCloudGpuStream,
   resolveSafeCloudGpuOriginWithLookup,
 } from './pinnedCloudGpuClient';
 
@@ -1931,6 +1935,568 @@ test('estimate48GbJobRun and build48GbComfyWorkflow fail closed with DomainValid
       }),
     (err: unknown) => err instanceof DomainValidationError && err.field === 'vacePresetId'
   );
+});
+
+test('openPinnedCloudGpuStream resolves on headers, enforces SSRF/redirect/size/timeout guards, and keeps arrayBuffers bounded', async () => {
+  const gate: { releaseSecondChunk: (() => void) | null } = {
+    releaseSecondChunk: null,
+  };
+  let abortedUpstreamEarly = false;
+  const oneMib = Buffer.alloc(1024 * 1024, 0x5a);
+
+  const server = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+
+    if (reqUrl.pathname === '/gated') {
+      const part1 = Buffer.from('FIRST-PART');
+      const part2 = Buffer.from('SECOND-PART');
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(part1.length + part2.length),
+      });
+      res.write(part1);
+      gate.releaseSecondChunk = () => {
+        if (!res.destroyed && !res.writableEnded) {
+          res.end(part2);
+        }
+      };
+      return;
+    }
+
+    if (reqUrl.pathname === '/redirect') {
+      res.writeHead(302, { Location: 'https://example.com/evil' });
+      res.end();
+      return;
+    }
+
+    if (reqUrl.pathname === '/oversized-header') {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': '2048',
+      });
+      res.flushHeaders();
+      return;
+    }
+
+    if (reqUrl.pathname === '/oversized-chunked') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      res.write(Buffer.alloc(1024, 0x33));
+      res.end(Buffer.alloc(1024, 0x44));
+      return;
+    }
+
+    if (reqUrl.pathname === '/slow-stream') {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(64 * 1024 * 1024),
+      });
+      res.write(Buffer.from('START'));
+      let chunks = 0;
+      const interval = setInterval(() => {
+        if (res.destroyed || res.writableEnded) {
+          clearInterval(interval);
+          return;
+        }
+        chunks += 1;
+        res.write(oneMib);
+        if (chunks >= 60) {
+          clearInterval(interval);
+          res.end();
+        }
+      }, 20);
+      res.on('close', () => {
+        clearInterval(interval);
+        if (chunks < 60) {
+          abortedUpstreamEarly = true;
+        }
+      });
+      return;
+    }
+
+    if (reqUrl.pathname === '/large-stream') {
+      const totalChunks = 48; // 48 MiB
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Length': String(totalChunks * oneMib.length),
+      });
+      let sent = 0;
+      const writeMore = () => {
+        while (sent < totalChunks && !res.destroyed) {
+          sent += 1;
+          if (!res.write(oneMib)) {
+            res.once('drain', writeMore);
+            return;
+          }
+        }
+        if (sent >= totalChunks && !res.destroyed) {
+          res.end();
+        }
+      };
+      writeMore();
+      return;
+    }
+
+    res.writeHead(404);
+    res.end('not found');
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const target = {
+    normalizedOrigin: `http://127.0.0.1:${addr.port}`,
+    hostname: '127.0.0.1',
+    pinnedIp: { address: '127.0.0.1', family: 4 as const },
+    isTrustedLoopbackComfy: true,
+  };
+
+  try {
+    // 1. Resolves as soon as headers arrive and streams chunk 1 before chunk 2 is sent
+    const gatedRes = await openPinnedCloudGpuStream(target, '/gated', {
+      timeoutMs: 5000,
+      maxResponseBytes: 1024,
+    });
+    assert.equal(gatedRes.ok, true);
+    assert.equal(gatedRes.status, 200);
+    assert.equal(gatedRes.declaredLength, 21);
+
+    const receivedChunks: Buffer[] = [];
+    await new Promise<void>((resolve, reject) => {
+      gatedRes.stream.on('data', (chunk: Buffer) => {
+        receivedChunks.push(chunk);
+        if (receivedChunks.length === 1) {
+          assert.equal(chunk.toString('utf8'), 'FIRST-PART');
+          gate.releaseSecondChunk?.();
+        }
+      });
+      gatedRes.stream.on('end', () => resolve());
+      gatedRes.stream.on('error', reject);
+    });
+    gatedRes.cleanup();
+    assert.equal(Buffer.concat(receivedChunks).toString('utf8'), 'FIRST-PARTSECOND-PART');
+
+    // 2. Blocks 3xx redirects
+    await assert.rejects(
+      () => openPinnedCloudGpuStream(target, '/redirect', { timeoutMs: 5000 }),
+      /Redirect responses \(HTTP 302\) are blocked/
+    );
+
+    // 3. Enforces origin-change and HTTPS security pre-checks
+    await assert.rejects(
+      () => openPinnedCloudGpuStream(target, 'https://evil.example.com/view'),
+      /attempted to change origin/
+    );
+    await assert.rejects(
+      () =>
+        openPinnedCloudGpuStream(
+          {
+            normalizedOrigin: `http://127.0.0.1:${addr.port}`,
+            hostname: '127.0.0.1',
+            pinnedIp: { address: '127.0.0.1', family: 4 },
+            isTrustedLoopbackComfy: false,
+          },
+          '/gated'
+        ),
+      /Non-HTTPS Cloud GPU requests are only permitted/
+    );
+
+    // 4. Rejects oversized declared Content-Length before streaming body
+    await assert.rejects(
+      () =>
+        openPinnedCloudGpuStream(target, '/oversized-header', {
+          maxResponseBytes: 1024,
+          timeoutMs: 5000,
+        }),
+      (err: unknown) =>
+        err instanceof PinnedCloudGpuResponseTooLargeError &&
+        err.source === 'content-length'
+    );
+
+    // 5. Oversized chunked stream via fetchPinnedCloudGpu rejects with source='stream'
+    await assert.rejects(
+      () =>
+        fetchPinnedCloudGpu(target, '/oversized-chunked', {
+          maxResponseBytes: 1024,
+          timeoutMs: 5000,
+        }),
+      (err: unknown) =>
+        err instanceof PinnedCloudGpuResponseTooLargeError &&
+        err.source === 'stream'
+    );
+
+    // 6. Calling abort() mid-stream terminates upstream early and cleans up
+    abortedUpstreamEarly = false;
+    const abortRes = await openPinnedCloudGpuStream(target, '/slow-stream', {
+      timeoutMs: 5000,
+      maxResponseBytes: MAX_CLOUD_GPU_ARTIFACT_BYTES,
+    });
+    await new Promise<void>((resolve) => {
+      abortRes.stream.once('data', () => {
+        abortRes.abort();
+        resolve();
+      });
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(abortedUpstreamEarly, true);
+
+    // 7. Timeout after headers arrive destroys the stream cleanly
+    const timeoutRes = await openPinnedCloudGpuStream(target, '/slow-stream', {
+      timeoutMs: 120,
+      maxResponseBytes: MAX_CLOUD_GPU_ARTIFACT_BYTES,
+    });
+    await assert.rejects(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          timeoutRes.stream.on('data', () => {});
+          timeoutRes.stream.on('end', resolve);
+          timeoutRes.stream.on('error', reject);
+        }),
+      /timed out after 120ms/
+    );
+    timeoutRes.cleanup();
+
+    // 8. Peak arrayBuffers memory stays bounded while streaming 48 MiB
+    // Sweep dead socket ArrayBuffers deterministically across large-heap V8 hosts (e.g. Windows workstations)
+    v8.setFlagsFromString('--expose_gc');
+    const forceGc = vm.runInNewContext('gc') as () => void;
+    forceGc();
+    const baselineArrayBuffers = process.memoryUsage().arrayBuffers;
+    let peakDelta = 0;
+    let totalStreamed = 0;
+    let bytesSinceGc = 0;
+    const largeRes = await openPinnedCloudGpuStream(target, '/large-stream', {
+      timeoutMs: 15000,
+      maxResponseBytes: MAX_CLOUD_GPU_ARTIFACT_BYTES,
+    });
+    assert.equal(largeRes.declaredLength, 48 * 1024 * 1024);
+    await new Promise<void>((resolve, reject) => {
+      largeRes.stream.on('data', (chunk: Buffer) => {
+        totalStreamed += chunk.byteLength;
+        bytesSinceGc += chunk.byteLength;
+        if (bytesSinceGc >= 4 * 1024 * 1024) {
+          forceGc();
+          bytesSinceGc = 0;
+          const delta = process.memoryUsage().arrayBuffers - baselineArrayBuffers;
+          if (delta > peakDelta) peakDelta = delta;
+        }
+      });
+      largeRes.stream.on('end', resolve);
+      largeRes.stream.on('error', reject);
+    });
+    forceGc();
+    const finalDelta = process.memoryUsage().arrayBuffers - baselineArrayBuffers;
+    if (finalDelta > peakDelta) peakDelta = finalDelta;
+    largeRes.cleanup();
+    assert.equal(totalStreamed, 48 * 1024 * 1024);
+    assert.ok(
+      peakDelta < 32 * 1024 * 1024,
+      `Expected streaming arrayBuffers delta (${peakDelta} bytes) to stay well below 48 MiB payload`
+    );
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.closeAllConnections?.();
+      server.close(() => resolve());
+    });
+  }
+});
+
+test('POST /api/cloud-gpu/download-output streams first bytes immediately, spools chunked files cleanly, maps 502, destroys truncated streams, and aborts upstream on client disconnect', async () => {
+  const oneMib = Buffer.alloc(1024 * 1024, 0x6b);
+  const gate: { releaseSecondChunk: (() => void) | null } = {
+    releaseSecondChunk: null,
+  };
+  let disconnectAbortedEarly = false;
+  let disconnectBytesWritten = 0;
+
+  const { server: mockUpstream, port: upstreamPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      const filename = reqUrl.searchParams.get('filename') || '';
+
+      if (filename === 'gated_stream.png') {
+        const first = Buffer.from('CHUNK-ONE!');
+        const second = Buffer.from('CHUNK-TWO!');
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': String(first.length + second.length),
+        });
+        res.write(first);
+        gate.releaseSecondChunk = () => {
+          if (!res.destroyed && !res.writableEnded) {
+            res.end(second);
+          }
+        };
+        return;
+      }
+
+      if (filename === 'chunked_video.mp4') {
+        res.writeHead(200, { 'Content-Type': 'video/mp4' });
+        res.write(Buffer.from('MP4-HEAD-'));
+        res.end(Buffer.from('MP4-TAIL'));
+        return;
+      }
+
+      if (filename === 'chunked_overflow.mp4') {
+        res.writeHead(200, { 'Content-Type': 'video/mp4' });
+        const totalChunks = 125;
+        let sent = 0;
+        let stopped = false;
+        res.on('close', () => {
+          stopped = true;
+        });
+        const pump = () => {
+          while (!stopped && !res.destroyed && sent < totalChunks) {
+            sent += 1;
+            if (!res.write(oneMib)) {
+              res.once('drain', pump);
+              return;
+            }
+          }
+          if (!stopped && !res.destroyed && sent >= totalChunks) {
+            res.end();
+          }
+        };
+        pump();
+        return;
+      }
+
+      if (filename === 'upstream_error.png') {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('Internal ComfyUI error');
+        return;
+      }
+
+      if (filename === 'truncated_midstream.png') {
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': '4096',
+        });
+        res.write(Buffer.alloc(32, 0xaa));
+        setTimeout(() => {
+          res.socket?.destroy();
+        }, 30);
+        return;
+      }
+
+      if (filename === 'client_disconnect.mp4') {
+        const totalChunks = 64;
+        res.writeHead(200, {
+          'Content-Type': 'video/mp4',
+          'Content-Length': String(totalChunks * oneMib.length),
+        });
+        let sent = 0;
+        let stopped = false;
+        res.on('close', () => {
+          stopped = true;
+          if (sent < totalChunks) {
+            disconnectAbortedEarly = true;
+          }
+        });
+        const interval = setInterval(() => {
+          if (stopped || res.destroyed || res.writableEnded) {
+            clearInterval(interval);
+            return;
+          }
+          sent += 1;
+          disconnectBytesWritten += oneMib.length;
+          res.write(oneMib);
+          if (sent >= totalChunks) {
+            clearInterval(interval);
+            res.end();
+          }
+        }, 25);
+        return;
+      }
+
+      res.writeHead(404);
+      res.end('Not found');
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'northbarn-stream-download-')
+  );
+  const spoolTmpDir = path.join(tmpDir, 'spool-tmp');
+  fs.mkdirSync(spoolTmpDir, { recursive: true });
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: upstreamOrigin,
+      TMPDIR: spoolTmpDir,
+      TEMP: spoolTmpDir,
+      TMP: spoolTmpDir,
+    }),
+    shell: false,
+  });
+
+  const listLeftoverSpoolFiles = () =>
+    fs
+      .readdirSync(spoolTmpDir)
+      .filter((name) => name.startsWith('northbarn-gpu-artifact-'));
+
+  const waitForNoLeftoverSpoolFiles = async (timeoutMs = 1000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (listLeftoverSpoolFiles().length === 0) return;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.deepEqual(listLeftoverSpoolFiles(), []);
+  };
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // 1. Known-length direct streaming delivers first chunk before upstream sends second chunk
+    const gatedRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'gated_stream.png',
+      }),
+    });
+    assert.equal(gatedRes.status, 200);
+    assert.equal(gatedRes.headers.get('content-type'), 'image/png');
+    assert.equal(gatedRes.headers.get('content-length'), '20');
+    assert.equal(gatedRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      gatedRes.headers.get('content-disposition'),
+      'attachment; filename="gated_stream.png"'
+    );
+
+    const reader = gatedRes.body!.getReader();
+    const firstRead = await reader.read();
+    assert.equal(firstRead.done, false);
+    assert.equal(
+      Buffer.from(firstRead.value!).toString('utf8'),
+      'CHUNK-ONE!',
+      'Expected first chunk to stream immediately before upstream finishes'
+    );
+    // Now release the second chunk from upstream
+    gate.releaseSecondChunk?.();
+    const restChunks: Uint8Array[] = [firstRead.value!];
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (next.value) restChunks.push(next.value);
+    }
+    assert.equal(
+      Buffer.concat(restChunks).toString('utf8'),
+      'CHUNK-ONE!CHUNK-TWO!'
+    );
+    assert.deepEqual(listLeftoverSpoolFiles(), []);
+
+    // 2. Unknown-length chunked stream spools to temp file, sets Content-Length, and deletes temp file
+    const chunkedRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'chunked_video.mp4',
+      }),
+    });
+    assert.equal(chunkedRes.status, 200);
+    assert.equal(chunkedRes.headers.get('content-type'), 'video/mp4');
+    assert.equal(chunkedRes.headers.get('content-length'), '17');
+    assert.equal(await chunkedRes.text(), 'MP4-HEAD-MP4-TAIL');
+    await waitForNoLeftoverSpoolFiles();
+
+    // 3. Oversized chunked stream returns HTTP 413 JSON and deletes temp spool file
+    const overflowRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'chunked_overflow.mp4',
+      }),
+    });
+    assert.equal(overflowRes.status, 413);
+    const overflowJson = (await overflowRes.json()) as { error?: string };
+    assert.match(overflowJson.error ?? '', /120 MB/i);
+    assert.deepEqual(listLeftoverSpoolFiles(), []);
+
+    // 4. Upstream non-OK status maps to HTTP 502
+    const errRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'upstream_error.png',
+      }),
+    });
+    assert.equal(errRes.status, 502);
+    const errJson = (await errRes.json()) as { error?: string };
+    assert.match(errJson.error ?? '', /HTTP 500/);
+
+    // 5. Upstream failure after headersSent destroys downstream response so client rejects truncated file
+    const truncatedRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'truncated_midstream.png',
+      }),
+    });
+    assert.equal(truncatedRes.status, 200);
+    await assert.rejects(() => truncatedRes.arrayBuffer());
+
+    // 6. Client disconnect mid-stream aborts upstream early
+    const controller = new AbortController();
+    const abortRes = await fetch(`${baseUrl}/api/cloud-gpu/download-output`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        filename: 'client_disconnect.mp4',
+      }),
+      signal: controller.signal,
+    });
+    assert.equal(abortRes.status, 200);
+    const abortReader = abortRes.body!.getReader();
+    const firstSlice = await abortReader.read();
+    assert.equal(firstSlice.done, false);
+    controller.abort();
+    await abortReader.cancel().catch(() => {});
+
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(
+      disconnectAbortedEarly,
+      true,
+      'Expected upstream stream to abort early when client disconnected'
+    );
+    assert.ok(
+      disconnectBytesWritten < 32 * 1024 * 1024,
+      `Expected upstream bytes written (${disconnectBytesWritten}) to stop well before 64 MiB`
+    );
+    assert.deepEqual(listLeftoverSpoolFiles(), []);
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
 });
 
 
