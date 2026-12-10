@@ -52,6 +52,122 @@ export interface TeaRide3DStageCardsProps {
   ) => Promise<string>;
 }
 
+export interface RefLike<T> {
+  current: T;
+}
+
+export interface BakeTimerApi<TTimerId = number> {
+  setTimeout: (cb: () => void, delayMs: number) => TTimerId;
+  clearTimeout: (id: TTimerId) => void;
+}
+
+export interface ChunkedStageBakeOptions<
+  TScene extends { beatNumber: number },
+  TBundle,
+  TTimerId = number,
+> {
+  generationRef: RefLike<number>;
+  timerIdRef: RefLike<TTimerId | null>;
+  getController: () => { bakeBeatSnaps: (scene: TScene) => TBundle } | null;
+  getScenes: () => readonly TScene[];
+  onPatchBatch: (patchBatch: Record<number, TBundle>) => void;
+  timers: BakeTimerApi<TTimerId>;
+  chunkSize?: number;
+  chunkDelayMs?: number;
+  initialDelayMs?: number;
+}
+
+const browserBakeTimers: BakeTimerApi<number> = {
+  setTimeout: (cb, delayMs) => window.setTimeout(cb, delayMs),
+  clearTimeout: (id) => window.clearTimeout(id),
+};
+
+export function cancelPendingStageBake<TTimerId>(
+  generationRef: RefLike<number>,
+  timerIdRef: RefLike<TTimerId | null>,
+  timers: Pick<BakeTimerApi<TTimerId>, 'clearTimeout'>
+): number {
+  generationRef.current += 1;
+  if (timerIdRef.current !== null) {
+    timers.clearTimeout(timerIdRef.current);
+    timerIdRef.current = null;
+  }
+  return generationRef.current;
+}
+
+export function shouldSkipInitialCastSync(
+  skipInitialCastSyncRef: RefLike<boolean>
+): boolean {
+  if (skipInitialCastSyncRef.current) {
+    skipInitialCastSyncRef.current = false;
+    return true;
+  }
+  return false;
+}
+
+export function scheduleChunkedStageBake<
+  TScene extends { beatNumber: number },
+  TBundle,
+  TTimerId = number,
+>({
+  generationRef,
+  timerIdRef,
+  getController,
+  getScenes,
+  onPatchBatch,
+  timers,
+  chunkSize = 3,
+  chunkDelayMs = 24,
+  initialDelayMs = 0,
+}: ChunkedStageBakeOptions<TScene, TBundle, TTimerId>): number {
+  const generation = cancelPendingStageBake(generationRef, timerIdRef, timers);
+  const safeChunkSize = Math.max(1, Math.floor(chunkSize));
+
+  const startChunks = () => {
+    if (generationRef.current !== generation) return;
+    const ctrl = getController();
+    if (!ctrl) return;
+    const list = getScenes();
+    let index = 0;
+
+    const stepChunk = () => {
+      if (generationRef.current !== generation) return;
+      const activeCtrl = getController();
+      if (!activeCtrl || index >= list.length) return;
+      const patchBatch: Record<number, TBundle> = {};
+      const endIdx = Math.min(list.length, index + safeChunkSize);
+      for (; index < endIdx; index++) {
+        if (generationRef.current !== generation) return;
+        const sc = list[index]!;
+        patchBatch[sc.beatNumber] = activeCtrl.bakeBeatSnaps(sc);
+      }
+      if (generationRef.current !== generation) return;
+      onPatchBatch(patchBatch);
+      if (index < list.length && generationRef.current === generation) {
+        timerIdRef.current = timers.setTimeout(() => {
+          if (generationRef.current !== generation) return;
+          timerIdRef.current = null;
+          stepChunk();
+        }, chunkDelayMs);
+      }
+    };
+
+    stepChunk();
+  };
+
+  if (initialDelayMs > 0) {
+    timerIdRef.current = timers.setTimeout(() => {
+      if (generationRef.current !== generation) return;
+      timerIdRef.current = null;
+      startChunks();
+    }, initialDelayMs);
+  } else {
+    startChunks();
+  }
+
+  return generation;
+}
+
 const DEFAULT_LOCKED_STYLE_TITLE = 'Mythic Oil & Chiaroscuro';
 
 /**
@@ -360,28 +476,27 @@ export function TeaRide3DStageCards({
   const lockedStyleTitle = resolveLockedStyleTitle(room);
   const mountedGlbCount = Object.keys(markGlbSlots ?? {}).length;
 
+  const bakeGenerationRef = useRef<number>(0);
+  const bakeTimerIdRef = useRef<number | null>(null);
+  const skipInitialCastSyncRef = useRef<boolean>(false);
+
+  const cancelPendingBake = useCallback(() => {
+    cancelPendingStageBake(bakeGenerationRef, bakeTimerIdRef, browserBakeTimers);
+  }, []);
+
   const bakeAllTwelveBeats = useCallback(() => {
-    const ctrl = controllerRef.current;
-    if (!ctrl) return;
-    const list = scenesRef.current;
-    let index = 0;
-
-    const stepChunk = () => {
-      const activeCtrl = controllerRef.current;
-      if (!activeCtrl || index >= list.length) return;
-      const patchBatch: Record<number, Beat3DSnapBundle> = {};
-      const endIdx = Math.min(list.length, index + 3);
-      for (; index < endIdx; index++) {
-        const sc = list[index]!;
-        patchBatch[sc.beatNumber] = activeCtrl.bakeBeatSnaps(sc);
-      }
-      setSnapsByBeat((prev) => ({ ...prev, ...patchBatch }));
-      if (index < list.length) {
-        window.setTimeout(stepChunk, 24);
-      }
-    };
-
-    stepChunk();
+    scheduleChunkedStageBake({
+      generationRef: bakeGenerationRef,
+      timerIdRef: bakeTimerIdRef,
+      getController: () => controllerRef.current,
+      getScenes: () => scenesRef.current,
+      onPatchBatch: (patchBatch) => {
+        setSnapsByBeat((prev) => ({ ...prev, ...patchBatch }));
+      },
+      timers: browserBakeTimers,
+      chunkSize: 3,
+      chunkDelayMs: 24,
+    });
   }, []);
 
   // Initialize single shared Three.js 3D WebGL stage once on mount
@@ -395,6 +510,7 @@ export function TeaRide3DStageCards({
       markGlbSlots,
     });
     controllerRef.current = ctrl;
+    skipInitialCastSyncRef.current = true;
 
     const initialPlayhead = getPlayheadSec();
     const initialScene = findActiveSceneForPlayhead(
@@ -404,12 +520,23 @@ export function TeaRide3DStageCards({
     if (initialScene) {
       ctrl.setLiveFrame(initialScene, initialPlayhead, bpmRef.current);
     }
-    const timer = window.setTimeout(() => {
-      bakeAllTwelveBeats();
-    }, 40);
+    scheduleChunkedStageBake({
+      generationRef: bakeGenerationRef,
+      timerIdRef: bakeTimerIdRef,
+      getController: () => controllerRef.current,
+      getScenes: () => scenesRef.current,
+      onPatchBatch: (patchBatch) => {
+        setSnapsByBeat((prev) => ({ ...prev, ...patchBatch }));
+      },
+      timers: browserBakeTimers,
+      chunkSize: 3,
+      chunkDelayMs: 24,
+      initialDelayMs: 40,
+    });
 
     return () => {
-      window.clearTimeout(timer);
+      cancelPendingBake();
+      skipInitialCastSyncRef.current = false;
       controllerRef.current = null;
       ctrl.dispose();
     };
@@ -420,6 +547,9 @@ export function TeaRide3DStageCards({
   useEffect(() => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
+    if (shouldSkipInitialCastSync(skipInitialCastSyncRef)) {
+      return;
+    }
     ctrl.updateCastInputs({
       stageConfig,
       customActorGenome,

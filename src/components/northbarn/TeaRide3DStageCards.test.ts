@@ -1,0 +1,503 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  cancelPendingStageBake,
+  scheduleChunkedStageBake,
+  shouldSkipInitialCastSync,
+  type BakeTimerApi,
+  type RefLike,
+} from './TeaRide3DStageCards';
+
+interface FakeTimerEntry {
+  id: number;
+  cb: () => void;
+  delayMs: number;
+  cleared: boolean;
+  fired: boolean;
+}
+
+function createFakeTimerHarness() {
+  let nextId = 1;
+  const entries = new Map<number, FakeTimerEntry>();
+  const clearedIds: number[] = [];
+
+  const timers: BakeTimerApi<number> = {
+    setTimeout(cb, delayMs) {
+      const id = nextId++;
+      entries.set(id, { id, cb, delayMs, cleared: false, fired: false });
+      return id;
+    },
+    clearTimeout(id) {
+      clearedIds.push(id);
+      const entry = entries.get(id);
+      if (entry) {
+        entry.cleared = true;
+      }
+    },
+  };
+
+  function pendingEntries(): FakeTimerEntry[] {
+    return Array.from(entries.values()).filter((e) => !e.cleared && !e.fired);
+  }
+
+  function runNext(): FakeTimerEntry | undefined {
+    const next = pendingEntries()[0];
+    if (!next) return undefined;
+    next.fired = true;
+    next.cb();
+    return next;
+  }
+
+  function runAll(maxSteps = 100): number {
+    let count = 0;
+    while (count < maxSteps) {
+      const ran = runNext();
+      if (!ran) break;
+      count++;
+    }
+    return count;
+  }
+
+  function getEntry(id: number): FakeTimerEntry | undefined {
+    return entries.get(id);
+  }
+
+  return {
+    timers,
+    clearedIds,
+    pendingEntries,
+    runNext,
+    runAll,
+    getEntry,
+  };
+}
+
+interface MockScene {
+  beatNumber: number;
+  title: string;
+}
+
+interface MockSnapBundle {
+  beatNumber: number;
+  controllerId: string;
+  passTag: string;
+}
+
+function createTwelveScenes(): MockScene[] {
+  return Array.from({ length: 12 }, (_, idx) => ({
+    beatNumber: idx + 1,
+    title: `Beat ${idx + 1}`,
+  }));
+}
+
+interface MockController {
+  id: string;
+  bakeCalls: number[];
+  updateCastCalls: number;
+  disposed: boolean;
+  bakeBeatSnaps: (scene: MockScene) => MockSnapBundle;
+  updateCastInputs: () => void;
+  dispose: () => void;
+}
+
+function createMockController(
+  id: string,
+  passTagRef: RefLike<string>
+): MockController {
+  const ctrl: MockController = {
+    id,
+    bakeCalls: [],
+    updateCastCalls: 0,
+    disposed: false,
+    bakeBeatSnaps(scene) {
+      ctrl.bakeCalls.push(scene.beatNumber);
+      return {
+        beatNumber: scene.beatNumber,
+        controllerId: id,
+        passTag: passTagRef.current,
+      };
+    },
+    updateCastInputs() {
+      ctrl.updateCastCalls += 1;
+    },
+    dispose() {
+      ctrl.disposed = true;
+    },
+  };
+  return ctrl;
+}
+
+function createStageMountHarness() {
+  const harness = createFakeTimerHarness();
+  const scenes = createTwelveScenes();
+  const controllerRef: RefLike<MockController | null> = { current: null };
+  const bakeGenerationRef: RefLike<number> = { current: 0 };
+  const bakeTimerIdRef: RefLike<number | null> = { current: null };
+  const skipInitialCastSyncRef: RefLike<boolean> = { current: false };
+  const passTagRef: RefLike<string> = { current: 'mount' };
+  const patches: Array<Record<number, MockSnapBundle>> = [];
+  const snapsByBeat: Record<number, MockSnapBundle> = {};
+  const controllersCreated: MockController[] = [];
+
+  const applyPatch = (patch: Record<number, MockSnapBundle>) => {
+    patches.push(patch);
+    Object.assign(snapsByBeat, patch);
+  };
+
+  const cancelPendingBake = () =>
+    cancelPendingStageBake(bakeGenerationRef, bakeTimerIdRef, harness.timers);
+
+  const bakeAllTwelveBeats = () =>
+    scheduleChunkedStageBake({
+      generationRef: bakeGenerationRef,
+      timerIdRef: bakeTimerIdRef,
+      getController: () => controllerRef.current,
+      getScenes: () => scenes,
+      onPatchBatch: applyPatch,
+      timers: harness.timers,
+      chunkSize: 3,
+      chunkDelayMs: 24,
+    });
+
+  // Mirrors Effect 1 in TeaRide3DStageCards.tsx
+  const runMountEffect = () => {
+    const ctrl = createMockController(
+      `ctrl-${controllersCreated.length + 1}`,
+      passTagRef
+    );
+    controllersCreated.push(ctrl);
+    controllerRef.current = ctrl;
+    skipInitialCastSyncRef.current = true;
+
+    scheduleChunkedStageBake({
+      generationRef: bakeGenerationRef,
+      timerIdRef: bakeTimerIdRef,
+      getController: () => controllerRef.current,
+      getScenes: () => scenes,
+      onPatchBatch: applyPatch,
+      timers: harness.timers,
+      chunkSize: 3,
+      chunkDelayMs: 24,
+      initialDelayMs: 40,
+    });
+
+    return () => {
+      cancelPendingBake();
+      skipInitialCastSyncRef.current = false;
+      controllerRef.current = null;
+      ctrl.dispose();
+    };
+  };
+
+  // Mirrors Effect 2 in TeaRide3DStageCards.tsx
+  const runCastSyncEffect = () => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    if (shouldSkipInitialCastSync(skipInitialCastSyncRef)) {
+      return;
+    }
+    ctrl.updateCastInputs();
+    bakeAllTwelveBeats();
+  };
+
+  return {
+    harness,
+    scenes,
+    controllerRef,
+    bakeGenerationRef,
+    bakeTimerIdRef,
+    skipInitialCastSyncRef,
+    passTagRef,
+    patches,
+    snapsByBeat,
+    controllersCreated,
+    cancelPendingBake,
+    bakeAllTwelveBeats,
+    runMountEffect,
+    runCastSyncEffect,
+  };
+}
+
+test('mount deduplication: Effect 1 + Effect 2 run 1 bake pass (12 bakeBeatSnaps calls, not 24)', () => {
+  const stage = createStageMountHarness();
+
+  const cleanup = stage.runMountEffect();
+  stage.runCastSyncEffect();
+
+  const ctrl = stage.controllersCreated[0]!;
+  assert.equal(
+    ctrl.updateCastCalls,
+    0,
+    'Effect 2 should skip redundant initial updateCastInputs on mount'
+  );
+  assert.equal(
+    ctrl.bakeCalls.length,
+    0,
+    'Mount bake should wait for the 40ms deferred timeout before baking'
+  );
+  assert.equal(stage.harness.pendingEntries().length, 1);
+  assert.equal(stage.harness.pendingEntries()[0]!.delayMs, 40);
+  assert.equal(stage.bakeTimerIdRef.current, stage.harness.pendingEntries()[0]!.id);
+
+  const ticks = stage.harness.runAll();
+  assert.equal(
+    ticks,
+    4,
+    'Expected 1 initial 40ms timer + 3 subsequent 24ms chunk timers for 12 beats'
+  );
+  assert.equal(
+    ctrl.bakeCalls.length,
+    12,
+    'Mount should execute exactly 12 bakeBeatSnaps calls instead of 24'
+  );
+  assert.deepEqual(
+    ctrl.bakeCalls,
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    'All 12 beats should be baked once in order'
+  );
+  assert.equal(stage.patches.length, 4, 'Should commit 4 chunk batches of 3 beats');
+  assert.equal(Object.keys(stage.snapsByBeat).length, 12);
+  assert.equal(stage.bakeTimerIdRef.current, null);
+
+  cleanup();
+});
+
+test('overlap cancellation: re-triggering cancels in-flight chunked batch and ignores stale ticks', () => {
+  const stage = createStageMountHarness();
+  stage.runMountEffect();
+  stage.runCastSyncEffect();
+
+  // Fire the 40ms mount timer -> bakes chunk 1 (beats 1..3) and queues chunk 2 (24ms)
+  const mountTick = stage.harness.runNext();
+  assert.ok(mountTick);
+  assert.equal(mountTick.delayMs, 40);
+
+  const ctrl = stage.controllersCreated[0]!;
+  assert.deepEqual(ctrl.bakeCalls, [1, 2, 3]);
+
+  const staleChunkTimerId = stage.bakeTimerIdRef.current;
+  assert.notEqual(staleChunkTimerId, null);
+  const staleChunkEntry = stage.harness.getEntry(staleChunkTimerId!);
+  assert.ok(staleChunkEntry);
+  assert.equal(staleChunkEntry.delayMs, 24);
+
+  // Trigger a new bake (e.g. manual Re-Snap All or cast change) mid-chunk
+  stage.passTagRef.current = 'manual-resnap';
+  stage.bakeAllTwelveBeats();
+
+  assert.equal(
+    staleChunkEntry.cleared,
+    true,
+    'New bake trigger must cancel the in-flight chunk timeout'
+  );
+  assert.deepEqual(
+    ctrl.bakeCalls,
+    [1, 2, 3, 1, 2, 3],
+    'New trigger starts chunk 1 immediately'
+  );
+
+  // Even if the stale timer callback fires late, generation check must ignore it
+  const activeTimerIdBeforeStaleTick = stage.bakeTimerIdRef.current;
+  staleChunkEntry.cb();
+  assert.equal(
+    stage.bakeTimerIdRef.current,
+    activeTimerIdBeforeStaleTick,
+    'Stale callback must not clear the active timer ID'
+  );
+  assert.deepEqual(
+    ctrl.bakeCalls,
+    [1, 2, 3, 1, 2, 3],
+    'Stale tick must not bake additional beats'
+  );
+
+  // Finish remaining chunks of the latest pass
+  stage.harness.runAll();
+  assert.equal(
+    ctrl.bakeCalls.length,
+    15,
+    '3 beats from cancelled pass + 12 beats from latest pass = 15 total'
+  );
+  for (let beat = 1; beat <= 12; beat++) {
+    assert.equal(
+      stage.snapsByBeat[beat]?.passTag,
+      'manual-resnap',
+      `Beat ${beat} should reflect the latest bake pass`
+    );
+  }
+});
+
+test('cast update during 40ms mount delay cancels deferred mount timer so only updated bake runs', () => {
+  const stage = createStageMountHarness();
+  stage.runMountEffect();
+  stage.runCastSyncEffect();
+
+  const mountTimerId = stage.bakeTimerIdRef.current;
+  assert.notEqual(mountTimerId, null);
+  const mountEntry = stage.harness.getEntry(mountTimerId!);
+  assert.ok(mountEntry);
+
+  // Cast prop updates before the 40ms mount delay expires
+  stage.passTagRef.current = 'cast-update';
+  stage.runCastSyncEffect();
+
+  const ctrl = stage.controllersCreated[0]!;
+  assert.equal(ctrl.updateCastCalls, 1);
+  assert.equal(
+    mountEntry.cleared,
+    true,
+    'Cast update during 40ms delay must cancel deferred mount timer'
+  );
+
+  // Late invocation of the cancelled 40ms mount timer must be ignored
+  mountEntry.cb();
+
+  stage.harness.runAll();
+  assert.equal(ctrl.bakeCalls.length, 12);
+  for (let beat = 1; beat <= 12; beat++) {
+    assert.equal(stage.snapsByBeat[beat]?.passTag, 'cast-update');
+  }
+});
+
+test('React StrictMode double-mount: unmount resets mount-skip ref and remount still runs exactly 1 initial bake', () => {
+  const stage = createStageMountHarness();
+
+  // First mount
+  const cleanupFirstMount = stage.runMountEffect();
+  stage.runCastSyncEffect();
+
+  const firstCtrl = stage.controllersCreated[0]!;
+  const firstMountTimerId = stage.bakeTimerIdRef.current;
+  assert.notEqual(firstMountTimerId, null);
+  const firstMountTimer = stage.harness.getEntry(firstMountTimerId!);
+  assert.ok(firstMountTimer);
+
+  // StrictMode simulated unmount
+  cleanupFirstMount();
+  assert.equal(firstCtrl.disposed, true);
+  assert.equal(firstMountTimer.cleared, true);
+  assert.equal(stage.skipInitialCastSyncRef.current, false);
+  assert.equal(stage.bakeTimerIdRef.current, null);
+
+  // StrictMode remount
+  const cleanupSecondMount = stage.runMountEffect();
+  stage.runCastSyncEffect();
+
+  const secondCtrl = stage.controllersCreated[1]!;
+  assert.equal(
+    secondCtrl.updateCastCalls,
+    0,
+    'Remount Effect 2 should still skip redundant initial cast sync'
+  );
+
+  // Even if first mount timer somehow fired late, it must be ignored
+  firstMountTimer.cb();
+
+  stage.harness.runAll();
+  assert.equal(
+    firstCtrl.bakeCalls.length,
+    0,
+    'Disposed first-mount controller must run 0 bakeBeatSnaps calls'
+  );
+  assert.equal(
+    secondCtrl.bakeCalls.length,
+    12,
+    'Remounted controller must run exactly 1 initial 12-beat bake pass'
+  );
+  assert.equal(
+    stage.snapsByBeat[1]?.controllerId,
+    secondCtrl.id,
+    'Snaps should come from the remounted controller'
+  );
+
+  cleanupSecondMount();
+});
+
+test('unmount cleanup cancels both pending 40ms mount timeout and pending 24ms chunk timeout', () => {
+  // Case 1: unmount during 40ms mount timeout
+  const stageDuringMountDelay = createStageMountHarness();
+  const cleanup1 = stageDuringMountDelay.runMountEffect();
+  stageDuringMountDelay.runCastSyncEffect();
+
+  const pendingMountTimerId = stageDuringMountDelay.bakeTimerIdRef.current;
+  assert.notEqual(pendingMountTimerId, null);
+  const pendingMountEntry =
+    stageDuringMountDelay.harness.getEntry(pendingMountTimerId!)!;
+
+  cleanup1();
+  assert.equal(pendingMountEntry.cleared, true);
+  assert.equal(stageDuringMountDelay.bakeTimerIdRef.current, null);
+  assert.equal(stageDuringMountDelay.harness.pendingEntries().length, 0);
+  pendingMountEntry.cb();
+  assert.equal(stageDuringMountDelay.controllersCreated[0]!.bakeCalls.length, 0);
+
+  // Case 2: unmount mid-chunk (during 24ms chunk timeout)
+  const stageMidChunk = createStageMountHarness();
+  const cleanup2 = stageMidChunk.runMountEffect();
+  stageMidChunk.runCastSyncEffect();
+
+  stageMidChunk.harness.runNext(); // fires 40ms timer -> bakes 1..3, schedules 24ms timer
+  const pendingChunkTimerId = stageMidChunk.bakeTimerIdRef.current;
+  assert.notEqual(pendingChunkTimerId, null);
+  const pendingChunkEntry =
+    stageMidChunk.harness.getEntry(pendingChunkTimerId!)!;
+  assert.equal(pendingChunkEntry.delayMs, 24);
+
+  cleanup2();
+  assert.equal(pendingChunkEntry.cleared, true);
+  assert.equal(stageMidChunk.bakeTimerIdRef.current, null);
+  assert.equal(stageMidChunk.harness.pendingEntries().length, 0);
+  pendingChunkEntry.cb();
+  assert.deepEqual(
+    stageMidChunk.controllersCreated[0]!.bakeCalls,
+    [1, 2, 3],
+    'No further beats should bake after unmount cleanup'
+  );
+});
+
+test('TeaRide3DStageCards.tsx wires generation/timer cancellation and preserves single-beat re-snap, PR #51, PR #53, and PR #55 behavior', () => {
+  const sourcePath = path.resolve(
+    process.cwd(),
+    'src',
+    'components',
+    'northbarn',
+    'TeaRide3DStageCards.tsx'
+  );
+  const source = fs.readFileSync(sourcePath, 'utf8');
+
+  assert.ok(
+    source.includes('bakeGenerationRef') &&
+      source.includes('bakeTimerIdRef') &&
+      source.includes('cancelPendingBake'),
+    'TeaRide3DStageCards.tsx must track bakeGenerationRef, bakeTimerIdRef, and cancelPendingBake'
+  );
+  assert.ok(
+    source.includes('skipInitialCastSyncRef') &&
+      source.includes('shouldSkipInitialCastSync'),
+    'TeaRide3DStageCards.tsx must skip redundant initial cast sync on mount'
+  );
+  // Preserve single-beat re-snap paths
+  assert.ok(
+    source.includes('const handleResnapSingleBeat =') &&
+      source.includes('ctrl.bakeBeatSnaps(scene, { aspect })'),
+    'Single-beat re-snap handler must remain intact'
+  );
+  // Preserve PR #51 honest unverified badges
+  assert.ok(
+    source.includes("criticStatus: audit.passed ? 'unverified' : 'needs_fix'") &&
+      source.includes(": 'Unverified'"),
+    'PR #51 honest unverified badge behavior must remain intact'
+  );
+  // Preserve PR #53 native 9:16 FOV 40 & dynamic room.filmScenes.length
+  assert.ok(
+    source.includes('Capture 9:16 (FOV 40)') &&
+      source.includes('Re-Snap All {room.filmScenes.length} Beats (3D)'),
+    'PR #53 native 9:16 FOV 40 and dynamic room.filmScenes.length must remain intact'
+  );
+  // Preserve PR #55 studio-focus-ring
+  assert.ok(
+    source.includes('studio-focus-ring'),
+    'PR #55 studio-focus-ring focus styling must remain intact'
+  );
+});
