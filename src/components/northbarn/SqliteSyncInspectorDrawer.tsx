@@ -177,46 +177,45 @@ export function SqliteSyncInspectorDrawer({
           </div>
 
           {/* Honest Save Failed / Boot Load Failed / Unsaved Draft Banner inside Inspector */}
-          {sqliteSaveError && (
-            <StatusRegion
-              variant="alert"
-              className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-status-danger)] p-4 space-y-2.5"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle
-                  className="w-4 h-4 text-[var(--color-status-danger)] shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                    {isBootLoadError
-                      ? 'SQLite Boot Load Failed — Studio State Not Hydrated'
-                      : 'SQLite Save Failed — Write Interrupted'}
-                  </p>
-                  <p className="text-xs text-[var(--color-text-muted)] break-words">
-                    {sqliteSaveError}
-                  </p>
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {sqliteSaveError && (
+              <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-status-danger)] p-4 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    className="w-4 h-4 text-[var(--color-status-danger)] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                      {isBootLoadError
+                        ? 'SQLite Boot Load Failed — Studio State Not Hydrated'
+                        : 'SQLite Save Failed — Write Interrupted'}
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)] break-words">
+                      {sqliteSaveError}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => void handleRetryAction()}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
+                  >
+                    {isBootLoadError ? 'Retry Load' : 'Retry Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissSaveError}
+                    className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  >
+                    Dismiss
+                  </button>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={refreshing}
-                  onClick={() => void handleRetryAction()}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-semibold hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-60"
-                >
-                  {isBootLoadError ? 'Retry Load' : 'Retry Save'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onDismissSaveError}
-                  className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </StatusRegion>
-          )}
+            )}
+          </StatusRegion>
 
           {hasUnsavedRooms && (
             <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[#F59E0B]/40 p-4 space-y-2.5">
@@ -474,6 +473,7 @@ export function SqliteSyncInspectorDrawer({
             </button>
             <StatusRegion
               variant="status"
+              collapseWhenEmpty
               className="text-[11px] font-medium text-[var(--color-status-healthy)]"
             >
               {feedback}

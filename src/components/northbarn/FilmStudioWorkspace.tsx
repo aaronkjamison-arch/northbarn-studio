@@ -1367,10 +1367,7 @@ export function FilmStudioWorkspace({
                   </button>
                 </div>
 
-                <StatusRegion
-                  variant="status"
-                  className={!autoStyleReceipt ? '!m-0' : undefined}
-                >
+                <StatusRegion variant="status" collapseWhenEmpty>
                   {autoStyleReceipt && (
                     <p className="text-xs text-[var(--color-accent-sky-ink)] font-medium">
                       {autoStyleReceipt}
@@ -1487,10 +1484,7 @@ export function FilmStudioWorkspace({
                   </button>
                 </div>
 
-                <StatusRegion
-                  variant="status"
-                  className={!customStyleSampleMsg ? '!m-0' : undefined}
-                >
+                <StatusRegion variant="status" collapseWhenEmpty>
                   {customStyleSampleMsg && (
                     <p className="text-xs text-[var(--color-text-muted)]">
                       {customStyleSampleMsg}
@@ -2162,14 +2156,13 @@ export function FilmStudioWorkspace({
                     </div>
                   </div>
 
-                  {(audioSnap.errorMessage || audioErrorBanner) && (
-                    <div
-                      role="alert"
-                      className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
-                    >
-                      {audioErrorBanner || audioSnap.errorMessage}
-                    </div>
-                  )}
+                  <StatusRegion variant="alert" collapseWhenEmpty>
+                    {(audioSnap.errorMessage || audioErrorBanner) && (
+                      <div className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3 py-2 text-xs text-[var(--color-status-danger-ink)]">
+                        {audioErrorBanner || audioSnap.errorMessage}
+                      </div>
+                    )}
+                  </StatusRegion>
 
                   {/* Clickable 64-Bar Real RMS Waveform Scrubber */}
                   <FilmWaveformScrubber
@@ -2523,34 +2516,34 @@ export function FilmStudioWorkspace({
             </div>
           </div>
 
-          {stage2StatusMsg && (
-            <div
-              role="status"
-              className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)]"
-            >
-              {stage2StatusMsg}
-            </div>
-          )}
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {stage2StatusMsg && (
+              <div className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)]">
+                {stage2StatusMsg}
+              </div>
+            )}
+          </StatusRegion>
 
-          {vaultSaveError && (
-            <div
-              role="alert"
-              data-testid="film-vault-save-error"
-              className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
-            >
-              <span>
-                <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
-                {vaultSaveError}
-              </span>
-              <button
-                type="button"
-                onClick={() => setVaultSaveError(null)}
-                className="shrink-0 text-[11px] font-bold underline"
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {vaultSaveError && (
+              <div
+                data-testid="film-vault-save-error"
+                className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
               >
-                Dismiss
-              </button>
-            </div>
-          )}
+                <span>
+                  <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
+                  {vaultSaveError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVaultSaveError(null)}
+                  className="shrink-0 text-[11px] font-bold underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </StatusRegion>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* LEFT COLUMN (5 cols): Add Character, Place, or Prop Reference Sheet */}
@@ -2704,15 +2697,16 @@ export function FilmStudioWorkspace({
                     </button>
                   )}
                 </div>
-                {vaultImageError && (
-                  <p
-                    role="alert"
-                    data-testid="film-vault-image-error"
-                    className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
-                  >
-                    Image not saved: {vaultImageError}
-                  </p>
-                )}
+                <StatusRegion variant="alert" collapseWhenEmpty>
+                  {vaultImageError && (
+                    <p
+                      data-testid="film-vault-image-error"
+                      className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
+                    >
+                      Image not saved: {vaultImageError}
+                    </p>
+                  )}
+                </StatusRegion>
               </div>
 
               <div className="space-y-1">
@@ -3418,21 +3412,31 @@ export function FilmStudioWorkspace({
                         : 'Portable Shot Pack JSON Bridge Ready'}
               </span>
             </div>
-            {(runpodState === 'unreachable' || runpodState === 'status_error') &&
-              runpodReason && (
-                <p
-                  role="status"
-                  data-testid="stage5-runpod-reason"
-                  className="basis-full w-full text-[11px] text-[var(--color-accent-amber-ink)]"
-                >
-                  {runpodReason}
-                </p>
-              )}
+            <StatusRegion
+              variant="status"
+              collapseWhenEmpty
+              className={
+                (runpodState === 'unreachable' || runpodState === 'status_error') &&
+                runpodReason
+                  ? 'basis-full w-full'
+                  : undefined
+              }
+            >
+              {(runpodState === 'unreachable' || runpodState === 'status_error') &&
+                runpodReason && (
+                  <p
+                    data-testid="stage5-runpod-reason"
+                    className="text-[11px] text-[var(--color-accent-amber-ink)]"
+                  >
+                    {runpodReason}
+                  </p>
+                )}
+            </StatusRegion>
           </div>
 
           <StatusRegion
             variant={stage5NoticeIsError ? 'alert' : 'status'}
-            className={!stage5Notice ? '!m-0' : undefined}
+            collapseWhenEmpty
           >
             {stage5Notice && (
               <div

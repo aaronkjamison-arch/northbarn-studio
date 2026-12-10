@@ -26,6 +26,8 @@ import { VaultImage } from './VaultImage';
 import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
 import { Tabs, TabList, Tab, TabPanel } from '../ui/Tabs';
+import { StatusRegion } from '../ui/StatusRegion';
+import { FormField, useFieldValidation } from '../ui/FormField';
 
 export {
   classifyWcagContrast,
@@ -307,6 +309,12 @@ export function AppWebStudioWorkspace({
     { id: 't3', title: 'Export Dual-Theme client build bundle', done: false },
   ]);
   const [newTaskText, setNewTaskText] = useState('');
+  const taskValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a prototype checklist item before adding.',
+  });
   const [previewCtaFeedback, setPreviewCtaFeedback] = useState<{
     surface: 'desktop_dark' | 'mobile_sunlight';
     menuLabel: string;
@@ -530,25 +538,26 @@ export function AppWebStudioWorkspace({
         </section>
       )}
 
-      {vaultSaveError && (
-        <div
-          role="alert"
-          data-testid="app-vault-save-error"
-          className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-center justify-between gap-3"
-        >
-          <span>
-            <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
-            {vaultSaveError}
-          </span>
-          <button
-            type="button"
-            onClick={() => setVaultSaveError(null)}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+      <StatusRegion variant="alert" collapseWhenEmpty>
+        {vaultSaveError && (
+          <div
+            data-testid="app-vault-save-error"
+            className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-center justify-between gap-3"
           >
-            Dismiss
-          </button>
-        </div>
-      )}
+            <span>
+              <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
+              {vaultSaveError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setVaultSaveError(null)}
+              className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </StatusRegion>
 
       {/* STAGE 1 — PRODUCT VISION, CONNECTED FLOW & DUAL-THEME TOKENS */}
       {room.activeStage === 1 && (
@@ -773,16 +782,17 @@ export function AppWebStudioWorkspace({
               />
             </div>
 
-            {svgLockError && (
-              <div
-                role="alert"
-                data-testid="app-svg-lock-error"
-                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
-              >
-                <strong className="font-bold">SVG vector NOT saved:</strong>{' '}
-                {svgLockError}
-              </div>
-            )}
+            <StatusRegion variant="alert" collapseWhenEmpty>
+              {svgLockError && (
+                <div
+                  data-testid="app-svg-lock-error"
+                  className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
+                >
+                  <strong className="font-bold">SVG vector NOT saved:</strong>{' '}
+                  {svgLockError}
+                </div>
+              )}
+            </StatusRegion>
 
             <button
               type="button"
@@ -906,15 +916,16 @@ export function AppWebStudioWorkspace({
                 )}
               </div>
 
-              {vaultImageError && (
-                <p
-                  role="alert"
-                  data-testid="app-vault-image-error"
-                  className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
-                >
-                  Image not saved: {vaultImageError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {vaultImageError && (
+                  <p
+                    data-testid="app-vault-image-error"
+                    className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
+                  >
+                    Image not saved: {vaultImageError}
+                  </p>
+                )}
+              </StatusRegion>
 
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -1058,9 +1069,10 @@ export function AppWebStudioWorkspace({
             Live Interactive Prototype Take — Test Connected Menus &amp; Records
           </h2>
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!newTaskText.trim()) return;
+              if (!taskValidation.validateOnSubmit(newTaskText)) return;
               setPrototypeTasks((prev) => [
                 ...prev,
                 {
@@ -1070,23 +1082,40 @@ export function AppWebStudioWorkspace({
                 },
               ]);
               setNewTaskText('');
+              taskValidation.clearError();
             }}
-            className="flex flex-wrap items-center gap-2"
           >
-            <input
-              type="text"
-              value={newTaskText}
-              onChange={(e) => setNewTaskText(e.target.value)}
-              placeholder="Add live record to test prototype state..."
-              aria-label="New prototype checklist item"
-              className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
-            />
-            <button
-              type="submit"
-              className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            <FormField
+              id="app-prototype-task-input"
+              label="New prototype checklist item"
+              labelHidden
+              required
+              error={taskValidation.error}
+              className="space-y-1.5"
             >
-              + Add Record
-            </button>
+              {(controlProps) => (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={taskValidation.inputRef}
+                    {...controlProps}
+                    type="text"
+                    value={newTaskText}
+                    onChange={(e) => {
+                      setNewTaskText(e.target.value);
+                      if (taskValidation.error) taskValidation.clearError();
+                    }}
+                    placeholder="Add live record to test prototype state..."
+                    className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  >
+                    + Add Record
+                  </button>
+                </div>
+              )}
+            </FormField>
           </form>
 
           <div className="space-y-2">
@@ -1261,53 +1290,55 @@ export function AppWebStudioWorkspace({
             </div>
           </div>
 
-          {hasRequiredContrastFailure && (
-            <div
-              id="stage7-contrast-remediation-alert"
-              role="alert"
-              data-testid="stage7-contrast-remediation-alert"
-              className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-3 text-xs text-[var(--color-status-danger-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div className="space-y-1">
-                <strong className="block font-bold">
-                  WCAG AA Contrast Gate Blocked — Sign-off disabled until required checks reach &ge; 4.5:1:
-                </strong>
-                <ul className="list-disc pl-4 space-y-0.5 tabular-nums">
-                  {requiredContrastFailures.map((failure) => (
-                    <li key={failure.id}>
-                      {failure.label}:{' '}
-                      <strong>{failure.check.ratio.toFixed(2)}:1</strong> (requires &ge; 4.5:1)
-                    </li>
-                  ))}
-                </ul>
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {hasRequiredContrastFailure && (
+              <div
+                id="stage7-contrast-remediation-alert"
+                data-testid="stage7-contrast-remediation-alert"
+                className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-3 text-xs text-[var(--color-status-danger-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <strong className="block font-bold">
+                    WCAG AA Contrast Gate Blocked — Sign-off disabled until required checks reach &ge; 4.5:1:
+                  </strong>
+                  <ul className="list-disc pl-4 space-y-0.5 tabular-nums">
+                    {requiredContrastFailures.map((failure) => (
+                      <li key={failure.id}>
+                        {failure.label}:{' '}
+                        <strong>{failure.check.ratio.toFixed(2)}:1</strong> (requires &ge; 4.5:1)
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <button
+                  type="button"
+                  data-testid="stage7-fix-accent-stage1-button"
+                  onClick={() => onUpdateRoom({ activeStage: 1 })}
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold shrink-0 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                >
+                  Fix Accent in Stage 1
+                </button>
               </div>
-              <button
-                type="button"
-                data-testid="stage7-fix-accent-stage1-button"
-                onClick={() => onUpdateRoom({ activeStage: 1 })}
-                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-bold shrink-0 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
-              >
-                Fix Accent in Stage 1
-              </button>
-            </div>
-          )}
+            )}
+          </StatusRegion>
 
-          {previewCtaFeedback && (
-            <div
-              role="status"
-              data-testid="app-stage7-cta-feedback"
-              className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)] flex items-center justify-between gap-3"
-            >
-              <span>{previewCtaFeedback.message}</span>
-              <button
-                type="button"
-                onClick={() => setPreviewCtaFeedback(null)}
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {previewCtaFeedback && (
+              <div
+                data-testid="app-stage7-cta-feedback"
+                className="rounded-xl bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-4 py-2.5 text-xs text-[var(--color-status-ok-ink)] flex items-center justify-between gap-3"
               >
-                Clear
-              </button>
-            </div>
-          )}
+                <span>{previewCtaFeedback.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCtaFeedback(null)}
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-emerald)]/50 text-[11px] font-semibold text-[var(--color-status-ok-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </StatusRegion>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* 16:9 DESKTOP OBSIDIAN DARK (#0B0E14) */}

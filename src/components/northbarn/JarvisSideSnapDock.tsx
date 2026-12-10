@@ -18,6 +18,8 @@ import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ModalDialog } from '../ui/ModalDialog';
 import { IconButton } from '../ui/IconButton';
 import { CompactPillButton } from '../ui/CompactPillButton';
+import { StatusRegion } from '../ui/StatusRegion';
+import { FormField, useFieldValidation } from '../ui/FormField';
 import {
   VAULT_SAVE_ERROR_EVENT,
   type VaultSaveErrorDetail,
@@ -180,6 +182,14 @@ export function JarvisSideSnapDock({
 }: JarvisSideSnapDockProps) {
   const [draftText, setDraftText] = useState('');
   const [attachments, setAttachments] = useState<JarvisAttachment[]>([]);
+  const attachmentsCountRef = useRef(0);
+  attachmentsCountRef.current = attachments.length;
+  const composerValidation = useFieldValidation<HTMLTextAreaElement>({
+    validate: (value) =>
+      value.trim().length > 0 || attachmentsCountRef.current > 0
+        ? null
+        : 'Enter a message or attach media before sending to Jarvis.',
+  });
   const [listening, setListening] = useState(false);
   const [researchQuery, setResearchQuery] = useState('twilight pine lantern cinema');
   const [newRuleTitle, setNewRuleTitle] = useState('');
@@ -249,6 +259,7 @@ export function JarvisSideSnapDock({
   if (!open) return null;
 
   const ingestFiles = (files: FileList | File[]) => {
+    composerValidation.clearError();
     Array.from(files)
       .slice(0, 3)
       .forEach((file) => {
@@ -335,12 +346,17 @@ export function JarvisSideSnapDock({
     setDraftText((prev) => prev.trimEnd().replace(/\S+\s*$/, ''));
   };
 
-  const handleSubmitChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draftText.trim() && attachments.length === 0) return;
+  const submitComposer = () => {
+    if (!composerValidation.validateOnSubmit(draftText)) return;
     onSendMessage(draftText.trim(), attachments);
     setDraftText('');
     setAttachments([]);
+    composerValidation.clearError();
+  };
+
+  const handleSubmitChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitComposer();
   };
 
   const handleNudgeFloat = (direction: FloatNudgeDirection, stepPx = 40) => {
@@ -575,9 +591,9 @@ export function JarvisSideSnapDock({
             </div>
 
             {/* Chat Message Stream */}
-            <div
-              role="log"
-              aria-live="polite"
+            <StatusRegion
+              variant="log"
+              aria-label={`${persona.name} chat log`}
               className="flex-1 min-h-0 overflow-y-auto rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-2.5 space-y-2.5"
             >
               {room.chatLog.map((msg) => (
@@ -659,25 +675,29 @@ export function JarvisSideSnapDock({
                         </div>
                       </div>
                     )}
+                  <StatusRegion variant="alert" collapseWhenEmpty>
+                    {msg.role === 'jarvis' &&
+                      pendingProposals?.[msg.id]?.applied &&
+                      proposalSaveErrors[msg.id] && (
+                        <div
+                          data-testid="jarvis-applied-proposal-error"
+                          className="mt-2 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-danger-ink)]"
+                        >
+                          Applied to board, but vault sheet NOT saved to SQLite:{' '}
+                          {proposalSaveErrors[msg.id]}
+                        </div>
+                      )}
+                  </StatusRegion>
                   {msg.role === 'jarvis' &&
                     pendingProposals?.[msg.id]?.applied &&
-                    (proposalSaveErrors[msg.id] ? (
-                      <div
-                        role="alert"
-                        data-testid="jarvis-applied-proposal-error"
-                        className="mt-2 rounded-md bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-danger-ink)]"
-                      >
-                        Applied to board, but vault sheet NOT saved to SQLite:{' '}
-                        {proposalSaveErrors[msg.id]}
-                      </div>
-                    ) : (
+                    !proposalSaveErrors[msg.id] && (
                       <div
                         data-testid="jarvis-applied-proposal"
                         className="mt-2 rounded-md bg-[var(--color-status-ok-bg)] border border-[var(--color-status-emerald)]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-status-ok-ink)]"
                       >
                         Proposal Applied to Board &amp; SQLite ✓
                       </div>
-                    ))}
+                    )}
                   {msg.role === 'jarvis' && onPlaceReplyInStoryBox && (
                     <div className="mt-2 pt-1.5 border-t border-[var(--border-divider)] flex items-center justify-between gap-2">
                       <button
@@ -717,16 +737,15 @@ export function JarvisSideSnapDock({
                 </div>
               )}
 
-              {jarvisError && (
-                <div
-                  role="alert"
-                  className="rounded-lg p-2.5 bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs text-[var(--color-status-danger-ink)]"
-                >
-                  {jarvisError}
-                </div>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {jarvisError && (
+                  <div className="rounded-lg p-2.5 bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs text-[var(--color-status-danger-ink)]">
+                    {jarvisError}
+                  </div>
+                )}
+              </StatusRegion>
               <div ref={chatEndRef} />
-            </div>
+            </StatusRegion>
 
             {/* Inline Quick Pin to Persistent Agent Memory */}
             <details className="rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs">
@@ -771,6 +790,7 @@ export function JarvisSideSnapDock({
 
             {/* Multimodal Composer (Ctrl+V Paste / Drag-Drop / Voice / Stop) */}
             <form
+              noValidate
               onSubmit={handleSubmitChat}
               onPaste={handlePaste}
               className="space-y-2"
@@ -806,27 +826,37 @@ export function JarvisSideSnapDock({
                 </div>
               )}
 
-              <label htmlFor="studio-jarvis-input" className="sr-only">
-                Message to {persona.name}
-              </label>
-              <textarea
+              <FormField
                 id="studio-jarvis-input"
-                rows={2}
-                value={draftText}
-                onChange={(e) => setDraftText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    if (draftText.trim() || attachments.length > 0) {
-                      onSendMessage(draftText.trim(), attachments);
-                      setDraftText('');
-                      setAttachments([]);
-                    }
-                  }
-                }}
-                placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
-                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
-              />
+                label={`Message to ${persona.name}`}
+                labelHidden
+                required
+                error={composerValidation.error}
+                className="space-y-1.5"
+              >
+                {(controlProps) => (
+                  <textarea
+                    ref={composerValidation.inputRef}
+                    {...controlProps}
+                    rows={2}
+                    value={draftText}
+                    onChange={(e) => {
+                      setDraftText(e.target.value);
+                      if (composerValidation.error) {
+                        composerValidation.clearError();
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        submitComposer();
+                      }
+                    }}
+                    placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
+                    className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
+                  />
+                )}
+              </FormField>
 
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1">

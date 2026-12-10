@@ -297,25 +297,26 @@ export function GameStudioWorkspace({
         </section>
       )}
 
-      {vaultSaveError && (
-        <div
-          role="alert"
-          data-testid="game-vault-save-error"
-          className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
-        >
-          <span>
-            <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
-            {vaultSaveError}
-          </span>
-          <button
-            type="button"
-            onClick={() => setVaultSaveError(null)}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-xs font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+      <StatusRegion variant="alert" collapseWhenEmpty>
+        {vaultSaveError && (
+          <div
+            data-testid="game-vault-save-error"
+            className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
           >
-            Dismiss
-          </button>
-        </div>
-      )}
+            <span>
+              <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
+              {vaultSaveError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setVaultSaveError(null)}
+              className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-xs font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </StatusRegion>
 
       {/* STAGE 1 — CORE LOOP, DIVISION RULE FENCE & CONNECTED MENU ARCHITECTURE */}
       {room.activeStage === 1 && (
@@ -627,15 +628,16 @@ export function GameStudioWorkspace({
                 )}
               </div>
 
-              {vaultImageError && (
-                <p
-                  role="alert"
-                  data-testid="game-vault-image-error"
-                  className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
-                >
-                  Image not saved: {vaultImageError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {vaultImageError && (
+                  <p
+                    data-testid="game-vault-image-error"
+                    className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-3 py-2 text-[11px] text-[var(--color-status-danger-ink)]"
+                  >
+                    Image not saved: {vaultImageError}
+                  </p>
+                )}
+              </StatusRegion>
 
               <div className="space-y-1">
                 <label
@@ -928,10 +930,7 @@ export function GameStudioWorkspace({
             </button>
           </div>
 
-          <StatusRegion
-            variant="alert"
-            className={!magicAlert ? '!m-0' : undefined}
-          >
+          <StatusRegion variant="alert" collapseWhenEmpty>
             {magicAlert && (
               <div className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] p-2.5 text-xs text-[var(--color-status-danger-ink)]">
                 {magicAlert}

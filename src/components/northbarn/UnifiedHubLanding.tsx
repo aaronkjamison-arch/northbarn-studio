@@ -15,6 +15,7 @@ import {
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
 import { StatusRegion } from '../ui/StatusRegion';
+import { FormField, useFieldValidation } from '../ui/FormField';
 import { ModalDialog } from '../ui/ModalDialog';
 import { ViewportOverlayFrame } from '../a11y/ResponsiveLayout';
 import type { DriveWorkspaceScanResult } from '../../hub/googleDriveAuth';
@@ -178,6 +179,23 @@ export function UnifiedHubLanding({
 
   // Hub Floating Jarvis composer
   const [hubDraft, setHubDraft] = useState('');
+
+  const osBounceValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Describe what needs fixing before sending back.',
+  });
+  const newTitleValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a project title to start or auto-produce.',
+  });
+  const hubJarvisValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0 ? null : 'Enter a message for Hub Jarvis.',
+  });
 
   const magicCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -397,6 +415,9 @@ export function UnifiedHubLanding({
 
   const driveDisplayList =
     driveSearchResults ?? driveScan?.recentStudioFiles ?? [];
+  const hasRecoveryBanner = Boolean(
+    sqliteSaveError || unsavedRoomStudios.length > 0 || readOnlyMode
+  );
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto scroll-pb-28 bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] transition-colors duration-200">
@@ -405,14 +426,11 @@ export function UnifiedHubLanding({
         tabIndex={-1}
         className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-28 space-y-10"
       >
-        {/* 0. RECOVERY & PERSISTENCE ALERT BANNERS (WHEN ACTIVE) */}
-        {(sqliteSaveError || unsavedRoomStudios.length > 0 || readOnlyMode) && (
-          <div className="space-y-3">
+        {/* 0. RECOVERY & PERSISTENCE ALERT BANNERS (PRE-MOUNTED LIVE REGIONS) */}
+        <div className={hasRecoveryBanner ? 'space-y-3' : '!m-0'}>
+          <StatusRegion variant="alert" collapseWhenEmpty>
             {sqliteSaveError && (
-              <div
-                role="alert"
-                className="rounded-2xl bg-[var(--color-surface-low)] border border-red-500/40 p-4 flex flex-wrap items-center justify-between gap-3"
-              >
+              <div className="rounded-2xl bg-[var(--color-surface-low)] border border-red-500/40 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <span
                     aria-hidden="true"
@@ -469,12 +487,11 @@ export function UnifiedHubLanding({
                 </div>
               </div>
             )}
+          </StatusRegion>
 
+          <StatusRegion variant="status" collapseWhenEmpty>
             {unsavedRoomStudios.length > 0 && !sqliteSaveError && (
-              <div
-                role="status"
-                className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 p-4 flex flex-wrap items-center justify-between gap-3"
-              >
+              <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <span
                     aria-hidden="true"
@@ -521,12 +538,11 @@ export function UnifiedHubLanding({
                 </div>
               </div>
             )}
+          </StatusRegion>
 
+          <StatusRegion variant="status" collapseWhenEmpty>
             {readOnlyMode && (
-              <div
-                role="status"
-                className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 p-4 flex flex-wrap items-center justify-between gap-3"
-              >
+              <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <span
                     aria-hidden="true"
@@ -563,11 +579,13 @@ export function UnifiedHubLanding({
                 </div>
               </div>
             )}
-          </div>
-        )}
+          </StatusRegion>
+        </div>
 
         {/* 1. ARCHITECTURAL HERO HEADER */}
-        <section className="max-w-4xl mx-auto text-center space-y-5 pt-2">
+        <section
+          className={`max-w-4xl mx-auto text-center space-y-5 pt-2${hasRecoveryBanner ? '' : ' !mt-0'}`}
+        >
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[11px] font-mono font-medium uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
             <span
               aria-hidden="true"
@@ -761,7 +779,10 @@ export function UnifiedHubLanding({
               <button
                 type="button"
                 aria-expanded={osBounceOpen}
-                onClick={() => setOsBounceOpen((v) => !v)}
+                onClick={() => {
+                  setOsBounceOpen((v) => !v);
+                  osBounceValidation.clearError();
+                }}
                 className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 Send Back with Fixes
@@ -769,43 +790,64 @@ export function UnifiedHubLanding({
             </div>
           </div>
 
-          {state.osProofLastGuardReport && (
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="os-proof-guard-report"
-              className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-accent-sky)]/50 px-3.5 py-2.5 text-xs font-mono text-[var(--color-accent-sky-ink)] leading-relaxed"
-            >
-              {state.osProofLastGuardReport}
-            </div>
-          )}
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {state.osProofLastGuardReport && (
+              <div
+                data-testid="os-proof-guard-report"
+                className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-accent-sky)]/50 px-3.5 py-2.5 text-xs font-mono text-[var(--color-accent-sky-ink)] leading-relaxed"
+              >
+                {state.osProofLastGuardReport}
+              </div>
+            )}
+          </StatusRegion>
 
           {osBounceOpen && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <label htmlFor="os-bounce-input" className="sr-only">
-                Describe what needs fixing before sign-off
-              </label>
-              <input
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!osBounceValidation.validateOnSubmit(osBounceText)) return;
+                onBounceOsProof(osBounceText.trim());
+                setOsBounceText('');
+                osBounceValidation.clearError();
+                setOsBounceOpen(false);
+              }}
+              className="pt-1"
+            >
+              <FormField
                 id="os-bounce-input"
-                type="text"
-                value={osBounceText}
-                onChange={(e) => setOsBounceText(e.target.value)}
-                placeholder="Describe what needs fixing before Stage 6 sign-off..."
-                className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!osBounceText.trim()) return;
-                  onBounceOsProof(osBounceText.trim());
-                  setOsBounceText('');
-                  setOsBounceOpen(false);
-                }}
-                className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                label="Describe what needs fixing before sign-off"
+                labelHidden
+                required
+                error={osBounceValidation.error}
+                className="space-y-1.5"
               >
-                Send Back →
-              </button>
-            </div>
+                {(controlProps) => (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={osBounceValidation.inputRef}
+                      {...controlProps}
+                      type="text"
+                      value={osBounceText}
+                      onChange={(e) => {
+                        setOsBounceText(e.target.value);
+                        if (osBounceValidation.error) {
+                          osBounceValidation.clearError();
+                        }
+                      }}
+                      placeholder="Describe what needs fixing before Stage 6 sign-off..."
+                      className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      Send Back →
+                    </button>
+                  </div>
+                )}
+              </FormField>
+            </form>
           )}
 
           {activeReceipt && (
@@ -1093,23 +1135,21 @@ export function UnifiedHubLanding({
                 )}
               </div>
 
-              {driveError && (
-                <p
-                  role="alert"
-                  className="text-xs text-[var(--color-status-danger-ink)] bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] rounded-lg p-2.5"
-                >
-                  {driveError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {driveError && (
+                  <p className="text-xs text-[var(--color-status-danger-ink)] bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] rounded-lg p-2.5">
+                    {driveError}
+                  </p>
+                )}
+              </StatusRegion>
 
-              {driveScan?.duplicateWarning && (
-                <p
-                  role="alert"
-                  className="text-xs text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)] rounded-lg p-2.5"
-                >
-                  {driveScan.duplicateWarning.message}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {driveScan?.duplicateWarning && (
+                  <p className="text-xs text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)] rounded-lg p-2.5">
+                    {driveScan.duplicateWarning.message}
+                  </p>
+                )}
+              </StatusRegion>
 
               {driveScan?.workerHeartbeat && (
                 <div
@@ -1138,14 +1178,13 @@ export function UnifiedHubLanding({
                 </div>
               )}
 
-              {driveScan?.heartbeatError && (
-                <p
-                  role="alert"
-                  className="text-xs text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)] rounded-lg p-2.5"
-                >
-                  {driveScan.heartbeatError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {driveScan?.heartbeatError && (
+                  <p className="text-xs text-[var(--color-accent-amber-ink)] bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)] rounded-lg p-2.5">
+                    {driveScan.heartbeatError}
+                  </p>
+                )}
+              </StatusRegion>
             </div>
 
             <div className="rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] p-4 space-y-3">
@@ -1399,9 +1438,10 @@ export function UnifiedHubLanding({
           </summary>
 
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!newTitle.trim()) return;
+              if (!newTitleValidation.validateOnSubmit(newTitle)) return;
               onCreateOrAutoProduceProject({
                 studioId: newStudio,
                 kindTag: newKindTag.trim() || 'Full Studio Production',
@@ -1450,23 +1490,30 @@ export function UnifiedHubLanding({
                   className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 />
               </div>
-              <div className="space-y-1">
-                <label
-                  htmlFor="hub-new-title"
-                  className="text-xs font-semibold text-[var(--color-text-muted)]"
-                >
-                  Project Title
-                </label>
-                <input
-                  id="hub-new-title"
-                  type="text"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="e.g. Northern Lights Feature Video or Barn League 26"
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                />
-              </div>
+              <FormField
+                id="hub-new-title"
+                label="Project Title"
+                required
+                error={newTitleValidation.error}
+                className="space-y-1"
+              >
+                {(controlProps) => (
+                  <input
+                    ref={newTitleValidation.inputRef}
+                    {...controlProps}
+                    type="text"
+                    value={newTitle}
+                    onChange={(e) => {
+                      setNewTitle(e.target.value);
+                      if (newTitleValidation.error) {
+                        newTitleValidation.clearError();
+                      }
+                    }}
+                    placeholder="e.g. Northern Lights Feature Video or Barn League 26"
+                    className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  />
+                )}
+              </FormField>
             </div>
 
             <div className="space-y-1">
@@ -1496,7 +1543,7 @@ export function UnifiedHubLanding({
               <button
                 type="button"
                 onClick={() => {
-                  if (!newTitle.trim()) return;
+                  if (!newTitleValidation.validateOnSubmit(newTitle)) return;
                   onCreateOrAutoProduceProject({
                     studioId: newStudio,
                     kindTag: newKindTag.trim() || 'Full Studio Production',
@@ -1719,14 +1766,13 @@ export function UnifiedHubLanding({
               ))}
             </div>
 
-            {magicConflictAlert && (
-              <div
-                role="alert"
-                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] p-3 text-xs text-[var(--color-status-danger-ink)]"
-              >
-                {magicConflictAlert}
-              </div>
-            )}
+            <StatusRegion variant="alert" collapseWhenEmpty>
+              {magicConflictAlert && (
+                <div className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] p-3 text-xs text-[var(--color-status-danger-ink)]">
+                  {magicConflictAlert}
+                </div>
+              )}
+            </StatusRegion>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredMagicTricks.map((trick) => {
@@ -1869,41 +1915,59 @@ export function UnifiedHubLanding({
           </StatusRegion>
 
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!hubDraft.trim()) return;
+              if (!hubJarvisValidation.validateOnSubmit(hubDraft)) return;
               onSendHubJarvisMessage(hubDraft.trim(), []);
               setHubDraft('');
+              hubJarvisValidation.clearError();
             }}
-            className="p-3 border-t border-[var(--border-divider)] flex items-center gap-2 bg-[var(--color-surface-low)] rounded-b-2xl"
+            className="p-3 border-t border-[var(--border-divider)] bg-[var(--color-surface-low)] rounded-b-2xl"
           >
-            <label htmlFor="hub-jarvis-box" className="sr-only">
-              Ask Hub Jarvis
-            </label>
-            <input
+            <FormField
               id="hub-jarvis-box"
-              type="text"
-              value={hubDraft}
-              onChange={(e) => setHubDraft(e.target.value)}
-              placeholder="Ask Hub Jarvis which studio to open..."
-              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-            />
-            {hubJarvisBusy ? (
-              <button
-                type="button"
-                onClick={onStopHubJarvis}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-status-danger-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-              >
-                Stop
-              </button>
-            ) : (
-              <button
-                type="submit"
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-xs font-semibold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-              >
-                Send
-              </button>
-            )}
+              label="Ask Hub Jarvis"
+              labelHidden
+              required
+              error={hubJarvisValidation.error}
+              className="space-y-1.5"
+            >
+              {(controlProps) => (
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={hubJarvisValidation.inputRef}
+                    {...controlProps}
+                    type="text"
+                    value={hubDraft}
+                    onChange={(e) => {
+                      setHubDraft(e.target.value);
+                      if (hubJarvisValidation.error) {
+                        hubJarvisValidation.clearError();
+                      }
+                    }}
+                    placeholder="Ask Hub Jarvis which studio to open..."
+                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  />
+                  {hubJarvisBusy ? (
+                    <button
+                      type="button"
+                      onClick={onStopHubJarvis}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-status-danger-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      Stop
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-xs font-semibold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      Send
+                    </button>
+                  )}
+                </div>
+              )}
+            </FormField>
           </form>
         </ViewportOverlayFrame>
       )}
