@@ -569,12 +569,21 @@ const VAULT_IMAGE_EXT_TO_MIME: Record<string, string> = {
 };
 
 /**
+ * Project media (audio, stems, WebM control videos) lives next to the active
+ * SQLite DB: <dirname(dbPath)>/media. Default DB data/northbarn-hub.db ->
+ * data/media. A scratch NORTHBARN_DB_PATH keeps test uploads out of data/.
+ */
+export function resolveProjectMediaRootDir(dbPath: string): string {
+  return path.join(path.dirname(path.resolve(dbPath)), 'media');
+}
+
+/**
  * Vault images live next to the active SQLite DB: <dirname(dbPath)>/media/vault.
  * Default DB data/northbarn-hub.db -> data/media/vault. A scratch NORTHBARN_DB_PATH
  * keeps test uploads out of Aaron's real data folder.
  */
 export function resolveVaultImageRootDir(dbPath: string): string {
-  return path.join(path.dirname(path.resolve(dbPath)), 'media', 'vault');
+  return path.join(resolveProjectMediaRootDir(dbPath), 'vault');
 }
 
 export function assertVaultStudioId(studioId: unknown): VaultStudioId {

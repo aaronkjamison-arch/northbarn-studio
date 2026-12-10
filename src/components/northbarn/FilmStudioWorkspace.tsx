@@ -42,6 +42,7 @@ import {
 import type { ProjectAudioManifest } from '../../hub/projectMediaStore';
 import {
   hydrateSceneMediaForShotPack,
+  hydrateScenesMediaForShotPack,
   mergePreservedSceneMediaUrls,
   stripFilmScenes3DMediaFields,
 } from '../../hub/filmMediaOffload';
@@ -532,6 +533,10 @@ export function FilmStudioWorkspace({
   const [runpodRunningPods, setRunpodRunningPods] = useState(0);
   const [stage5Notice, setStage5Notice] = useState<string | null>(null);
   const [stage5NoticeIsError, setStage5NoticeIsError] = useState(false);
+  const [shotPackBundleBusy, setShotPackBundleBusy] = useState(false);
+  const [stage7BundleError, setStage7BundleError] = useState<string | null>(
+    null
+  );
 
   // Song-Length Clip Builder state (Stages 1 & 3)
   const [clipPacingMode, setClipPacingMode] =
@@ -659,6 +664,7 @@ export function FilmStudioWorkspace({
       setAiEditErrorMsg(null);
       setStitchStatusMsg(null);
       setStitchErrorMsg(null);
+      setStage7BundleError(null);
       setClipBuilderNotice(null);
       setStitchedMasters({
         master16x9: room.stitchedMasters?.master16x9 ?? null,
@@ -1376,6 +1382,63 @@ export function FilmStudioWorkspace({
       const errMsg =
         err instanceof Error && err.message ? err.message : 'network error';
       return `RunPod dispatch error (${errMsg}) — exported ${fileName} locally as backup.`;
+    }
+  };
+
+  const handleExportAllShotPacksBundle = async (
+    surface: 'stage5' | 'stage7'
+  ) => {
+    if (shotPackBundleBusy) return;
+    setShotPackBundleBusy(true);
+    if (surface === 'stage5') {
+      setStage5NoticeIsError(false);
+    } else {
+      setStage7BundleError(null);
+    }
+    try {
+      const hydratedScenes = await hydrateScenesMediaForShotPack(
+        room.filmScenes
+      );
+      const allPacks = hydratedScenes.map((sc) =>
+        buildRunPodAntigravityShotPack(room, sc)
+      );
+      const slug = slugifyFilmFilename(room.projectTitle);
+      if (surface === 'stage7') {
+        const bundle = buildNorthBarnShotPackBundleV3({
+          projectId: room.activeProjectId,
+          projectTitle: room.projectTitle,
+          colorGrade: selectedColorLook,
+          dualMasters: ['16:9_3840x2160_fov34', '9:16_1080x1920_fov40'],
+          shotPacks: allPacks,
+        });
+        downloadJsonFile(`${slug}-dual-master-bundle.json`, bundle);
+      } else {
+        const bundle = buildNorthBarnShotPackBundleV3({
+          projectId: room.activeProjectId,
+          projectTitle: room.projectTitle,
+          shotPacks: allPacks,
+        });
+        const bundleFileName = `${slug}-all-${room.filmScenes.length}-shotpacks.json`;
+        downloadJsonFile(bundleFileName, bundle);
+        setStage5NoticeIsError(false);
+        setStage5Notice(
+          `Downloaded complete ${room.filmScenes.length}-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · ${bundleFileName}) for RunPod or Antigravity.`
+        );
+      }
+    } catch (err) {
+      const msg = `Shot Pack bundle export failed: ${
+        err instanceof Error
+          ? err.message
+          : 'could not load disk-backed 3D media'
+      }`;
+      if (surface === 'stage5') {
+        setStage5NoticeIsError(true);
+        setStage5Notice(msg);
+      } else {
+        setStage7BundleError(msg);
+      }
+    } finally {
+      setShotPackBundleBusy(false);
     }
   };
 
@@ -4064,25 +4127,15 @@ export function FilmStudioWorkspace({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={shotPackBundleBusy}
                 onClick={() => {
-                  const allPacks = room.filmScenes.map((sc) =>
-                    buildRunPodAntigravityShotPack(room, sc)
-                  );
-                  const bundle = buildNorthBarnShotPackBundleV3({
-                    projectId: room.activeProjectId,
-                    projectTitle: room.projectTitle,
-                    shotPacks: allPacks,
-                  });
-                  const slug = slugifyFilmFilename(room.projectTitle);
-                  const bundleFileName = `${slug}-all-${room.filmScenes.length}-shotpacks.json`;
-                  downloadJsonFile(bundleFileName, bundle);
-                  setStage5Notice(
-                    `Downloaded complete ${room.filmScenes.length}-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · ${bundleFileName}) for RunPod or Antigravity.`
-                  );
+                  void handleExportAllShotPacksBundle('stage5');
                 }}
-                className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
-                ⬇ Export All {room.filmScenes.length} Shot Packs (.JSON)
+                {shotPackBundleBusy
+                  ? 'Hydrating Shot Packs…'
+                  : `⬇ Export All ${room.filmScenes.length} Shot Packs (.JSON)`}
               </button>
               {onOpenRunpodGpu && (
                 <button
@@ -5042,25 +5095,15 @@ export function FilmStudioWorkspace({
               </button>
               <button
                 type="button"
+                disabled={shotPackBundleBusy}
                 onClick={() => {
-                  const allPacks = room.filmScenes.map((sc) =>
-                    buildRunPodAntigravityShotPack(room, sc)
-                  );
-                  const bundle = buildNorthBarnShotPackBundleV3({
-                    projectId: room.activeProjectId,
-                    projectTitle: room.projectTitle,
-                    colorGrade: selectedColorLook,
-                    dualMasters: ['16:9_3840x2160_fov34', '9:16_1080x1920_fov40'],
-                    shotPacks: allPacks,
-                  });
-                  downloadJsonFile(
-                    `${slugifyFilmFilename(room.projectTitle)}-dual-master-bundle.json`,
-                    bundle
-                  );
+                  void handleExportAllShotPacksBundle('stage7');
                 }}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
-                ⬇ Download Complete Production Shot Pack (.JSON)
+                {shotPackBundleBusy
+                  ? 'Hydrating Shot Packs…'
+                  : '⬇ Download Complete Production Shot Pack (.JSON)'}
               </button>
             </div>
 
@@ -5072,6 +5115,17 @@ export function FilmStudioWorkspace({
               Sign Off Final 4K + 9:16 Masters ✓
             </button>
           </div>
+
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {stage7BundleError && (
+              <div
+                data-testid="stage7-bundle-export-error"
+                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3.5 py-2.5 text-xs text-[var(--color-status-danger-ink)]"
+              >
+                {stage7BundleError}
+              </div>
+            )}
+          </StatusRegion>
         </section>
         );
       })()}

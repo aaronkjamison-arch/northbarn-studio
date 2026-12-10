@@ -21,6 +21,7 @@ import {
   MediaValidationError,
   resolveControlVideoFilePath,
   resolveProjectAudioFilePath,
+  resolveProjectMediaRootDir,
   resolveVaultImageFilePath,
   saveUploadedControlVideo,
   saveUploadedProjectAudio,
@@ -732,6 +733,20 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     assert.equal(fetchWebmRes.headers.get('x-content-type-options'), 'nosniff');
     const fetchedBuf = Buffer.from(await fetchWebmRes.arrayBuffer());
     assert.deepEqual(fetchedBuf, validWebmBytes);
+
+    // 7. NORTHBARN_DB_PATH isolation: control-video writes land in <dirname(dbPath)>/media and never leak into <REPO_ROOT>/data/media
+    const expectedScratchWebmPath = path.join(
+      resolveProjectMediaRootDir(dbPath),
+      'prj_http_test',
+      'control-videos',
+      uploadWebmJson.video!.fileName!
+    );
+    assert.equal(fs.existsSync(expectedScratchWebmPath), true);
+    assert.equal(
+      fs.existsSync(path.join(REPO_ROOT, 'data', 'media', 'prj_http_test')),
+      false,
+      'Scratch NORTHBARN_DB_PATH uploads must never write into <REPO_ROOT>/data/media/'
+    );
   } finally {
     await stopChild(child);
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

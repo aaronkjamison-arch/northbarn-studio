@@ -12,6 +12,7 @@ import {
 import {
   FILM_SCENE_3D_MEDIA_FIELDS,
   hydrateSceneMediaForShotPack,
+  hydrateScenesMediaForShotPack,
   mergePreservedSceneMediaUrls,
   stripFilmScenes3DMediaFields,
   uploadBeatSnapBundleToVault,
@@ -22,7 +23,10 @@ import {
   createDefaultWhereStarlightFallsScenes,
   createInitialNorthBarnMultiStudioState,
 } from './northBarnStudioStore';
-import { normalizeShotPackToV3 } from './shotPackV3';
+import {
+  buildNorthBarnShotPackBundleV3,
+  normalizeShotPackToV3,
+} from './shotPackV3';
 import {
   MAX_ROOM_EXTRA_BYTES,
   RoomExtraValidationError,
@@ -303,6 +307,38 @@ test('hydrateSceneMediaForShotPack hydrates disk-backed URLs on demand and passe
     `Expected hydrated Shot Pack v3 to pass taskGuard receipt validation, got: ${receipt.reason}`
   );
 
+  // Multi-scene bundle hydration (Stage 5 & Stage 7 full bundle exports)
+  const twoDiskScenes = [
+    diskBackedScene,
+    {
+      ...filmRoom.filmScenes[1]!,
+      start3DSnapUrl: startUrl,
+      end3DSnapUrl: endUrl,
+      aov3DSnapUrl: aovUrl,
+      controlVideoDataUrl: videoUrl,
+    },
+  ];
+  const hydratedBundleScenes = await hydrateScenesMediaForShotPack(
+    twoDiskScenes,
+    mockFetch
+  );
+  const bundle = buildNorthBarnShotPackBundleV3({
+    projectId: filmRoom.activeProjectId,
+    projectTitle: filmRoom.projectTitle,
+    shotPacks: hydratedBundleScenes.map((sc) =>
+      buildRunPodAntigravityShotPack(filmRoom, sc)
+    ),
+  });
+  assert.equal(bundle.shotPacks.length, 2);
+  for (const sp of bundle.shotPacks) {
+    const spReceipt = verifyShotPackArtifactReceipt(sp);
+    assert.equal(
+      spReceipt.valid,
+      true,
+      `Expected hydrated bundle Shot Pack to pass taskGuard receipt validation, got: ${spReceipt.reason}`
+    );
+  }
+
   // Missing disk file fails closed during hydration
   await assert.rejects(
     () =>
@@ -426,4 +462,12 @@ test('regression guard: TeaRide3DStageCards and FilmStudioWorkspace never store 
     /mergePreservedSceneMediaUrls\(\s*pendingAiEdit\.afterScenes,\s*room\.filmScenes\s*\)/
   );
   assert.match(workspaceSrc, /hydrateSceneMediaForShotPack\(scene\)/);
+  assert.match(
+    workspaceSrc,
+    /hydrateScenesMediaForShotPack\(\s*room\.filmScenes\s*\)/
+  );
+  assert.doesNotMatch(
+    workspaceSrc,
+    /room\.filmScenes\.map\(\(sc\)\s*=>\s*buildRunPodAntigravityShotPack/
+  );
 });

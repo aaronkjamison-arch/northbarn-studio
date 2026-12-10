@@ -111,6 +111,7 @@ import {
   MediaValidationError,
   resolveControlVideoFilePath,
   resolveProjectAudioFilePath,
+  resolveProjectMediaRootDir,
   resolveVaultImageFilePath,
   resolveVaultImageRootDir,
   saveUploadedControlVideo,
@@ -2513,7 +2514,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   // =========================================================================
   // REAL DISK AUDIO & 4-STEM MEDIA ROUTES (Zero Fake Fallbacks)
   // =========================================================================
-  const mediaRootDir = path.resolve(__dirname, 'data', 'media');
+  const mediaRootDir = resolveProjectMediaRootDir(sqliteStore.dbPath);
 
   app.get('/api/media/:projectId/manifest', async (req, res) => {
     try {

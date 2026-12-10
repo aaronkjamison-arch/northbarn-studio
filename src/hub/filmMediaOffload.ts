@@ -428,3 +428,17 @@ export async function hydrateSceneMediaForShotPack(
       : {}),
   };
 }
+
+/**
+ * Hydrates all scenes' disk-backed 3D snapshot and control-video URLs into
+ * portable base64 `data:` URLs on demand before building a multi-scene
+ * `northbarn.shotpack_bundle.v3` export.
+ */
+export async function hydrateScenesMediaForShotPack(
+  scenes: readonly FilmSceneBlockCard[],
+  fetchImpl: typeof fetch = fetch
+): Promise<FilmSceneBlockCard[]> {
+  return Promise.all(
+    scenes.map((scene) => hydrateSceneMediaForShotPack(scene, fetchImpl))
+  );
+}
