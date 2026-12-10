@@ -228,6 +228,21 @@ function formatTimecode(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function formatMasterStreamUrl(
+  master: StitchedMasterReceipt,
+  options?: { download?: boolean }
+): string {
+  const params = new URLSearchParams();
+  if (master.stitchedAtIso) {
+    params.set('v', master.stitchedAtIso);
+  }
+  if (options?.download) {
+    params.set('download', '1');
+  }
+  const qs = params.toString();
+  return qs ? `${master.url}?${qs}` : master.url;
+}
+
 function downloadJsonFile(fileName: string, payload: unknown) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json',
@@ -547,10 +562,8 @@ export function FilmStudioWorkspace({
     normalizeColorLook(room.filmColorLook)
   );
   useEffect(() => {
-    if (room.filmColorLook) {
-      setSelectedColorLook(normalizeColorLook(room.filmColorLook));
-    }
-  }, [room.filmColorLook]);
+    setSelectedColorLook(normalizeColorLook(room.filmColorLook));
+  }, [room.activeProjectId, room.filmColorLook]);
 
   // Stage 6 AI Creative Editor (Propose-then-Apply + 1-click Undo)
   const [aiEditDirection, setAiEditDirection] = useState('');
@@ -581,6 +594,25 @@ export function FilmStudioWorkspace({
   >(null);
   const [stitchStatusMsg, setStitchStatusMsg] = useState<string | null>(null);
   const [stitchErrorMsg, setStitchErrorMsg] = useState<string | null>(null);
+
+  // Clear project-scoped pending AI proposals, undo history, and transient stitch banners on project switch
+  const prevEditorProjectIdRef = useRef(room.activeProjectId);
+  useEffect(() => {
+    if (prevEditorProjectIdRef.current !== room.activeProjectId) {
+      prevEditorProjectIdRef.current = room.activeProjectId;
+      setPendingAiEdit(null);
+      setLastAiEditUndo(null);
+      setAiEditDirection('');
+      setAiEditStatusMsg(null);
+      setAiEditErrorMsg(null);
+      setStitchStatusMsg(null);
+      setStitchErrorMsg(null);
+      setStitchedMasters({
+        master16x9: room.stitchedMasters?.master16x9 ?? null,
+        master9x16: room.stitchedMasters?.master9x16 ?? null,
+      });
+    }
+  }, [room.activeProjectId, room.stitchedMasters]);
 
   useEffect(() => {
     if (room.activeStage !== 6 && room.activeStage !== 7) return;
@@ -2073,7 +2105,8 @@ export function FilmStudioWorkspace({
                       <div className="px-3 py-1.5 rounded-lg bg-[#09090B]/85 backdrop-blur-md border border-[#252530] flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
                         <span className="text-xs font-semibold text-[#F4F4F5]">
-                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}/12 ·{' '}
+                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}/
+                          {room.filmScenes.length} ·{' '}
                           {lockedStylePack?.title ?? 'Mythic Oil & Chiaroscuro'}
                         </span>
                       </div>
@@ -2240,7 +2273,8 @@ export function FilmStudioWorkspace({
                 <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
-                      12-Scene Chronological Story Reel (4 Acts · 0:00 → 3:00)
+                      {room.filmScenes.length}-Scene Chronological Story Reel (0:00 →{' '}
+                      {formatTimecode(displayDurationSec)})
                     </strong>
                     <span className="text-[11px] text-[var(--color-accent-sky-ink)] font-semibold tabular-nums">
                       Click any beat to jump playhead
@@ -3617,12 +3651,12 @@ export function FilmStudioWorkspace({
                     bundle
                   );
                   setStage5Notice(
-                    'Downloaded complete 12-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.'
+                    `Downloaded complete ${room.filmScenes.length}-Scene Shot Pack bundle (northbarn.shotpack_bundle.v3 · where-starlight-falls-all-12-shotpacks.json) for RunPod or Antigravity.`
                   );
                 }}
                 className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
               >
-                ⬇ Export All 12 Shot Packs (.JSON)
+                ⬇ Export All {room.filmScenes.length} Shot Packs (.JSON)
               </button>
               {onOpenRunpodGpu && (
                 <button
@@ -4014,9 +4048,18 @@ export function FilmStudioWorkspace({
                 (p) => p.id === sc.id
               );
               const hasTimingChange =
-                pendingMatch &&
-                (Math.abs(pendingMatch.startSec - sc.startSec) >= 0.01 ||
-                  Math.abs(pendingMatch.endSec - sc.endSec) >= 0.01);
+                Boolean(pendingMatch) &&
+                (Math.abs((pendingMatch?.startSec ?? 0) - sc.startSec) >= 0.01 ||
+                  Math.abs((pendingMatch?.endSec ?? 0) - sc.endSec) >= 0.01);
+              const pendingTakeLabel =
+                pendingMatch?.takes?.find(
+                  (t) => t.id === pendingMatch.activeTakeId
+                )?.label ?? 'Take 1';
+              const hasTakeChange =
+                Boolean(pendingMatch) && pendingTakeLabel !== activeTakeLabel;
+              const hasReorderChange =
+                Boolean(pendingMatch) &&
+                pendingMatch?.beatNumber !== sc.beatNumber;
 
               return (
                 <div
@@ -4033,6 +4076,16 @@ export function FilmStudioWorkspace({
                         <span className="px-2 py-0.5 rounded bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-[11px] font-mono text-[var(--color-accent-sky-ink)] tabular-nums">
                           Proposed: {formatTimecode(pendingMatch.startSec)}–
                           {formatTimecode(pendingMatch.endSec)}
+                        </span>
+                      )}
+                      {hasTakeChange && (
+                        <span className="px-2 py-0.5 rounded bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-[11px] font-mono text-[var(--color-accent-sky-ink)]">
+                          Proposed: {pendingTakeLabel}
+                        </span>
+                      )}
+                      {hasReorderChange && pendingMatch && (
+                        <span className="px-2 py-0.5 rounded bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-[11px] font-mono text-[var(--color-accent-sky-ink)] tabular-nums">
+                          Proposed: Beat {pendingMatch.beatNumber}
                         </span>
                       )}
                       <span className="px-2 py-0.5 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
@@ -4192,7 +4245,9 @@ export function FilmStudioWorkspace({
                   </strong>
                   {stitchedMasters.master16x9 ? (
                     <a
-                      href={`${stitchedMasters.master16x9.url}?download=1`}
+                      href={formatMasterStreamUrl(stitchedMasters.master16x9, {
+                        download: true,
+                      })}
                       download={stitchedMasters.master16x9.fileName}
                       className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
@@ -4207,7 +4262,7 @@ export function FilmStudioWorkspace({
                 {stitchedMasters.master16x9 ? (
                   <video
                     controls
-                    src={stitchedMasters.master16x9.url}
+                    src={formatMasterStreamUrl(stitchedMasters.master16x9)}
                     className="w-full aspect-video rounded-lg bg-black border border-[var(--border-hairline)]"
                   />
                 ) : (
@@ -4226,7 +4281,9 @@ export function FilmStudioWorkspace({
                   </strong>
                   {stitchedMasters.master9x16 ? (
                     <a
-                      href={`${stitchedMasters.master9x16.url}?download=1`}
+                      href={formatMasterStreamUrl(stitchedMasters.master9x16, {
+                        download: true,
+                      })}
                       download={stitchedMasters.master9x16.fileName}
                       className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
@@ -4241,7 +4298,7 @@ export function FilmStudioWorkspace({
                 {stitchedMasters.master9x16 ? (
                   <video
                     controls
-                    src={stitchedMasters.master9x16.url}
+                    src={formatMasterStreamUrl(stitchedMasters.master9x16)}
                     className="w-full max-w-[200px] mx-auto aspect-[9/16] rounded-lg bg-black border border-[var(--border-hairline)]"
                   />
                 ) : (
@@ -4351,7 +4408,9 @@ export function FilmStudioWorkspace({
                   </span>
                   {stitchedMasters.master16x9 && (
                     <a
-                      href={`${stitchedMasters.master16x9.url}?download=1`}
+                      href={formatMasterStreamUrl(stitchedMasters.master16x9, {
+                        download: true,
+                      })}
                       download={stitchedMasters.master16x9.fileName}
                       className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
@@ -4364,7 +4423,7 @@ export function FilmStudioWorkspace({
                 {stitchedMasters.master16x9 ? (
                   <video
                     controls
-                    src={stitchedMasters.master16x9.url}
+                    src={formatMasterStreamUrl(stitchedMasters.master16x9)}
                     className="w-full h-full object-contain bg-black"
                   />
                 ) : (
@@ -4410,7 +4469,7 @@ export function FilmStudioWorkspace({
                 {stitchedMasters.master9x16 ? (
                   <video
                     controls
-                    src={stitchedMasters.master9x16.url}
+                    src={formatMasterStreamUrl(stitchedMasters.master9x16)}
                     className="w-full h-full object-contain bg-black"
                   />
                 ) : (
@@ -4445,7 +4504,9 @@ export function FilmStudioWorkspace({
               </div>
               {stitchedMasters.master9x16 && (
                 <a
-                  href={`${stitchedMasters.master9x16.url}?download=1`}
+                  href={formatMasterStreamUrl(stitchedMasters.master9x16, {
+                    download: true,
+                  })}
                   download={stitchedMasters.master9x16.fileName}
                   className="min-h-[44px] px-3.5 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >

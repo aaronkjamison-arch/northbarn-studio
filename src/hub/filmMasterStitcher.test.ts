@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  execFileSync,
   spawn,
   type ChildProcess,
   type ChildProcessWithoutNullStreams,
@@ -93,6 +94,10 @@ test('buildFfmpegStitchArgs produces explicit safe argument arrays with Ruskin <
     outputAbsPath: '/tmp/master-16x9.mp4',
   });
   assert.ok(args16.includes('1920:1080') || args16.some((a) => a.includes('scale=1920:1080')));
+  assert.ok(
+    args16.some((a) => a.includes('tpad=stop_mode=clone:stop_duration=5,trim=duration=5')),
+    'FFmpeg filter must tpad+trim each clip to exact beat duration so extended beats never desync audio cuts'
+  );
   assert.ok(args16.includes('/tmp/song.mp3'));
   assert.ok(args16.includes('aac'));
   assert.equal(args16[args16.length - 1], '/tmp/master-16x9.mp4');
@@ -220,10 +225,176 @@ test('stitchFilmMasterMp4 succeeds atomically with confined output path when ffm
     assert.equal(receipt.clipCount, 2);
     assert.equal(receipt.sizeBytes, Buffer.byteLength('STITCHED-MP4-CONTENT'));
     assert.ok(fs.existsSync(path.join(projDir, 'master-9x16.mp4')));
+
+    // Aspect-aware take resolution: 9:16 stitch prefers native 9:16 clip over a 16:9 active take
+    fs.writeFileSync(path.join(projDir, 'take1-wide.mp4'), Buffer.from('wide16x9'));
+    let chosenBeat1Input = '';
+    const captureInputsSpawn: FfmpegSpawnFn = (_cmd, args, _opts) => {
+      const firstInputIdx = args.indexOf('-i');
+      chosenBeat1Input = firstInputIdx >= 0 ? (args[firstInputIdx + 1] ?? '') : '';
+      const outPath = args[args.length - 1]!;
+      fs.writeFileSync(outPath, Buffer.from('STITCHED-9X16-NATIVE'));
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => emitter.emit('close', 0));
+      return emitter;
+    };
+    const scenesWith16x9Take = makeTwoTestScenes().map((sc, idx) =>
+      idx === 0
+        ? {
+            ...sc,
+            takes: [
+              {
+                id: 'take-1',
+                label: 'Take 1',
+                videoFileName: 'take1-wide.mp4',
+                aspect: '16:9' as const,
+              },
+            ],
+            activeTakeId: 'take-1',
+          }
+        : sc
+    );
+    await stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_ok_stitch',
+      aspect: '9:16',
+      scenes: scenesWith16x9Take,
+      spawnFn: captureInputsSpawn,
+    });
+    assert.ok(
+      chosenBeat1Input.endsWith('beat-01-9x16.webm'),
+      `Expected 9:16 stitch to prefer native beat-01-9x16.webm over 16:9 take, got ${chosenBeat1Input}`
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+function hasLocalFfmpegAndFfprobe(): boolean {
+  try {
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+    execFileSync('ffprobe', ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test(
+  'real local FFmpeg end-to-end stitch produces frame-accurate duration when a clip is extended past source length',
+  { skip: !hasLocalFfmpegAndFfprobe() && 'ffmpeg/ffprobe not installed on host' },
+  async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-real-ffmpeg-'));
+    try {
+      const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+      const projDir = resolveProjectMediaDir(dbPath, 'prj_real_ffmpeg');
+      fs.mkdirSync(projDir, { recursive: true });
+
+      // 1.2s source clips stitched across 2.5s + 1.5s = 4.0s beat timeline + 4.0s audio
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=white:s=320x180:r=24:d=1.2',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          path.join(projDir, 'beat-01-16x9.mp4'),
+        ],
+        { stdio: 'pipe' }
+      );
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=navy:s=320x180:r=24:d=1.8',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          path.join(projDir, 'beat-02-16x9.mp4'),
+        ],
+        { stdio: 'pipe' }
+      );
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:duration=4.0',
+          path.join(projDir, 'master.wav'),
+        ],
+        { stdio: 'pipe' }
+      );
+
+      const scenes = makeTwoTestScenes().map((sc, i) => ({
+        ...sc,
+        startSec: i === 0 ? 0 : 2.5,
+        endSec: i === 0 ? 2.5 : 4.0,
+      }));
+
+      const receipt = await stitchFilmMasterMp4({
+        dbPath,
+        projectId: 'prj_real_ffmpeg',
+        aspect: '16:9',
+        scenes,
+      });
+      assert.equal(receipt.durationSec, 4);
+
+      const probeJson = JSON.parse(
+        execFileSync(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-show_entries',
+            'format=duration:stream=codec_name,width,height,nb_frames',
+            '-of',
+            'json',
+            path.join(projDir, 'master-16x9.mp4'),
+          ],
+          { encoding: 'utf8' }
+        )
+      ) as {
+        streams: Array<{
+          codec_name: string;
+          width?: number;
+          height?: number;
+          nb_frames?: string;
+        }>;
+        format: { duration: string };
+      };
+
+      const vStream = probeJson.streams.find((s) => s.codec_name === 'h264');
+      const aStream = probeJson.streams.find((s) => s.codec_name === 'aac');
+      assert.ok(vStream, 'Expected H.264 video stream');
+      assert.ok(aStream, 'Expected AAC audio stream');
+      assert.equal(vStream.width, 1920);
+      assert.equal(vStream.height, 1080);
+      assert.equal(Number(vStream.nb_frames), 96, 'Expected exact 96 frames (4.0s @ 24fps)');
+      assert.ok(
+        Math.abs(Number(probeJson.format.duration) - 4.0) < 0.1,
+        `Expected 4.0s output duration, got ${probeJson.format.duration}`
+      );
+    } finally {
+      fs.rmSync(tmpDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
+  }
+);
 
 async function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -310,6 +481,27 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
     assert.equal(editData.ok, true);
     assert.equal(editData.proposal.afterScenes[0]?.activeTakeId, 'take-2');
 
+    // 1b. POST /api/jarvis/edit-timeline fails closed (400) on unknown ops and malformed scenes
+    const badOpsRes = await fetch(`${baseUrl}/api/jarvis/edit-timeline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scenes,
+        ops: [{ op: 'nonexistent_op' }],
+      }),
+    });
+    assert.equal(badOpsRes.status, 400);
+
+    const badScenesRes = await fetch(`${baseUrl}/api/jarvis/edit-timeline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        direction: 'Split clip 1',
+        scenes: [{ id: 'broken' }],
+      }),
+    });
+    assert.equal(badScenesRes.status, 400);
+
     // 2. POST /api/film/:projectId/stitch-master fails closed (422) when clips are missing
     const stitchRes = await fetch(
       `${baseUrl}/api/film/prj_http_demo/stitch-master`,
@@ -345,8 +537,32 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
     );
     assert.equal(await rangeRes.text(), '456789ABCD');
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // already exited
+          }
+        }, 3000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    }
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });

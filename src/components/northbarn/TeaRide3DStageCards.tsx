@@ -213,7 +213,7 @@ function TeaRideBeatJumpStrip({
   return (
     <div
       role="group"
-      aria-label="Jump 3D Stage to Beat 1 through 12"
+      aria-label={`Jump 3D Stage to Beat 1 through ${filmScenes.length}`}
       className="flex flex-wrap items-center gap-1"
     >
       {filmScenes.map((sc) => {
@@ -340,6 +340,8 @@ export function TeaRide3DStageCards({
   const [busyControlVideoBeat, setBusyControlVideoBeat] = useState<
     number | null
   >(null);
+  const [busyControlVideoAspect, setBusyControlVideoAspect] =
+    useState<CaptureAspect | null>(null);
   const [controlVideoPct, setControlVideoPct] = useState<number>(0);
 
   const [snapsByBeat, setSnapsByBeat] = useState<
@@ -511,6 +513,7 @@ export function TeaRide3DStageCards({
     const ctrl = controllerRef.current;
     if (!ctrl || busyControlVideoBeat !== null) return;
     setBusyControlVideoBeat(scene.beatNumber);
+    setBusyControlVideoAspect(aspect);
     setControlVideoPct(0);
     setStatusBanner(
       aspect === '9:16'
@@ -575,6 +578,7 @@ export function TeaRide3DStageCards({
       );
     } finally {
       setBusyControlVideoBeat(null);
+      setBusyControlVideoAspect(null);
       setControlVideoPct(0);
     }
   };
@@ -802,7 +806,7 @@ export function TeaRide3DStageCards({
               onClick={bakeAllTwelveBeats}
               className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-bold text-[#F4F4F5]"
             >
-              Re-Snap All 12 Beats (3D)
+              Re-Snap All {room.filmScenes.length} Beats (3D)
             </button>
             {onOpenRunpodGpu && (
               <button
@@ -900,11 +904,20 @@ export function TeaRide3DStageCards({
         {room.filmScenes.map((scene) => {
           const isCriticBusy = busyCriticBeat === scene.beatNumber;
           const isDispatchBusy = busyDispatchBeat === scene.beatNumber;
-          const isVideoBusy = busyControlVideoBeat === scene.beatNumber;
+          const isVideoBusy16x9 =
+            busyControlVideoBeat === scene.beatNumber &&
+            busyControlVideoAspect !== '9:16';
+          const isVideoBusy9x16 =
+            busyControlVideoBeat === scene.beatNumber &&
+            busyControlVideoAspect === '9:16';
           const snapBundle = snapsByBeat[scene.beatNumber];
           const snap9x16Bundle = snaps9x16ByBeat[scene.beatNumber];
           const recordedVideo = videosByBeat[scene.beatNumber];
           const recordedVideo9x16 = videos9x16ByBeat[scene.beatNumber];
+          const aovFrames16x9 =
+            recordedVideo?.frameCount ?? scene.controlVideoFrameCount;
+          const aovFrames9x16 =
+            recordedVideo9x16?.frameCount ?? scene.controlVideoFrameCount9x16;
 
           const startUrl = snapBundle?.start3DSnapUrl ?? scene.start3DSnapUrl;
           const endUrl = snapBundle?.end3DSnapUrl ?? scene.end3DSnapUrl;
@@ -1014,10 +1027,10 @@ export function TeaRide3DStageCards({
                       }
                       className="min-h-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
-                      {isVideoBusy
-                        ? `Recording AOV ${controlVideoPct}%`
-                        : recordedVideo
-                          ? `✓ 16:9 AOV (${recordedVideo.frameCount}f)`
+                      {isVideoBusy16x9
+                        ? `Recording 16:9 AOV ${controlVideoPct}%`
+                        : aovFrames16x9
+                          ? `✓ 16:9 AOV (${aovFrames16x9}f)`
                           : '● Record 16:9 AOV'}
                     </button>
                     <button
@@ -1028,9 +1041,11 @@ export function TeaRide3DStageCards({
                       }
                       className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
-                      {recordedVideo9x16
-                        ? `✓ 9:16 AOV (${recordedVideo9x16.frameCount}f)`
-                        : '● Record 9:16 AOV'}
+                      {isVideoBusy9x16
+                        ? `Recording 9:16 AOV ${controlVideoPct}%`
+                        : aovFrames9x16
+                          ? `✓ 9:16 AOV (${aovFrames9x16}f)`
+                          : '● Record 9:16 AOV'}
                     </button>
                     {recordedVideo && (
                       <a

@@ -1929,6 +1929,9 @@ export function selectStudioProjectPreset(
     appOfflineReady: studioId === 'app' ? false : room.appOfflineReady,
     songLabel: preset.songLabel ?? room.songLabel,
     bpm: preset.bpm ?? room.bpm,
+    ...(studioId === 'film' && preset.id !== room.activeProjectId
+      ? { stitchedMasters: undefined, filmColorLook: undefined }
+      : {}),
     historyLog: [historyEntry, ...room.historyLog],
   };
   const nextRoom =

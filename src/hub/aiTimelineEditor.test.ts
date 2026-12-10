@@ -10,9 +10,12 @@ import {
   createAiTimelineUndoSnapshot,
   getBeatDurationSec,
   normalizeContiguousBeatTimeline,
+  parseAiTimelineEditOps,
+  parseTimelineScenesInput,
   restoreAiTimelineUndoSnapshot,
   type StemEnvelopeMap,
 } from './aiTimelineEditor';
+import { DomainValidationError } from './studioValidators';
 import {
   createDefaultWhereStarlightFallsScenes,
   type FilmSceneBlockCard,
@@ -221,4 +224,63 @@ test('plain-English direction compiler, Propose-then-Apply immutability, and 1-c
   const restored = restoreAiTimelineUndoSnapshot(undoSnap);
   assert.deepEqual(restored.scenes, original);
   assert.equal(restored.colorLook, DEFAULT_FILM_COLOR_LOOK);
+
+  // Natural phrasings ("Hold clip 5 longer", "Make clip 3 shorter", "Hold the ending longer", "Swap beat 3 and 5")
+  const opsHoldMid = compileDirectionToAiEditOps('Hold clip 5 longer', original);
+  assert.deepEqual(opsHoldMid[0], {
+    op: 'nudge_cut_beats',
+    beatNumber: 5,
+    deltaBeats: 2,
+    edge: 'end',
+  });
+
+  const opsShortenMid = compileDirectionToAiEditOps(
+    'Make clip 3 shorter',
+    original
+  );
+  assert.deepEqual(opsShortenMid[0], {
+    op: 'nudge_cut_beats',
+    beatNumber: 3,
+    deltaBeats: -2,
+    edge: 'end',
+  });
+
+  const opsHoldEnd = compileDirectionToAiEditOps(
+    'Hold longer on the ending',
+    original
+  );
+  assert.deepEqual(opsHoldEnd[0], {
+    op: 'nudge_cut_beats',
+    beatNumber: 12,
+    deltaBeats: -4,
+    edge: 'start',
+  });
+
+  const opsSwap = compileDirectionToAiEditOps('Swap beat 3 and 5', original);
+  assert.deepEqual(opsSwap[0], {
+    op: 'reorder_clips',
+    fromBeatNumber: 3,
+    toBeatNumber: 5,
+    swap: true,
+  });
+  const swapRes = applyAiTimelineEditOps({
+    scenes: original,
+    durationSec: 180,
+    bpm: 120,
+    ops: opsSwap,
+  });
+  assert.equal(swapRes.scenes[2]!.title, original[4]!.title);
+  assert.equal(swapRes.scenes[4]!.title, original[2]!.title);
+  assert.equal(swapRes.scenes[3]!.title, original[3]!.title);
+
+  // Fail-closed validators reject malformed scenes and unknown ops with DomainValidationError(400)
+  assert.throws(() => parseTimelineScenesInput([]), DomainValidationError);
+  assert.throws(
+    () => parseTimelineScenesInput([{ id: 'x', beatNumber: 1 }]),
+    DomainValidationError
+  );
+  assert.throws(
+    () => parseAiTimelineEditOps([{ op: 'invented_op' }]),
+    DomainValidationError
+  );
 });

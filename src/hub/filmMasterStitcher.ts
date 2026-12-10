@@ -15,7 +15,11 @@ import {
   normalizeColorLook,
   type ValidFilmColorLook,
 } from './aiTimelineEditor';
-import { parseMasterAspect, type ValidMasterAspect } from './studioValidators';
+import {
+  MAX_BEAT_NUMBER,
+  parseMasterAspect,
+  type ValidMasterAspect,
+} from './studioValidators';
 
 export const ALLOWED_STITCH_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm']);
 export const ALLOWED_MASTER_FILENAMES = new Set([
@@ -184,7 +188,7 @@ export function buildFfmpegStitchArgs(params: {
     const dur = Math.max(1.0, Number(clips[i]!.durationSec.toFixed(3)));
     const label = `v${i}`;
     filterParts.push(
-      `[${i}:v]trim=duration=${dur},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=24[${label}]`
+      `[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=${dur},trim=duration=${dur},setpts=PTS-STARTPTS[${label}]`
     );
     concatInputs.push(`[${label}]`);
   }
@@ -251,34 +255,72 @@ function getCandidateClipFileNames(
     }
   };
 
-  // 1. Active take explicit file
-  if (scene.activeTakeId && Array.isArray(scene.takes)) {
-    const activeTake = scene.takes.find((t) => t.id === scene.activeTakeId);
-    if (activeTake?.videoFileName) {
-      pushIfString(activeTake.videoFileName);
-    }
+  const activeTake =
+    scene.activeTakeId && Array.isArray(scene.takes)
+      ? scene.takes.find((t) => t && t.id === scene.activeTakeId)
+      : undefined;
+
+  // 1. Active take explicit file when aspect matches (or take is aspect-neutral)
+  if (
+    activeTake?.videoFileName &&
+    (!activeTake.aspect || activeTake.aspect === aspect)
+  ) {
+    pushIfString(activeTake.videoFileName);
   }
 
-  // 2. Aspect-specific rendered clip file
-  if (aspect === '9:16') {
-    pushIfString(scene.renderedClipFile9x16);
-    pushIfString(scene.renderedClipFile16x9);
-  } else {
-    pushIfString(scene.renderedClipFile16x9);
-    pushIfString(scene.renderedClipFile9x16);
-  }
-
-  // 3. Deterministic disk conventions inside <dirname(active DB)>/media/<projectId>/
+  // 2. Native aspect-specific rendered clip file and disk conventions
   const padded = String(scene.beatNumber).padStart(2, '0');
   const aspectTag = aspect === '9:16' ? '9x16' : '16x9';
+  const fallbackAspectTag = aspect === '9:16' ? '16x9' : '9x16';
+
+  if (aspect === '9:16') {
+    pushIfString(scene.renderedClipFile9x16);
+  } else {
+    pushIfString(scene.renderedClipFile16x9);
+  }
   candidates.push(
     `beat-${padded}-${aspectTag}.mp4`,
-    `beat-${padded}-${aspectTag}.webm`,
+    `beat-${padded}-${aspectTag}.webm`
+  );
+
+  // 3. Cross-aspect / generic fallbacks if no native aspect clip is present on disk
+  if (activeTake?.videoFileName && activeTake.aspect && activeTake.aspect !== aspect) {
+    pushIfString(activeTake.videoFileName);
+  }
+  if (aspect === '9:16') {
+    pushIfString(scene.renderedClipFile16x9);
+  } else {
+    pushIfString(scene.renderedClipFile9x16);
+  }
+  candidates.push(
     `beat-${padded}.mp4`,
-    `beat-${padded}.webm`
+    `beat-${padded}.webm`,
+    `beat-${padded}-${fallbackAspectTag}.mp4`,
+    `beat-${padded}-${fallbackAspectTag}.webm`
   );
 
   return [...new Set(candidates)];
+}
+
+async function renameWithWindowsRetry(
+  fromPath: string,
+  toPath: string,
+  maxAttempts = 6
+): Promise<void> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await fs.rename(fromPath, toPath);
+      return;
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const retryable =
+        code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      if (!retryable || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 25 * attempt));
+    }
+  }
 }
 
 export async function resolveTimelineClipFiles(params: {
@@ -450,6 +492,34 @@ export async function stitchFilmMasterMp4(params: {
       422
     );
   }
+  if (params.scenes.length > MAX_BEAT_NUMBER) {
+    throw new FilmStitchError(
+      `Cannot stitch master video: timeline exceeds maximum ${MAX_BEAT_NUMBER} clips.`,
+      400
+    );
+  }
+  for (let i = 0; i < params.scenes.length; i += 1) {
+    const sc = params.scenes[i];
+    if (
+      !sc ||
+      typeof sc !== 'object' ||
+      Array.isArray(sc) ||
+      typeof sc.beatNumber !== 'number' ||
+      !Number.isInteger(sc.beatNumber) ||
+      sc.beatNumber < 1 ||
+      sc.beatNumber > MAX_BEAT_NUMBER ||
+      typeof sc.startSec !== 'number' ||
+      !Number.isFinite(sc.startSec) ||
+      typeof sc.endSec !== 'number' ||
+      !Number.isFinite(sc.endSec) ||
+      sc.endSec <= sc.startSec
+    ) {
+      throw new FilmStitchError(
+        `Invalid scene entry at index ${i}: expected finite startSec < endSec and integer beatNumber in 1..${MAX_BEAT_NUMBER}.`,
+        400
+      );
+    }
+  }
 
   const colorLook = normalizeColorLook(params.colorLook);
   const mediaRootDir = resolveProjectMediaRootDir(params.dbPath);
@@ -518,7 +588,8 @@ export async function stitchFilmMasterMp4(params: {
       );
     }
 
-    await fs.rename(tmpOutputPath, finalOutputPath);
+    await fs.mkdir(projectDir, { recursive: true });
+    await renameWithWindowsRetry(tmpOutputPath, finalOutputPath);
 
     const totalDurationSec = Number(
       clips.reduce((acc, c) => acc + c.durationSec, 0).toFixed(2)

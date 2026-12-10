@@ -66,6 +66,7 @@ import {
 } from './src/hub/sqliteHubDb';
 import {
   DomainValidationError,
+  MAX_BEAT_NUMBER,
   parseBeatNumber,
   parseCloudGpuCardId,
   parseCloudGpuFolderType,
@@ -77,6 +78,8 @@ import {
 } from './src/hub/studioValidators';
 import {
   buildAiTimelineEditProposal,
+  parseAiTimelineEditOps,
+  parseTimelineScenesInput,
   type AiTimelineEditOp,
   type StemEnvelopeMap,
 } from './src/hub/aiTimelineEditor';
@@ -1772,7 +1775,7 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
       const scenePatch =
         cleanScope === 'film' &&
         rawBeatNum >= 1 &&
-        rawBeatNum <= 12 &&
+        rawBeatNum <= MAX_BEAT_NUMBER &&
         String(parsed.sceneDirectorPrompt || '').trim().length > 0
           ? {
               beatNumber: rawBeatNum,
@@ -2445,23 +2448,20 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         ops?: unknown;
       };
 
-      if (!Array.isArray(body.scenes) || body.scenes.length === 0) {
-        res.status(400).json({
-          error: 'Timeline scenes array is required and must be non-empty.',
-        });
-        return;
-      }
+      const scenes = parseTimelineScenesInput(body.scenes, 'scenes');
 
       const direction =
         typeof body.direction === 'string' ? body.direction.trim().slice(0, 600) : '';
-      const rawOps = Array.isArray(body.ops)
-        ? (body.ops as AiTimelineEditOp[])
-        : undefined;
+      let parsedOps: AiTimelineEditOp[] | undefined;
+      if (body.ops !== undefined) {
+        parsedOps = parseAiTimelineEditOps(body.ops, 'ops');
+      }
 
-      if (!direction && (!rawOps || rawOps.length === 0)) {
+      if (!direction && (!parsedOps || parsedOps.length === 0)) {
         res.status(400).json({
           error:
             'Provide either a plain-English editing direction or explicit AI edit operations.',
+          field: 'direction',
         });
         return;
       }
@@ -2486,7 +2486,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
 
       const proposal = buildAiTimelineEditProposal({
         direction,
-        scenes: body.scenes,
+        scenes,
         durationSec,
         bpm,
         currentColorLook:
@@ -2494,18 +2494,20 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
             ? body.currentColorLook
             : undefined,
         stemEnvelopes,
-        ops: rawOps,
+        ops: parsedOps,
       });
 
       res.json({ ok: true, proposal });
     } catch (err: unknown) {
-      const status =
-        err instanceof DomainValidationError ? err.statusCode : 500;
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
           : 'Failed to build AI timeline edit proposal.';
-      res.status(status).json({ error: msg });
+      res.status(500).json({ error: msg });
     }
   });
 
@@ -2543,12 +2545,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         });
         return;
       }
+      const scenes = parseTimelineScenesInput(body.scenes, 'scenes');
 
       const master = await stitchFilmMasterMp4({
         dbPath: sqliteStore.dbPath,
         projectId: req.params.projectId,
         aspect,
-        scenes: body.scenes,
+        scenes,
         colorLook:
           typeof body.colorLook === 'string' ? body.colorLook : undefined,
       });

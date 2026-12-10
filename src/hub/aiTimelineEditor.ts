@@ -1,6 +1,10 @@
 import type { FilmSceneBlockCard, FilmSceneTake } from './northBarnStudioStore';
 import type { StemLaneId } from './projectMediaStore';
-import { MAX_BEAT_NUMBER } from './studioValidators';
+import {
+  DomainValidationError,
+  MAX_BEAT_NUMBER,
+  parseBeatNumber,
+} from './studioValidators';
 
 export const MIN_CLIP_DURATION_SEC = 1.0;
 
@@ -47,11 +51,253 @@ export type AiTimelineEditOp =
       op: 'reorder_clips';
       fromBeatNumber: number;
       toBeatNumber: number;
+      swap?: boolean;
     }
   | {
       op: 'set_color_look';
       colorLook: string;
     };
+
+export const VALID_AI_TIMELINE_EDIT_OP_NAMES = [
+  'pace_to_song_energy',
+  'split_clip_at_beat',
+  'merge_adjacent_clips',
+  'nudge_cut_beats',
+  'select_clip_take',
+  'reorder_clips',
+  'set_color_look',
+] as const;
+
+export function parseTimelineScenesInput(
+  raw: unknown,
+  field = 'scenes'
+): FilmSceneBlockCard[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}: expected a non-empty array of timeline scenes.`
+    );
+  }
+  if (raw.length > MAX_BEAT_NUMBER) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}: timeline cannot exceed ${MAX_BEAT_NUMBER} clips (received ${raw.length}).`
+    );
+  }
+  return raw.map((item, idx) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new DomainValidationError(
+        `${field}[${idx}]`,
+        `Invalid ${field}[${idx}]: expected a scene object.`
+      );
+    }
+    const rec = item as Partial<FilmSceneBlockCard>;
+    if (typeof rec.id !== 'string' || !rec.id.trim()) {
+      throw new DomainValidationError(
+        `${field}[${idx}].id`,
+        `Invalid ${field}[${idx}].id: non-empty string id is required.`
+      );
+    }
+    if (typeof rec.title !== 'string' || !rec.title.trim()) {
+      throw new DomainValidationError(
+        `${field}[${idx}].title`,
+        `Invalid ${field}[${idx}].title: non-empty string title is required.`
+      );
+    }
+    parseBeatNumber(rec.beatNumber, `${field}[${idx}].beatNumber`);
+    if (
+      typeof rec.startSec !== 'number' ||
+      !Number.isFinite(rec.startSec) ||
+      rec.startSec < 0
+    ) {
+      throw new DomainValidationError(
+        `${field}[${idx}].startSec`,
+        `Invalid ${field}[${idx}].startSec: finite non-negative number is required.`
+      );
+    }
+    if (
+      typeof rec.endSec !== 'number' ||
+      !Number.isFinite(rec.endSec) ||
+      rec.endSec <= rec.startSec
+    ) {
+      throw new DomainValidationError(
+        `${field}[${idx}].endSec`,
+        `Invalid ${field}[${idx}].endSec: must be a finite number greater than startSec.`
+      );
+    }
+    return rec as FilmSceneBlockCard;
+  });
+}
+
+export function parseAiTimelineEditOps(
+  raw: unknown,
+  field = 'ops'
+): AiTimelineEditOp[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 32) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}: expected 1..32 AI timeline edit operations.`
+    );
+  }
+  return raw.map((item, idx) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new DomainValidationError(
+        `${field}[${idx}]`,
+        `Invalid ${field}[${idx}]: expected an operation object.`
+      );
+    }
+    const rec = item as Record<string, unknown>;
+    const opName = rec.op;
+    if (opName === 'pace_to_song_energy') {
+      if (
+        rec.intensity !== undefined &&
+        rec.intensity !== 'gentle' &&
+        rec.intensity !== 'balanced' &&
+        rec.intensity !== 'punchy'
+      ) {
+        throw new DomainValidationError(
+          `${field}[${idx}].intensity`,
+          `Invalid ${field}[${idx}].intensity. Allowed values: gentle, balanced, punchy.`,
+          { allowedValues: ['gentle', 'balanced', 'punchy'] }
+        );
+      }
+      return {
+        op: 'pace_to_song_energy',
+        ...(rec.intensity ? { intensity: rec.intensity } : {}),
+      };
+    }
+    if (opName === 'split_clip_at_beat') {
+      const beatNumber = parseBeatNumber(
+        rec.beatNumber,
+        `${field}[${idx}].beatNumber`
+      );
+      if (
+        rec.splitSec !== undefined &&
+        (typeof rec.splitSec !== 'number' ||
+          !Number.isFinite(rec.splitSec) ||
+          rec.splitSec < 0)
+      ) {
+        throw new DomainValidationError(
+          `${field}[${idx}].splitSec`,
+          `Invalid ${field}[${idx}].splitSec: must be a finite non-negative number.`
+        );
+      }
+      return {
+        op: 'split_clip_at_beat',
+        beatNumber,
+        ...(typeof rec.splitSec === 'number' ? { splitSec: rec.splitSec } : {}),
+      };
+    }
+    if (opName === 'merge_adjacent_clips') {
+      return {
+        op: 'merge_adjacent_clips',
+        beatNumber: parseBeatNumber(
+          rec.beatNumber,
+          `${field}[${idx}].beatNumber`
+        ),
+      };
+    }
+    if (opName === 'nudge_cut_beats') {
+      const beatNumber = parseBeatNumber(
+        rec.beatNumber,
+        `${field}[${idx}].beatNumber`
+      );
+      if (
+        typeof rec.deltaBeats !== 'number' ||
+        !Number.isFinite(rec.deltaBeats) ||
+        rec.deltaBeats < -64 ||
+        rec.deltaBeats > 64
+      ) {
+        throw new DomainValidationError(
+          `${field}[${idx}].deltaBeats`,
+          `Invalid ${field}[${idx}].deltaBeats: must be a finite number in [-64, 64].`
+        );
+      }
+      if (
+        rec.edge !== undefined &&
+        rec.edge !== 'end' &&
+        rec.edge !== 'start'
+      ) {
+        throw new DomainValidationError(
+          `${field}[${idx}].edge`,
+          `Invalid ${field}[${idx}].edge. Allowed values: end, start.`,
+          { allowedValues: ['end', 'start'] }
+        );
+      }
+      return {
+        op: 'nudge_cut_beats',
+        beatNumber,
+        deltaBeats: rec.deltaBeats,
+        ...(rec.edge ? { edge: rec.edge } : {}),
+      };
+    }
+    if (opName === 'select_clip_take') {
+      const beatNumber = parseBeatNumber(
+        rec.beatNumber,
+        `${field}[${idx}].beatNumber`
+      );
+      if (
+        rec.takeIndex !== undefined &&
+        (typeof rec.takeIndex !== 'number' ||
+          !Number.isInteger(rec.takeIndex) ||
+          rec.takeIndex < 1 ||
+          rec.takeIndex > 8)
+      ) {
+        throw new DomainValidationError(
+          `${field}[${idx}].takeIndex`,
+          `Invalid ${field}[${idx}].takeIndex: must be an integer in 1..8.`
+        );
+      }
+      if (rec.takeId !== undefined && typeof rec.takeId !== 'string') {
+        throw new DomainValidationError(
+          `${field}[${idx}].takeId`,
+          `Invalid ${field}[${idx}].takeId: must be a string.`
+        );
+      }
+      return {
+        op: 'select_clip_take',
+        beatNumber,
+        ...(typeof rec.takeIndex === 'number'
+          ? { takeIndex: rec.takeIndex }
+          : {}),
+        ...(typeof rec.takeId === 'string' && rec.takeId.trim()
+          ? { takeId: rec.takeId.trim() }
+          : {}),
+      };
+    }
+    if (opName === 'reorder_clips') {
+      return {
+        op: 'reorder_clips',
+        fromBeatNumber: parseBeatNumber(
+          rec.fromBeatNumber,
+          `${field}[${idx}].fromBeatNumber`
+        ),
+        toBeatNumber: parseBeatNumber(
+          rec.toBeatNumber,
+          `${field}[${idx}].toBeatNumber`
+        ),
+        ...(typeof rec.swap === 'boolean' ? { swap: rec.swap } : {}),
+      };
+    }
+    if (opName === 'set_color_look') {
+      if (typeof rec.colorLook !== 'string' || !rec.colorLook.trim()) {
+        throw new DomainValidationError(
+          `${field}[${idx}].colorLook`,
+          `Invalid ${field}[${idx}].colorLook: non-empty string is required.`
+        );
+      }
+      return {
+        op: 'set_color_look',
+        colorLook: rec.colorLook.trim(),
+      };
+    }
+    throw new DomainValidationError(
+      `${field}[${idx}].op`,
+      `Invalid ${field}[${idx}].op (${JSON.stringify(opName)}). Allowed values: ${VALID_AI_TIMELINE_EDIT_OP_NAMES.join(', ')}.`,
+      { allowedValues: VALID_AI_TIMELINE_EDIT_OP_NAMES }
+    );
+  });
+}
 
 export interface AiTimelineEditInput {
   scenes: FilmSceneBlockCard[];
@@ -629,14 +875,24 @@ export function applyAiTimelineEditOps(
         continue;
       }
       const next = scenes.map(cloneScene);
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved!);
+      const movedTitle = next[fromIdx]!.title;
+      const targetTitle = next[toIdx]!.title;
+      if (op.swap) {
+        const temp = next[fromIdx]!;
+        next[fromIdx] = next[toIdx]!;
+        next[toIdx] = temp;
+      } else {
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved!);
+      }
       scenes = normalizeContiguousBeatTimeline(next, totalDur, bpm, {
         snapInteriorCuts: true,
       });
       appliedOps.push(op);
       summaryLines.push(
-        `Reordered "${moved!.title}" from Beat ${op.fromBeatNumber} to Beat ${op.toBeatNumber} and re-locked contiguous cuts.`
+        op.swap
+          ? `Swapped Beat ${op.fromBeatNumber} ("${movedTitle}") and Beat ${op.toBeatNumber} ("${targetTitle}") and re-locked contiguous cuts.`
+          : `Reordered "${movedTitle}" from Beat ${op.fromBeatNumber} to Beat ${op.toBeatNumber} and re-locked contiguous cuts.`
       );
       continue;
     }
@@ -733,13 +989,14 @@ export function compileDirectionToAiEditOps(
 
   // 4. Reorder clips: "Move clip 4 to 2" / "Swap beat 3 and 5"
   const reorderMatch = lower.match(
-    /(?:move|reorder|swap)\s*(?:clip|beat|scene)?\s*(\d+)\s*(?:to|and|with)\s*(?:clip|beat|scene)?\s*(\d+)/
+    /\b(move|reorder|swap)\s*(?:clip|beat|scene)?\s*(\d+)\s*(?:to|and|with)\s*(?:clip|beat|scene)?\s*(\d+)/
   );
   if (reorderMatch) {
     ops.push({
       op: 'reorder_clips',
-      fromBeatNumber: Number(reorderMatch[1]),
-      toBeatNumber: Number(reorderMatch[2]),
+      fromBeatNumber: Number(reorderMatch[2]),
+      toBeatNumber: Number(reorderMatch[3]),
+      ...(reorderMatch[1] === 'swap' ? { swap: true } : {}),
     });
   }
 
@@ -757,7 +1014,7 @@ export function compileDirectionToAiEditOps(
       deltaBeats: isShorten ? -Math.abs(rawDelta) : Math.abs(rawDelta),
     });
   } else if (
-    /(?:hold\s+longer|extend|linger|slower)\s+(?:on\s+)?(?:the\s+)?(?:opening|intro|first)/.test(
+    /(?:hold\s+longer|extend|linger|slower)\s+(?:on\s+)?(?:the\s+)?(?:opening|intro|first)|(?:make|hold)\s+(?:the\s+)?(?:opening|intro|first)(?:\s+(?:scene|clip|beat))?\s+longer/.test(
       lower
     )
   ) {
@@ -767,10 +1024,25 @@ export function compileDirectionToAiEditOps(
       deltaBeats: 4,
       edge: 'end',
     });
+  } else if (
+    /(?:hold\s+longer|extend|linger)\s+(?:on\s+)?(?:the\s+)?(?:ending|outro|finale|last)|(?:make|hold)\s+(?:the\s+)?(?:ending|outro|finale|last)(?:\s+(?:scene|clip|beat))?\s+longer/.test(
+      lower
+    )
+  ) {
+    ops.push({
+      op: 'nudge_cut_beats',
+      beatNumber: scenes[scenes.length - 1]?.beatNumber ?? 1,
+      deltaBeats: -4,
+      edge: 'start',
+    });
   } else {
-    const genericHold = lower.match(
-      /(?:hold\s+longer|extend)\s+(?:on\s+)?(?:clip|beat|scene)\s*(\d+)/
-    );
+    const genericHold =
+      lower.match(
+        /(?:hold\s+longer|extend)\s+(?:on\s+)?(?:clip|beat|scene)\s*(\d+)/
+      ) ??
+      lower.match(
+        /(?:hold|make|keep)\s+(?:clip|beat|scene)\s*(\d+)\s+longer/
+      );
     if (genericHold) {
       ops.push({
         op: 'nudge_cut_beats',
@@ -779,9 +1051,13 @@ export function compileDirectionToAiEditOps(
         edge: 'end',
       });
     }
-    const genericShorten = lower.match(
-      /(?:shorten|trim|tighten)\s+(?:clip|beat|scene)\s*(\d+)/
-    );
+    const genericShorten =
+      lower.match(
+        /(?:shorten|trim|tighten)\s+(?:clip|beat|scene)\s*(\d+)/
+      ) ??
+      lower.match(
+        /(?:make|cut|trim)\s+(?:clip|beat|scene)\s*(\d+)\s+shorter/
+      );
     if (genericShorten) {
       ops.push({
         op: 'nudge_cut_beats',
