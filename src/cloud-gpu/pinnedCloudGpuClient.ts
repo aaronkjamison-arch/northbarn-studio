@@ -153,14 +153,33 @@ export interface PinnedCloudGpuResponse {
   arrayBuffer: () => Promise<ArrayBuffer>;
 }
 
+export interface PinnedCloudGpuStreamResponse {
+  ok: boolean;
+  status: number;
+  headers: Headers;
+  declaredLength: number | null;
+  stream: http.IncomingMessage;
+  abort: (reason?: Error) => void;
+  cleanup: () => void;
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
 
-export async function fetchPinnedCloudGpu(
+interface PreparedPinnedCloudGpuRequest {
+  isHttps: boolean;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  bodyBuffer: Buffer | null;
+  agent: http.Agent | https.Agent;
+  reqOptions: https.RequestOptions;
+}
+
+async function preparePinnedCloudGpuRequest(
   target: ResolvedCloudGpuTarget,
   pathAndQuery: string,
   options: PinnedCloudGpuFetchOptions = {}
-): Promise<PinnedCloudGpuResponse> {
+): Promise<PreparedPinnedCloudGpuRequest> {
   const url = new URL(pathAndQuery, target.normalizedOrigin);
   if (url.origin !== target.normalizedOrigin) {
     throw new Error('Outbound Cloud GPU request path attempted to change origin.');
@@ -199,16 +218,84 @@ export async function fetchPinnedCloudGpu(
     ? new https.Agent({ keepAlive: false, maxSockets: 1 })
     : new http.Agent({ keepAlive: false, maxSockets: 1 });
 
-  return await new Promise<PinnedCloudGpuResponse>((resolve, reject) => {
+  const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
+  const reqOptions: https.RequestOptions = {
+    protocol: url.protocol,
+    hostname: url.hostname,
+    port,
+    path: `${url.pathname}${url.search}`,
+    method,
+    headers,
+    agent,
+    lookup: pinnedLookup,
+    ...(isHttps
+      ? {
+          servername: target.hostname,
+          rejectUnauthorized: true,
+        }
+      : {}),
+  };
+
+  return {
+    isHttps,
+    timeoutMs,
+    maxResponseBytes,
+    bodyBuffer,
+    agent,
+    reqOptions,
+  };
+}
+
+export async function openPinnedCloudGpuStream(
+  target: ResolvedCloudGpuTarget,
+  pathAndQuery: string,
+  options: PinnedCloudGpuFetchOptions = {}
+): Promise<PinnedCloudGpuStreamResponse> {
+  const {
+    isHttps,
+    timeoutMs,
+    maxResponseBytes,
+    bodyBuffer,
+    agent,
+    reqOptions,
+  } = await preparePinnedCloudGpuRequest(target, pathAndQuery, options);
+
+  return await new Promise<PinnedCloudGpuStreamResponse>((resolve, reject) => {
     let settled = false;
+    let cleanedUp = false;
+    let activeRes: http.IncomingMessage | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const cleanup = () => {
+    const clearRequestTimer = () => {
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
       }
+    };
+
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      clearRequestTimer();
       agent.destroy();
+    };
+
+    const destroyUpstream = (reason?: Error) => {
+      if (activeRes && !activeRes.destroyed) {
+        if (reason && activeRes.listenerCount('error') > 0) {
+          activeRes.destroy(reason);
+        } else {
+          activeRes.destroy();
+        }
+      }
+      if (!req.destroyed) {
+        req.destroy();
+      }
+    };
+
+    const abort = (reason?: Error) => {
+      destroyUpstream(reason);
+      cleanup();
     };
 
     const fail = (err: Error) => {
@@ -216,31 +303,6 @@ export async function fetchPinnedCloudGpu(
       settled = true;
       cleanup();
       reject(err);
-    };
-
-    const finish = (response: PinnedCloudGpuResponse) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(response);
-    };
-
-    const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
-    const reqOptions: https.RequestOptions = {
-      protocol: url.protocol,
-      hostname: url.hostname,
-      port,
-      path: `${url.pathname}${url.search}`,
-      method,
-      headers,
-      agent,
-      lookup: pinnedLookup,
-      ...(isHttps
-        ? {
-            servername: target.hostname,
-            rejectUnauthorized: true,
-          }
-        : {}),
     };
 
     const req = isHttps
@@ -251,15 +313,27 @@ export async function fetchPinnedCloudGpu(
       const timeoutErr = new Error(
         `Cloud GPU request timed out after ${timeoutMs}ms.`
       );
-      req.destroy(timeoutErr);
-      fail(timeoutErr);
+      if (!settled) {
+        req.destroy(timeoutErr);
+        fail(timeoutErr);
+        return;
+      }
+      destroyUpstream(timeoutErr);
+      cleanup();
     }, timeoutMs);
 
     req.on('error', (err) => {
-      fail(err instanceof Error ? err : new Error(String(err)));
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      if (!settled) {
+        fail(normalized);
+        return;
+      }
+      destroyUpstream(normalized);
+      cleanup();
     });
 
     req.on('response', (res) => {
+      activeRes = res;
       const status = res.statusCode ?? 0;
 
       // Mirror fetch(..., { redirect: 'error' }) — never follow redirects on Cloud GPU proxy calls
@@ -300,44 +374,17 @@ export async function fetchPinnedCloudGpu(
         return;
       }
 
-      const chunks: Buffer[] = [];
-      let totalBytes = 0;
+      res.once('close', cleanup);
 
-      res.on('data', (chunk: Buffer | string) => {
-        if (settled) return;
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        totalBytes += buf.byteLength;
-        if (totalBytes > maxResponseBytes) {
-          res.destroy();
-          req.destroy();
-          fail(
-            new PinnedCloudGpuResponseTooLargeError(maxResponseBytes, 'stream')
-          );
-          return;
-        }
-        chunks.push(buf);
-      });
-
-      res.on('error', (err) => {
-        fail(err instanceof Error ? err : new Error(String(err)));
-      });
-
-      res.on('end', () => {
-        if (settled) return;
-        const payload = Buffer.concat(chunks, totalBytes);
-        finish({
-          ok: status >= 200 && status < 300,
-          status,
-          headers: responseHeaders,
-          json: async <T = unknown>() => JSON.parse(payload.toString('utf8')) as T,
-          text: async () => payload.toString('utf8'),
-          buffer: async () => payload,
-          arrayBuffer: async () => {
-            const copy = new Uint8Array(payload.byteLength);
-            copy.set(payload);
-            return copy.buffer;
-          },
-        });
+      settled = true;
+      resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: responseHeaders,
+        declaredLength,
+        stream: res,
+        abort,
+        cleanup,
       });
     });
 
@@ -346,5 +393,76 @@ export async function fetchPinnedCloudGpu(
     } else {
       req.end();
     }
+  });
+}
+
+export async function fetchPinnedCloudGpu(
+  target: ResolvedCloudGpuTarget,
+  pathAndQuery: string,
+  options: PinnedCloudGpuFetchOptions = {}
+): Promise<PinnedCloudGpuResponse> {
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const streamRes = await openPinnedCloudGpuStream(target, pathAndQuery, options);
+
+  return await new Promise<PinnedCloudGpuResponse>((resolve, reject) => {
+    let settled = false;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      streamRes.cleanup();
+      reject(err);
+    };
+
+    const finish = (response: PinnedCloudGpuResponse) => {
+      if (settled) return;
+      settled = true;
+      streamRes.cleanup();
+      resolve(response);
+    };
+
+    streamRes.stream.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxResponseBytes) {
+        streamRes.abort();
+        fail(
+          new PinnedCloudGpuResponseTooLargeError(maxResponseBytes, 'stream')
+        );
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    streamRes.stream.on('error', (err) => {
+      fail(err instanceof Error ? err : new Error(String(err)));
+    });
+
+    streamRes.stream.on('end', () => {
+      if (settled) return;
+      const payload = Buffer.concat(chunks, totalBytes);
+      finish({
+        ok: streamRes.ok,
+        status: streamRes.status,
+        headers: streamRes.headers,
+        json: async <T = unknown>() => JSON.parse(payload.toString('utf8')) as T,
+        text: async () => payload.toString('utf8'),
+        buffer: async () => payload,
+        arrayBuffer: async () => {
+          const copy = new Uint8Array(payload.byteLength);
+          copy.set(payload);
+          return copy.buffer;
+        },
+      });
+    });
+
+    streamRes.stream.on('close', () => {
+      if (!settled) {
+        fail(new Error('Cloud GPU response stream closed unexpectedly.'));
+      }
+    });
   });
 }
