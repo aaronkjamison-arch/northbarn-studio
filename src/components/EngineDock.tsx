@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { ToggleButton } from './ui/ToggleButton';
 import { StatusRegion } from './ui/StatusRegion';
 import type { EcsPlayabilityAudit } from '../ecs-engine/ecsSim';
 import {
@@ -434,25 +435,30 @@ export function EngineDock({
               {engineMode === 'ecs' ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="ECS game cartridges"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
                       {ECS_GAME_CARTRIDGES.map((cart) => {
                         const active = ecsGenome.id === cart.id;
                         return (
-                          <button
+                          <ToggleButton
                             key={cart.id}
-                            type="button"
+                            pressed={active}
                             onClick={() => {
                               onChangeEcsCameraOverride(null);
                               onReplaceEcsGenome(structuredClone(cart));
                             }}
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                               active
-                                ? 'bg-sky-500 text-slate-950 font-semibold'
-                                : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
+                                ? 'bg-sky-500 text-slate-950 font-semibold border-2 border-sky-300 underline underline-offset-2'
+                                : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white border border-transparent'
                             }`}
                           >
+                            {active && <span aria-hidden="true">✓ </span>}
                             {cart.name}
-                          </button>
+                          </ToggleButton>
                         );
                       })}
                     </div>
@@ -500,7 +506,11 @@ export function EngineDock({
                       <strong className="text-sky-300">{ecsGenome.genre}:</strong>{' '}
                       {ecsGenome.pitch}
                     </p>
-                    <div className="flex items-center gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="ECS camera rig"
+                      className="flex items-center gap-1.5"
+                    >
                       <span className="text-slate-400 mr-1">Camera Rig:</span>
                       {(
                         [
@@ -512,19 +522,21 @@ export function EngineDock({
                       ).map(([rig, label]) => {
                         const activeRig =
                           ecsCameraOverride ?? ecsGenome.world.cameraRig;
+                        const active = activeRig === rig;
                         return (
-                          <button
+                          <ToggleButton
                             key={rig}
-                            type="button"
+                            pressed={active}
                             onClick={() => onChangeEcsCameraOverride(rig)}
-                            className={`px-2 py-1 rounded-md text-xs cursor-pointer whitespace-nowrap ${
-                              activeRig === rig
-                                ? 'bg-white text-slate-950 font-semibold'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            className={`px-2 py-1 rounded-md text-xs cursor-pointer whitespace-nowrap studio-focus-ring ${
+                              active
+                                ? 'bg-white text-slate-950 font-semibold border-2 border-sky-400 underline underline-offset-2'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-transparent'
                             }`}
                           >
+                            {active && <span aria-hidden="true">✓ </span>}
                             {label}
-                          </button>
+                          </ToggleButton>
                         );
                       })}
                     </div>
@@ -533,22 +545,27 @@ export function EngineDock({
               ) : (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="Physics game templates"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
                       {GAME_TEMPLATES.map((tmpl) => {
                         const active = genome.id === tmpl.id;
                         return (
-                          <button
+                          <ToggleButton
                             key={tmpl.id}
-                            type="button"
+                            pressed={active}
                             onClick={() => onReplaceGenome(structuredClone(tmpl))}
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer studio-focus-ring ${
                               active
-                                ? 'bg-emerald-400 text-slate-950 font-semibold'
-                                : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
+                                ? 'bg-emerald-400 text-slate-950 font-semibold border-2 border-emerald-200 underline underline-offset-2'
+                                : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white border border-transparent'
                             }`}
                           >
+                            {active && <span aria-hidden="true">✓ </span>}
                             {tmpl.name}
-                          </button>
+                          </ToggleButton>
                         );
                       })}
                     </div>
@@ -598,23 +615,31 @@ export function EngineDock({
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800 text-xs">
                     <p className="text-slate-300 max-w-xl">{genome.pitch}</p>
-                    <div className="flex items-center gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="Engine camera mode"
+                      className="flex items-center gap-1.5"
+                    >
                       <span className="text-slate-400 mr-1">Camera:</span>
                       {(['broadcast', 'follow', 'overhead'] as EngineCameraMode[]).map(
-                        (mode) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => onChangeCameraMode(mode)}
-                            className={`px-2.5 py-1 rounded-md capitalize cursor-pointer ${
-                              cameraMode === mode
-                                ? 'bg-white text-slate-950 font-semibold'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            }`}
-                          >
-                            {mode}
-                          </button>
-                        )
+                        (mode) => {
+                          const active = cameraMode === mode;
+                          return (
+                            <ToggleButton
+                              key={mode}
+                              pressed={active}
+                              onClick={() => onChangeCameraMode(mode)}
+                              className={`px-2.5 py-1 rounded-md capitalize cursor-pointer studio-focus-ring ${
+                                active
+                                  ? 'bg-white text-slate-950 font-semibold border-2 border-sky-400 underline underline-offset-2'
+                                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-transparent'
+                              }`}
+                            >
+                              {active && <span aria-hidden="true">✓ </span>}
+                              {mode}
+                            </ToggleButton>
+                          );
+                        }
                       )}
                     </div>
                   </div>
@@ -823,29 +848,39 @@ export function EngineDock({
                       aria-label="Describe universal 3D ECS game to synthesize"
                       className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-border-control text-sm font-medium text-white placeholder:font-normal placeholder:text-text-placeholder focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
-                    <div className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
-                      <button
-                        type="button"
+                    <div
+                      role="group"
+                      aria-label="ECS synthesis mode"
+                      className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5"
+                    >
+                      <ToggleButton
+                        pressed={synthMode === 'generate'}
                         onClick={() => setSynthMode('generate')}
-                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer studio-focus-ring ${
                           synthMode === 'generate'
-                            ? 'bg-slate-700 text-white font-medium'
+                            ? 'bg-slate-700 text-white font-medium underline underline-offset-2'
                             : 'text-slate-400'
                         }`}
                       >
+                        {synthMode === 'generate' && (
+                          <span aria-hidden="true">✓ </span>
+                        )}
                         New Genre
-                      </button>
-                      <button
-                        type="button"
+                      </ToggleButton>
+                      <ToggleButton
+                        pressed={synthMode === 'mutate'}
                         onClick={() => setSynthMode('mutate')}
-                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer studio-focus-ring ${
                           synthMode === 'mutate'
-                            ? 'bg-slate-700 text-white font-medium'
+                            ? 'bg-slate-700 text-white font-medium underline underline-offset-2'
                             : 'text-slate-400'
                         }`}
                       >
+                        {synthMode === 'mutate' && (
+                          <span aria-hidden="true">✓ </span>
+                        )}
                         Evolve Graph
-                      </button>
+                      </ToggleButton>
                     </div>
                     <button
                       type="submit"
@@ -963,29 +998,39 @@ export function EngineDock({
                       aria-label="Describe physics game to synthesize"
                       className="flex-1 min-w-[260px] px-3 py-2 rounded-lg bg-slate-900 border border-border-control text-sm font-medium text-white placeholder:font-normal placeholder:text-text-placeholder focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                     />
-                    <div className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5">
-                      <button
-                        type="button"
+                    <div
+                      role="group"
+                      aria-label="Physics synthesis mode"
+                      className="flex rounded-lg bg-slate-900 border border-slate-700 p-0.5"
+                    >
+                      <ToggleButton
+                        pressed={synthMode === 'generate'}
                         onClick={() => setSynthMode('generate')}
-                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer studio-focus-ring ${
                           synthMode === 'generate'
-                            ? 'bg-slate-700 text-white font-medium'
+                            ? 'bg-slate-700 text-white font-medium underline underline-offset-2'
                             : 'text-slate-400'
                         }`}
                       >
+                        {synthMode === 'generate' && (
+                          <span aria-hidden="true">✓ </span>
+                        )}
                         New Game
-                      </button>
-                      <button
-                        type="button"
+                      </ToggleButton>
+                      <ToggleButton
+                        pressed={synthMode === 'mutate'}
                         onClick={() => setSynthMode('mutate')}
-                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                        className={`px-2.5 py-1 text-xs rounded-md cursor-pointer studio-focus-ring ${
                           synthMode === 'mutate'
-                            ? 'bg-slate-700 text-white font-medium'
+                            ? 'bg-slate-700 text-white font-medium underline underline-offset-2'
                             : 'text-slate-400'
                         }`}
                       >
+                        {synthMode === 'mutate' && (
+                          <span aria-hidden="true">✓ </span>
+                        )}
                         Evolve
-                      </button>
+                      </ToggleButton>
                     </div>
                     <button
                       type="submit"

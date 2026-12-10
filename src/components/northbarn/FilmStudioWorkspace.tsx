@@ -2501,31 +2501,41 @@ export function FilmStudioWorkspace({
                         >
                           50/50 3D Wipe
                         </button>
-                        <div className="p-0.5 rounded-lg bg-[#09090B]/85 backdrop-blur-md border border-[#252530] flex items-center gap-0.5">
-                          <button
-                            type="button"
+                        <div
+                          role="group"
+                          aria-label="Monitor aspect ratio"
+                          className="p-0.5 rounded-lg bg-[#09090B]/85 backdrop-blur-md border border-[#252530] flex items-center gap-0.5"
+                        >
+                          <ToggleButton
+                            pressed={room.aspectMask === '16:9'}
                             onClick={() => onUpdateRoom({ aspectMask: '16:9' })}
                             className={`min-h-[44px] px-2.5 rounded-md text-xs font-bold studio-focus-ring ${
                               room.aspectMask === '16:9'
-                                ? 'bg-[#F59E0B]/25 border border-[#F59E0B] text-[#FEF3C7]'
+                                ? 'bg-[#F59E0B]/25 border-2 border-[#F59E0B] text-[#FEF3C7] underline underline-offset-2'
                                 : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
                             }`}
                           >
+                            {room.aspectMask === '16:9' && (
+                              <span aria-hidden="true">✓ </span>
+                            )}
                             16:9 Full
-                          </button>
-                          <button
-                            type="button"
+                          </ToggleButton>
+                          <ToggleButton
+                            pressed={room.aspectMask === '2.39:1'}
                             onClick={() =>
                               onUpdateRoom({ aspectMask: '2.39:1' })
                             }
                             className={`min-h-[44px] px-2.5 rounded-md text-xs font-bold studio-focus-ring ${
                               room.aspectMask === '2.39:1'
-                                ? 'bg-[#F59E0B]/25 border border-[#F59E0B] text-[#FEF3C7]'
+                                ? 'bg-[#F59E0B]/25 border-2 border-[#F59E0B] text-[#FEF3C7] underline underline-offset-2'
                                 : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
                             }`}
                           >
+                            {room.aspectMask === '2.39:1' && (
+                              <span aria-hidden="true">✓ </span>
+                            )}
                             2.39:1 Scope
-                          </button>
+                          </ToggleButton>
                         </div>
                       </div>
                     </div>
@@ -3035,22 +3045,31 @@ export function FilmStudioWorkspace({
                       <strong className="text-xs text-[var(--color-accent-amber-ink)]">
                         {th.label}
                       </strong>
-                      <div className="flex items-center gap-1">
-                        {(['keep', 'steer', 'cut'] as const).map((dec) => (
-                          <CompactPillButton
-                            key={dec}
-                            onClick={() => onUpdateThoughtDecision(th.id, dec)}
-                            className={`rounded text-[10px] font-bold uppercase border ${
-                              th.decision === dec
-                                ? dec === 'cut'
-                                  ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
-                                  : 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)] text-[var(--color-status-ok-ink)]'
-                                : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
-                            }`}
-                          >
-                            {dec}
-                          </CompactPillButton>
-                        ))}
+                      <div
+                        role="group"
+                        aria-label={`Decision for ${th.label}`}
+                        className="flex items-center gap-1"
+                      >
+                        {(['keep', 'steer', 'cut'] as const).map((dec) => {
+                          const active = th.decision === dec;
+                          return (
+                            <CompactPillButton
+                              key={dec}
+                              pressed={active}
+                              onClick={() => onUpdateThoughtDecision(th.id, dec)}
+                              className={`rounded text-[10px] font-bold uppercase border ${
+                                active
+                                  ? dec === 'cut'
+                                    ? 'bg-[var(--color-status-danger-bg)] border-2 border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)] underline underline-offset-2'
+                                    : 'bg-[var(--color-status-ok-bg)] border-2 border-[var(--color-status-healthy)] text-[var(--color-status-ok-ink)] underline underline-offset-2'
+                                  : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
+                              }`}
+                            >
+                              {active && <span aria-hidden="true">✓</span>}
+                              {dec}
+                            </CompactPillButton>
+                          );
+                        })}
                       </div>
                     </div>
                     <p className="text-xs text-[var(--color-text-muted)]">{th.thought}</p>
@@ -3550,7 +3569,11 @@ export function FilmStudioWorkspace({
                   placeholder="Search sheets by character, outfit, angle, or setting..."
                   className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
                 />
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Filter continuity vault by category"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
                   {(
                     [
                       { id: 'all', label: 'All' },
@@ -3561,18 +3584,19 @@ export function FilmStudioWorkspace({
                   ).map((cat) => {
                     const active = vaultCategoryFilter === cat.id;
                     return (
-                      <button
+                      <ToggleButton
                         key={cat.id}
-                        type="button"
+                        pressed={active}
                         onClick={() => setVaultCategoryFilter(cat.id)}
                         className={`min-h-[44px] px-3 rounded-lg text-xs font-bold border studio-focus-ring ${
                           active
-                            ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                            ? 'bg-[var(--color-accent-amber-bg)] border-2 border-[#F59E0B] text-[var(--color-accent-amber-ink)] underline underline-offset-2'
                             : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                         }`}
                       >
+                        {active && <span aria-hidden="true">✓ </span>}
                         {cat.label}
-                      </button>
+                      </ToggleButton>
                     );
                   })}
                 </div>
@@ -3755,13 +3779,17 @@ export function FilmStudioWorkspace({
                 {NINE_FILM_TOOL_MIX_PILLS.length} Active
               </span>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div
+              role="group"
+              aria-label="Production tool mix overrides"
+              className="flex flex-wrap gap-1.5"
+            >
               {NINE_FILM_TOOL_MIX_PILLS.map((pillName) => {
                 const active = room.activeToolOverrides.includes(pillName);
                 return (
-                  <button
+                  <ToggleButton
                     key={pillName}
-                    type="button"
+                    pressed={active}
                     onClick={() => {
                       const next = active
                         ? room.activeToolOverrides.filter((p) => p !== pillName)
@@ -3770,13 +3798,13 @@ export function FilmStudioWorkspace({
                     }}
                     className={`min-h-[44px] px-3 rounded-lg text-[11px] font-bold border transition-colors studio-focus-ring ${
                       active
-                        ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
+                        ? 'bg-[var(--color-accent-amber-bg)] border-2 border-[#F59E0B] text-[var(--color-accent-amber-ink)] underline underline-offset-2'
                         : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                     }`}
                   >
-                    {active ? '✓ ' : '+ '}
+                    <span aria-hidden="true">{active ? '✓ ' : '+ '}</span>
                     {pillName}
-                  </button>
+                  </ToggleButton>
                 );
               })}
             </div>
@@ -3823,26 +3851,36 @@ export function FilmStudioWorkspace({
                     arrows, or continuity notes:
                   </span>
                   <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      [
-                        { id: 'circle', label: 'Circle Focus' },
-                        { id: 'arrow', label: 'Motion Arrow' },
-                        { id: 'note', label: 'Pin Note' },
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setDrawTool(t.id)}
-                        className={`min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                          drawTool === t.id
-                            ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
-                            : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
+                    <div
+                      role="group"
+                      aria-label="Draw-over-frame annotation tools"
+                      className="flex flex-wrap items-center gap-1"
+                    >
+                      {(
+                        [
+                          { id: 'circle', label: 'Circle Focus' },
+                          { id: 'arrow', label: 'Motion Arrow' },
+                          { id: 'note', label: 'Pin Note' },
+                        ] as const
+                      ).map((t) => {
+                        const active = drawTool === t.id;
+                        return (
+                          <ToggleButton
+                            key={t.id}
+                            pressed={active}
+                            onClick={() => setDrawTool(t.id)}
+                            className={`min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-lg text-xs font-bold border studio-focus-ring ${
+                              active
+                                ? 'bg-[#F59E0B] border-2 border-[#F59E0B] text-[#09090B] underline underline-offset-2'
+                                : 'bg-[var(--color-surface-container)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
+                            }`}
+                          >
+                            {active && <span aria-hidden="true">✓ </span>}
+                            {t.label}
+                          </ToggleButton>
+                        );
+                      })}
+                    </div>
                     <button
                       type="button"
                       onClick={() => onUpdateRoom({ frameAnnotations: [] })}
@@ -3933,23 +3971,28 @@ export function FilmStudioWorkspace({
                 <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
                   Camera Motion Preset (DoP Rig)
                 </strong>
-                <div className="space-y-2">
+                <div
+                  role="group"
+                  aria-label="Camera motion presets"
+                  className="space-y-2"
+                >
                   {DOP_CAMERA_MOTIONS.map((m) => {
                     const selected = room.selectedDopMotion === m.id;
                     return (
-                      <button
+                      <ToggleButton
                         key={m.id}
-                        type="button"
+                        pressed={selected}
                         onClick={() =>
                           onUpdateRoom({ selectedDopMotion: m.id })
                         }
                         className={`w-full min-h-[44px] text-left rounded-lg p-3 border transition-colors studio-focus-ring ${
                           selected
-                            ? 'bg-[var(--color-surface-container)] border-[#F59E0B]'
+                            ? 'bg-[var(--color-surface-container)] border-2 border-l-4 border-[#F59E0B]'
                             : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60'
                         }`}
                       >
                         <strong className="block text-xs text-[var(--color-ink-primary)]">
+                          {selected && <span aria-hidden="true">✓ </span>}
                           {m.title}
                         </strong>
                         <span className="block text-[10px] font-bold text-[var(--color-accent-sky-ink)] mt-0.5">
@@ -3958,7 +4001,7 @@ export function FilmStudioWorkspace({
                         <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
                           {m.desc}
                         </p>
-                      </button>
+                      </ToggleButton>
                     );
                   })}
                 </div>
@@ -4302,31 +4345,39 @@ export function FilmStudioWorkspace({
                   {sc.directorPrompt}
                 </p>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label={`VACE adherence for Beat ${sc.beatNumber}`}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
                   {(
                     [
                       { val: 0.62, label: '0.62 Close-Up Acting' },
                       { val: 0.72, label: '0.72 Balanced Motion' },
                       { val: 0.82, label: '0.82 Wide 3D Lock' },
                     ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      onClick={() =>
-                        onUpdateFilmScene(sc.beatNumber, {
-                          vaceStrength: opt.val,
-                        })
-                      }
-                      className={`min-h-[44px] px-2.5 rounded-lg text-xs font-semibold border tabular-nums studio-focus-ring ${
-                        Math.abs(sc.vaceStrength - opt.val) < 0.02
-                          ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B] text-[var(--color-accent-amber-ink)]'
-                          : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  ).map((opt) => {
+                    const active = Math.abs(sc.vaceStrength - opt.val) < 0.02;
+                    return (
+                      <ToggleButton
+                        key={opt.val}
+                        pressed={active}
+                        onClick={() =>
+                          onUpdateFilmScene(sc.beatNumber, {
+                            vaceStrength: opt.val,
+                          })
+                        }
+                        className={`min-h-[44px] px-2.5 rounded-lg text-xs font-semibold border tabular-nums studio-focus-ring ${
+                          active
+                            ? 'bg-[var(--color-accent-amber-bg)] border-2 border-[#F59E0B] text-[var(--color-accent-amber-ink)] underline underline-offset-2'
+                            : 'bg-[var(--color-surface-canvas)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
+                        }`}
+                      >
+                        {active && <span aria-hidden="true">✓ </span>}
+                        {opt.label}
+                      </ToggleButton>
+                    );
+                  })}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-hairline)]">

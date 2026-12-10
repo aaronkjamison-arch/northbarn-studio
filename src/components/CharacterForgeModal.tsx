@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, ImagePlus, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { ToggleButton } from './ui/ToggleButton';
 import {
   buildAutoStyleSwitchWorkflow,
   type ZeroApiStyleEngineId,
@@ -825,23 +826,28 @@ export function CharacterForgeModal({
                 aria-label={`Upload ${activeRefSlot} reference image`}
               />
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div
+                role="group"
+                aria-label="Reference camera view slots"
+                className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+              >
                 {VIEW_SLOT_META.map(({ slot, label, hint }) => {
                   const active = activeRefSlot === slot;
                   const img = refImagesBySlot[slot];
                   return (
-                    <button
+                    <ToggleButton
                       key={slot}
-                      type="button"
+                      pressed={active}
                       onClick={() => setActiveRefSlot(slot)}
-                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer studio-focus-ring ${
                         active
-                          ? 'bg-[#1D2433] border-sky-400 text-slate-100'
+                          ? 'bg-[#1D2433] border-2 border-sky-400 text-slate-100'
                           : 'bg-[#090B10] border-slate-800 text-slate-400 hover:border-slate-700'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-[11px] font-bold text-slate-200">
+                          {active && <span aria-hidden="true">✓ </span>}
                           {label}
                         </span>
                         {img && (
@@ -853,7 +859,7 @@ export function CharacterForgeModal({
                       <p className="text-[10px] text-slate-400 truncate mt-0.5">
                         {img ? img.name : hint}
                       </p>
-                    </button>
+                    </ToggleButton>
                   );
                 })}
               </div>

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
+import { ToggleButton } from '../ui/ToggleButton';
 import {
   AGENT_PLAYBOOKS,
   AGENT_ROLE_PROFILES,
@@ -227,21 +228,28 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 {AGENT_PLAYBOOKS.map((pb) => {
                   const active = pb.id === activePlaybook.id;
                   return (
-                    <button
+                    <ToggleButton
                       key={pb.id}
-                      type="button"
+                      current={active ? 'page' : false}
                       onClick={() => setSelectedPlaybookId(pb.id)}
                       className={`w-full text-left rounded-lg p-3 border transition-colors studio-focus-ring ${
                         active
-                          ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-sky)] text-[var(--color-ink-primary)]'
+                          ? 'bg-[var(--color-surface-high)] border-2 border-l-4 border-[var(--color-accent-sky)] text-[var(--color-ink-primary)]'
                           : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
                       }`}
                     >
-                      <div className="text-[11px] font-mono text-[var(--color-accent-primary)] tabular-nums">
-                        {pb.indexLabel}. {pb.subsystem}
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--color-accent-primary)] tabular-nums">
+                        <span>
+                          {pb.indexLabel}. {pb.subsystem}
+                        </span>
+                        {active && (
+                          <span aria-hidden="true" className="font-bold">
+                            ✓
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs font-bold mt-0.5">{pb.title}</div>
-                    </button>
+                    </ToggleButton>
                   );
                 })}
               </nav>
@@ -364,7 +372,11 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
           {/* TAB 2: SEARCHABLE REFERENCE */}
           <TabPanel value="reference" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Reference catalog category filters"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
                   {(
                     [
                       { id: 'all', label: 'All Specs' },
@@ -372,20 +384,24 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       { id: 'http_endpoint', label: 'HTTP Endpoints' },
                       { id: 'gpu_pipeline', label: '6 ComfyUI 48 GB Pipelines' },
                     ] as const
-                  ).map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setRefCategory(cat.id)}
-                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors studio-focus-ring ${
-                        refCategory === cat.id
-                          ? 'bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)]'
-                          : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
+                  ).map((cat) => {
+                    const active = refCategory === cat.id;
+                    return (
+                      <ToggleButton
+                        key={cat.id}
+                        pressed={active}
+                        onClick={() => setRefCategory(cat.id)}
+                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors studio-focus-ring ${
+                          active
+                            ? 'bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] border-2 border-[var(--color-accent-sky)] underline underline-offset-2'
+                            : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
+                        }`}
+                      >
+                        {active && <span aria-hidden="true">✓ </span>}
+                        {cat.label}
+                      </ToggleButton>
+                    );
+                  })}
                 </div>
 
                 <div className="flex items-center gap-2 min-w-[260px]">

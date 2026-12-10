@@ -17,6 +17,7 @@ import {
 import { Accessible2DPad } from './a11y/Accessible2DPad';
 import { IconButton } from './ui/IconButton';
 import { CompactPillButton } from './ui/CompactPillButton';
+import { ToggleButton } from './ui/ToggleButton';
 import type { ImportedGlbAsset } from '../engine/importedGlbStore';
 import {
   BEAT_FX_PRESETS,
@@ -179,27 +180,34 @@ function SceneSequencerGrid({
   const activeSceneIndex = useCinemaActiveSceneIndex(project);
 
   return (
-    <div className="grid grid-cols-2 gap-1.5">
+    <div
+      role="group"
+      aria-label="Scene cuts"
+      className="grid grid-cols-2 gap-1.5"
+    >
       {project.scenes.map((sc, idx) => {
         const isSelected = sc.id === activeSceneId;
         const isLivePlaying = activeSceneIndex === idx;
         return (
-          <button
+          <ToggleButton
             key={sc.id}
-            type="button"
+            pressed={isSelected}
             onClick={() => onSelectScene(sc.id)}
-            className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer studio-focus-ring ${
               isSelected
                 ? isDarkSky
-                  ? 'bg-slate-100 text-slate-950 border-slate-100'
-                  : 'bg-slate-900 text-white border-slate-900'
+                  ? 'bg-slate-100 text-slate-950 border-2 border-slate-100'
+                  : 'bg-slate-900 text-white border-2 border-slate-900'
                 : isLivePlaying
                   ? 'border-sky-400/80 bg-sky-500/10'
                   : subtleSurface
             }`}
           >
             <div className="flex items-center justify-between text-[10px] font-mono-tabular opacity-80">
-              <span>CUT {idx + 1}</span>
+              <span>
+                {isSelected && <span aria-hidden="true">✓ </span>}
+                CUT {idx + 1}
+              </span>
               <span>
                 {sc.durationSec.toFixed(1)}s · {sc.camera.focalLengthMm}mm
               </span>
@@ -207,7 +215,7 @@ function SceneSequencerGrid({
             <div className="text-[11px] font-semibold truncate mt-0.5">
               {sc.title.replace(/^Scene \d+\s*·\s*|^Shot \d+\s*·\s*/i, '')}
             </div>
-          </button>
+          </ToggleButton>
         );
       })}
     </div>
@@ -661,25 +669,31 @@ export function FilmDirectorPanel({
         </div>
 
         {/* Actor Slot Tabs */}
-        <div className="flex flex-wrap items-center gap-1">
+        <div
+          role="group"
+          aria-label="Scene cast actors"
+          className="flex flex-wrap items-center gap-1"
+        >
           {activeScene.actors.map((act) => {
             const meta = getMarkMeta(act.markId);
             const isSel = act.markId === selectedActorDir.markId;
             const hasGlb = Boolean(markGlbSlots?.[act.markId]);
             return (
-              <button
+              <ToggleButton
                 key={act.markId}
-                type="button"
+                pressed={isSel}
                 onClick={() => setSelectedActorMarkId(act.markId)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer studio-focus-ring ${
                   isSel
                     ? isDarkSky
-                      ? 'bg-slate-100 text-slate-950 border-slate-100 font-semibold'
-                      : 'bg-slate-900 text-white border-slate-900 font-semibold'
+                      ? 'bg-slate-100 text-slate-950 border-2 border-slate-100 font-semibold underline underline-offset-2'
+                      : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
                     : subtleSurface
                 }`}
               >
+                {isSel && <span aria-hidden="true">✓</span>}
                 <span
+                  aria-hidden="true"
                   className="w-2 h-2 rounded-full"
                   style={{
                     backgroundColor: meta.badgeColorHex,
@@ -713,7 +727,7 @@ export function FilmDirectorPanel({
                     GLB
                   </span>
                 )}
-              </button>
+              </ToggleButton>
             );
           })}
         </div>
@@ -842,29 +856,39 @@ export function FilmDirectorPanel({
               </label>
             </div>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
+            <div
+              role="group"
+              aria-label="Waypoint drag endpoint"
+              className="flex items-center gap-1"
+            >
+              <ToggleButton
+                pressed={waypointDragEndpoint === 'start'}
                 onClick={() => setWaypointDragEndpoint('start')}
-                className={`flex-1 py-1 px-1.5 rounded text-[10px] font-medium border cursor-pointer ${
+                className={`flex-1 py-1 px-1.5 rounded text-[10px] font-medium border cursor-pointer studio-focus-ring ${
                   waypointDragEndpoint === 'start'
-                    ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
+                    ? 'bg-sky-400 text-slate-950 border-2 border-sky-400 font-semibold underline underline-offset-2'
                     : subtleSurface
                 }`}
               >
+                {waypointDragEndpoint === 'start' && (
+                  <span aria-hidden="true">✓ </span>
+                )}
                 ○ Drag Start
-              </button>
-              <button
-                type="button"
+              </ToggleButton>
+              <ToggleButton
+                pressed={waypointDragEndpoint === 'end'}
                 onClick={() => setWaypointDragEndpoint('end')}
-                className={`flex-1 py-1 px-1.5 rounded text-[10px] font-medium border cursor-pointer ${
+                className={`flex-1 py-1 px-1.5 rounded text-[10px] font-medium border cursor-pointer studio-focus-ring ${
                   waypointDragEndpoint === 'end'
-                    ? 'bg-sky-400 text-slate-950 border-sky-400 font-semibold'
+                    ? 'bg-sky-400 text-slate-950 border-2 border-sky-400 font-semibold underline underline-offset-2'
                     : subtleSurface
                 }`}
               >
+                {waypointDragEndpoint === 'end' && (
+                  <span aria-hidden="true">✓ </span>
+                )}
                 ● Drag End
-              </button>
+              </ToggleButton>
             </div>
 
             <button

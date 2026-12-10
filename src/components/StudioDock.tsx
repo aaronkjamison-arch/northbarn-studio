@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { ToggleButton } from './ui/ToggleButton';
 import { IconButton } from './ui/IconButton';
 import { CompactPillButton } from './ui/CompactPillButton';
 import { ColorSwatchButton } from './ui/ColorSwatchButton';
@@ -484,32 +485,38 @@ export function StudioDock({
                   role="group"
                   aria-label="Synthesis mode"
                 >
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={synthMode === 'generate'}
                     onClick={() => setSynthMode('generate')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                       synthMode === 'generate'
                         ? isDark
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {synthMode === 'generate' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     New Form
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    pressed={synthMode === 'mutate'}
                     onClick={() => setSynthMode('mutate')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                       synthMode === 'mutate'
                         ? isDark
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {synthMode === 'mutate' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Evolve Current
-                  </button>
+                  </ToggleButton>
                 </div>
 
                 <label htmlFor="loom-prompt-input" className="sr-only">
@@ -603,32 +610,37 @@ export function StudioDock({
 
               {/* Seed Archetypes + Zero-Token Evolution + Stage in World Row */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Seed archetypes"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
                   <span className={`text-xs font-medium mr-1 ${mutedText}`}>Seeds:</span>
                   {SEED_ARCHETYPES.map((arch) => {
                     const isCurrent = genome.id === arch.id;
                     return (
-                      <button
+                      <ToggleButton
                         key={arch.id}
-                        type="button"
+                        pressed={isCurrent}
                         onClick={() => {
                           setOffspring([]);
                           onReplaceGenome(structuredClone(arch), {
                             ...DEFAULT_LATENT_MODULATORS,
                           });
                         }}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
                           isCurrent
                             ? isDark
-                              ? 'bg-slate-100 text-slate-950 border-slate-100'
-                              : 'bg-slate-900 text-white border-slate-900'
+                              ? 'bg-slate-100 text-slate-950 border-2 border-slate-100 font-semibold underline underline-offset-2'
+                              : 'bg-slate-900 text-white border-2 border-slate-900 font-semibold underline underline-offset-2'
                             : isDark
                               ? 'bg-[#232833] border-slate-700 text-slate-200 hover:bg-[#2c3342]'
                               : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
+                        {isCurrent && <span aria-hidden="true">✓ </span>}
                         {arch.name.split(' ')[0]}
-                      </button>
+                      </ToggleButton>
                     );
                   })}
                 </div>
@@ -1009,34 +1021,42 @@ export function StudioDock({
           <TabPanel value="anatomy" className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-3">
                 <div
+                  role="group"
+                  aria-label="Anatomy sub-view"
                   className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
                 >
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={anatomySubView === 'nodes'}
                     onClick={() => setAnatomySubView('nodes')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer studio-focus-ring ${
                       anatomySubView === 'nodes'
                         ? isDark
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {anatomySubView === 'nodes' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Parts &amp; Nodes
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    pressed={anatomySubView === 'wire'}
                     onClick={() => setAnatomySubView('wire')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer studio-focus-ring ${
                       anatomySubView === 'wire'
                         ? isDark
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {anatomySubView === 'wire' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     SMG-Wire Protocol
-                  </button>
+                  </ToggleButton>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -1057,44 +1077,49 @@ export function StudioDock({
                     <Scissors className="w-3 h-3" />
                     <span>+ Carve Cut</span>
                   </button>
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={showSkeleton}
                     onClick={onToggleSkeleton}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap studio-focus-ring ${
                       showSkeleton
-                        ? 'bg-blue-600 text-white border-blue-600'
+                        ? 'bg-blue-600 text-white border-2 border-blue-300 font-semibold underline underline-offset-2'
                         : isDark
                           ? 'bg-[#232833] border-slate-700 text-slate-200'
                           : 'bg-slate-50 border-slate-200 text-slate-700'
                     }`}
                   >
-                    {showSkeleton ? '3D Skeleton Drag: On' : '3D Skeleton Drag: Off'}
-                  </button>
+                    {showSkeleton && <span aria-hidden="true">✓ </span>}
+                    3D Skeleton Drag
+                  </ToggleButton>
                 </div>
               </div>
 
               {anatomySubView === 'nodes' && activePart && (
                 <div className="flex flex-col gap-3.5">
                   {/* Parts selector column */}
-                  <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                  <div
+                    role="group"
+                    aria-label="Sculpt parts"
+                    className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1"
+                  >
                     {genome.parts.map((part) => {
                       const isSel = part.id === activePart.id;
                       const isCut = part.booleanOp === 'subtract';
                       return (
-                        <button
+                        <ToggleButton
                           key={part.id}
-                          type="button"
+                          pressed={isSel}
                           onClick={() => {
                             onSelectPart(part.id);
                             onSelectNodeIdx(0);
                           }}
-                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer border transition-colors ${
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer border transition-colors studio-focus-ring ${
                             isSel
                               ? isCut
-                                ? 'bg-rose-600 text-white border-rose-600'
+                                ? 'bg-rose-600 text-white border-2 border-rose-300'
                                 : isDark
-                                  ? 'bg-blue-600/20 border-blue-400 text-white'
-                                  : 'bg-slate-900 text-white border-slate-900'
+                                  ? 'bg-blue-600/20 border-2 border-blue-400 text-white'
+                                  : 'bg-slate-900 text-white border-2 border-slate-900'
                               : isCut
                                 ? isDark
                                   ? 'bg-rose-950/40 border-rose-800/70 text-rose-200 hover:bg-rose-950/70'
@@ -1105,12 +1130,13 @@ export function StudioDock({
                           }`}
                         >
                           <span className="truncate font-medium">
+                            {isSel && <span aria-hidden="true">✓ </span>}
                             {isCut ? `− ${part.name}` : part.name}
                           </span>
                           <span className="font-mono-tabular opacity-75 ml-2 shrink-0">
                             {isCut ? 'CARVE' : `${part.nodes.length}n · ${part.mirrorX ? '2×' : '1×'}`}
                           </span>
-                        </button>
+                        </ToggleButton>
                       );
                     })}
                   </div>
@@ -1371,50 +1397,59 @@ export function StudioDock({
           <TabPanel value="physics" className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-3">
                 <div
+                  role="group"
+                  aria-label="Physics sub-view"
                   className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
                 >
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={physicsSubView === 'physics'}
                     onClick={() => setPhysicsSubView('physics')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                       physicsSubView === 'physics'
                         ? isDark
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {physicsSubView === 'physics' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Physics Co-Evolution
-                  </button>
-                  <button
-                    type="button"
+                  </ToggleButton>
+                  <ToggleButton
+                    pressed={physicsSubView === 'rig'}
                     onClick={() => setPhysicsSubView('rig')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
                       physicsSubView === 'rig'
                         ? isDark
-                          ? 'bg-slate-100 text-slate-950'
-                          : 'bg-slate-900 text-white'
+                          ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                          : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
                         : mutedText
                     }`}
                   >
+                    {physicsSubView === 'rig' && (
+                      <span aria-hidden="true">✓ </span>
+                    )}
                     Semantic Auto-Rig
-                  </button>
+                  </ToggleButton>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={showPhysicsOverlay}
                     onClick={onTogglePhysicsOverlay}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap studio-focus-ring ${
                       showPhysicsOverlay
-                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        ? 'bg-emerald-700 text-white border-2 border-emerald-300 font-semibold underline underline-offset-2'
                         : isDark
                           ? 'bg-[#232833] border-slate-700 text-slate-200'
                           : 'bg-slate-50 border-slate-200 text-slate-700'
                     }`}
                   >
-                    {showPhysicsOverlay ? 'Physics Overlay: On' : 'Physics Overlay: Off'}
-                  </button>
+                    {showPhysicsOverlay && <span aria-hidden="true">✓ </span>}
+                    Physics Overlay
+                  </ToggleButton>
                 </div>
               </div>
 
@@ -1569,28 +1604,32 @@ export function StudioDock({
                           ['flight', 'Flight'],
                           ['surge', 'Kinetic Surge'],
                         ] as [KineticMotionMode, string][]
-                      ).map(([modeId, label]) => (
-                        <button
-                          key={modeId}
-                          type="button"
-                          onClick={() =>
-                            onChangeKineticConfig({
-                              ...kineticConfig,
-                              mode: modeId,
-                              playing: modeId !== 'rest',
-                            })
-                          }
-                          className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap transition-colors ${
-                            kineticConfig.mode === modeId
-                              ? isDark
-                                ? 'bg-slate-100 text-slate-950'
-                                : 'bg-slate-900 text-white'
-                              : mutedText
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                      ).map(([modeId, label]) => {
+                        const active = kineticConfig.mode === modeId;
+                        return (
+                          <ToggleButton
+                            key={modeId}
+                            pressed={active}
+                            onClick={() =>
+                              onChangeKineticConfig({
+                                ...kineticConfig,
+                                mode: modeId,
+                                playing: modeId !== 'rest',
+                              })
+                            }
+                            className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap transition-colors studio-focus-ring ${
+                              active
+                                ? isDark
+                                  ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                                  : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
+                                : mutedText
+                            }`}
+                          >
+                            {active && <span aria-hidden="true">✓ </span>}
+                            {label}
+                          </ToggleButton>
+                        );
+                      })}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1732,6 +1771,8 @@ export function StudioDock({
                     Mesh Compiler
                   </span>
                   <div
+                    role="group"
+                    aria-label="Mesh compiler mode"
                     className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
                   >
                     {(
@@ -1740,28 +1781,34 @@ export function StudioDock({
                         ['loft', 'Quad Loft'],
                         ['sdf_smooth', 'Smooth SDF'],
                       ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onChangeCompilerMode(id)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-                          compilerMode === id
-                            ? isDark
-                              ? 'bg-slate-100 text-slate-950'
-                              : 'bg-slate-900 text-white'
-                            : mutedText
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    ).map(([id, label]) => {
+                      const active = compilerMode === id;
+                      return (
+                        <ToggleButton
+                          key={id}
+                          pressed={active}
+                          onClick={() => onChangeCompilerMode(id)}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
+                            active
+                              ? isDark
+                                ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                                : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
+                              : mutedText
+                          }`}
+                        >
+                          {active && <span aria-hidden="true">✓ </span>}
+                          {label}
+                        </ToggleButton>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
                   <span className={`text-xs font-medium ${mutedText}`}>Shading</span>
                   <div
+                    role="group"
+                    aria-label="Viewport shading mode"
                     className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
                   >
                     {(
@@ -1771,22 +1818,26 @@ export function StudioDock({
                         ['wireframe', 'Wireframe'],
                         ['normal', 'Normals'],
                       ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onChangeShadingMode(id)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-                          shadingMode === id
-                            ? isDark
-                              ? 'bg-slate-100 text-slate-950'
-                              : 'bg-slate-900 text-white'
-                            : mutedText
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    ).map(([id, label]) => {
+                      const active = shadingMode === id;
+                      return (
+                        <ToggleButton
+                          key={id}
+                          pressed={active}
+                          onClick={() => onChangeShadingMode(id)}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
+                            active
+                              ? isDark
+                                ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                                : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
+                              : mutedText
+                          }`}
+                        >
+                          {active && <span aria-hidden="true">✓ </span>}
+                          {label}
+                        </ToggleButton>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -1795,6 +1846,8 @@ export function StudioDock({
                 <div className="flex items-center justify-between gap-3">
                   <span className={`text-xs font-medium ${mutedText}`}>Studio</span>
                   <div
+                    role="group"
+                    aria-label="Studio backdrop"
                     className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
                   >
                     {(
@@ -1803,22 +1856,26 @@ export function StudioDock({
                         ['foundry', 'Foundry'],
                         ['warm_atelier', 'Atelier'],
                       ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onChangeBackdrop(id)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-                          backdrop === id
-                            ? isDark
-                              ? 'bg-slate-100 text-slate-950'
-                              : 'bg-slate-900 text-white'
-                            : mutedText
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    ).map(([id, label]) => {
+                      const active = backdrop === id;
+                      return (
+                        <ToggleButton
+                          key={id}
+                          pressed={active}
+                          onClick={() => onChangeBackdrop(id)}
+                          className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
+                            active
+                              ? isDark
+                                ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                                : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
+                              : mutedText
+                          }`}
+                        >
+                          {active && <span aria-hidden="true">✓ </span>}
+                          {label}
+                        </ToggleButton>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1844,17 +1901,18 @@ export function StudioDock({
                         {label}
                       </button>
                     ))}
-                    <button
-                      type="button"
+                    <ToggleButton
+                      pressed={showSkeleton}
                       onClick={onToggleSkeleton}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap studio-focus-ring ${
                         showSkeleton
-                          ? 'bg-blue-600 text-white border-blue-600'
+                          ? 'bg-blue-600 text-white border-2 border-blue-300 font-semibold underline underline-offset-2'
                           : subtleSurface
                       }`}
                     >
+                      {showSkeleton && <span aria-hidden="true">✓ </span>}
                       X-Ray
-                    </button>
+                    </ToggleButton>
                   </div>
                 </div>
               </div>
@@ -1881,22 +1939,26 @@ export function StudioDock({
                           ['webgpu', 'WebGPU'],
                           ['webgl2', 'WebGL2'],
                         ] as const
-                      ).map(([pref, label]) => (
-                        <button
-                          key={pref}
-                          type="button"
-                          onClick={() => onChangeRendererBackend(pref)}
-                          className={`px-2 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
-                            rendererBackend === pref
-                              ? isDark
-                                ? 'bg-slate-100 text-slate-950'
-                                : 'bg-slate-900 text-white'
-                              : mutedText
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                      ).map(([pref, label]) => {
+                        const active = rendererBackend === pref;
+                        return (
+                          <ToggleButton
+                            key={pref}
+                            pressed={active}
+                            onClick={() => onChangeRendererBackend(pref)}
+                            className={`px-2 py-1 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap studio-focus-ring ${
+                              active
+                                ? isDark
+                                  ? 'bg-slate-100 text-slate-950 font-semibold underline underline-offset-2'
+                                  : 'bg-slate-900 text-white font-semibold underline underline-offset-2'
+                                : mutedText
+                            }`}
+                          >
+                            {active && <span aria-hidden="true">✓ </span>}
+                            {label}
+                          </ToggleButton>
+                        );
+                      })}
                     </div>
                   )}
 
