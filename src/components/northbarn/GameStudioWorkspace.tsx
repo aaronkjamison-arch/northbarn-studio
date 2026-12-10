@@ -310,7 +310,7 @@ export function GameStudioWorkspace({
             <button
               type="button"
               onClick={() => setVaultSaveError(null)}
-              className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-xs font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-xs font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               Dismiss
             </button>

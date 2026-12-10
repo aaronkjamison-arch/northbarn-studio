@@ -2528,7 +2528,7 @@ export function FilmStudioWorkspace({
             {vaultSaveError && (
               <div
                 data-testid="film-vault-save-error"
-                className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
+                className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/60 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-center justify-between gap-3"
               >
                 <span>
                   <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
@@ -2537,7 +2537,7 @@ export function FilmStudioWorkspace({
                 <button
                   type="button"
                   onClick={() => setVaultSaveError(null)}
-                  className="shrink-0 text-[11px] font-bold underline"
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   Dismiss
                 </button>

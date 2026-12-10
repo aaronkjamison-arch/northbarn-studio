@@ -430,11 +430,11 @@ export function UnifiedHubLanding({
         <div className={hasRecoveryBanner ? 'space-y-3' : '!m-0'}>
           <StatusRegion variant="alert" collapseWhenEmpty>
             {sqliteSaveError && (
-              <div className="rounded-2xl bg-[var(--color-surface-low)] border border-red-500/40 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--color-status-danger)]/50 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <span
                     aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-danger)] mt-1.5 shrink-0"
                   />
                   <div className="space-y-0.5 min-w-0">
                     <p className="text-sm font-semibold text-[var(--color-ink-primary)]">
@@ -1468,7 +1468,7 @@ export function UnifiedHubLanding({
                   onChange={(e) =>
                     setNewStudio(e.target.value as IsolatedStudioId)
                   }
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   <option value="film">Music & Video Studio (7 Stages)</option>
                   <option value="game">Game Studio (6 Stages)</option>
@@ -1487,7 +1487,7 @@ export function UnifiedHubLanding({
                   type="text"
                   value={newKindTag}
                   onChange={(e) => setNewKindTag(e.target.value)}
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 />
               </div>
               <FormField
@@ -1510,7 +1510,7 @@ export function UnifiedHubLanding({
                       }
                     }}
                     placeholder="e.g. Northern Lights Feature Video or Barn League 26"
-                    className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   />
                 )}
               </FormField>
@@ -1536,7 +1536,7 @@ export function UnifiedHubLanding({
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="submit"
-                className="min-h-[40px] px-4 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-4 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 Create & Co-Direct Stage 1 →
               </button>
@@ -1554,7 +1554,7 @@ export function UnifiedHubLanding({
                     autoProduce: true,
                   });
                 }}
-                className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 100% Auto-Produce All Stages →
               </button>

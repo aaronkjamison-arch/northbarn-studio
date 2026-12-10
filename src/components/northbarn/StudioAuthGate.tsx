@@ -221,7 +221,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
           <button
             type="button"
             onClick={() => void checkStatus()}
-            className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
           >
             Retry Connection
           </button>
@@ -282,15 +282,15 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
                     }}
                     placeholder="Paste NORTHBARN_API_TOKEN"
                     disabled={submitting}
-                    className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                    className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                   />
                   <ToggleButton
                     pressed={showToken}
-                    aria-label={showToken ? 'Hide access token' : 'Show access token'}
+                    aria-label="Show access token"
                     onClick={() => setShowToken((prev) => !prev)}
-                    className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
-                    {showToken ? 'Hide' : 'Show'}
+                    {showToken ? 'Show ✓' : 'Show'}
                   </ToggleButton>
                 </div>
               )}
@@ -299,7 +299,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               {submitting ? 'Signing In…' : 'Sign In to Studio'}
             </button>
