@@ -264,7 +264,7 @@ test('WaveformScrubberSlider renders one 44px native range input, keeps 0:00 bar
   assert.match(sliderSrc, /onKeyUp=/);
 });
 
-test('src/index.css styles .studio-slider with 44px hit height, 24x24px thumbs, and dual-theme --color-accent-sky focus ring', () => {
+test('src/index.css styles .studio-slider with 44px hit height, 24x24px thumbs, and dual-theme --color-focus-ring focus ring', () => {
   const css = readRepoFile('src', 'index.css');
 
   const sliderRule = css.match(/input\[type='range'\]\.studio-slider\s*\{([^}]+)\}/);
@@ -289,13 +289,13 @@ test('src/index.css styles .studio-slider with 44px hit height, 24x24px thumbs, 
 
   assert.match(
     css,
-    /input\[type='range'\]\.studio-slider:focus-visible::-webkit-slider-thumb\s*\{[^}]*outline:\s*2px solid var\(--color-accent-sky\);/,
-    'WebKit focus-visible thumb must use dual-theme var(--color-accent-sky)'
+    /input\[type='range'\]\.studio-slider:focus-visible::-webkit-slider-thumb\s*\{[^}]*outline:\s*2px solid var\(--color-focus-ring\);/,
+    'WebKit focus-visible thumb must use dual-theme var(--color-focus-ring)'
   );
   assert.match(
     css,
-    /input\[type='range'\]\.studio-slider:focus-visible::-moz-range-thumb\s*\{[^}]*outline:\s*2px solid var\(--color-accent-sky\);/,
-    'Firefox focus-visible thumb must use dual-theme var(--color-accent-sky)'
+    /input\[type='range'\]\.studio-slider:focus-visible::-moz-range-thumb\s*\{[^}]*outline:\s*2px solid var\(--color-focus-ring\);/,
+    'Firefox focus-visible thumb must use dual-theme var(--color-focus-ring)'
   );
 
   assert.match(

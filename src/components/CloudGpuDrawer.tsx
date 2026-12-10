@@ -750,7 +750,7 @@ export function CloudGpuDrawer({
           <button
             type="button"
             onClick={() => setTab('pod')}
-            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 text-[11px] font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 text-[11px] font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap studio-focus-ring ${
               telemetry?.connected
                 ? 'bg-[var(--color-surface-high)] text-[var(--color-status-healthy)] border-[var(--color-status-emerald)]/40'
                 : 'bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)]'
@@ -764,7 +764,7 @@ export function CloudGpuDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close 48 GB Cloud GPU Drawer"
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] transition-colors cursor-pointer studio-focus-ring"
           >
             <X className="w-4 h-4" />
           </button>
@@ -839,7 +839,7 @@ export function CloudGpuDrawer({
             <Tab
               key={item.id}
               value={item.id}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2 text-[11px] font-medium rounded-xl transition-colors duration-100 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2 text-[11px] font-medium rounded-xl transition-colors duration-100 cursor-pointer whitespace-nowrap studio-focus-ring ${
                 active
                   ? 'bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] font-semibold'
                   : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)]'
@@ -1175,7 +1175,7 @@ export function CloudGpuDrawer({
                             <button
                               type="button"
                               onClick={() => handleRetryJobPoll(job.promptId)}
-                              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-2 rounded-md text-xs font-semibold border transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 py-2 rounded-md text-xs font-semibold border transition-colors motion-reduce:transition-none cursor-pointer studio-focus-ring ${
                                 isDarkTheme
                                   ? 'bg-[var(--color-surface-high)] border-rose-400/50 text-rose-100 hover:bg-[var(--color-surface-highest)]'
                                   : 'bg-[var(--color-surface-low)] border-rose-400 text-rose-900 hover:bg-rose-100'

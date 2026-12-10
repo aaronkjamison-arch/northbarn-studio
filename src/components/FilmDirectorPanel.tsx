@@ -149,6 +149,9 @@ export function FilmDirectorPanel({
   const subtleSurface = isDarkSky
     ? 'bg-[#1f2431] border-slate-700/80'
     : 'bg-slate-50 border-slate-200/90';
+  const controlSurface = isDarkSky
+    ? 'bg-[#1f2431] border-border-control studio-focus-ring'
+    : 'bg-slate-50 border-border-control studio-focus-ring';
   const cardSurface = isDarkSky
     ? 'bg-[#11151e] border-slate-800'
     : 'bg-slate-100/80 border-slate-200';
@@ -435,7 +438,7 @@ export function FilmDirectorPanel({
               type="text"
               value={activeScene.title}
               onChange={(e) => updateScene({ title: e.target.value })}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             />
           </label>
 
@@ -460,7 +463,7 @@ export function FilmDirectorPanel({
                   });
                 }
               }}
-              className={`px-2 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             >
               {INDOOR_ROOM_PRESETS.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -480,7 +483,7 @@ export function FilmDirectorPanel({
               onChange={(e) =>
                 updateScene({ beatFxPreset: e.target.value as BeatFxPresetId })
               }
-              className={`px-2 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             >
               {BEAT_FX_PRESETS.map((fx) => (
                 <option key={fx.id} value={fx.id}>
@@ -613,8 +616,8 @@ export function FilmDirectorPanel({
                 isDark={isDarkSky}
                 padTestId="film-director-blocking-pad"
                 valueText={`${getMarkMeta(selectedActorDir.markId).roleLabel} ${waypointDragEndpoint} waypoint: X ${activeWaypointCoords[0].toFixed(2)} meters, Z ${activeWaypointCoords[1].toFixed(2)} meters`}
-                padClassName={`w-[156px] h-[106px] rounded-xl border cursor-crosshair select-none touch-none overflow-hidden ${
-                  isDarkSky ? 'bg-[#0b0f17] border-slate-700' : 'bg-white border-slate-300'
+                padClassName={`w-[156px] h-[106px] rounded-xl border border-border-control cursor-crosshair select-none touch-none overflow-hidden ${
+                  isDarkSky ? 'bg-[#0b0f17]' : 'bg-white'
                 }`}
               >
                 <svg
@@ -789,7 +792,7 @@ export function FilmDirectorPanel({
                   action: e.target.value as FilmCharacterAction,
                 })
               }
-              className={`px-2 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             >
               {CHARACTER_ACTIONS.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -810,7 +813,7 @@ export function FilmDirectorPanel({
                   gazeTarget: e.target.value as FilmGazeTarget,
                 })
               }
-              className={`px-2 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             >
               {GAZE_TARGETS.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -901,10 +904,10 @@ export function FilmDirectorPanel({
                       ? 'Enter lyrics for this shot...'
                       : 'Enter dialogue for this shot...'
                   }
-                  className={`px-2.5 py-1.5 rounded-md border text-xs ${
+                  className={`px-2.5 py-1.5 rounded-md border border-border-control text-xs studio-focus-ring ${
                     isDarkSky
-                      ? 'bg-[#0e131d] border-slate-700 text-white'
-                      : 'bg-white border-slate-300 text-slate-900'
+                      ? 'bg-[#0e131d] text-white'
+                      : 'bg-white text-slate-900'
                   }`}
                 />
               </label>
@@ -919,10 +922,10 @@ export function FilmDirectorPanel({
                         melodyContour: e.target.value as FilmMelodyContour,
                       })
                     }
-                    className={`px-2 py-1 rounded border text-[11px] ${
+                    className={`px-2 py-1 rounded border border-border-control text-[11px] studio-focus-ring ${
                       isDarkSky
-                        ? 'bg-[#0e131d] border-slate-700'
-                        : 'bg-white border-slate-300'
+                        ? 'bg-[#0e131d]'
+                        : 'bg-white'
                     }`}
                   >
                     {MELODY_CONTOURS.map((mc) => (
@@ -987,7 +990,7 @@ export function FilmDirectorPanel({
                   },
                 })
               }
-              className={`px-2.5 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             >
               {CAMERA_PRESETS.map((cp) => (
                 <option key={cp.id} value={cp.id}>
@@ -1011,7 +1014,7 @@ export function FilmDirectorPanel({
                   },
                 })
               }
-              className={`px-2 py-1.5 rounded-lg border text-xs ${subtleSurface}`}
+              className={`px-2 py-1.5 rounded-lg border text-xs ${controlSurface}`}
             >
               {stageMarks.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -1038,7 +1041,7 @@ export function FilmDirectorPanel({
                     },
                   });
                 }}
-                className={`px-1.5 py-1.5 rounded-lg border text-xs font-mono-tabular ${subtleSurface}`}
+                className={`px-1.5 py-1.5 rounded-lg border text-xs font-mono-tabular ${controlSurface}`}
               >
                 {[24, 35, 50, 85].map((mm) => (
                   <option key={mm} value={mm}>
@@ -1058,7 +1061,7 @@ export function FilmDirectorPanel({
                     },
                   });
                 }}
-                className={`px-1.5 py-1.5 rounded-lg border text-xs font-mono-tabular ${subtleSurface}`}
+                className={`px-1.5 py-1.5 rounded-lg border text-xs font-mono-tabular ${controlSurface}`}
               >
                 {[24, 35, 50, 85].map((mm) => (
                   <option key={mm} value={mm}>
@@ -1088,7 +1091,7 @@ export function FilmDirectorPanel({
                       camera: { ...activeScene.camera, startPos: nextPos },
                     });
                   }}
-                  className={`px-2 py-1 rounded border font-mono-tabular ${subtleSurface}`}
+                  className={`px-2 py-1 rounded border font-mono-tabular ${controlSurface}`}
                 />
               </label>
             ))}
@@ -1108,7 +1111,7 @@ export function FilmDirectorPanel({
                       camera: { ...activeScene.camera, endPos: nextPos },
                     });
                   }}
-                  className={`px-2 py-1 rounded border font-mono-tabular ${subtleSurface}`}
+                  className={`px-2 py-1 rounded border font-mono-tabular ${controlSurface}`}
                 />
               </label>
             ))}
@@ -1136,7 +1139,7 @@ export function FilmDirectorPanel({
             onChange={(e) =>
               updateScene({ realismOverlayPrompt: e.target.value })
             }
-            className={`px-2.5 py-1.5 rounded-lg border text-xs resize-none leading-snug ${subtleSurface}`}
+            className={`px-2.5 py-1.5 rounded-lg border text-xs resize-none leading-snug ${controlSurface}`}
           />
         </label>
 
@@ -1161,7 +1164,7 @@ export function FilmDirectorPanel({
             onChange={(e) =>
               setExportPassMode(e.target.value as BlockingPassMode)
             }
-            className={`px-2 py-1.5 rounded-lg border text-[11px] ${subtleSurface}`}
+            className={`px-2 py-1.5 rounded-lg border text-[11px] ${controlSurface}`}
           >
             <option value="pbr">3D Color Base (.webm)</option>
             <option value="aov_depth_normal">Depth+Normal VACE (.webm)</option>

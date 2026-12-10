@@ -282,7 +282,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
                     }}
                     placeholder="Paste NORTHBARN_API_TOKEN"
                     disabled={submitting}
-                    className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                    className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-border-control focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                   />
                   <ToggleButton
                     pressed={showToken}

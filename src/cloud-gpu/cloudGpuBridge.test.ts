@@ -746,7 +746,7 @@ test('POST /api/cloud-gpu/download-output streams valid artifacts with headers a
       mockUpstream.closeAllConnections?.();
       mockUpstream.close(() => resolve());
     });
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1191,7 +1191,7 @@ test('build48GbPodBootstrapScript fails closed when auth tokens are unset or whi
     assert.match(wsRes.stderr, /CLOUD_GPU_AUTH_TOKEN/i);
     assert.equal(fs.existsSync(invokedMarker), false);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1411,7 +1411,7 @@ ReusableServer((listen_host, listen_port), FakeComfy).serve_forever()
         });
       });
     }
-    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1657,7 +1657,7 @@ test('start-pod.sh offline PATH-shim verification blocks curl|bash, fails fast o
       .filter((line) => /^git -C .* checkout --detach [0-9a-f]{40}\b/.test(line));
     assert.equal(rerunCheckoutCalls.length, 4);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1729,7 +1729,7 @@ test('build48GbPodBootstrapScript offline PATH-shim verification pins all 4 repo
     assert.match(badRes.stderr, /Commit verification failed/i);
     assert.equal(fs.existsSync(path.join(badLogs, 'python_calls.log')), false);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

@@ -6,6 +6,7 @@
   --color-icon-subtle: #94a3b8;
   --color-border-control: #64748b;
   --color-slider-track: #64748b;
+  --color-focus-ring: #f59e0b;
 
   /* Obsidian Studio tonal surface tiers */
   --color-surface-lowest: #0e0e10;
@@ -35,6 +36,7 @@
 @layer base {
   :root,
   [data-theme='dark'] {
+    color-scheme: dark;
     --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
     --font-sans: 'DM Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -43,6 +45,7 @@
     --color-icon-subtle: #94a3b8;
     --color-border-control: #64748b;
     --color-slider-track: #64748b;
+    --color-focus-ring: #f59e0b;
 
     /* Obsidian Studio dark surface tiers */
     --color-surface-lowest: #0e0e10;
@@ -78,11 +81,13 @@
   }
 
   [data-theme='light'] {
+    color-scheme: light;
     --color-text-muted: #475569;
     --color-text-placeholder: #475569;
     --color-icon-subtle: #64748b;
     --color-border-control: #64748b;
     --color-slider-track: #64748b;
+    --color-focus-ring: #b45309;
 
     /* Sunlight Paper light surface tiers */
     --color-surface-lowest: #e5e7eb;
@@ -144,7 +149,7 @@
   }
 
   main[tabindex='-1']:focus-visible {
-    outline: 2px solid #f59e0b;
+    outline: 2px solid var(--color-focus-ring);
     outline-offset: -2px;
   }
 
@@ -158,6 +163,14 @@
   .font-mono-tabular {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* Semantic keyboard focus indicator (>= 3:1 across dark and light surface tiers) */
+  .studio-focus-ring:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
   }
 }
 
@@ -250,12 +263,12 @@ input[type='range'].studio-slider::-moz-range-thumb:hover {
 }
 
 input[type='range'].studio-slider:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--color-accent-sky);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 
 input[type='range'].studio-slider:focus-visible::-moz-range-thumb {
-  outline: 2px solid var(--color-accent-sky);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -300,6 +313,11 @@ input[type='range'].studio-slider:focus-visible::-moz-range-thumb {
   input[type='range'].studio-slider:focus-visible::-moz-range-thumb {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+
+  .studio-focus-ring:focus-visible,
+  main[tabindex='-1']:focus-visible {
+    outline-color: Highlight;
   }
 
   [class*='border-border-control'] {

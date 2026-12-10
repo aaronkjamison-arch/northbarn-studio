@@ -4211,7 +4211,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void handleRetrySqlitePersistence()}
-                      className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 studio-focus-ring"
                     >
                       {sqliteErrorKind === 'boot_load'
                         ? 'Retry Load'
@@ -4220,14 +4220,14 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleDismissSqliteError}
-                      className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] studio-focus-ring"
                     >
                       Dismiss
                     </button>
                     <button
                       type="button"
                       onClick={() => setSqliteInspectorOpen(true)}
-                      className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] studio-focus-ring"
                     >
                       Sync Inspector
                     </button>
@@ -4252,7 +4252,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void handleRetrySqlitePersistence()}
-                    className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 studio-focus-ring"
                   >
                     Retry Save
                   </button>
@@ -4270,7 +4270,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleToggleSqliteReadOnlyMode}
-                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-xs font-semibold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] text-xs font-semibold hover:opacity-90 studio-focus-ring"
                   >
                     Resume Normal Sync
                   </button>
@@ -4799,7 +4799,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setHistoryModalOpen(false)}
-                  className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] studio-focus-ring"
                 >
                   Close
                 </button>
@@ -4859,7 +4859,7 @@ export default function App() {
                   type="button"
                   disabled={driveSaveBusy}
                   onClick={() => setPendingDriveSave(null)}
-                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-50"
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] studio-focus-ring disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -4867,7 +4867,7 @@ export default function App() {
                   type="button"
                   disabled={driveSaveBusy}
                   onClick={() => void handleConfirmSaveBeatToDrive()}
-                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] disabled:opacity-50"
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#0E0E10] text-xs font-bold hover:opacity-95 studio-focus-ring disabled:opacity-50"
                 >
                   {driveSaveBusy ? 'Saving to Drive...' : 'Confirm & Save to Drive'}
                 </button>
@@ -4884,7 +4884,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDriveSaveReceipt(null)}
-                className="min-h-[44px] px-2 font-semibold underline text-[var(--color-status-healthy)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-2 font-semibold underline text-[var(--color-status-healthy)] studio-focus-ring"
               >
                 Dismiss
               </button>

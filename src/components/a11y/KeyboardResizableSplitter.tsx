@@ -125,7 +125,7 @@ export function KeyboardResizableSplitter({
         tabIndex={0}
         onMouseDown={handleMouseDown}
         onKeyDown={handleKeyDown}
-        className="w-11 min-w-[44px] min-h-[44px] -mx-[18px] z-20 h-full cursor-col-resize bg-transparent flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#F59E0B]"
+        className="w-11 min-w-[44px] min-h-[44px] -mx-[18px] z-20 h-full cursor-col-resize bg-transparent flex items-center justify-center studio-focus-ring focus-visible:outline-offset-0"
       >
         <span
           aria-hidden="true"
@@ -147,7 +147,7 @@ export function KeyboardResizableSplitter({
           disabled={clampedValue <= min}
           aria-label="Decrease dock width"
           title={`Decrease width by ${step}px`}
-          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer studio-focus-ring focus-visible:outline-offset-1"
         >
           -
         </button>
@@ -160,7 +160,7 @@ export function KeyboardResizableSplitter({
           disabled={clampedValue >= max}
           aria-label="Increase dock width"
           title={`Increase width by ${step}px`}
-          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded text-xs font-mono font-bold text-[var(--color-ink-primary)] hover:bg-[var(--color-surface-high)] disabled:opacity-40 cursor-pointer studio-focus-ring focus-visible:outline-offset-1"
         >
           +
         </button>

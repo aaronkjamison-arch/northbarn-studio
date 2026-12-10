@@ -264,7 +264,7 @@ export function GameStudioWorkspace({
             <button
               type="button"
               onClick={() => onLaunchLive60fpsEngine(launchDivision)}
-              className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity studio-focus-ring"
             >
               Test Arena (60 FPS)
             </button>
@@ -275,21 +275,21 @@ export function GameStudioWorkspace({
                   room.directorMode === 'co_direct' ? 'one_shot' : 'co_direct'
                 )
               }
-              className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] studio-focus-ring"
             >
               Mode: {room.directorMode === 'co_direct' ? 'Co-Direct' : 'One-Shot'}
             </button>
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] studio-focus-ring"
             >
               Plan With Game Jarvis
             </button>
             <button
               type="button"
               onClick={onAutoFinishAllStages}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] studio-focus-ring"
             >
               Auto-Finish 1→6
             </button>
@@ -353,7 +353,7 @@ export function GameStudioWorkspace({
               <ToggleButton
                 pressed={isHonestHbhl}
                 onClick={() => onChangeRuleFence('hbhl_sim')}
-                className={`text-left rounded-xl p-4 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                className={`text-left rounded-xl p-4 border transition-colors studio-focus-ring ${
                   isHonestHbhl
                     ? 'bg-[var(--color-surface-high)] border-[var(--color-status-emerald)]'
                     : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)]'
@@ -373,7 +373,7 @@ export function GameStudioWorkspace({
               <ToggleButton
                 pressed={room.gameRuleFence === 'pure_beef'}
                 onClick={() => onChangeRuleFence('pure_beef')}
-                className={`text-left rounded-xl p-4 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                className={`text-left rounded-xl p-4 border transition-colors studio-focus-ring ${
                   room.gameRuleFence === 'pure_beef'
                     ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)]'
                     : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)]'
@@ -405,7 +405,7 @@ export function GameStudioWorkspace({
                 onChange={(e) =>
                   onUpdateRoom({ storyOrConceptText: e.target.value })
                 }
-                className="w-full rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3.5 text-xs text-[var(--color-ink-primary)] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="w-full rounded-xl bg-[var(--color-surface-lowest)] border border-border-control p-3.5 text-xs text-[var(--color-ink-primary)] leading-relaxed studio-focus-ring"
               />
             </div>
 
@@ -417,7 +417,7 @@ export function GameStudioWorkspace({
                   'Expand our Game Studio blueprint into a complete front-to-back design covering menus, arena rules, character rigs, and fair-play coaching.'
                 );
               }}
-              className="w-full min-h-[44px] rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity studio-focus-ring"
             >
               Ask Game Jarvis to Expand Full Game Spec →
             </button>
@@ -432,7 +432,7 @@ export function GameStudioWorkspace({
               <button
                 type="button"
                 onClick={() => onLaunchLive60fpsEngine(launchDivision)}
-                className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-semibold text-[var(--color-ink-primary)] studio-focus-ring"
               >
                 Live 60fps Engine →
               </button>
@@ -475,7 +475,7 @@ export function GameStudioWorkspace({
               <button
                 type="button"
                 onClick={onOpen3DSculptor}
-                className="min-h-[44px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] studio-focus-ring"
               >
                 Sculpt 3D Character / Stick →
               </button>
@@ -497,7 +497,7 @@ export function GameStudioWorkspace({
                       });
                       onChangeRuleFence(item.division);
                     }}
-                    className={`w-full text-left rounded-xl p-3 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                    className={`w-full text-left rounded-xl p-3 border transition-colors studio-focus-ring ${
                       selected
                         ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)]'
                         : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/50'
@@ -554,7 +554,7 @@ export function GameStudioWorkspace({
                         type="button"
                         aria-label={`Inspect ${ent.name}`}
                         onClick={() => onInspectVaultEntity(ent)}
-                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] transition-colors motion-reduce:transition-none studio-focus-ring"
                       >
                         Inspect
                       </button>
@@ -564,7 +564,7 @@ export function GameStudioWorkspace({
                         pressed={ent.pinnedToWorldBible}
                         aria-label={`Pin ${ent.name}`}
                         onClick={() => onTogglePinVaultEntity(ent.id)}
-                        className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                        className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none studio-focus-ring ${
                           ent.pinnedToWorldBible
                             ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                             : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[#F59E0B] text-[var(--color-ink-primary)]'
@@ -578,7 +578,7 @@ export function GameStudioWorkspace({
                         type="button"
                         aria-label={`Remove ${ent.name}`}
                         onClick={() => onRemoveVaultEntity(ent.id)}
-                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-ink-primary)] hover:text-[var(--color-status-danger-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-ink-primary)] hover:text-[var(--color-status-danger-ink)] transition-colors motion-reduce:transition-none studio-focus-ring"
                       >
                         Remove
                       </button>
@@ -613,7 +613,7 @@ export function GameStudioWorkspace({
                   type="button"
                   disabled={vaultImageBusy}
                   onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 studio-focus-ring"
                 >
                   {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
                 </button>
@@ -621,7 +621,7 @@ export function GameStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => setRigImageUrl('')}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] studio-focus-ring"
                   >
                     Clear Image
                   </button>
@@ -652,7 +652,7 @@ export function GameStudioWorkspace({
                   value={rigConnects}
                   onChange={(e) => setRigConnects(e.target.value)}
                   placeholder="How this rig or arena connects to gameplay (saved to reasonWhy)..."
-                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
                 />
               </div>
 
@@ -663,7 +663,7 @@ export function GameStudioWorkspace({
                   onChange={(e) =>
                     setRigKind(e.target.value as VaultEntitySheet['kind'])
                   }
-                  className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
                 >
                   <option value="character">3D Skater / Hero Rig</option>
                   <option value="place">3D Rink / Arena</option>
@@ -675,7 +675,7 @@ export function GameStudioWorkspace({
                   onChange={(e) => setRigName(e.target.value)}
                   placeholder="New rig or arena name..."
                   aria-label="New game rig or arena name"
-                  className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
                 />
                 <button
                   type="button"
@@ -699,7 +699,7 @@ export function GameStudioWorkspace({
                     setRigConnects('');
                     setRigImageUrl('');
                   }}
-                  className="min-h-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
                 >
                   + Lock Game Asset
                 </button>
@@ -731,7 +731,7 @@ export function GameStudioWorkspace({
                   key={tier}
                   pressed={ageTier === tier}
                   onClick={() => onUpdateRoom({ ageTier: tier })}
-                  className={`min-h-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none studio-focus-ring ${
                     ageTier === tier
                       ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                       : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -763,7 +763,7 @@ export function GameStudioWorkspace({
                 onChange={(e) =>
                   onUpdateRoom({ iceFriction: Number(e.target.value) })
                 }
-                className="studio-slider w-full min-h-[44px] accent-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="studio-slider w-full min-h-[44px] accent-[#38BDF8] studio-focus-ring"
               />
 
               <div className="flex items-center justify-between text-xs pt-2">
@@ -788,7 +788,7 @@ export function GameStudioWorkspace({
                     passSnapAssist: isHonestHbhl ? 0 : Number(e.target.value),
                   })
                 }
-                className="studio-slider w-full min-h-[44px] accent-[#F59E0B] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="studio-slider w-full min-h-[44px] accent-[#F59E0B] disabled:opacity-40 studio-focus-ring"
               />
             </div>
 
@@ -871,7 +871,7 @@ export function GameStudioWorkspace({
                     gameAuditReceipt: buildGameAntiCheatReceipt(room),
                   });
                 }}
-                className="min-h-[44px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#38BDF8] text-[#06131F] text-xs font-extrabold studio-focus-ring"
               >
                 Run Deterministic Anti-Cheat Sweep
               </button>
@@ -902,7 +902,7 @@ export function GameStudioWorkspace({
             <button
               type="button"
               onClick={() => onLaunchLive60fpsEngine(launchDivision)}
-              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-sm font-extrabold studio-focus-ring"
             >
               Launch Live 60fps 3D Playtest →
             </button>
@@ -924,7 +924,7 @@ export function GameStudioWorkspace({
             <button
               type="button"
               onClick={() => onOpenSnapTab('tools')}
-              className="min-h-[44px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-semibold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/50 text-xs font-semibold text-[var(--color-accent-sky-ink)] studio-focus-ring"
             >
               Open 4-Stem Audio Mixer
             </button>
@@ -967,7 +967,7 @@ export function GameStudioWorkspace({
                       const err = onToggleStageMagicArm(trick.id);
                       setMagicAlert(err);
                     }}
-                    className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold shrink-0 border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                    className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold shrink-0 border studio-focus-ring ${
                       armed
                         ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-emerald)] text-[var(--color-status-ok-ink)]'
                         : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -1014,7 +1014,7 @@ export function GameStudioWorkspace({
                       type="button"
                       data-testid="game-stage6-jump-stage3"
                       onClick={() => onUpdateRoom({ activeStage: 3 })}
-                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold shrink-0 transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold shrink-0 transition-colors motion-reduce:transition-none studio-focus-ring"
                     >
                       Go to Stage 3 Audit →
                     </button>
@@ -1024,7 +1024,7 @@ export function GameStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => onLaunchLive60fpsEngine(launchDivision)}
-                    className="min-h-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] transition-colors motion-reduce:transition-none studio-focus-ring"
                   >
                     Launch Final 60fps 3D Playtest →
                   </button>
@@ -1037,7 +1037,7 @@ export function GameStudioWorkspace({
                       if (!canSignOffStage6) return;
                       onApproveCurrentStage();
                     }}
-                    className="min-h-[44px] px-5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-extrabold transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] px-5 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-extrabold transition-colors motion-reduce:transition-none studio-focus-ring"
                   >
                     Sign Off Game Build ✓
                   </button>
@@ -1051,7 +1051,7 @@ export function GameStudioWorkspace({
       {/* Non-Destructive Bounce-Back (Stages 2..6) */}
       {room.activeStage > 1 && (
         <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between rounded-lg studio-focus-ring">
             <span>
               Send Revision Note to an Earlier Game Stage (Preserves All{' '}
               {room.vaultEntities.length} Locked Rigs &amp; Arenas)
@@ -1063,7 +1063,7 @@ export function GameStudioWorkspace({
               aria-label="Target earlier game stage"
               value={bounceStage}
               onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
             >
               {STUDIO_STAGE_DEFINITIONS.game
                 .filter((s) => s.stage < room.activeStage)
@@ -1079,7 +1079,7 @@ export function GameStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="Describe control, physics, or menu adjustment..."
               aria-label="Game revision note"
-              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
             />
             <button
               type="button"
@@ -1088,7 +1088,7 @@ export function GameStudioWorkspace({
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
             >
               Re-Open Stage ↩
             </button>
