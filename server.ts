@@ -2155,10 +2155,19 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   });
 
-  app.get('/api/hub/state', (_req, res) => {
+  app.get('/api/hub/state', (req, res) => {
     try {
-      res.json(sqliteStore.loadSnapshot());
+      const rawStudioId = req.query.studioId;
+      res.json(
+        rawStudioId !== undefined
+          ? sqliteStore.loadSnapshot(rawStudioId)
+          : sqliteStore.loadSnapshot()
+      );
     } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'Failed to load SQLite Hub state.';
       res.status(500).json({ error: msg });
@@ -2183,7 +2192,12 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         appPrimaryCta: body.appPrimaryCta,
         roomExtra: body.roomExtra,
       });
-      res.json({ ok: true, room: saved, status: sqliteStore.getStatus() });
+      res.json({
+        ok: true,
+        studioId: saved.studioId,
+        updatedAt: saved.updatedAt,
+        status: sqliteStore.getStatus(),
+      });
     } catch (err: unknown) {
       if (err instanceof DomainValidationError) {
         res.status(err.statusCode).json(err.toHttpErrorBody());
@@ -2212,7 +2226,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         pinnedToWorldBible: body.pinnedToWorldBible,
         sourceLabel: body.sourceLabel,
       });
-      res.json({ ok: true, entity: saved, status: sqliteStore.getStatus() });
+      res.json({
+        ok: true,
+        id: saved.id,
+        studioId: saved.studioId,
+        updatedAt: saved.updatedAt,
+        status: sqliteStore.getStatus(),
+      });
     } catch (err: unknown) {
       if (err instanceof DomainValidationError) {
         res.status(err.statusCode).json(err.toHttpErrorBody());
@@ -2261,7 +2281,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
           };
         })
       );
-      res.json({ ok: true, entities: saved, status: sqliteStore.getStatus() });
+      res.json({
+        ok: true,
+        ids: saved.map((entity) => entity.id),
+        savedCount: saved.length,
+        updatedAt: saved[saved.length - 1]?.updatedAt ?? null,
+        status: sqliteStore.getStatus(),
+      });
     } catch (err: unknown) {
       if (err instanceof DomainValidationError) {
         const body = err.toHttpErrorBody();
@@ -2311,7 +2337,13 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         pinned: body.pinned,
         createdAt: body.createdAt,
       });
-      res.json({ ok: true, memory: saved, status: sqliteStore.getStatus() });
+      res.json({
+        ok: true,
+        id: saved.id,
+        targetScope: saved.targetScope,
+        updatedAt: saved.updatedAt,
+        status: sqliteStore.getStatus(),
+      });
     } catch (err: unknown) {
       if (err instanceof DomainValidationError) {
         res.status(err.statusCode).json(err.toHttpErrorBody());

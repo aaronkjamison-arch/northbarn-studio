@@ -277,6 +277,9 @@ export class NorthBarnSqliteHubStore {
   private readonly loadRoomsStmt: StatementSync;
   private readonly loadEntitiesStmt: StatementSync;
   private readonly loadMemoriesStmt: StatementSync;
+  private readonly loadRoomsByStudioStmt: StatementSync;
+  private readonly loadEntitiesByStudioStmt: StatementSync;
+  private readonly loadMemoriesByStudioStmt: StatementSync;
 
   constructor(overridePath?: string) {
     this.dbPath = resolveNorthBarnDbPath(overridePath);
@@ -394,6 +397,16 @@ export class NorthBarnSqliteHubStore {
     );
     this.loadMemoriesStmt = this.db.prepare(
       'SELECT * FROM agent_memories ORDER BY updated_at ASC LIMIT 300'
+    );
+
+    this.loadRoomsByStudioStmt = this.db.prepare(
+      'SELECT * FROM studio_rooms WHERE studio_id = ?'
+    );
+    this.loadEntitiesByStudioStmt = this.db.prepare(
+      'SELECT * FROM continuity_entities WHERE studio_id = ? ORDER BY updated_at DESC LIMIT 200'
+    );
+    this.loadMemoriesByStudioStmt = this.db.prepare(
+      'SELECT * FROM agent_memories WHERE target_scope = ? ORDER BY updated_at ASC LIMIT 300'
     );
   }
 
@@ -701,10 +714,19 @@ export class NorthBarnSqliteHubStore {
     return Number(res.changes) > 0;
   }
 
-  public loadSnapshot(): SqliteHubSnapshot {
-    const roomRows = this.loadRoomsStmt.all();
-    const entityRows = this.loadEntitiesStmt.all();
-    const memoryRows = this.loadMemoriesStmt.all();
+  public loadSnapshot(studioId?: unknown): SqliteHubSnapshot {
+    const filteredStudioId =
+      studioId !== undefined ? parseStudioId(studioId, 'studioId') : undefined;
+
+    const roomRows = filteredStudioId
+      ? this.loadRoomsByStudioStmt.all(filteredStudioId)
+      : this.loadRoomsStmt.all();
+    const entityRows = filteredStudioId
+      ? this.loadEntitiesByStudioStmt.all(filteredStudioId)
+      : this.loadEntitiesStmt.all();
+    const memoryRows = filteredStudioId
+      ? this.loadMemoriesByStudioStmt.all(filteredStudioId)
+      : this.loadMemoriesStmt.all();
 
     const rooms: SqliteStudioRoomRecord[] = roomRows.map((r) => ({
       studioId: String(r.studio_id) as PersistedStudioId,
