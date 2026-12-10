@@ -194,7 +194,7 @@ test('Precomputed rule index preserves original rule order across specific tags,
       subjectTag: 'player',
       targetTag: 'any',
       effect: 'SCORE',
-      amount: 10,
+      amount: 1.0,
       spawnArchetypeId: 'none',
     },
     {
@@ -204,7 +204,7 @@ test('Precomputed rule index preserves original rule order across specific tags,
       subjectTag: 'any',
       targetTag: 'any',
       effect: 'SCORE',
-      amount: 20,
+      amount: 1.5,
       spawnArchetypeId: 'none',
     },
   ];
@@ -282,7 +282,7 @@ test('rebuildEcsRuleIndex updates cached rule lookup after live genome hot-patch
       subjectTag: 'player',
       targetTag: 'any',
       effect: 'SCORE',
-      amount: 50,
+      amount: 1.0,
       spawnArchetypeId: 'none',
     },
   ];
@@ -307,7 +307,8 @@ test('rebuildEcsRuleIndex updates cached rule lookup after live genome hot-patch
   for (let i = 0; i < 60; i++) {
     stepEcsSim(sim, 0.05, IDLE_ECS_INPUT);
   }
-  assert.ok(sim.score >= 50, `Expected hot-patched rule to award >= 50 score, got ${sim.score}`);
+  assert.equal(sim.ruleFireCounts['r_hotpatch_timer'], 3);
+  assert.ok(sim.score >= 3, `Expected hot-patched rule to award >= 3 score, got ${sim.score}`);
 });
 
 test('auditEcsWorldPlayability caches by EcsGameGenome reference, supports bypassCache, and App/Viewport avoid duplicate switch audits', () => {
@@ -356,4 +357,176 @@ test('auditEcsWorldPlayability caches by EcsGameGenome reference, supports bypas
     /auditEcsWorldPlayability\(genomeRef\.current,\s*\{\s*bypassCache:\s*true\s*,?\s*\}\)/,
     'Manual runPlayabilityAudit in EcsGraphViewport must bypass the WeakMap cache'
   );
+});
+
+test('ON_TIMER rules fire independently at configured rule.amount intervals (>= 0.5s clamp) without N-squared broadcast', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  genome.rules = [
+    {
+      id: 'r_fast',
+      enabled: true,
+      trigger: 'ON_TIMER',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 0.2, // clamped to 0.5s
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_slow',
+      enabled: true,
+      trigger: 'ON_TIMER',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 1.5,
+      spawnArchetypeId: 'none',
+    },
+  ];
+
+  const sim = createEcsSimState(genome, 'playing');
+  const player = getPlayerEntity(sim)!;
+  sim.entities = [player];
+
+  // Step 1.0s (20 ticks x 0.05s): r_fast (0.5s) fires twice, r_slow (1.5s) fires 0 times
+  for (let i = 0; i < 20; i++) {
+    stepEcsSim(sim, 0.05, IDLE_ECS_INPUT);
+  }
+  assert.equal(sim.ruleFireCounts['r_fast'], 2, 'r_fast should fire twice at 0.5s clamp in 1.0s');
+  assert.equal(sim.ruleFireCounts['r_slow'], 0, 'r_slow must not fire when r_fast expires');
+
+  // Step another 1.0s (2.0s total): r_fast fires 4 times total, r_slow fires 1 time total
+  for (let i = 0; i < 20; i++) {
+    stepEcsSim(sim, 0.05, IDLE_ECS_INPUT);
+  }
+  assert.equal(sim.ruleFireCounts['r_fast'], 4, 'r_fast should fire 4 times in 2.0s');
+  assert.equal(sim.ruleFireCounts['r_slow'], 1, 'r_slow should fire once in 2.0s');
+});
+
+test('Null-prototype tracking maps allow Object.prototype rule IDs like toString and constructor to fire cleanly', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  genome.rules = [
+    {
+      id: 'toString',
+      enabled: true,
+      trigger: 'ON_TIMER',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 1.0,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'constructor',
+      enabled: true,
+      trigger: 'ON_TIMER',
+      subjectTag: 'any',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 1.5,
+      spawnArchetypeId: 'none',
+    },
+  ];
+
+  const sim = createEcsSimState(genome, 'playing');
+  assert.equal(Object.getPrototypeOf(sim.timerRuleAccum), null);
+  assert.equal(Object.getPrototypeOf(sim.ruleFireCounts), null);
+  assert.equal(Object.getPrototypeOf(sim.spawnerTimers), null);
+
+  const player = getPlayerEntity(sim)!;
+  sim.entities = [player];
+
+  for (let i = 0; i < 40; i++) {
+    stepEcsSim(sim, 0.05, IDLE_ECS_INPUT); // 2.0s
+  }
+
+  assert.equal(typeof sim.timerRuleAccum['toString'], 'number');
+  assert.equal(sim.ruleFireCounts['toString'], 2, 'toString timer rule should fire twice in 2.0s');
+  assert.equal(sim.ruleFireCounts['constructor'], 1, 'constructor timer rule should fire once in 2.0s');
+  assert.ok(sim.score >= 3);
+});
+
+test('ON_LOW_HP dispatches once when HP drops from >30% to <=30% while >0 and resets after healing >30%', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  genome.rules = [
+    {
+      id: 'r_low_hp_score',
+      enabled: true,
+      trigger: 'ON_LOW_HP',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 75,
+      spawnArchetypeId: 'none',
+    },
+  ];
+
+  const sim = createEcsSimState(genome, 'playing');
+  const player = getPlayerEntity(sim)!;
+  sim.entities = [player];
+  player.maxHp = 100;
+  player.hp = 100;
+
+  // Above 30% -> should not fire
+  player.hp = 31;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(sim.ruleFireCounts['r_low_hp_score'], 0);
+  assert.equal(player.lowHpTriggered, false);
+
+  // Drop to exactly 30% -> fires once
+  player.hp = 30;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(sim.ruleFireCounts['r_low_hp_score'], 1);
+  assert.equal(player.lowHpTriggered, true);
+  assert.equal(sim.score, 75);
+
+  // Stay at <= 30% (even if damaged further while > 0) -> must not re-fire
+  player.hp = 15;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(sim.ruleFireCounts['r_low_hp_score'], 1);
+
+  // Heal above 30% -> resets flag without firing
+  player.hp = 50;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(player.lowHpTriggered, false);
+  assert.equal(sim.ruleFireCounts['r_low_hp_score'], 1);
+
+  // Drop to <= 30% again -> fires a second time
+  player.hp = 20;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(sim.ruleFireCounts['r_low_hp_score'], 2);
+  assert.equal(player.lowHpTriggered, true);
+
+  // Heal above 30% then drop straight to 0 -> must NOT fire ON_LOW_HP
+  player.hp = 80;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(player.lowHpTriggered, false);
+  player.hp = 0;
+  stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(sim.ruleFireCounts['r_low_hp_score'], 2);
+  assert.equal(sim.phase, 'gameover');
+  assert.equal(sim.outcome, 'defeat');
+});
+
+test('Zero-speed patrol_sweeper AI actor zeroes velocity and has zero position drift', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  const sweeperArch = genome.archetypes.find((a) => a.aiBrain === 'patrol_sweeper')!;
+  assert.ok(sweeperArch, 'Expected patrol_sweeper archetype in skyspire_ruins');
+  sweeperArch.speed = 0;
+
+  const sim = createEcsSimState(genome, 'playing');
+  const sweeper = sim.entities.find((e) => e.archetypeId === sweeperArch.id)!;
+  assert.ok(sweeper);
+  const startX = sweeper.x;
+  const startZ = sweeper.z;
+
+  for (let i = 0; i < 60; i++) {
+    stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT);
+  }
+
+  assert.equal(sweeper.vx, 0);
+  assert.equal(sweeper.vz, 0);
+  assert.equal(sweeper.x, startX);
+  assert.equal(sweeper.z, startZ);
 });

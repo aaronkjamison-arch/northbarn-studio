@@ -8,6 +8,7 @@
     "start": "tsx server.ts --production",
     "build": "vite build",
     "build:standalone-three": "tsx scripts/buildStandaloneThreeRuntime.ts",
+    "build:standalone-ecs-sim": "tsx scripts/buildStandaloneEcsSimRuntime.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",

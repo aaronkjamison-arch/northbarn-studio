@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { transformSync } from 'esbuild';
 import { ECS_GAME_CARTRIDGES } from './ecsWire';
 import {
   buildStandalonePlayable3DGameHtml,
@@ -14,6 +15,8 @@ import {
   STANDALONE_THREE_RUNTIME_BASE64,
   STANDALONE_THREE_VERSION,
 } from './generated/standaloneThreeRuntime';
+import { STANDALONE_ECS_SIM_RUNTIME_BASE64 } from './generated/standaloneEcsSimRuntime';
+import { compileStandaloneEcsSimBase64 } from '../../scripts/buildStandaloneEcsSimRuntime';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, '..', '..');
@@ -43,6 +46,10 @@ test('buildStandalonePlayable3DGameHtml emits offline HTML5 3D WebGL game with e
     ),
     'Expected RoomEnvironment import map entry to be an embedded base64 data URL'
   );
+  assert.ok(
+    importMap.imports['loom3d/ecs-sim-core']?.startsWith('data:text/javascript;base64,'),
+    'Expected "loom3d/ecs-sim-core" import map entry to be an embedded base64 data URL'
+  );
   for (const [specifier, target] of Object.entries(importMap.imports)) {
     assert.ok(
       !target.includes('unpkg.com') && !/^https?:\/\//i.test(target),
@@ -71,6 +78,21 @@ test('Generated standalone Three.js runtime matches installed node_modules/three
 
   const decodedShim = Buffer.from(STANDALONE_ROOM_ENVIRONMENT_SHIM_BASE64, 'base64').toString('utf8');
   assert.equal(decodedShim.trim(), "export { RoomEnvironment } from 'three';");
+});
+
+test('Generated standalone ECS simulation runtime matches src/ecs-engine/ecsSimCore.ts and decodes to valid ESM', async () => {
+  const { bundleBase64 } = await compileStandaloneEcsSimBase64();
+  assert.equal(
+    STANDALONE_ECS_SIM_RUNTIME_BASE64,
+    bundleBase64,
+    'Generated src/ecs-engine/generated/standaloneEcsSimRuntime.ts is out of date; run npm run build:standalone-ecs-sim'
+  );
+
+  const decoded = Buffer.from(STANDALONE_ECS_SIM_RUNTIME_BASE64, 'base64').toString('utf8');
+  assert.ok(decoded.includes('createEcsSimState'), 'Decoded ECS sim bundle must export createEcsSimState');
+  assert.ok(decoded.includes('stepEcsSim'), 'Decoded ECS sim bundle must export stepEcsSim');
+  assert.ok(decoded.includes('getPlayerEntity'), 'Decoded ECS sim bundle must export getPlayerEntity');
+  assert.ok(decoded.includes('IDLE_ECS_INPUT'), 'Decoded ECS sim bundle must export IDLE_ECS_INPUT');
 });
 
 test('buildStandalonePlayable3DGameHtml escapes unsafe HTML characters in titles and pitches', () => {
@@ -210,13 +232,45 @@ function createHeadlessExportRuntime(
 
   assert.ok(rawScript.includes("import * as THREE from 'three';"));
   assert.ok(rawScript.includes("import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';"));
+  assert.match(rawScript, /from\s+'loom3d\/ecs-sim-core';/);
+
+  const importMapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  assert.ok(importMapMatch, 'Expected <script type="importmap"> block in exported HTML');
+  const importMap = JSON.parse(importMapMatch[1]) as { imports: Record<string, string> };
+  const simCoreDataUrl = importMap.imports['loom3d/ecs-sim-core'];
+  assert.ok(
+    simCoreDataUrl?.startsWith('data:text/javascript;base64,'),
+    'Expected loom3d/ecs-sim-core base64 data URL in importmap'
+  );
+  const simCoreEsm = Buffer.from(
+    simCoreDataUrl.slice('data:text/javascript;base64,'.length),
+    'base64'
+  ).toString('utf8');
+  const simCoreCjs = transformSync(simCoreEsm, { format: 'cjs', target: 'es2022' }).code;
+  const simCoreModule: { exports: Record<string, unknown> } = { exports: {} };
+  vm.runInNewContext(
+    simCoreCjs,
+    {
+      module: simCoreModule,
+      exports: simCoreModule.exports,
+      Math,
+      Number,
+      String,
+      Set,
+      Map,
+      Array,
+      Object,
+    },
+    { filename: 'embedded-ecs-sim-core.cjs' }
+  );
 
   const executableScript = rawScript
     .replace(/^\s*import\s+\*\s+as\s+THREE\s+from\s+'three';\s*$/m, '')
     .replace(
       /^\s*import\s+\{\s*RoomEnvironment\s*\}\s+from\s+'three\/addons\/environments\/RoomEnvironment\.js';\s*$/m,
       ''
-    );
+    )
+    .replace(/^\s*import\s+\{[\s\S]*?\}\s+from\s+'loom3d\/ecs-sim-core';\s*$/m, '');
 
   class MockVec2 {
     x: number;
@@ -456,6 +510,10 @@ function createHeadlessExportRuntime(
   const context = vm.createContext({
     THREE: mockTHREE,
     RoomEnvironment: MockRoomEnvironment,
+    createEcsSimState: simCoreModule.exports.createEcsSimState,
+    stepEcsSim: simCoreModule.exports.stepEcsSim,
+    getPlayerEntity: simCoreModule.exports.getPlayerEntity,
+    IDLE_ECS_INPUT: simCoreModule.exports.IDLE_ECS_INPUT,
     window: mockWindow,
     document: mockDocument,
     URLSearchParams,
@@ -789,7 +847,7 @@ test('Synthetic rules: ON_TIMER, HEAL, BOUNCE_IMPULSE, survive_timer, clear_host
     subjectTag: 'player',
     targetTag: 'any',
     effect: 'SCORE',
-    amount: 25,
+    amount: 1.5,
     spawnArchetypeId: 'none',
   });
 
@@ -811,12 +869,12 @@ test('Synthetic rules: ON_TIMER, HEAL, BOUNCE_IMPULSE, survive_timer, clear_host
     'respawnSec wave timer should respawn depleted stalker_golem'
   );
 
-  // Step another 1.5s (3.0s total) so ON_TIMER (2.5s interval) fires
+  // Step another 1.5s (3.0s wall-step total) so ON_TIMER (1.5s interval) fires
   for (let i = 0; i < 30; i++) {
     surviveRt.step(0.05, IDLE_ECS_INPUT);
   }
   assert.ok(surviveState.ruleFireCounts['r_timer'] >= 1, 'ON_TIMER rule should fire');
-  assert.ok(surviveState.score >= 25, 'ON_TIMER SCORE effect should add score');
+  assert.ok(surviveState.score >= 1, 'ON_TIMER SCORE effect should add score');
 
   // Exhaust timeRemaining to verify survive_timer awards VICTORY (not defeat)
   surviveState.timeRemaining = 0.02;
@@ -923,7 +981,8 @@ test('Exported standalone HTML displays a clear WebGL2 failure message in overla
     .replace(
       /^\s*import\s+\{\s*RoomEnvironment\s*\}\s+from\s+'three\/addons\/environments\/RoomEnvironment\.js';\s*$/m,
       ''
-    );
+    )
+    .replace(/^\s*import\s+\{[\s\S]*?\}\s+from\s+'loom3d\/ecs-sim-core';\s*$/m, '');
 
   const elements: Record<string, { textContent: string; style: { display: string }; classList: { hidden: boolean; add: (c: string) => void; remove: (c: string) => void } }> = {};
   for (const id of ['canvas-mount', 'modal-overlay', 'modal-kicker', 'modal-title', 'modal-desc', 'start-btn']) {
@@ -1101,6 +1160,109 @@ test('Exported standalone runtime maintains parity with ecsSim.ts for multi-cell
   assert.equal(canonicalProj, MAX_ACTIVE_PROJECTILES);
   assert.equal(exportedProj, MAX_ACTIVE_PROJECTILES);
   assert.equal(capExported.entities.length, capCanonical.entities.length);
+});
+
+test('Pressing Escape then Enter in exported HTML transitions phase playing -> paused -> playing and prevents default on Enter', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const { runtime, dispatchWindowEvent, getBodyState } = createHeadlessExportRuntime(genome, {
+    autostart: true,
+  });
+
+  assert.equal(runtime.getState().phase, 'playing');
+  assert.equal(getBodyState(), 'playing');
+
+  dispatchWindowEvent('keydown', { code: 'Escape' });
+  assert.equal(runtime.getState().phase, 'paused');
+  assert.equal(getBodyState(), 'paused');
+
+  let enterPrevented = false;
+  dispatchWindowEvent('keydown', {
+    code: 'Enter',
+    preventDefault: () => {
+      enterPrevented = true;
+    },
+  });
+  assert.equal(enterPrevented, true, 'Enter on paused overlay must call preventDefault()');
+  assert.equal(runtime.getState().phase, 'playing');
+  assert.equal(getBodyState(), 'playing');
+});
+
+test('Exported standalone runtime has exact 60-tick parity with stepEcsSim for zero-speed patrol_sweeper, ON_TIMER (including toString ID), and ON_LOW_HP', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  const sweeperArch = genome.archetypes.find((a) => a.aiBrain === 'patrol_sweeper')!;
+  sweeperArch.speed = 0;
+  genome.rules.push(
+    {
+      id: 'toString',
+      enabled: true,
+      trigger: 'ON_TIMER',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 0.5,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_slow_timer',
+      enabled: true,
+      trigger: 'ON_TIMER',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 2.0,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_low_hp',
+      enabled: true,
+      trigger: 'ON_LOW_HP',
+      subjectTag: 'player',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 40,
+      spawnArchetypeId: 'none',
+    }
+  );
+
+  const canonical = createEcsSimState(structuredClone(genome), 'playing');
+  const { runtime } = createHeadlessExportRuntime(structuredClone(genome), { autostart: true });
+  const exported = runtime.getState();
+
+  const cSweeperStart = canonical.entities.find((e) => e.archetypeId === sweeperArch.id)!;
+  const startX = cSweeperStart.x;
+  const startZ = cSweeperStart.z;
+
+  for (let tick = 0; tick < 60; tick++) {
+    if (tick === 20) {
+      getPlayerEntity(canonical)!.hp = 25;
+      runtime.getPlayer()!.hp = 25;
+    }
+    stepEcsSim(canonical, 1 / 60, IDLE_ECS_INPUT, 1.0);
+    runtime.step(1 / 60, IDLE_ECS_INPUT, 1.0);
+  }
+
+  assert.equal(exported.entities.length, canonical.entities.length);
+  for (let i = 0; i < canonical.entities.length; i++) {
+    const c = canonical.entities[i];
+    const e = exported.entities[i];
+    assert.equal(e.archetypeId, c.archetypeId);
+    assert.equal(e.x, c.x, `entity[${i}] x mismatch`);
+    assert.equal(e.y, c.y, `entity[${i}] y mismatch`);
+    assert.equal(e.z, c.z, `entity[${i}] z mismatch`);
+    assert.equal(e.lowHpTriggered, c.lowHpTriggered, `entity[${i}] lowHpTriggered mismatch`);
+  }
+
+  const eSweeper = exported.entities.find((e) => e.archetypeId === sweeperArch.id)!;
+  assert.equal(eSweeper.x, startX, 'Zero-speed patrol_sweeper must not drift on X');
+  assert.equal(eSweeper.z, startZ, 'Zero-speed patrol_sweeper must not drift on Z');
+
+  assert.equal(exported.ruleFireCounts['toString'], 2);
+  assert.equal(canonical.ruleFireCounts['toString'], 2);
+  assert.equal(exported.ruleFireCounts['r_slow_timer'], 0);
+  assert.equal(canonical.ruleFireCounts['r_slow_timer'], 0);
+  assert.equal(exported.ruleFireCounts['r_low_hp'], 1);
+  assert.equal(canonical.ruleFireCounts['r_low_hp'], 1);
+  assert.equal(exported.score, canonical.score);
 });
 
 
