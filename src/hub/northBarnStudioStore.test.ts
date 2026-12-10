@@ -10,14 +10,18 @@ import {
   autoFinishStudioStages,
   bounceBackStudioStage,
   buildRunPodAntigravityShotPack,
+  canApproveFilmStage7,
   createInitialNorthBarnMultiStudioState,
   evaluateFilmSceneContinuity,
   generateMultiAngleVaultSuite,
+  getFilmStage7MissingRequirements,
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
+  reconcileFilmStudioRoomState,
   runOsProofTaskGuardSpoofTest,
   selectStudioProjectPreset,
+  STUDIO_PROJECTS_CATALOG,
   STUDIO_STAGE_DEFINITIONS,
   STUDIO_VISUAL_ASSETS,
   TEN_STAGE_MAGIC_TRICKS,
@@ -25,6 +29,7 @@ import {
   updateFilmSceneBlock,
   type ArtStylePackCard,
   type IsolatedStudioRoomState,
+  type StitchedMasterReceipt,
 } from './northBarnStudioStore';
 import { FilmStudioWorkspace } from '../components/northbarn/FilmStudioWorkspace';
 import { TeaRide3DStageCards } from '../components/northbarn/TeaRide3DStageCards';
@@ -219,6 +224,27 @@ test('Multi-Angle Suite generator and RunPod/Antigravity Shot Pack builder produ
     suite.map((s) => s.angleLabel),
     ['Front', 'Side (90° Profile)', 'Back / Reverse Angle']
   );
+  // Only index 0 receives params.imageUrl; indices 1 and 2 remain empty with pending capture labels
+  assert.equal(suite[0].imageUrl, STUDIO_VISUAL_ASSETS.propAmberLantern);
+  assert.equal(suite[1].imageUrl, '');
+  assert.equal(suite[2].imageUrl, '');
+  assert.match(suite[1].sourceLabel ?? '', /Pending Capture/i);
+  assert.match(suite[2].sourceLabel ?? '', /Pending Capture/i);
+
+  const placeSuite = generateMultiAngleVaultSuite('film', {
+    name: 'Mirror Pond Clearing',
+    kind: 'place',
+    description: 'Dry mossy bank under cool indigo starlight.',
+    reasonWhy: 'Act I & IV spatial continuity.',
+    imageUrl: STUDIO_VISUAL_ASSETS.starlightClearingHero,
+    lockedStyleTitle: 'Mythic Oil & Chiaroscuro',
+  });
+  assert.equal(placeSuite[0].angleLabel, 'Wide Establishing');
+  assert.equal(placeSuite[0].imageUrl, STUDIO_VISUAL_ASSETS.starlightClearingHero);
+  assert.equal(placeSuite[1].imageUrl, '');
+  assert.equal(placeSuite[2].imageUrl, '');
+  assert.match(placeSuite[1].sourceLabel ?? '', /Pending Capture/i);
+  assert.match(placeSuite[2].sourceLabel ?? '', /Pending Capture/i);
 
   const pack = buildRunPodAntigravityShotPack(
     state.studios.film,
@@ -666,17 +692,21 @@ test('SSR verification of FilmStudioWorkspace, TeaRide3DStageCards, and UnifiedH
   assert.ok(stage3CardsHtml.includes('border-[#64748B]'));
   assert.equal(stage3CardsHtml.includes('text-text-muted'), false);
 
-  // 3. Stage 4 unverified + pending 3D depth placeholders
+  // 3. Stage 4 unverified + pending 3D Start/Depth/End capture placeholders (zero paintedPreviewUrl fallback)
   const stage4Html = renderFilmRoom({
     activeStage: 4,
     highestApprovedStage: 3,
   });
   assert.doesNotMatch(stage4Html, /<img\b[^>]*\bsrc=""/i);
   assert.match(stage4Html, /data-critic-status="unverified"/);
+  assert.match(stage4Html, /data-testid="pending-start-placeholder-1"/);
   assert.match(stage4Html, /data-testid="pending-depth-placeholder-1"/);
+  assert.match(stage4Html, /data-testid="pending-end-placeholder-1"/);
+  assert.ok(stage4Html.includes('Pending Start Capture'));
   assert.ok(stage4Html.includes('Pending 3D Depth Capture'));
+  assert.ok(stage4Html.includes('Pending End Capture'));
 
-  // 4. Stage 6 panel dynamic project BPM (Harmonic Frequencies 128 BPM)
+  // 4. Stage 6 panel dynamic project BPM (Harmonic Frequencies 128 BPM) with honest unloaded-audio badge
   const harmonicState = selectStudioProjectPreset(
     baseState,
     'film',
@@ -689,10 +719,11 @@ test('SSR verification of FilmStudioWorkspace, TeaRide3DStageCards, and UnifiedH
     highestApprovedStage: 5,
   });
   assert.ok(stage6Html.includes('12 Scenes @ 128 BPM'));
-  assert.ok(stage6Html.includes('128 BPM Downbeat Locked'));
+  assert.ok(stage6Html.includes('128 BPM Target · Audio Not Loaded'));
+  assert.equal(stage6Html.includes('BPM Downbeat Locked'), false);
   assert.equal(stage6Html.includes('157.89 BPM'), false);
 
-  // 5. Stage 7 unverified, partial queued_runpod, and full audited+queued banners
+  // 5. Stage 7 unverified, partial queued_runpod, and full audited+queued banners + fail-closed master gate
   const stage7UnverifiedHtml = renderFilmRoom({
     activeStage: 7,
     highestApprovedStage: 6,
@@ -701,6 +732,13 @@ test('SSR verification of FilmStudioWorkspace, TeaRide3DStageCards, and UnifiedH
   assert.ok(
     stage7UnverifiedHtml.includes('Unverified · 0/12 Scenes Audited')
   );
+  assert.ok(
+    stage7UnverifiedHtml.includes('Stage 7 Blocked · 0/2 Stitched Masters Ready')
+  );
+  assert.ok(stage7UnverifiedHtml.includes('No 16:9 Stitched Master on Disk'));
+  assert.ok(stage7UnverifiedHtml.includes('No 9:16 Stitched Master on Disk'));
+  assert.ok(stage7UnverifiedHtml.includes('Return to Stage 6 Stitcher'));
+  assert.ok(stage7UnverifiedHtml.includes('Sign Off Blocked'));
   assert.ok(stage7UnverifiedHtml.includes('w-full max-w-[225px]'));
 
   const partialQueuedScenes = baseState.studios.film.filmScenes.map((sc) =>
@@ -832,4 +870,148 @@ test('SSR verification of FilmStudioWorkspace, TeaRide3DStageCards, and UnifiedH
       'Stage 3 Scope Gate Pending · No automated scope gate receipt recorded in this session yet.'
     )
   );
+});
+
+test('Film Stage 7 fail-closed readiness gate blocks sign-off and Auto-Finish without verified 16:9 and 9:16 receipts', () => {
+  const validMaster16x9: StitchedMasterReceipt = {
+    aspect: '16:9',
+    fileName: 'where-starlight-falls-16x9.mp4',
+    url: '/api/film/prj_90f9526b6de8/masters/16x9',
+    sizeBytes: 42_000_000,
+    durationSec: 180,
+    colorLook: 'Mythic Chiaroscuro',
+    clipCount: 12,
+    stitchedAtIso: '2026-12-10T12:00:00.000Z',
+  };
+  const validMaster9x16: StitchedMasterReceipt = {
+    aspect: '9:16',
+    fileName: 'where-starlight-falls-9x16.mp4',
+    url: '/api/film/prj_90f9526b6de8/masters/9x16',
+    sizeBytes: 24_000_000,
+    durationSec: 180,
+    colorLook: 'Mythic Chiaroscuro',
+    clipCount: 12,
+    stitchedAtIso: '2026-12-10T12:01:00.000Z',
+  };
+
+  let state = createInitialNorthBarnMultiStudioState();
+  // Verify catalog and Jarvis welcome message contain no hardcoded "4 Stems Ready"
+  assert.equal(
+    STUDIO_PROJECTS_CATALOG.film[0].hubSubtitle.toLowerCase().includes('4 stems ready'),
+    false
+  );
+  assert.equal(
+    state.studios.film.chatLog[0].text.toLowerCase().includes('4 stems ready'),
+    false
+  );
+
+  // Without stitched masters, canApproveFilmStage7 is false and reports both missing masters
+  assert.equal(canApproveFilmStage7(state.studios.film), false);
+  assert.equal(getFilmStage7MissingRequirements(state.studios.film).length, 2);
+
+  // Auto-Finish stops highestApprovedStage at 6 and logs missing masters
+  const autoBlocked = autoFinishStudioStages(state, 'film');
+  assert.equal(autoBlocked.studios.film.highestApprovedStage, 6);
+  assert.equal(autoBlocked.studios.film.activeStage, 7);
+  assert.match(
+    autoBlocked.studios.film.historyLog[0]?.summary ?? '',
+    /Stage 7 sign-off paused.*missing/i
+  );
+
+  // Direct approveStudioStage(state, 'film', 7) is blocked, leaves highestApprovedStage at 6, and logs reason
+  const approveBlocked = approveStudioStage(autoBlocked, 'film', 7);
+  assert.equal(approveBlocked.studios.film.highestApprovedStage, 6);
+  assert.match(
+    approveBlocked.studios.film.historyLog[0]?.summary ?? '',
+    /Stage 7 sign-off blocked/i
+  );
+
+  // Only 16:9 master present is still blocked
+  const partialMastersState = {
+    ...autoBlocked,
+    studios: {
+      ...autoBlocked.studios,
+      film: {
+        ...autoBlocked.studios.film,
+        stitchedMasters: { master16x9: validMaster16x9, master9x16: null },
+      },
+    },
+  };
+  assert.equal(canApproveFilmStage7(partialMastersState.studios.film), false);
+  assert.equal(
+    approveStudioStage(partialMastersState, 'film', 7).studios.film
+      .highestApprovedStage,
+    6
+  );
+
+  // reconcileFilmStudioRoomState revokes stale highestApprovedStage: 7 -> 6 when masters are missing
+  const revoked = reconcileFilmStudioRoomState({
+    ...state.studios.film,
+    highestApprovedStage: 7,
+    stitchedMasters: undefined,
+  });
+  assert.equal(revoked.highestApprovedStage, 6);
+
+  // With both valid 16:9 and 9:16 receipts, approveStudioStage and autoFinishStudioStages allow Stage 7
+  const readyState = {
+    ...autoBlocked,
+    studios: {
+      ...autoBlocked.studios,
+      film: {
+        ...autoBlocked.studios.film,
+        stitchedMasters: {
+          master16x9: validMaster16x9,
+          master9x16: validMaster9x16,
+        },
+      },
+    },
+  };
+  assert.equal(canApproveFilmStage7(readyState.studios.film), true);
+  const approved = approveStudioStage(readyState, 'film', 7);
+  assert.equal(approved.studios.film.highestApprovedStage, 7);
+
+  const autoReady = autoFinishStudioStages(readyState, 'film');
+  assert.equal(autoReady.studios.film.highestApprovedStage, 7);
+});
+
+test('Film Stage 1 uses Save Style Draft and honest project thumbnail placeholder without stock fallback', () => {
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const noop = () => {};
+  const renderStage1 = (stage1SubStep: 'cockpit' | 'art_style') =>
+    renderToStaticMarkup(
+      React.createElement(FilmStudioWorkspace, {
+        room: { ...baseState.studios.film, activeStage: 1, stage1SubStep },
+        filmPlan: baseState.filmPlan,
+        hasCapturedShotPack: false,
+        driveConnected: false,
+        onUpdateRoom: noop,
+        onUpdateFilmScene: noop,
+        onSelectDirectorMode: noop,
+        onOpenSnapTab: noop,
+        onAskJarvisQuickPrompt: noop,
+        onAutoFinishAllStages: noop,
+        onApproveCurrentStage: noop,
+        onBounceBackStage: noop,
+        onAddVaultEntity: noop,
+        onTogglePinVaultEntity: noop,
+        onUpdateThoughtDecision: noop,
+        onToggleBeatToolMix: noop,
+        onUpdateBeatVace: noop,
+        onStageBeatIn3D: noop,
+        onOpenLive3DStage: noop,
+        onOpen3DSculptor: noop,
+        onCapture3DShotPack: noop,
+      })
+    );
+
+  const stage1CockpitHtml = renderStage1('cockpit');
+  assert.match(stage1CockpitHtml, /data-testid="stage1-project-thumbnail-placeholder"/);
+  assert.equal(
+    stage1CockpitHtml.includes('alt="Active music video thumbnail"'),
+    false
+  );
+
+  const stage1ArtHtml = renderStage1('art_style');
+  assert.ok(stage1ArtHtml.includes('Save Style Draft'));
+  assert.equal(stage1ArtHtml.includes('Generate Style Sample'), false);
 });

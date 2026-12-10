@@ -120,6 +120,7 @@ import {
   bounceBackStudioStage,
   buildGameAntiCheatReceipt,
   canApproveAppStage7,
+  canApproveFilmStage7,
   canApproveGameStage6,
   createInitialNorthBarnMultiStudioState,
   generateMultiAngleVaultSuite,
@@ -127,6 +128,7 @@ import {
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
   reconcileAppStudioRoomState,
+  reconcileFilmStudioRoomState,
   reconcileGameStudioRoomState,
   resolveGameStudioEngineLaunchPayload,
   runOsProofTaskGuardSpoofTest,
@@ -1387,6 +1389,7 @@ export default function App() {
           ...res.hydratedState,
           studios: {
             ...res.hydratedState.studios,
+            film: reconcileFilmStudioRoomState(res.hydratedState.studios.film),
             app: reconcileAppStudioRoomState(res.hydratedState.studios.app),
           },
           activeRoute: prev.activeRoute,
@@ -1538,7 +1541,7 @@ export default function App() {
           ? reconcileGameStudioRoomState(rawNextRoom)
           : studioId === 'app'
             ? reconcileAppStudioRoomState(rawNextRoom)
-            : rawNextRoom;
+            : reconcileFilmStudioRoomState(rawNextRoom);
       const nextState: NorthBarnMultiStudioState = {
         ...current,
         studios: {
@@ -1570,6 +1573,13 @@ export default function App() {
         studioId === 'app' &&
         room.activeStage === STUDIO_STAGE_DEFINITIONS.app.length &&
         !canApproveAppStage7(room)
+      ) {
+        return;
+      }
+      if (
+        studioId === 'film' &&
+        room.activeStage === STUDIO_STAGE_DEFINITIONS.film.length &&
+        !canApproveFilmStage7(room)
       ) {
         return;
       }
@@ -4690,6 +4700,16 @@ export default function App() {
                   ? {
                       ...sanitized,
                       highestApprovedStage: canApproveAppStage7(sanitized)
+                        ? maxStg
+                        : maxStg - 1,
+                    }
+                  : sanitized;
+              } else if (params.studioId === 'film') {
+                const sanitized = reconcileFilmStudioRoomState(updatedRoom);
+                updatedRoom = params.autoProduce
+                  ? {
+                      ...sanitized,
+                      highestApprovedStage: canApproveFilmStage7(sanitized)
                         ? maxStg
                         : maxStg - 1,
                     }

@@ -549,6 +549,77 @@ export function reconcileAppStudioRoomState(
   return room;
 }
 
+/**
+ * Validates that a stitched master receipt represents a real on-disk render
+ * for the requested aspect ratio.
+ */
+export function isValidStitchedMasterReceipt(
+  receipt: StitchedMasterReceipt | null | undefined,
+  expectedAspect: '16:9' | '9:16'
+): receipt is StitchedMasterReceipt {
+  if (!receipt || typeof receipt !== 'object') return false;
+  if (receipt.aspect !== expectedAspect) return false;
+  if (typeof receipt.fileName !== 'string' || receipt.fileName.trim().length === 0) {
+    return false;
+  }
+  if (typeof receipt.url !== 'string' || receipt.url.trim().length === 0) {
+    return false;
+  }
+  if (typeof receipt.sizeBytes !== 'number' || !Number.isFinite(receipt.sizeBytes) || receipt.sizeBytes <= 0) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns the human-readable list of missing Stage 7 stitched master receipts
+ * blocking Film Studio sign-off.
+ */
+export function getFilmStage7MissingRequirements(
+  room: Pick<IsolatedStudioRoomState, 'studioId' | 'stitchedMasters'>
+): string[] {
+  if (room.studioId !== 'film') return [];
+  const missing: string[] = [];
+  if (!isValidStitchedMasterReceipt(room.stitchedMasters?.master16x9, '16:9')) {
+    missing.push('16:9 4K Master (master16x9)');
+  }
+  if (!isValidStitchedMasterReceipt(room.stitchedMasters?.master9x16, '9:16')) {
+    missing.push('9:16 Vertical Master (master9x16)');
+  }
+  return missing;
+}
+
+/**
+ * Returns whether Film Studio Stage 7 final sign-off is permitted.
+ * Non-film studios are unaffected; Film Studio requires verified on-disk
+ * 16:9 and 9:16 stitched master receipts.
+ */
+export function canApproveFilmStage7(
+  room: Pick<IsolatedStudioRoomState, 'studioId' | 'stitchedMasters'>
+): boolean {
+  if (room.studioId !== 'film') return true;
+  return getFilmStage7MissingRequirements(room).length === 0;
+}
+
+/**
+ * Revokes Film Studio Stage 7 sign-off (`highestApprovedStage: 7 -> 6`)
+ * whenever required stitched master receipts (`master16x9` and `master9x16`)
+ * are missing or invalid, while keeping Stage 7 unlocked for remediation.
+ */
+export function reconcileFilmStudioRoomState(
+  room: IsolatedStudioRoomState
+): IsolatedStudioRoomState {
+  if (room.studioId !== 'film') return room;
+  const maxStages = STUDIO_STAGE_DEFINITIONS.film.length;
+  if (room.highestApprovedStage >= maxStages && !canApproveFilmStage7(room)) {
+    return {
+      ...room,
+      highestApprovedStage: maxStages - 1,
+    };
+  }
+  return room;
+}
+
 function resolveHbhlClubFromSelection(selection: string): HbhlClubBlueprint {
   const trimmed = selection.trim();
   const lower = trimmed.toLowerCase();
@@ -1080,7 +1151,7 @@ export const STUDIO_PROJECTS_CATALOG: Record<
       projectTitle: "Sister's Video — Where Starlight Falls",
       kindTag: 'Track 1 · Narrative AI-over-3D Film',
       hubSubtitle:
-        'Stage 1 · Song: Where Starlight Falls — Aiyla Xira · 4 Stems Ready · 12-Beat / 4-Act Story',
+        'Stage 1 · Song: Where Starlight Falls — Aiyla Xira · 12-Beat / 4-Act Story',
       storyOrConceptText:
         'On a dry mossy bank beside the dark Mirror Pond under cool indigo starlight, the Elven Queen holds a single glowing Crystal Teardrop that reflects her memory across 4 Acts (12 beats, 3:00 @ 157.89 BPM): meeting the uncrowned Ranger-King in Silver-Birch dusk, the Flower Hill Starlight Pendant vow, the Golden Shieldmaiden’s unspoken parting at Stone Hall, the 1:03.3 Eye of Sauron bass drop & Storm Ridge clash against the separate Wraith-King and Fell-Dragon, the 2:00 White Tree Crown Reunion, Four Seasons aging, Golden Mallorn farewell, and Twin Companion Stars over Mirror Pond. Silent Acting ON (zero lip-sync).',
       lockedStyleId: 'style_mythic_oil_chiaroscuro',
@@ -1948,7 +2019,7 @@ export function selectStudioProjectPreset(
       ? reconcileGameStudioRoomState(rawNextRoom)
       : studioId === 'app'
         ? reconcileAppStudioRoomState(rawNextRoom)
-        : rawNextRoom;
+        : reconcileFilmStudioRoomState(rawNextRoom);
 
   return {
     ...state,
@@ -1993,6 +2064,32 @@ export function approveStudioStage(
   }
   if (studioId === 'app' && target === maxStages && !canApproveAppStage7(room)) {
     return state;
+  }
+  if (studioId === 'film' && target === maxStages && !canApproveFilmStage7(room)) {
+    const missing = getFilmStage7MissingRequirements(room);
+    const blockedHighest = Math.min(room.highestApprovedStage, maxStages - 1);
+    const blockedEntry: RevisionHistoryEntry = {
+      id: `hist_${studioId}_blocked_${Date.now()}_${target}`,
+      studioId,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      fromStage: target,
+      toStage: target,
+      summary: `Stage ${target} sign-off blocked: missing verified stitched master receipts (${missing.join(', ')}).`,
+    };
+    return {
+      ...state,
+      studios: {
+        ...state.studios,
+        film: {
+          ...room,
+          highestApprovedStage: blockedHighest,
+          historyLog: [blockedEntry, ...room.historyLog],
+        },
+      },
+    };
   }
 
   const nextHighest = Math.min(
@@ -2102,6 +2199,39 @@ export function autoFinishStudioStages(
       studios: {
         ...state.studios,
         app: {
+          ...sanitized,
+          directorMode: 'one_shot',
+          highestApprovedStage: nextHighest,
+          activeStage: maxStages,
+          historyLog: [historyEntry, ...room.historyLog],
+        },
+      },
+    };
+  }
+
+  if (studioId === 'film') {
+    const sanitized = reconcileFilmStudioRoomState(room);
+    const passedStage7Gate = canApproveFilmStage7(sanitized);
+    const missing = getFilmStage7MissingRequirements(sanitized);
+    const nextHighest = passedStage7Gate ? maxStages : maxStages - 1;
+    const historyEntry: RevisionHistoryEntry = {
+      id: `hist_auto_${studioId}_${Date.now()}`,
+      studioId,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      fromStage: room.activeStage,
+      toStage: maxStages,
+      summary: passedStage7Gate
+        ? `Auto-Finish completed Stages 1→${maxStages} and verified stitched 16:9 and 9:16 master receipts.`
+        : `Auto-Finish completed Stages 1→${maxStages - 1}; Stage ${maxStages} sign-off paused because required stitched masters are missing (${missing.join(', ')}).`,
+    };
+    return {
+      ...state,
+      studios: {
+        ...state.studios,
+        film: {
           ...sanitized,
           directorMode: 'one_shot',
           highestApprovedStage: nextHighest,
@@ -2661,9 +2791,12 @@ export function generateMultiAngleVaultSuite(
     angleLabel: angle.label,
     description: `${baseNotes} [${angle.label}: ${angle.suffix}]`,
     reasonWhy: baseWhy,
-    imageUrl: params.imageUrl,
+    imageUrl: idx === 0 ? params.imageUrl : '',
     pinnedToWorldBible: true,
-    sourceLabel: `Jarvis Studio Turnaround (${params.lockedStyleTitle})`,
+    sourceLabel:
+      idx === 0
+        ? `Jarvis Studio Turnaround (${params.lockedStyleTitle})`
+        : `Pending Capture · ${angle.label} (${params.lockedStyleTitle})`,
   }));
 }
 
@@ -3311,7 +3444,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
             role: 'jarvis',
             stageContext: 1,
             timestamp: 'Stage 1',
-            text: 'I have the full "Where Starlight Falls" blueprint loaded right here — your 12-Beat / 4-Act Mirror-Pond Crystal Tear arc (3:00 @ 157.89 BPM, 335 beats, 4 stems ready), Mythic Oil & Chiaroscuro style lock, Silent Acting ON (zero lip-sync), and the Elven Queen, Ranger-King, and Golden Shieldmaiden continuity sheets. Click "Place in Story Box" on any draft I write, inspect your Runway/Higgsfield/Google Flow contact sheets in the Vault tab, or tell me which beat you want to tighten.',
+            text: 'I have the full "Where Starlight Falls" blueprint loaded right here — your 12-Beat / 4-Act Mirror-Pond Crystal Tear arc (3:00 @ 157.89 BPM, 335 beats), Mythic Oil & Chiaroscuro style lock, Silent Acting ON (zero lip-sync), and the Elven Queen, Ranger-King, and Golden Shieldmaiden continuity sheets. Click "Place in Story Box" on any draft I write, inspect your Runway/Higgsfield/Google Flow contact sheets in the Vault tab, or tell me which beat you want to tighten.',
           },
         ],
         historyLog: [
