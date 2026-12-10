@@ -1807,3 +1807,74 @@ test('NorthBarnSqliteHubStore.getStatus reflects live PRAGMA values and live sql
   }
 });
 
+test('upsertStudioRoom and upsertAgentMemory reject invalid stage numbers with DomainValidationError instead of clamping', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-stage-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+  try {
+    // Undefined optional stage fields preserve existing defaults (1, 0, 1)
+    const defaultRoom = store.upsertStudioRoom({ studioId: 'film' });
+    assert.equal(defaultRoom.activeStage, 1);
+    assert.equal(defaultRoom.highestApprovedStage, 0);
+
+    const defaultMem = store.upsertAgentMemory({
+      id: 'mem_stage_default',
+      targetScope: 'film',
+      title: 'Default stage',
+      text: 'Uses stage 1 when omitted',
+    });
+    assert.equal(defaultMem.stageContext, 1);
+
+    // Out-of-range, non-integer, and non-numeric activeStage throw DomainValidationError
+    for (const badActiveStage of [0, -1, 11, 2.5, '3', null, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () =>
+          store.upsertStudioRoom({
+            studioId: 'film',
+            activeStage: badActiveStage,
+          }),
+        (err: unknown) =>
+          err instanceof DomainValidationError &&
+          err.statusCode === 400 &&
+          err.field === 'activeStage'
+      );
+    }
+
+    // Out-of-range, non-integer, and non-numeric highestApprovedStage throw DomainValidationError
+    for (const badApproved of [-1, 11, 1.5, '2', null, Number.NaN]) {
+      assert.throws(
+        () =>
+          store.upsertStudioRoom({
+            studioId: 'film',
+            highestApprovedStage: badApproved,
+          }),
+        (err: unknown) =>
+          err instanceof DomainValidationError &&
+          err.statusCode === 400 &&
+          err.field === 'highestApprovedStage'
+      );
+    }
+
+    // Out-of-range, non-integer, and non-numeric stageContext throw DomainValidationError
+    for (const badCtx of [0, -2, 11, 3.2, '4', null, Number.NaN]) {
+      assert.throws(
+        () =>
+          store.upsertAgentMemory({
+            id: 'mem_stage_bad',
+            targetScope: 'film',
+            title: 'Bad stage',
+            text: 'Must reject',
+            stageContext: badCtx,
+          }),
+        (err: unknown) =>
+          err instanceof DomainValidationError &&
+          err.statusCode === 400 &&
+          err.field === 'stageContext'
+      );
+    }
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

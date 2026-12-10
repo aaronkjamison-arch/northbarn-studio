@@ -70,14 +70,33 @@ import {
 import {
   DomainValidationError,
   MAX_BEAT_NUMBER,
+  parseActiveStage,
+  parseBeatFxPresetId,
   parseBeatNumber,
+  parseBlockingFormationId,
+  parseCinemaRigMode,
   parseCloudGpuCardId,
   parseCloudGpuFolderType,
+  parseCloudGpuFrameCount,
   parseCloudGpuSubfolder,
   parseCloudPipelineId,
+  parseContinuityEntityKind,
+  parseIndoorRoomId,
   parseMasterAspect,
+  parseMemoryKind,
+  parsePngDataUrl,
+  parseSingleQueryParam,
+  parseStageMode,
+  parseStemEnvelopes,
+  parseStoryThoughtDecision,
+  parseStoryThoughtKind,
   parseStudioScope,
+  parseSynthesisMode,
+  parseTimelineBpm,
+  parseTimelineDurationSec,
+  parseToolMixPillId,
   parseVaceMotionPresetId,
+  parseWorkspaceId,
 } from './src/hub/studioValidators';
 import {
   buildAiTimelineEditProposal,
@@ -549,10 +568,13 @@ async function startServer() {
     try {
       const {
         prompt = '',
-        mode = 'generate',
+        mode,
         currentGenome,
         referenceImage,
       } = req.body ?? {};
+      const validMode = parseSynthesisMode(mode, 'mode', {
+        defaultValue: 'generate',
+      });
       const trimmedPrompt =
         typeof prompt === 'string' ? prompt.trim().slice(0, 600) : '';
       const hasImage =
@@ -578,14 +600,14 @@ async function startServer() {
           ? `Additional artist direction: "${trimmedPrompt}".`
           : 'Trace the silhouette, proportions, materials, and any hollow cutouts faithfully.';
         const mutateContext =
-          mode === 'mutate' && currentGenome
+          validMode === 'mutate' && currentGenome
             ? `\n\nEvolve from this existing SMG-Wire:\n${encodeSmgWire(sanitizeGenome(currentGenome))}`
             : '';
         userText = `Trace this reference sketch/photo directly into a complete, multi-part, structurally grounded 3D sculpture in SMG-Wire (using topo=C negative carve parts for any hollow visors, eye sockets, arches, vents, or cockpits). ${guidance}${mutateContext}\nOutput ONLY valid SMG-Wire lines.`;
         imagesBase64 = [referenceImage.data];
       } else {
         userText =
-          mode === 'mutate' && currentGenome
+          validMode === 'mutate' && currentGenome
             ? `Evolve this SMG-Wire 3D sculpture according to the instruction: "${trimmedPrompt}".
 Preserve coherent structure while boldly transforming geometry, adding/re-sculpting parts, negative carve cuts (topo=C), cross-sections, or materials. Output ONLY valid SMG-Wire lines.
 
@@ -621,7 +643,10 @@ ${encodeSmgWire(sanitizeGenome(currentGenome))}`
 
   app.post('/api/synthesize-world', async (req, res) => {
     try {
-      const { prompt, mode = 'generate', currentWorld } = req.body ?? {};
+      const { prompt, mode, currentWorld } = req.body ?? {};
+      const validMode = parseSynthesisMode(mode, 'mode', {
+        defaultValue: 'generate',
+      });
       if (typeof prompt !== 'string' || !prompt.trim()) {
         res.status(400).json({
           error: 'Describe the 3D game or film world you want to synthesize.',
@@ -631,7 +656,7 @@ ${encodeSmgWire(sanitizeGenome(currentGenome))}`
 
       const trimmedPrompt = prompt.trim().slice(0, 600);
       const userContent =
-        mode === 'mutate' && currentWorld
+        validMode === 'mutate' && currentWorld
           ? `Transform this SWG-Wire 3D world according to the director's instruction: "${trimmedPrompt}".
 Preserve playability while boldly evolving terrain, lighting, atmosphere, biome palette, landmarks, or living actors. Output ONLY valid SWG-Wire lines.
 
@@ -662,7 +687,10 @@ ${encodeSwgWire(sanitizeWorldGenome(currentWorld))}`
 
   app.post('/api/synthesize-game', async (req, res) => {
     try {
-      const { prompt, mode = 'generate', currentGame } = req.body ?? {};
+      const { prompt, mode, currentGame } = req.body ?? {};
+      const validMode = parseSynthesisMode(mode, 'mode', {
+        defaultValue: 'generate',
+      });
       if (typeof prompt !== 'string' || !prompt.trim()) {
         res.status(400).json({
           error: 'Describe the 3D physics game you want to synthesize.',
@@ -672,7 +700,7 @@ ${encodeSwgWire(sanitizeWorldGenome(currentWorld))}`
 
       const trimmedPrompt = prompt.trim().slice(0, 600);
       const userContent =
-        mode === 'mutate' && currentGame
+        validMode === 'mutate' && currentGame
           ? `Evolve this SPG-Wire v2 3D physics game according to the designer's instruction: "${trimmedPrompt}".
 Preserve crisp playability while boldly modifying physics laws, arena topology, props, chassis, or rules. Output ONLY valid SPG-Wire v2 lines.
 
@@ -703,7 +731,10 @@ ${encodeSpgWire(sanitizeGameGenome(currentGame))}`
 
   app.post('/api/synthesize-ecs', async (req, res) => {
     try {
-      const { prompt, mode = 'generate', currentEcs } = req.body ?? {};
+      const { prompt, mode, currentEcs } = req.body ?? {};
+      const validMode = parseSynthesisMode(mode, 'mode', {
+        defaultValue: 'generate',
+      });
       if (typeof prompt !== 'string' || !prompt.trim()) {
         res.status(400).json({
           error: 'Describe any 3D game genre, mechanics, or rule graph to synthesize.',
@@ -713,7 +744,7 @@ ${encodeSpgWire(sanitizeGameGenome(currentGame))}`
 
       const trimmedPrompt = prompt.trim().slice(0, 650);
       const userContent =
-        mode === 'mutate' && currentEcs
+        validMode === 'mutate' && currentEcs
           ? `Evolve this ECS-Wire v1 3D game & behavior rule graph according to the director's instruction: "${trimmedPrompt}".
 Keep player spawn safe for the opening 3 seconds while boldly transforming archetypes, controllers, AI brains, spawners, or WHEN -> DO rules. Output ONLY valid ECS-Wire v1 lines.
 
@@ -756,9 +787,14 @@ Choose the best matching spaceType, cameraRig, player controller, >=2 distinct e
     try {
       const {
         prompt = '',
-        activeWorkspace = 'engine',
+        activeWorkspace,
         groundTruthPacket = null,
       } = req.body ?? {};
+      const validWorkspace = parseWorkspaceId(
+        activeWorkspace,
+        'activeWorkspace',
+        { defaultValue: 'engine' }
+      );
       const trimmedPrompt =
         typeof prompt === 'string' ? prompt.trim().slice(0, 500) : '';
 
@@ -818,7 +854,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
       const aiRes = await runLocalOllamaJson<{ steps?: unknown[] }>({
         systemInstruction,
-        userText: `Active workspace: ${activeWorkspace}\nDirector command: "${trimmedPrompt}"${groundTruthStr}\nReturn ONLY the JSON tool plan.`,
+        userText: `Active workspace: ${validWorkspace}\nDirector command: "${trimmedPrompt}"${groundTruthStr}\nReturn ONLY the JSON tool plan.`,
         jsonSchema: agentDriveSchema,
         temperature: 0.1,
       });
@@ -1047,7 +1083,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         prompt = '',
         vacePresetId,
         enableTorchCompile = false,
-        frameCount = 81,
+        frameCount,
         slug = 'northbarn_shot',
         frameDataUrl,
         controlVideoDataUrl,
@@ -1084,30 +1120,33 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       if (cardId !== undefined) {
         parseCloudGpuCardId(cardId, 'cardId');
       }
+      const validFrameCount = parseCloudGpuFrameCount(frameCount, 'frameCount', {
+        defaultValue: 81,
+      });
+
+      let decodedFramePng: Buffer | null = null;
+      if (frameDataUrl !== undefined) {
+        decodedFramePng = parsePngDataUrl(frameDataUrl, 'frameDataUrl');
+      } else if (canonicalShotPack?.vace3DAnchors.start_image !== undefined) {
+        decodedFramePng = parsePngDataUrl(
+          canonicalShotPack.vace3DAnchors.start_image,
+          'shotPack.vace3DAnchors.start_image'
+        );
+      }
 
       const target = await resolveSafeCloudGpuOrigin(endpointUrl);
       const origin = target.normalizedOrigin;
       let uploadedImageName = 'loom3d_stage_capture.png';
       let uploadedControlVideoName: string | undefined;
 
-      const effectiveFrameDataUrl =
-        typeof frameDataUrl === 'string' && frameDataUrl.length > 0
-          ? frameDataUrl
-          : canonicalShotPack?.vace3DAnchors.start_image ?? undefined;
-
-      if (
-        typeof effectiveFrameDataUrl === 'string' &&
-        effectiveFrameDataUrl.startsWith('data:image/png;base64,')
-      ) {
-        const b64 = effectiveFrameDataUrl.slice('data:image/png;base64,'.length);
-        const buf = Buffer.from(b64, 'base64');
-        if (buf.byteLength > 6 * 1024 * 1024) {
-          res.status(400).json({ error: 'Captured viewport guide exceeds 6 MB limit.' });
-          return;
-        }
+      if (decodedFramePng) {
         const safeName = `loom3d_guide_${Date.now()}.png`;
         const form = new FormData();
-        form.append('image', new Blob([buf], { type: 'image/png' }), safeName);
+        form.append(
+          'image',
+          new Blob([new Uint8Array(decodedFramePng)], { type: 'image/png' }),
+          safeName
+        );
         form.append('overwrite', 'true');
 
         const upRes = await fetchPinnedCloudGpu(target, '/upload/image', {
@@ -1278,7 +1317,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         prompt: typeof prompt === 'string' ? prompt.slice(0, 600) : '',
         vacePresetId: validVacePresetId,
         enableTorchCompile: Boolean(enableTorchCompile),
-        frameCount: Number(frameCount) || 81,
+        frameCount: validFrameCount,
         inputImageName: uploadedImageName,
         controlVideoName: uploadedControlVideoName,
         slug: typeof slug === 'string' ? slug : 'northbarn_shot',
@@ -1824,28 +1863,17 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
 
       const parsed = aiRes.data;
 
-      const validKinds = new Set([
-        'first_trope_throwaway',
-        'emotional_spine',
-        'visual_motif',
-        'camera_rhythm',
-      ]);
-      const validDecisions = new Set(['keep', 'steer', 'cut']);
-
-      const cleanThoughts: StoryThoughtItem[] = (parsed.thoughts ?? [])
-        .slice(0, 5)
-        .map((t, idx) => {
-          const kind = validKinds.has(String(t.kind))
-            ? (String(t.kind) as StoryThoughtItem['kind'])
-            : idx === 0
-              ? 'first_trope_throwaway'
-              : 'emotional_spine';
+      let cleanThoughts: StoryThoughtItem[];
+      let rawBeats: VideoBeatCard[];
+      try {
+        cleanThoughts = (parsed.thoughts ?? []).slice(0, 5).map((t, idx) => {
+          const kind = parseStoryThoughtKind(t?.kind, `thoughts[${idx}].kind`);
+          const parsedDecision = parseStoryThoughtDecision(
+            t?.decision,
+            `thoughts[${idx}].decision`
+          );
           const decision =
-            kind === 'first_trope_throwaway'
-              ? 'cut'
-              : validDecisions.has(String(t.decision))
-                ? (String(t.decision) as StoryThoughtItem['decision'])
-                : 'keep';
+            kind === 'first_trope_throwaway' ? 'cut' : parsedDecision;
           return {
             id: String(t.id || `thought_${idx + 1}`),
             kind,
@@ -1855,44 +1883,63 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
           };
         });
 
-      const validToolIds = new Set<ToolMixPillId>([
-        'loom3d_cinema_stage',
-        'hero_mesh_autorig',
-        'beat_reactive_fx_60fps',
-        'cinema_motion_vace',
-        'vocal_lipsync_s2v',
-        'stem_beat_map',
-        'master_4k_finish',
-      ]);
-
-      const rawBeats: VideoBeatCard[] = (parsed.beats ?? [])
-        .slice(0, 6)
-        .map((b, idx) => ({
-          id: String(b.id || `beat_${idx + 1}`),
-          beatNumber: idx + 1,
-          sectionLabel: String(b.sectionLabel || `Beat ${idx + 1}`).slice(0, 60),
-          timeRange: String(b.timeRange || `0:${idx * 20} – 0:${(idx + 1) * 20}`).slice(0, 32),
-          inSec: Math.max(0, Number(b.inSec) || idx * 20),
-          outSec: Math.max(4, Number(b.outSec) || (idx + 1) * 20),
-          lyricOrCue: String(b.lyricOrCue || '').slice(0, 140),
-          plainAction: String(b.plainAction || '').slice(0, 280),
-          stageMode: b.stageMode === 'outdoor_world' ? 'outdoor_world' : 'indoor_room',
-          roomId: String(b.roomId || 'barn_workshop') as VideoBeatCard['roomId'],
-          formationId: String(b.formationId || 'solo_center') as VideoBeatCard['formationId'],
-          rigMode: String(b.rigMode || 'dolly') as VideoBeatCard['rigMode'],
-          focalLengthMm: Number(b.focalLengthMm) || 35,
-          fxPreset: String(b.fxPreset || 'starlight_motes') as VideoBeatCard['fxPreset'],
-          bpm: Number(b.bpm) || Number(parsed.bpm) || 92,
-          fxIntensity: Number(b.fxIntensity) || 0.68,
-          vaceStrength: Number(b.vaceStrength) || 0.72,
-          toolMix: Array.isArray(b.toolMix)
-            ? (b.toolMix.filter((id) =>
-                validToolIds.has(id as ToolMixPillId)
-              ) as ToolMixPillId[])
-            : ['loom3d_cinema_stage', 'beat_reactive_fx_60fps', 'cinema_motion_vace'],
-          pinnedByDirector: false,
-          continuityLockNote: String(b.continuityLockNote || '').slice(0, 180),
-        }));
+        rawBeats = (parsed.beats ?? []).slice(0, 6).map((b, idx) => {
+          const stageMode = parseStageMode(
+            b?.stageMode,
+            `beats[${idx}].stageMode`
+          );
+          const roomId = parseIndoorRoomId(b?.roomId, `beats[${idx}].roomId`);
+          const formationId = parseBlockingFormationId(
+            b?.formationId,
+            `beats[${idx}].formationId`
+          );
+          const rigMode = parseCinemaRigMode(
+            b?.rigMode,
+            `beats[${idx}].rigMode`
+          );
+          const fxPreset = parseBeatFxPresetId(
+            b?.fxPreset,
+            `beats[${idx}].fxPreset`
+          );
+          if (!Array.isArray(b?.toolMix)) {
+            throw new DomainValidationError(
+              `beats[${idx}].toolMix`,
+              `Invalid beats[${idx}].toolMix: expected an array of canonical tool IDs.`
+            );
+          }
+          const toolMix: ToolMixPillId[] = b.toolMix.map((id, toolIdx) =>
+            parseToolMixPillId(id, `beats[${idx}].toolMix[${toolIdx}]`)
+          );
+          return {
+            id: String(b.id || `beat_${idx + 1}`),
+            beatNumber: idx + 1,
+            sectionLabel: String(b.sectionLabel || `Beat ${idx + 1}`).slice(0, 60),
+            timeRange: String(b.timeRange || `0:${idx * 20} – 0:${(idx + 1) * 20}`).slice(0, 32),
+            inSec: Math.max(0, Number(b.inSec) || idx * 20),
+            outSec: Math.max(4, Number(b.outSec) || (idx + 1) * 20),
+            lyricOrCue: String(b.lyricOrCue || '').slice(0, 140),
+            plainAction: String(b.plainAction || '').slice(0, 280),
+            stageMode,
+            roomId,
+            formationId,
+            rigMode,
+            focalLengthMm: Number(b.focalLengthMm) || 35,
+            fxPreset,
+            bpm: Number(b.bpm) || Number(parsed.bpm) || 92,
+            fxIntensity: Number(b.fxIntensity) || 0.68,
+            vaceStrength: Number(b.vaceStrength) || 0.72,
+            toolMix,
+            pinnedByDirector: false,
+            continuityLockNote: String(b.continuityLockNote || '').slice(0, 180),
+          };
+        });
+      } catch (modelErr: unknown) {
+        if (modelErr instanceof DomainValidationError) {
+          res.status(422).json(modelErr.toHttpErrorBody());
+          return;
+        }
+        throw modelErr;
+      }
 
       const sanitizedBeats = sanitizeBeatCards(rawBeats);
       const replyText = String(parsed.jarvisReply ?? '').trim();
@@ -1926,7 +1973,7 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
     try {
       const {
         studioScope,
-        activeStage = 1,
+        activeStage,
         message = '',
         attachments = [],
         studioSnapshot = {},
@@ -1934,6 +1981,9 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
 
       const cleanScope = parseStudioScope(studioScope, 'studioScope', {
         defaultValue: 'film',
+      });
+      const cleanActiveStage = parseActiveStage(activeStage, 'activeStage', {
+        defaultValue: 1,
       });
       const trimmedMessage =
         typeof message === 'string' ? message.trim().slice(0, 2000) : '';
@@ -2037,7 +2087,7 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
         systemInstruction,
         studioSnapshot: {
           activeStudioScope: cleanScope,
-          activeStage: Number(activeStage) || 1,
+          activeStage: cleanActiveStage,
           snapshot: studioSnapshot,
         },
         userText:
@@ -2078,50 +2128,73 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
             }
           : null;
 
+      const hasMemoryToSave = Boolean(
+        String(parsed.memoryTitle || '').trim() &&
+          String(parsed.memoryText || '').trim()
+      );
+      const hasNewContinuityEntity = Boolean(
+        String(parsed.entityName || '').trim()
+      );
+      let validatedMemoryKind: ReturnType<typeof parseMemoryKind> | null = null;
+      let validatedEntityKind: ReturnType<typeof parseContinuityEntityKind> | null =
+        null;
+      try {
+        if (
+          hasMemoryToSave ||
+          (parsed.memoryKind !== undefined && parsed.memoryKind !== '')
+        ) {
+          validatedMemoryKind = parseMemoryKind(parsed.memoryKind, 'memoryKind');
+        }
+        if (
+          hasNewContinuityEntity ||
+          (parsed.entityKind !== undefined && parsed.entityKind !== '')
+        ) {
+          validatedEntityKind = parseContinuityEntityKind(
+            parsed.entityKind,
+            'entityKind'
+          );
+        }
+      } catch (modelErr: unknown) {
+        if (modelErr instanceof DomainValidationError) {
+          res.status(422).json(modelErr.toHttpErrorBody());
+          return;
+        }
+        throw modelErr;
+      }
+
       res.json({
         reply,
         updatedConceptText: String(parsed.updatedConceptText || '')
           .trim()
           .slice(0, 3800),
         memoryToSave:
-          String(parsed.memoryTitle || '').trim() &&
-          String(parsed.memoryText || '').trim()
+          hasMemoryToSave && validatedMemoryKind
             ? {
-                kind:
-                  parsed.memoryKind === 'rule'
-                    ? ('rule' as const)
-                    : ('note' as const),
+                kind: validatedMemoryKind,
                 title: String(parsed.memoryTitle).trim().slice(0, 120),
                 text: String(parsed.memoryText).trim().slice(0, 1800),
               }
             : null,
-        newContinuityEntity: String(parsed.entityName || '').trim()
-          ? {
-              kind: ['character', 'place', 'prop', 'vector'].includes(
-                String(parsed.entityKind)
-              )
-                ? (String(parsed.entityKind) as
-                    | 'character'
-                    | 'place'
-                    | 'prop'
-                    | 'vector')
-                : ('character' as const),
-              name: String(parsed.entityName).trim().slice(0, 100),
-              angleLabel: String(parsed.entityAngle || 'Front')
-                .trim()
-                .slice(0, 80),
-              description: String(parsed.entityDescription || '')
-                .trim()
-                .slice(0, 550),
-              reasonWhy: String(
-                parsed.entityConnection ||
-                  'Connected across all stages in this studio vault.'
-              )
-                .trim()
-                .slice(0, 380),
-              createMultiAngleSuite: Boolean(parsed.createMultiAngleSuite),
-            }
-          : null,
+        newContinuityEntity:
+          hasNewContinuityEntity && validatedEntityKind
+            ? {
+                kind: validatedEntityKind,
+                name: String(parsed.entityName).trim().slice(0, 100),
+                angleLabel: String(parsed.entityAngle || 'Front')
+                  .trim()
+                  .slice(0, 80),
+                description: String(parsed.entityDescription || '')
+                  .trim()
+                  .slice(0, 550),
+                reasonWhy: String(
+                  parsed.entityConnection ||
+                    'Connected across all stages in this studio vault.'
+                )
+                  .trim()
+                  .slice(0, 380),
+                createMultiAngleSuite: Boolean(parsed.createMultiAngleSuite),
+              }
+            : null,
         scenePatch,
         quickChoices: Array.isArray(parsed.quickChoices)
           ? parsed.quickChoices
@@ -2736,12 +2809,17 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
             400
           );
         }
+        const queryFileName = parseSingleQueryParam(
+          req.query.filename,
+          'filename'
+        );
         const rawFileName =
-          typeof req.query.filename === 'string'
-            ? req.query.filename
+          queryFileName !== undefined
+            ? queryFileName
             : String(req.headers['x-file-name'] ?? '');
-        const slot =
-          typeof req.query.slot === 'string' ? req.query.slot : 'master';
+        const slot = parseSingleQueryParam(req.query.slot, 'slot', {
+          defaultValue: 'master',
+        });
 
         const manifest = await saveUploadedProjectAudio({
           projectId: req.params.projectId,
@@ -2752,6 +2830,10 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         });
         res.json({ ok: true, manifest });
       } catch (err: unknown) {
+        if (err instanceof DomainValidationError) {
+          res.status(err.statusCode).json(err.toHttpErrorBody());
+          return;
+        }
         const status = err instanceof MediaValidationError ? err.statusCode : 500;
         const msg =
           err instanceof Error ? err.message : 'Audio upload failed.';
@@ -2880,23 +2962,16 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         return;
       }
 
-      const durationSec =
-        typeof body.durationSec === 'number' &&
-        Number.isFinite(body.durationSec) &&
-        body.durationSec >= 1
-          ? body.durationSec
-          : 180;
-      const bpm =
-        typeof body.bpm === 'number' && Number.isFinite(body.bpm) && body.bpm > 0
-          ? body.bpm
-          : 96;
-
-      const stemEnvelopes =
-        body.stemEnvelopes &&
-        typeof body.stemEnvelopes === 'object' &&
-        !Array.isArray(body.stemEnvelopes)
-          ? (body.stemEnvelopes as StemEnvelopeMap)
-          : null;
+      const durationSec = parseTimelineDurationSec(
+        body.durationSec,
+        'durationSec',
+        { defaultValue: 180 }
+      );
+      const bpm = parseTimelineBpm(body.bpm, 'bpm', { defaultValue: 96 });
+      const stemEnvelopes: StemEnvelopeMap | null = parseStemEnvelopes(
+        body.stemEnvelopes,
+        'stemEnvelopes'
+      );
 
       const proposal = buildAiTimelineEditProposal({
         direction,

@@ -10,6 +10,7 @@ import {
   assertValidSmgWireOutput,
   assertValidSpgWireOutput,
   assertValidSwgWireOutput,
+  fetchLoadedOllamaModels,
   getOllamaStatus,
   resolveLocalOllamaConfig,
   runLocalOllamaChat,
@@ -368,4 +369,71 @@ test('getOllamaStatus and unloadOllamaModels inspect /api/tags, /api/ps, and unl
   assert.equal(unloadedModels.length, 1);
   assert.equal(unloadedModels[0]?.model, 'qwen3:14b');
   assert.equal(unloadedModels[0]?.keep_alive, 0);
+});
+
+test('fetchLoadedOllamaModels throws LocalAiError and getOllamaStatus returns reachable: false on malformed JSON', async () => {
+  await assert.rejects(
+    () =>
+      fetchLoadedOllamaModels(
+        DEFAULT_OLLAMA_BASE_URL,
+        async () =>
+          new Response('{not-json', {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      ),
+    (err: unknown) =>
+      err instanceof LocalAiError &&
+      err.statusCode === 502 &&
+      err.message.includes('malformed JSON')
+  );
+
+  // Also verified through unloadOllamaModels
+  await assert.rejects(
+    () =>
+      unloadOllamaModels(
+        async () =>
+          new Response('{not-json', {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      ),
+    (err: unknown) =>
+      err instanceof LocalAiError &&
+      err.statusCode === 502 &&
+      err.message.includes('malformed JSON')
+  );
+
+  // getOllamaStatus when /api/tags returns malformed JSON
+  const badTagsStatus = await getOllamaStatus(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/api/tags')) {
+      return new Response('<html>bad gateway</html>', { status: 200 });
+    }
+    return new Response(JSON.stringify({ models: [] }), { status: 200 });
+  });
+  assert.equal(badTagsStatus.reachable, false);
+  assert.ok(
+    typeof badTagsStatus.error === 'string' &&
+      badTagsStatus.error.includes('/api/tags') &&
+      badTagsStatus.error.includes('malformed JSON')
+  );
+
+  // getOllamaStatus when /api/ps returns malformed JSON
+  const badPsStatus = await getOllamaStatus(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/api/tags')) {
+      return new Response(
+        JSON.stringify({ models: [{ name: 'qwen3:14b' }, { name: 'qwen3-vl:8b' }] }),
+        { status: 200 }
+      );
+    }
+    return new Response('not-json-ps', { status: 200 });
+  });
+  assert.equal(badPsStatus.reachable, false);
+  assert.ok(
+    typeof badPsStatus.error === 'string' &&
+      badPsStatus.error.includes('/api/ps') &&
+      badPsStatus.error.includes('malformed JSON')
+  );
 });
