@@ -159,7 +159,9 @@ import {
   deleteAgentMemoryFromSqlite,
   deleteContinuityEntityFromSqlite,
   deriveSqlitePersistenceStatus,
+  evaluateFrontendBackendGitDrift,
   fetchSqliteHubStatus,
+  getClientGitSha,
   loadAllPersistedStudioStateFromSqlite,
   saveAgentMemoryToSqlite,
   saveContinuityEntitiesBatchToSqlite,
@@ -349,6 +351,13 @@ export default function App() {
   });
   const [sqliteStatus, setSqliteStatus] =
     useState<ClientSqliteHubStatus | null>(null);
+  const [recheckingBackendSync, setRecheckingBackendSync] =
+    useState<boolean>(false);
+  const clientGitSha = useMemo(() => getClientGitSha(), []);
+  const gitDriftStatus = useMemo(
+    () => evaluateFrontendBackendGitDrift(sqliteStatus, clientGitSha),
+    [sqliteStatus, clientGitSha]
+  );
   const [sqliteSyncedCount, setSqliteSyncedCount] = useState<number>(0);
   const [sqliteInspectorOpen, setSqliteInspectorOpen] = useState<boolean>(false);
   const [sqliteReadOnlyMode, setSqliteReadOnlyModeState] =
@@ -1214,7 +1223,23 @@ export default function App() {
   const applySqliteStatus = useCallback(
     (status: ClientSqliteHubStatus | null) => {
       if (!status) return;
-      setSqliteStatus(status);
+      setSqliteStatus((prev) => {
+        if (
+          prev &&
+          status.bootGitSha === undefined &&
+          status.diskGitSha === undefined &&
+          status.backendDrift === undefined
+        ) {
+          return {
+            ...status,
+            bootGitSha: prev.bootGitSha,
+            diskGitSha: prev.diskGitSha,
+            serverStartedAt: prev.serverStartedAt,
+            backendDrift: prev.backendDrift,
+          };
+        }
+        return status;
+      });
       setSqliteSyncedCount(status.counts.total);
       setSqliteSaveError(null);
       setSqliteErrorKind(null);
@@ -1261,6 +1286,15 @@ export default function App() {
         message: res.message || 'WAL status check failed',
       };
     }, [applySqliteStatus, appendWalLog]);
+
+  const handleRecheckBackendSync = useCallback(async () => {
+    setRecheckingBackendSync(true);
+    try {
+      await handleRefreshSqliteStatus();
+    } finally {
+      setRecheckingBackendSync(false);
+    }
+  }, [handleRefreshSqliteStatus]);
 
   useEffect(() => {
     setSqliteReadOnlyMode(sqliteReadOnlyMode);
@@ -1460,12 +1494,13 @@ export default function App() {
     );
 
     void hydrateStudioStateFromSqlite();
+    void handleRefreshSqliteStatus();
 
     return () => {
       unsubDrive();
       blueprintSaveSchedulerRef.current.clearAll();
     };
-  }, [hydrateStudioStateFromSqlite]);
+  }, [handleRefreshSqliteStatus, hydrateStudioStateFromSqlite]);
 
   const scheduleSaveRoomBlueprint = useCallback(
     (room: IsolatedStudioRoomState) => {
@@ -4451,6 +4486,11 @@ export default function App() {
           onGoogleSignIn={() => void handleSignInGoogleDrive()}
           runpodOpen={cloudGpuOpen}
           onOpenRunpodGpu={() => setCloudGpuOpen((v) => !v)}
+          backendDriftWarning={
+            gitDriftStatus.drifted ? gitDriftStatus.message : null
+          }
+          onRecheckSync={handleRecheckBackendSync}
+          recheckingSync={recheckingBackendSync}
         />
 
         {nbState.activeRoute !== 'hub' && (

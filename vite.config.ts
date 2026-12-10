@@ -3,10 +3,15 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {resolveBootGitSha} from './src/hub/gitShaDrift';
 import {buildViteFsDenyList} from './src/hub/viteSecurityGuard';
 
 export default defineConfig(() => {
+  const clientGitSha = resolveBootGitSha(path.resolve(__dirname));
   return {
+    define: {
+      __NORTHBARN_CLIENT_GIT_SHA__: JSON.stringify(clientGitSha),
+    },
     plugins: [
       react(),
       tailwindcss(),
