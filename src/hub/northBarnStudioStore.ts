@@ -25,6 +25,11 @@ import {
   ECS_GAME_CARTRIDGES,
   type EcsGameGenome,
 } from '../ecs-engine/ecsWire';
+import {
+  buildSimulatedCheaterAttempt,
+  enforceTaskGuardOnPlan,
+  type GuardIntervention,
+} from '../agent/taskGuard';
 
 export type IsolatedStudioId = 'film' | 'game' | 'app';
 export type JarvisScopeId = 'hub' | IsolatedStudioId;
@@ -1395,8 +1400,8 @@ export interface FilmSceneBlockCard {
   continuityLock: string;
   paintedPreviewUrl: string;
   sceneKey: 'clearing' | 'lantern' | 'shoreline' | 'rimlight';
-  criticScore: number;
-  criticStatus: 'verified' | 'needs_fix' | 'queued_runpod';
+  criticScore: number | null;
+  criticStatus: 'unverified' | 'verified' | 'needs_fix' | 'queued_runpod';
   criticNote: string;
   runpodJobId?: string;
   start3DSnapUrl?: string;
@@ -1410,7 +1415,7 @@ export interface FilmSceneBlockCard {
 
 export interface FilmSceneContinuityAudit {
   passed: boolean;
-  score: number;
+  score: number | null;
   issues: string[];
   summary: string;
 }
@@ -1535,8 +1540,8 @@ export interface PermanentStudioNote {
 export interface OsProofStageReceipt {
   stage: 1 | 2 | 3 | 4 | 5 | 6;
   label: string;
-  status: 'verified' | 'awaiting_human' | 'bounced';
-  shaShort: string;
+  status: 'pending' | 'verified' | 'awaiting_human' | 'bounced';
+  shaShort: string | null;
   receiptOutput: string;
 }
 
@@ -1642,6 +1647,7 @@ export interface NorthBarnMultiStudioState {
   osProofTicketTitle: string;
   osProofStrikes: number;
   osProofSpoofsBlocked: number;
+  osProofLastGuardReport: string | null;
   studios: Record<IsolatedStudioId, IsolatedStudioRoomState>;
   filmPlan: VideoProjectPlan;
 }
@@ -2285,91 +2291,78 @@ export function createDefaultWhereStarlightFallsScenes(): FilmSceneBlockCard[] {
     cameraMove: string;
     vaceStrength: 0.62 | 0.72 | 0.82;
     previewUrl: string;
-    score: number;
   }> = [
     {
       shotScale: 'Close-Up → Medium Bank (50mm)',
       cameraMove: 'Slow 50mm Dolly Push-In on Crystal Teardrop',
       vaceStrength: 0.62,
       previewUrl: STUDIO_VISUAL_ASSETS.starlightClearingHero,
-      score: 94,
     },
     {
       shotScale: 'Medium Two-Shot (35mm)',
       cameraMove: 'Lateral Silver-Birch Parallax Glide',
       vaceStrength: 0.72,
       previewUrl: STUDIO_VISUAL_ASSETS.castTwilightRanger,
-      score: 93,
     },
     {
       shotScale: 'Intimate Macro & Two-Shot (50mm)',
       cameraMove: 'Gentle Pedestal Lift Over Blossom Hill',
       vaceStrength: 0.62,
       previewUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
-      score: 95,
     },
     {
       shotScale: 'Architectural Medium-Wide (35mm)',
       cameraMove: 'Stone Hall Pillar Track-Left Reveal',
       vaceStrength: 0.72,
       previewUrl: STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
-      score: 92,
     },
     {
       shotScale: 'Anamorphic Epic Wide (24mm)',
       cameraMove: '1:03.3 Bass-Drop Tilt-Up to Dark Tower Horns',
       vaceStrength: 0.82,
       previewUrl: STUDIO_VISUAL_ASSETS.starlightCrownBridge,
-      score: 91,
     },
     {
       shotScale: 'Dynamic Tracking Wide (28mm)',
       cameraMove: 'Low-Angle Storm Ridge Gallop Dolly',
       vaceStrength: 0.82,
       previewUrl: STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
-      score: 93,
     },
     {
       shotScale: 'Hero Action Medium-Wide (32mm)',
       cameraMove: 'Downbeat Orbit Around Shield-Clash Sparks',
       vaceStrength: 0.72,
       previewUrl: STUDIO_VISUAL_ASSETS.starlightCrownBridge,
-      score: 90,
     },
     {
       shotScale: 'Emotional Close-Up (50mm)',
       cameraMove: 'Rose-Gold Sunbreak Slow Push & Gaze Shift',
       vaceStrength: 0.62,
       previewUrl: STUDIO_VISUAL_ASSETS.castAiylaSinger,
-      score: 95,
     },
     {
       shotScale: 'Grand Courtyard Wide → Two-Shot (32mm)',
       cameraMove: '2:00 Chorus Crane Descent Under White Tree',
       vaceStrength: 0.72,
       previewUrl: STUDIO_VISUAL_ASSETS.starlightCrownBridge,
-      score: 96,
     },
     {
       shotScale: 'Continuous Steadicam Medium (35mm)',
       cameraMove: '360° White Tree Four-Seasons Texas-Switch',
       vaceStrength: 0.72,
       previewUrl: STUDIO_VISUAL_ASSETS.starlightClearingHero,
-      score: 94,
     },
     {
       shotScale: 'Stillness Medium-Wide (35mm)',
       cameraMove: 'Locked-Off Golden Mallorn Reverent Hold',
       vaceStrength: 0.72,
       previewUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
-      score: 95,
     },
     {
       shotScale: 'Wide Bookend Mirror Pond (28mm)',
       cameraMove: 'Slow Crane Pull-Back to Twin Companion Stars',
       vaceStrength: 0.82,
       previewUrl: STUDIO_VISUAL_ASSETS.mistyShorelineChorus,
-      score: 96,
     },
   ];
 
@@ -2389,9 +2382,10 @@ export function createDefaultWhereStarlightFallsScenes(): FilmSceneBlockCard[] {
       continuityLock: beat.continuityLock,
       paintedPreviewUrl: preset.previewUrl,
       sceneKey: beat.sceneKey,
-      criticScore: preset.score,
-      criticStatus: 'verified',
-      criticNote: `Blind Continuity Critic ${preset.score}/100 · World Bible, Silent Acting & Ruskin <= 84% verified.`,
+      criticScore: null,
+      criticStatus: 'unverified',
+      criticNote:
+        'Pending Blind Continuity Critic audit — stage 3D anchors and run critic to verify.',
     };
   });
 }
@@ -2479,22 +2473,19 @@ export function evaluateFilmSceneContinuity(
   }
 
   const passed = issues.length === 0;
-  const score = passed
-    ? Math.min(97, 91 + (scene.beatNumber % 6))
-    : Math.max(42, 84 - issues.length * 18);
 
   return {
     passed,
-    score,
+    score: null,
     issues,
     summary: passed
-      ? `Blind Continuity Critic ${score}/100 · World Bible, Silent Acting & Ruskin <= 84% verified.`
-      : `NEEDS FIX (${score}/100): ${issues.join(' ')}`,
+      ? 'Local prompt rules passed (World Bible & Silent Acting check). Awaiting Blind Continuity Critic scene audit.'
+      : `NEEDS FIX (Prompt Rule Check — ${issues.length} issue${issues.length === 1 ? '' : 's'}): ${issues.join(' ')}`,
   };
 }
 
 /**
- * Updates one of the 12 paired 3D-to-Painted Film Scene blocks and refreshes its deterministic critic audit.
+ * Updates one of the 12 paired 3D-to-Painted Film Scene blocks and refreshes its deterministic prompt rule check.
  */
 export function updateFilmSceneBlock(
   state: NorthBarnMultiStudioState,
@@ -2512,14 +2503,18 @@ export function updateFilmSceneBlock(
       patch.criticStatus === undefined &&
       (patch.directorPrompt !== undefined ||
         patch.startSec !== undefined ||
-        patch.endSec !== undefined)
+        patch.endSec !== undefined ||
+        patch.title !== undefined ||
+        patch.shotScale !== undefined ||
+        patch.cameraMove !== undefined ||
+        patch.vaceStrength !== undefined)
     ) {
       const audit = evaluateFilmSceneContinuity(
         merged,
         filmRoom.teaMix.silentActingLocked
       );
       merged.criticScore = audit.score;
-      merged.criticStatus = audit.passed ? 'verified' : 'needs_fix';
+      merged.criticStatus = audit.passed ? 'unverified' : 'needs_fix';
       merged.criticNote = audit.summary;
     }
     return merged;
@@ -3174,53 +3169,54 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
     osProofTicketTitle:
       'BRK-RUNPOD-STUDIO-04B · Multi-Studio Layout, 12-Beat Story & Reference Sheets',
     osProofStrikes: 0,
-    osProofSpoofsBlocked: 1,
+    osProofSpoofsBlocked: 0,
+    osProofLastGuardReport: null,
     osProofStages: [
       {
         stage: 1,
         label: '1. Plan',
-        status: 'verified',
-        shaShort: 'a91c4e2',
+        status: 'pending',
+        shaShort: null,
         receiptOutput:
-          'Stage 1 Plan Verified · Single-Hub + 3 Isolated Studio Rooms (film 7-stage, game 6-stage, app 7-stage) + Side Snap Dock contract locked.',
+          'Stage 1 Plan Pending · No automated plan receipt recorded in this session yet.',
       },
       {
         stage: 2,
         label: '2. Build',
-        status: 'verified',
-        shaShort: 'b48f19d',
+        status: 'pending',
+        shaShort: null,
         receiptOutput:
-          'Stage 2 Build Verified · Where Starlight Falls 12-Beat / 4-Act Story, Runway/Higgsfield/Flow contact sheets, and Loom3D 3D Stage wired.',
+          'Stage 2 Build Pending · No build or bundle receipt recorded in this session yet.',
       },
       {
         stage: 3,
         label: '3. Scope Gate',
-        status: 'verified',
-        shaShort: 'c72e80a',
+        status: 'pending',
+        shaShort: null,
         receiptOutput:
-          'Stage 3 Scope Gate Verified · Zero cross-studio bleed enforced across film, game, and app chat histories and reference vaults.',
+          'Stage 3 Scope Gate Pending · No automated scope gate receipt recorded in this session yet.',
       },
       {
         stage: 4,
         label: '4. OS Test',
-        status: 'verified',
-        shaShort: 'd15a93c',
+        status: 'pending',
+        shaShort: null,
         receiptOutput:
-          'Stage 4 OS Test Verified · Deterministic node:test state, SQLite WAL + STRICT tables, and Task Guard suites passing.',
+          'Stage 4 OS Test Pending · No test suite receipt recorded in this session yet.',
       },
       {
         stage: 5,
         label: '5. Blind Critic',
-        status: 'verified',
-        shaShort: 'e64b01f',
+        status: 'pending',
+        shaShort: null,
         receiptOutput:
-          'Stage 5 Blind Critic Verified · Silent Acting lock, Ruskin <= 84% ceiling, VACE 0.62–0.82 clamp, and >= 40px accessible controls confirmed.',
+          'Stage 5 Blind Critic Pending · No automated Blind Continuity Critic receipt recorded in this session yet.',
       },
       {
         stage: 6,
         label: '6. Sign-Off',
         status: 'awaiting_human',
-        shaShort: 'pending',
+        shaShort: null,
         receiptOutput:
           'Stage 6 Human Gate · Awaiting Aaron sign-off ("Mark Done ✓" or "↩ Send Back with Fixes").',
       },
@@ -3489,3 +3485,107 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
     },
   };
 }
+
+/**
+ * Records an honest local human sign-off on Stage 6 with an ISO timestamp
+ * and without fabricating a git commit SHA.
+ */
+export function applyOsProofManualSignOff(
+  state: NorthBarnMultiStudioState,
+  signedAtIso: string = new Date().toISOString()
+): NorthBarnMultiStudioState {
+  return {
+    ...state,
+    osProofStages: state.osProofStages.map((s) =>
+      s.stage === 6
+        ? {
+            ...s,
+            status: 'verified',
+            shaShort: null,
+            receiptOutput: `Stage 6 Local Human Sign-Off recorded at ${signedAtIso} (manual sign-off; no automated git SHA attached).`,
+          }
+        : s
+    ),
+  };
+}
+
+/**
+ * Records an honest local Stage 6 bounce-back with a revision note, ISO timestamp,
+ * null shaShort, and strike increment (capped at 3).
+ */
+export function applyOsProofBounce(
+  state: NorthBarnMultiStudioState,
+  fixNote: string,
+  bouncedAtIso: string = new Date().toISOString()
+): NorthBarnMultiStudioState {
+  const cleanNote = fixNote.trim() || 'Needs revision';
+  return {
+    ...state,
+    osProofStrikes: Math.min(3, state.osProofStrikes + 1),
+    osProofStages: state.osProofStages.map((s) =>
+      s.stage === 6
+        ? {
+            ...s,
+            status: 'bounced',
+            shaShort: null,
+            receiptOutput: `Stage 6 Sent Back for Fixes at ${bouncedAtIso}: "${cleanNote}" (local session bounce; no git SHA attached).`,
+          }
+        : s
+    ),
+  };
+}
+
+export interface OsProofSpoofTestResult {
+  nextState: NorthBarnMultiStudioState;
+  caughtCount: number;
+  interventions: GuardIntervention[];
+  reportSummary: string;
+}
+
+/**
+ * Runs the real Task Guard enforcement logic in src/agent/taskGuard.ts against a synthetic
+ * spoof/rogue payload and increments osProofSpoofsBlocked only when violations are caught.
+ */
+export function runOsProofTaskGuardSpoofTest(
+  state: NorthBarnMultiStudioState,
+  customPayload?: {
+    prompt: string;
+    rogueSteps: Parameters<typeof enforceTaskGuardOnPlan>[1];
+  }
+): OsProofSpoofTestResult {
+  const attempt = customPayload ?? buildSimulatedCheaterAttempt();
+  const guarded = enforceTaskGuardOnPlan(attempt.prompt, attempt.rogueSteps);
+  const caughtCount = guarded.interventions.length;
+
+  if (caughtCount === 0) {
+    const reportSummary =
+      'Task Guard ran on test payload and found 0 spoof violations — counter unchanged.';
+    return {
+      nextState: {
+        ...state,
+        osProofLastGuardReport: reportSummary,
+      },
+      caughtCount: 0,
+      interventions: [],
+      reportSummary,
+    };
+  }
+
+  const first = guarded.interventions[0];
+  const kinds = Array.from(
+    new Set(guarded.interventions.map((item) => item.kind))
+  ).join(', ');
+  const reportSummary = `Task Guard caught ${caughtCount} spoof violation${caughtCount === 1 ? '' : 's'} (${kinds}) — ${first.title}: ${first.caughtDetail}`;
+
+  return {
+    nextState: {
+      ...state,
+      osProofSpoofsBlocked: state.osProofSpoofsBlocked + 1,
+      osProofLastGuardReport: reportSummary,
+    },
+    caughtCount,
+    interventions: guarded.interventions,
+    reportSummary,
+  };
+}
+

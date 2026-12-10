@@ -106,6 +106,8 @@ import { GameStudioWorkspace } from './components/northbarn/GameStudioWorkspace'
 import { AppWebStudioWorkspace } from './components/northbarn/AppWebStudioWorkspace';
 import {
   appendScopedJarvisMessage,
+  applyOsProofBounce,
+  applyOsProofManualSignOff,
   approveStudioStage,
   autoFinishStudioStages,
   bounceBackStudioStage,
@@ -120,6 +122,7 @@ import {
   reconcileAppStudioRoomState,
   reconcileGameStudioRoomState,
   resolveGameStudioEngineLaunchPayload,
+  runOsProofTaskGuardSpoofTest,
   sanitizeGameArmedMagicTricks,
   selectStudioProjectPreset,
   STUDIO_STAGE_DEFINITIONS,
@@ -1654,6 +1657,7 @@ export default function App() {
   const handleUpdateFilmScene = useCallback(
     (beatNumber: number, patch: Partial<FilmSceneBlockCard>) => {
       const next = updateFilmSceneBlock(nbStateRef.current, beatNumber, patch);
+      nbStateRef.current = next;
       setNbState(next);
       scheduleSaveRoomBlueprint(next.studios.film);
     },
@@ -4459,40 +4463,13 @@ export default function App() {
               })
             }
             onMarkOsProofDone={() =>
-              setNbState((prev) => ({
-                ...prev,
-                osProofStages: prev.osProofStages.map((s) =>
-                  s.stage === 6
-                    ? {
-                        ...s,
-                        status: 'verified',
-                        shaShort: 'f09a44b',
-                        receiptOutput:
-                          'Stage 6 Human Gate Signed Off by Aaron · All 3 Studios & SQLite WAL Memory Verified.',
-                      }
-                    : s
-                ),
-              }))
+              setNbState((prev) => applyOsProofManualSignOff(prev))
             }
             onBounceOsProof={(fixNote) =>
-              setNbState((prev) => ({
-                ...prev,
-                osProofStages: prev.osProofStages.map((s) =>
-                  s.stage === 6
-                    ? {
-                        ...s,
-                        status: 'bounced',
-                        receiptOutput: `Stage 6 Sent Back for Fixes: "${fixNote}"`,
-                      }
-                    : s
-                ),
-              }))
+              setNbState((prev) => applyOsProofBounce(prev, fixNote))
             }
             onTestTaskGuardSpoofBlock={() =>
-              setNbState((prev) => ({
-                ...prev,
-                osProofSpoofsBlocked: prev.osProofSpoofsBlocked + 1,
-              }))
+              setNbState((prev) => runOsProofTaskGuardSpoofTest(prev).nextState)
             }
             onToggleHubJarvis={() =>
               setNbState((prev) => ({

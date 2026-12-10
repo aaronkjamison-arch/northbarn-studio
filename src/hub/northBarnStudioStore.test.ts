@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   appendScopedJarvisMessage,
+  applyOsProofBounce,
+  applyOsProofManualSignOff,
   approveStudioStage,
   autoFinishStudioStages,
   bounceBackStudioStage,
@@ -12,14 +16,20 @@ import {
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
+  runOsProofTaskGuardSpoofTest,
   selectStudioProjectPreset,
   STUDIO_STAGE_DEFINITIONS,
   STUDIO_VISUAL_ASSETS,
   TEN_STAGE_MAGIC_TRICKS,
   toggleArmedStageMagicTrick,
   updateFilmSceneBlock,
+  type ArtStylePackCard,
   type IsolatedStudioRoomState,
 } from './northBarnStudioStore';
+import { FilmStudioWorkspace } from '../components/northbarn/FilmStudioWorkspace';
+import { TeaRide3DStageCards } from '../components/northbarn/TeaRide3DStageCards';
+import { UnifiedHubLanding } from '../components/northbarn/UnifiedHubLanding';
+import { loadAllPersistedStudioStateFromSqlite } from './studioSqlitePersistence';
 import {
   RUSKIN_MAX_LUMINANCE,
   SHOT_PACK_BPM_MAX,
@@ -165,13 +175,13 @@ test('scoped permanent rules, project presets, and Drive imports stay isolated p
   assert.equal(switchedGame.studios.film.activeProjectId, 'prj_90f9526b6de8');
 });
 
-test('Blind Continuity Critic catches Silent Acting, Mirror Pond torches/water, and Two-Foe violations', () => {
+test('Blind Continuity Critic catches Silent Acting, Mirror Pond torches/water, and Two-Foe violations without fabricating scores', () => {
   const state = createInitialNorthBarnMultiStudioState();
   const beat1 = state.studios.film.filmScenes[0];
-  assert.equal(
-    evaluateFilmSceneContinuity(beat1, true).passed,
-    true
-  );
+  const passAudit = evaluateFilmSceneContinuity(beat1, true);
+  assert.equal(passAudit.passed, true);
+  assert.equal(passAudit.score, null);
+  assert.equal(passAudit.summary.includes('Ruskin <= 84% verified'), false);
 
   // Injecting torches + standing in water + singing lyrics into Beat 1 triggers NEEDS FIX
   const violatedState = updateFilmSceneBlock(state, 1, {
@@ -180,9 +190,18 @@ test('Blind Continuity Critic catches Silent Acting, Mirror Pond torches/water, 
   });
   const updatedBeat1 = violatedState.studios.film.filmScenes[0];
   assert.equal(updatedBeat1.criticStatus, 'needs_fix');
-  assert.equal(updatedBeat1.criticScore < 70, true);
+  assert.equal(updatedBeat1.criticScore, null);
   assert.ok(updatedBeat1.criticNote.includes('Silent Acting Lock violation'));
   assert.ok(updatedBeat1.criticNote.includes('Mirror Pond'));
+
+  // Fixing the prompt clears NEEDS FIX back to unverified (never fabricating 'verified' without a real critic run)
+  const fixedState = updateFilmSceneBlock(violatedState, 1, {
+    directorPrompt: beat1.directorPrompt,
+  });
+  const fixedBeat1 = fixedState.studios.film.filmScenes[0];
+  assert.equal(fixedBeat1.criticStatus, 'unverified');
+  assert.equal(fixedBeat1.criticScore, null);
+  assert.equal(fixedBeat1.criticNote.includes('Ruskin <= 84% verified'), false);
 });
 
 test('Multi-Angle Suite generator and RunPod/Antigravity Shot Pack builder produce deterministic artifacts', () => {
@@ -330,4 +349,488 @@ test('canonical 12-scene manifests from createInitialNorthBarnMultiStudioState p
       `Canonical beat ${scene.beatNumber} failed validation: ${JSON.stringify(validation.violations)}`
     );
   }
+});
+
+test('fresh store initializes all 12 Film scenes as unverified with null criticScore and never fabricates OS Proof SHAs', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+
+  assert.equal(state.studios.film.filmScenes.length, 12);
+  for (const scene of state.studios.film.filmScenes) {
+    assert.equal(scene.criticStatus, 'unverified');
+    assert.equal(scene.criticScore, null);
+    assert.equal(scene.criticNote.includes('Ruskin <= 84% verified'), false);
+    assert.match(scene.criticNote, /pending/i);
+  }
+
+  const forbiddenShas = new Set([
+    'a91c4e2',
+    'b48f19d',
+    'c72e80a',
+    'd15a93c',
+    'e64b01f',
+    'f09a44b',
+  ]);
+  assert.equal(state.osProofSpoofsBlocked, 0);
+  assert.equal(state.osProofLastGuardReport, null);
+  assert.equal(state.osProofStages.length, 6);
+  for (const st of state.osProofStages) {
+    assert.notEqual(st.status, 'verified');
+    assert.equal(st.shaShort, null);
+    assert.equal(forbiddenShas.has(String(st.shaShort)), false);
+  }
+  assert.deepEqual(
+    state.osProofStages.map((s) => s.status),
+    ['pending', 'pending', 'pending', 'pending', 'pending', 'awaiting_human']
+  );
+});
+
+test('applyOsProofManualSignOff records timestamped local sign-off without fabricated git SHA', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+  const signedIso = '2026-12-09T18:00:00.000Z';
+  const signed = applyOsProofManualSignOff(initial, signedIso);
+
+  const stage6 = signed.osProofStages.find((s) => s.stage === 6);
+  assert.ok(stage6);
+  assert.equal(stage6.status, 'verified');
+  assert.equal(stage6.shaShort, null);
+  assert.ok(stage6.receiptOutput.includes(signedIso));
+  assert.equal(stage6.receiptOutput.includes('f09a44b'), false);
+  // Stages 1..5 remain pending
+  for (const st of signed.osProofStages.filter((s) => s.stage < 6)) {
+    assert.equal(st.status, 'pending');
+    assert.equal(st.shaShort, null);
+  }
+});
+
+test('runOsProofTaskGuardSpoofTest runs real taskGuard enforcement and only increments when violations are caught', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+
+  // Default simulated cheater attempt must trigger real Task Guard interventions
+  const spoofRun = runOsProofTaskGuardSpoofTest(initial);
+  assert.ok(spoofRun.caughtCount > 0);
+  assert.equal(spoofRun.nextState.osProofSpoofsBlocked, 1);
+  assert.ok(spoofRun.nextState.osProofLastGuardReport);
+  assert.ok(
+    spoofRun.nextState.osProofLastGuardReport.includes('Task Guard caught')
+  );
+
+  // Clean payload with zero violations must NOT increment osProofSpoofsBlocked
+  const cleanRun = runOsProofTaskGuardSpoofTest(spoofRun.nextState, {
+    prompt: 'Switch workspace to cinema',
+    rogueSteps: [
+      {
+        tool: 'set_workspace',
+        args: { workspace: 'world' },
+        reason: 'Valid workspace switch',
+      },
+    ],
+  });
+  assert.equal(cleanRun.caughtCount, 0);
+  assert.equal(cleanRun.nextState.osProofSpoofsBlocked, 1);
+  assert.ok(
+    cleanRun.nextState.osProofLastGuardReport?.includes('0 spoof violations')
+  );
+});
+
+test('SQLite persistence hydration preserves unverified filmScenes with null criticScore', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const base = createInitialNorthBarnMultiStudioState();
+  const persistedScenes = base.studios.film.filmScenes;
+
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        status: {
+          engine: 'node:sqlite',
+          dbPath: '/tmp/test.db',
+          runpodTargetDbPath: '/workspace/data/northbarn-hub.db',
+          journalMode: 'wal',
+          foreignKeysEnabled: true,
+          strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
+          counts: { rooms: 1, entities: 0, memories: 0, total: 1 },
+        },
+        rooms: [
+          {
+            studioId: 'film',
+            projectTitle: base.studios.film.projectTitle,
+            kindTag: base.studios.film.kindTag,
+            activeStage: 4,
+            highestApprovedStage: 3,
+            directorMode: 'co_direct',
+            storyOrConceptText: base.studios.film.storyOrConceptText,
+            lockedStyleId: base.studios.film.lockedStyleId,
+            gameRuleFence: 'standard',
+            appHeadline: '',
+            appPrimaryCta: '',
+            roomExtraJson: JSON.stringify({ filmScenes: persistedScenes }),
+            updatedAt: '2026-12-09T18:00:00.000Z',
+          },
+        ],
+        entities: [],
+        memories: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+
+  const res = await loadAllPersistedStudioStateFromSqlite(base);
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.hydratedState.studios.film.filmScenes.length, 12);
+    for (const sc of res.hydratedState.studios.film.filmScenes) {
+      assert.equal(sc.criticStatus, 'unverified');
+      assert.equal(sc.criticScore, null);
+    }
+  }
+});
+
+test('applyOsProofBounce increments strikes (capped at 3), clears shaShort, and keeps Stage 3 & 5 pending receipts honest', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+  const stage3 = initial.osProofStages.find((s) => s.stage === 3);
+  const stage5 = initial.osProofStages.find((s) => s.stage === 5);
+  assert.equal(
+    stage3?.receiptOutput,
+    'Stage 3 Scope Gate Pending · No automated scope gate receipt recorded in this session yet.'
+  );
+  assert.equal(
+    stage5?.receiptOutput,
+    'Stage 5 Blind Critic Pending · No automated Blind Continuity Critic receipt recorded in this session yet.'
+  );
+
+  // Sign off first, then bounce back -> shaShort stays null, status becomes 'bounced', strikes 0 -> 1
+  const signed = applyOsProofManualSignOff(
+    initial,
+    '2026-12-10T01:00:00.000Z'
+  );
+  const bounced1 = applyOsProofBounce(
+    signed,
+    '  Tighten Beat 1 Mirror Pond starlight contrast  ',
+    '2026-12-10T01:05:00.000Z'
+  );
+  const stage6After1 = bounced1.osProofStages.find((s) => s.stage === 6);
+  assert.equal(bounced1.osProofStrikes, 1);
+  assert.equal(stage6After1?.status, 'bounced');
+  assert.equal(stage6After1?.shaShort, null);
+  assert.equal(
+    stage6After1?.receiptOutput,
+    'Stage 6 Sent Back for Fixes at 2026-12-10T01:05:00.000Z: "Tighten Beat 1 Mirror Pond starlight contrast" (local session bounce; no git SHA attached).'
+  );
+
+  // Empty note falls back to 'Needs revision' and strikes cap at 3
+  const bounced2 = applyOsProofBounce(bounced1, '   ', '2026-12-10T01:06:00.000Z');
+  assert.equal(bounced2.osProofStrikes, 2);
+  assert.ok(
+    bounced2.osProofStages
+      .find((s) => s.stage === 6)
+      ?.receiptOutput.includes('"Needs revision"')
+  );
+
+  const bounced3 = applyOsProofBounce(bounced2, 'Check 2', '2026-12-10T01:07:00.000Z');
+  const bounced4 = applyOsProofBounce(bounced3, 'Check 3', '2026-12-10T01:08:00.000Z');
+  assert.equal(bounced3.osProofStrikes, 3);
+  assert.equal(bounced4.osProofStrikes, 3);
+});
+
+test('evaluateFilmSceneContinuity reports scene audit and updateFilmSceneBlock invalidates verified status on title, shotScale, cameraMove, or vaceStrength edits', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+  const beat1 = initial.studios.film.filmScenes[0];
+  const continuity = evaluateFilmSceneContinuity(beat1, true);
+  assert.equal(continuity.passed, true);
+  assert.equal(continuity.score, null);
+  assert.ok(continuity.summary.includes('scene audit'));
+  assert.equal(continuity.summary.includes('visual audit'), false);
+
+  const verifiedState = updateFilmSceneBlock(initial, 1, {
+    criticStatus: 'verified',
+    criticScore: 95,
+    criticNote: 'Blind Continuity Critic 95/100 verified.',
+  });
+  assert.equal(verifiedState.studios.film.filmScenes[0].criticStatus, 'verified');
+  assert.equal(verifiedState.studios.film.filmScenes[0].criticScore, 95);
+
+  const editsToInvalidate = [
+    { title: 'Mirror-Pond Crystal Tear (Reframed)' },
+    { shotScale: 'Extreme Close-Up (85mm)' },
+    { cameraMove: 'Locked-Off Tripod Hold' },
+    { vaceStrength: 0.82 as const },
+  ];
+
+  for (const patch of editsToInvalidate) {
+    const afterEdit = updateFilmSceneBlock(verifiedState, 1, patch);
+    const updated = afterEdit.studios.film.filmScenes[0];
+    assert.equal(
+      updated.criticStatus,
+      'unverified',
+      `Expected edit ${JSON.stringify(patch)} to invalidate verified status`
+    );
+    assert.equal(updated.criticScore, null);
+    assert.ok(updated.criticNote.includes('scene audit'));
+  }
+
+  // Capturing 3D snap URLs alone without changing continuity inputs preserves verified status
+  const afterSnapOnly = updateFilmSceneBlock(verifiedState, 1, {
+    start3DSnapUrl: 'data:image/png;base64,iVBORw0KGgo=',
+  });
+  assert.equal(afterSnapOnly.studios.film.filmScenes[0].criticStatus, 'verified');
+  assert.equal(afterSnapOnly.studios.film.filmScenes[0].criticScore, 95);
+});
+
+test('SSR verification of FilmStudioWorkspace, TeaRide3DStageCards, and UnifiedHubLanding renders honest unverified states and zero empty img src attributes', () => {
+  const noop = () => {};
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const customEmptyStyle: ArtStylePackCard = {
+    id: 'style_custom_woodcut',
+    title: 'Northern Woodcut & Starlight Ink',
+    subtitle: 'Custom Director Look-Dev Pack',
+    categoryBadge: 'Custom Look',
+    sourceBadge: 'Director Preset',
+    curatedBadge: 'North Barn Custom Look',
+    mediumPrompt: 'Hand-carved woodcut prints washed with indigo starlight.',
+    previewUrl: '',
+    isCustom: true,
+  };
+
+  const renderFilmRoom = (roomOverride: Partial<IsolatedStudioRoomState>) =>
+    renderToStaticMarkup(
+      React.createElement(FilmStudioWorkspace, {
+        room: {
+          ...baseState.studios.film,
+          stylePacks: [...baseState.studios.film.stylePacks, customEmptyStyle],
+          lockedStyleId: customEmptyStyle.id,
+          ...roomOverride,
+        },
+        filmPlan: baseState.filmPlan,
+        hasCapturedShotPack: false,
+        driveConnected: true,
+        onUpdateRoom: noop,
+        onUpdateFilmScene: noop,
+        onSelectDirectorMode: noop,
+        onOpenSnapTab: noop,
+        onAskJarvisQuickPrompt: noop,
+        onAutoFinishAllStages: noop,
+        onApproveCurrentStage: noop,
+        onBounceBackStage: noop,
+        onAddVaultEntity: noop,
+        onTogglePinVaultEntity: noop,
+        onUpdateThoughtDecision: noop,
+        onToggleBeatToolMix: noop,
+        onUpdateBeatVace: noop,
+        onStageBeatIn3D: noop,
+        onOpenLive3DStage: noop,
+        onOpen3DSculptor: noop,
+        onCapture3DShotPack: noop,
+        onQueueBeatToDrive: noop,
+      })
+    );
+
+  // 1. Stage 1 Cinema Cockpit + Art Style tab with empty custom style previewUrl
+  const stage1CockpitHtml = renderFilmRoom({
+    activeStage: 1,
+    stage1SubStep: 'cockpit',
+  });
+  assert.doesNotMatch(stage1CockpitHtml, /<img\b[^>]*\bsrc=""/i);
+  assert.match(
+    stage1CockpitHtml,
+    /data-testid="cockpit-style-empty-preview-style_custom_woodcut"/
+  );
+  assert.ok(stage1CockpitHtml.includes('No preview image yet'));
+
+  const stage1ArtStyleHtml = renderFilmRoom({
+    activeStage: 1,
+    stage1SubStep: 'art_style',
+  });
+  assert.doesNotMatch(stage1ArtStyleHtml, /<img\b[^>]*\bsrc=""/i);
+  assert.match(
+    stage1ArtStyleHtml,
+    /data-testid="custom-style-empty-preview-style_custom_woodcut"/
+  );
+  assert.ok(stage1ArtStyleHtml.includes('pb-12'));
+  assert.ok(stage1ArtStyleHtml.includes('No preview image rendered yet'));
+
+  // 2. Stage 3 TeaRide3DStageCards SSR: unverified badges, contrast classes, 44x44 targets, zero empty img src
+  const stage3CardsHtml = renderToStaticMarkup(
+    React.createElement(TeaRide3DStageCards, {
+      room: baseState.studios.film,
+      driveConnected: true,
+      runpodConfigured: false,
+      onUpdateScene: noop,
+      onSeekPlayhead: noop,
+      onOpenLive3DStage: noop,
+      onExportOrQueueShotPack: async () => 'ok',
+    })
+  );
+  assert.doesNotMatch(stage3CardsHtml, /<img\b[^>]*\bsrc=""/i);
+  assert.match(stage3CardsHtml, /data-critic-status="unverified"/);
+  assert.ok(stage3CardsHtml.includes('border-[#64748B]'));
+  assert.equal(stage3CardsHtml.includes('text-text-muted'), false);
+
+  // 3. Stage 4 unverified + pending 3D depth placeholders
+  const stage4Html = renderFilmRoom({
+    activeStage: 4,
+    highestApprovedStage: 3,
+  });
+  assert.doesNotMatch(stage4Html, /<img\b[^>]*\bsrc=""/i);
+  assert.match(stage4Html, /data-critic-status="unverified"/);
+  assert.match(stage4Html, /data-testid="pending-depth-placeholder-1"/);
+  assert.ok(stage4Html.includes('Pending 3D Depth Capture'));
+
+  // 4. Stage 6 panel dynamic project BPM (Harmonic Frequencies 128 BPM)
+  const harmonicState = selectStudioProjectPreset(
+    baseState,
+    'film',
+    'prj_harmonic_frequencies_track2'
+  );
+  const stage6Html = renderFilmRoom({
+    ...harmonicState.studios.film,
+    guideVisible: false,
+    activeStage: 6,
+    highestApprovedStage: 5,
+  });
+  assert.ok(stage6Html.includes('12 Scenes @ 128 BPM'));
+  assert.ok(stage6Html.includes('128 BPM Downbeat Locked'));
+  assert.equal(stage6Html.includes('157.89 BPM'), false);
+
+  // 5. Stage 7 unverified, partial queued_runpod, and full audited+queued banners
+  const stage7UnverifiedHtml = renderFilmRoom({
+    activeStage: 7,
+    highestApprovedStage: 6,
+  });
+  assert.doesNotMatch(stage7UnverifiedHtml, /<img\b[^>]*\bsrc=""/i);
+  assert.ok(
+    stage7UnverifiedHtml.includes('Unverified · 0/12 Scenes Audited')
+  );
+  assert.ok(stage7UnverifiedHtml.includes('w-full max-w-[225px]'));
+
+  const partialQueuedScenes = baseState.studios.film.filmScenes.map((sc) =>
+    sc.beatNumber <= 2
+      ? {
+          ...sc,
+          criticStatus: 'queued_runpod' as const,
+          criticScore: 93,
+          runpodJobId: `job_${sc.beatNumber}`,
+        }
+      : sc
+  );
+  const stage7QueuedHtml = renderFilmRoom({
+    activeStage: 7,
+    highestApprovedStage: 6,
+    filmScenes: partialQueuedScenes,
+  });
+  assert.ok(
+    stage7QueuedHtml.includes('Queued (2/12) · 2/12 Critic-Audited')
+  );
+
+  const allAuditedWithQueuedScenes = baseState.studios.film.filmScenes.map(
+    (sc) =>
+      sc.beatNumber <= 3
+        ? {
+            ...sc,
+            criticStatus: 'queued_runpod' as const,
+            criticScore: 94,
+            runpodJobId: `job_${sc.beatNumber}`,
+          }
+        : {
+            ...sc,
+            criticStatus: 'verified' as const,
+            criticScore: 92,
+          }
+  );
+  const stage7PassedWithQueuedHtml = renderFilmRoom({
+    activeStage: 7,
+    highestApprovedStage: 6,
+    filmScenes: allAuditedWithQueuedScenes,
+  });
+  assert.ok(
+    stage7PassedWithQueuedHtml.includes(
+      'Audits Passed (12/12) · 3 Queued · Silent Acting ON'
+    )
+  );
+
+  // 6. UnifiedHubLanding SSR: Verified 0/6 Stages, Session-only badge, zero fabricated SHAs, zero empty img src
+  const hubHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: baseState,
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+  assert.doesNotMatch(hubHtml, /<img\b[^>]*\bsrc=""/i);
+  assert.ok(hubHtml.includes('Verified 0/6 Stages'));
+  assert.ok(hubHtml.includes('Session-only (not persisted to SQLite)'));
+  assert.equal(hubHtml.includes('focus-visible:outline-[#F59E0B]'), false);
+  for (const stage of baseState.osProofStages) {
+    assert.equal(stage.shaShort, null);
+  }
+
+  const hubWithOpenReceiptHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: baseState,
+      initialSelectedReceiptStage: 3,
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+  assert.ok(hubWithOpenReceiptHtml.includes('No git SHA recorded yet'));
+  assert.ok(
+    hubWithOpenReceiptHtml.includes(
+      'Stage 3 Scope Gate Pending · No automated scope gate receipt recorded in this session yet.'
+    )
+  );
 });

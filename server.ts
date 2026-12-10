@@ -1922,19 +1922,26 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       });
 
       const parsed = aiRes.data;
-      const rubricLevel = Math.max(
-        0,
-        Math.min(3, Math.round(Number(parsed.rubricLevel) || 0))
-      );
+      const rawRubric =
+        typeof parsed.rubricLevel === 'number' &&
+        Number.isFinite(parsed.rubricLevel)
+          ? parsed.rubricLevel
+          : 0;
+      const rubricLevel = Math.max(0, Math.min(3, Math.round(rawRubric)));
       const calibratedRatio = rubricLevel / 3;
       const decisionScore = Math.round(55 + calibratedRatio * 43);
       const finalPassed =
         deterministic.passed &&
-        Boolean(parsed.continuityPass) &&
+        parsed.continuityPass === true &&
         rubricLevel >= 2;
       const finalScore = finalPassed
         ? Math.max(88, decisionScore)
-        : Math.min(76, Math.min(deterministic.score, decisionScore));
+        : Math.min(
+            76,
+            deterministic.score !== null
+              ? Math.min(deterministic.score, decisionScore)
+              : decisionScore
+          );
       const confidence = Math.max(
         0,
         Math.min(1, Number(parsed.confidence) || 0)
