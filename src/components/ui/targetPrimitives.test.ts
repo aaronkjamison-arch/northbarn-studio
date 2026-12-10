@@ -88,6 +88,44 @@ test('CompactPillButton defaults type="button", enforces 44x44px min-h-[44px] mi
   assert.match(html, /focus-visible:outline-2/);
   assert.match(html, /focus-visible:outline-\[var\(--color-accent-sky,#38bdf8\)\]/);
   assert.doesNotMatch(html, /\boutline-none\b/);
+  assert.doesNotMatch(html, /\bsr-only\b/);
+  assert.doesNotMatch(html, /\bsrcontext=/i);
+
+  const withSrContextHtml = renderToStaticMarkup(
+    React.createElement(
+      CompactPillButton,
+      {
+        ref: pillRef,
+        'aria-pressed': false,
+        srContext: '  for Beat 3, nudge cut earlier  ',
+      },
+      '-1 Beat'
+    )
+  );
+  assert.match(withSrContextHtml, /<button\b[^>]*type="button"/);
+  assert.match(withSrContextHtml, /aria-pressed="false"/);
+  assert.match(withSrContextHtml, /min-h-\[44px\]/);
+  assert.match(withSrContextHtml, /min-w-\[44px\]/);
+  assert.doesNotMatch(withSrContextHtml, /\bsrcontext=/i);
+  assert.doesNotMatch(withSrContextHtml, /\baria-label=/);
+  assert.match(
+    withSrContextHtml,
+    />-1 Beat<span class="sr-only"> for Beat 3, nudge cut earlier<\/span><\/button>/,
+    'CompactPillButton must append trimmed srContext in an sr-only span with leading whitespace after visible children'
+  );
+
+  const emptySrContextHtml = renderToStaticMarkup(
+    React.createElement(
+      CompactPillButton,
+      { srContext: '   ' },
+      'Split on Beat'
+    )
+  );
+  assert.doesNotMatch(
+    emptySrContextHtml,
+    /\bsr-only\b/,
+    'CompactPillButton must omit sr-only span when srContext is empty or whitespace-only'
+  );
 });
 
 test('ColorSwatchButton enforces 44x44px outer hit target, 24x24px inner swatch, --color-border-control boundary, and React 19 ref', () => {

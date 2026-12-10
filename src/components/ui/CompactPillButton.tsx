@@ -1,6 +1,13 @@
 import React from 'react';
 
-export type CompactPillButtonProps = React.ComponentPropsWithRef<'button'>;
+export type CompactPillButtonProps = React.ComponentPropsWithRef<'button'> & {
+  /**
+   * Optional screen-reader-only context appended after visible button text
+   * (WCAG 2.2 SC 2.5.3 Label in Name / Technique G208) so the computed
+   * accessible name begins with the exact visible label.
+   */
+  srContext?: string;
+};
 
 /**
  * Shared compact pill button primitive enforcing a minimum 44px height and
@@ -9,9 +16,11 @@ export type CompactPillButtonProps = React.ComponentPropsWithRef<'button'>;
 export const CompactPillButton: React.FC<CompactPillButtonProps> = ({
   type = 'button',
   className = '',
+  srContext,
   children,
   ...rest
 }) => {
+  const trimmedSrContext = srContext?.trim();
   return (
     <button
       type={type}
@@ -19,6 +28,9 @@ export const CompactPillButton: React.FC<CompactPillButtonProps> = ({
       {...rest}
     >
       {children}
+      {trimmedSrContext ? (
+        <span className="sr-only"> {trimmedSrContext}</span>
+      ) : null}
     </button>
   );
 };

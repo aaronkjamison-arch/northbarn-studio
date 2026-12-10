@@ -1670,3 +1670,123 @@ test('StudioAuthGate and all 7 migrated North Barn components keep live regions 
     }
   }
 });
+
+test('WCAG 2.2 SC 2.5.3 Label in Name: Film Studio Stage 6 overrides and Hub memory Remove use sr-only context without mismatched aria-label overrides', () => {
+  const noop = () => {};
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const sampleNote = initialState.permanentNotes[0] ?? {
+    id: 'note-sc253-test',
+    targetScope: 'hub' as const,
+    kind: 'rule' as const,
+    title: 'Keep Ruskin luminance safe',
+    text: 'Never exceed 0.84 luminance.',
+    pinned: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const hubStateWithNote = {
+    ...initialState,
+    permanentNotes:
+      initialState.permanentNotes.length > 0
+        ? initialState.permanentNotes
+        : [sampleNote],
+  };
+
+  const hubHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: hubStateWithNote,
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+
+  const removeButtons =
+    hubHtml.match(/<button\b[^>]*>Remove<span class="sr-only"> memory [^<]+<\/span><\/button>/g) ?? [];
+  assert.ok(
+    removeButtons.length >= 1,
+    'UnifiedHubLanding permanent memory Remove button must render visible Remove followed by sr-only memory title context'
+  );
+  for (const btn of removeButtons) {
+    assert.doesNotMatch(
+      btn,
+      /\baria-label=/,
+      'UnifiedHubLanding Remove button must not override visible Remove label with aria-label'
+    );
+  }
+  assert.doesNotMatch(
+    hubHtml,
+    /aria-label="Delete memory /,
+    'UnifiedHubLanding must not render mismatched Delete memory aria-label'
+  );
+
+  // Static regression guardrails for FilmStudioWorkspace Stage 6 override buttons and UnifiedHubLanding
+  const filmWorkspaceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  const stage6OverridesBlock =
+    filmWorkspaceSrc.match(
+      /\{\/\* Lightweight Human Overrides: Take Picker \+ -1\/\+1 Beat Nudge \+ Split on Beat \*\/\}[\s\S]*?<\/div>\s*<\/div>\s*\);\s*\}\)\}/
+    )?.[0] ?? '';
+  assert.ok(
+    stage6OverridesBlock.length > 0,
+    'FilmStudioWorkspace.tsx must contain Stage 6 Lightweight Human Overrides block'
+  );
+  assert.doesNotMatch(
+    stage6OverridesBlock,
+    /\baria-label=/,
+    'FilmStudioWorkspace Stage 6 override buttons must use CompactPillButton srContext instead of aria-label overrides'
+  );
+  assert.match(
+    stage6OverridesBlock,
+    /srContext=\{`for Beat \$\{sc\.beatNumber\}, cycle active take`\}[\s\S]*?\{activeTakeLabel\}/
+  );
+  assert.match(
+    stage6OverridesBlock,
+    /srContext=\{`for Beat \$\{sc\.beatNumber\}, nudge cut earlier`\}[\s\S]*?-1 Beat/
+  );
+  assert.match(
+    stage6OverridesBlock,
+    /srContext=\{`for Beat \$\{sc\.beatNumber\}, nudge cut later`\}[\s\S]*?\+1 Beat/
+  );
+  assert.match(
+    stage6OverridesBlock,
+    /srContext=\{`for Beat \$\{sc\.beatNumber\}`\}[\s\S]*?Split on Beat/
+  );
+
+  const hubSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/UnifiedHubLanding.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    hubSrc,
+    /aria-label=\{`Delete memory /,
+    'UnifiedHubLanding.tsx must not use mismatched Delete memory aria-label'
+  );
+});
