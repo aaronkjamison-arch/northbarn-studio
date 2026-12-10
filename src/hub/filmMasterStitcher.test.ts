@@ -13,6 +13,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_MAX_CONCURRENT_STITCHES,
+  DEFAULT_MAX_FFMPEG_THREADS,
+  FilmStitchConcurrencyLimiter,
   FilmStitchError,
   RUSKIN_LUMA_MAX_8BIT,
   assertConfinedProjectPath,
@@ -20,10 +23,12 @@ import {
   assertSafeVideoFileName,
   buildFfmpegStitchArgs,
   buildRuskinSafeColorFilter,
+  resolveDefaultFfmpegThreads,
   resolveProjectMediaDir,
   stitchFilmMasterMp4,
   type FfmpegSpawnFn,
 } from './filmMasterStitcher';
+import { withDestinationWriteLock } from './projectMediaStore';
 import {
   DEFAULT_FILM_COLOR_LOOK,
   VALID_FILM_COLOR_LOOKS,
@@ -558,6 +563,544 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
         }
       });
     }
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('buildFfmpegStitchArgs appends bounded -threads before outputAbsPath and keeps outputAbsPath last', () => {
+  assert.equal(resolveDefaultFfmpegThreads(1), 1);
+  assert.equal(resolveDefaultFfmpegThreads(2), 1);
+  assert.equal(resolveDefaultFfmpegThreads(4), 1);
+  assert.equal(resolveDefaultFfmpegThreads(8), 3);
+  assert.equal(resolveDefaultFfmpegThreads(32), DEFAULT_MAX_FFMPEG_THREADS);
+
+  const defaultArgs = buildFfmpegStitchArgs({
+    clips: [
+      { beatNumber: 1, title: 'Beat 1', absPath: '/tmp/a.mp4', durationSec: 5 },
+    ],
+    aspect: '16:9',
+    colorLook: DEFAULT_FILM_COLOR_LOOK,
+    audioAbsPath: null,
+    outputAbsPath: '/tmp/master-16x9.mp4',
+  });
+  const defaultThreadsIdx = defaultArgs.indexOf('-threads');
+  assert.ok(defaultThreadsIdx >= 0, 'Expected -threads flag in FFmpeg args');
+  assert.equal(
+    defaultArgs[defaultThreadsIdx + 1],
+    String(resolveDefaultFfmpegThreads())
+  );
+  assert.equal(
+    defaultArgs[defaultArgs.length - 1],
+    '/tmp/master-16x9.mp4',
+    'outputAbsPath must remain the final FFmpeg argument'
+  );
+  assert.equal(
+    defaultThreadsIdx,
+    defaultArgs.length - 3,
+    '-threads <n> must appear immediately before outputAbsPath'
+  );
+
+  const explicitArgs = buildFfmpegStitchArgs({
+    clips: [
+      { beatNumber: 1, title: 'Beat 1', absPath: '/tmp/a.mp4', durationSec: 5 },
+    ],
+    aspect: '9:16',
+    colorLook: DEFAULT_FILM_COLOR_LOOK,
+    audioAbsPath: null,
+    outputAbsPath: '/tmp/master-9x16.mp4',
+    threads: 3,
+  });
+  const explicitThreadsIdx = explicitArgs.indexOf('-threads');
+  assert.equal(explicitArgs[explicitThreadsIdx + 1], '3');
+  assert.equal(explicitArgs[explicitArgs.length - 1], '/tmp/master-9x16.mp4');
+
+  const fallbackArgs = buildFfmpegStitchArgs({
+    clips: [
+      { beatNumber: 1, title: 'Beat 1', absPath: '/tmp/a.mp4', durationSec: 5 },
+    ],
+    aspect: '16:9',
+    colorLook: DEFAULT_FILM_COLOR_LOOK,
+    audioAbsPath: null,
+    outputAbsPath: '/tmp/master-fallback.mp4',
+    threads: 0,
+  });
+  const fallbackThreadsIdx = fallbackArgs.indexOf('-threads');
+  assert.equal(
+    fallbackArgs[fallbackThreadsIdx + 1],
+    String(resolveDefaultFfmpegThreads())
+  );
+  assert.equal(fallbackArgs[fallbackArgs.length - 1], '/tmp/master-fallback.mp4');
+});
+
+test('stitchFilmMasterMp4 enforces bounded concurrency cap with FIFO queuing', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-cap-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const scenes = makeTwoTestScenes();
+    for (let i = 1; i <= 4; i += 1) {
+      const projDir = resolveProjectMediaDir(dbPath, `prj_cap_${i}`);
+      fs.mkdirSync(projDir, { recursive: true });
+      fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('c1'));
+      fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('c2'));
+    }
+
+    assert.equal(DEFAULT_MAX_CONCURRENT_STITCHES, 2);
+    const limiter = new FilmStitchConcurrencyLimiter(2, 4);
+
+    let activeSpawns = 0;
+    let peakActiveSpawns = 0;
+    const startOrder: string[] = [];
+    const pendingJobs: Array<{ projectTag: string; finish: () => void }> = [];
+
+    const makeSpawnForProject = (projectTag: string): FfmpegSpawnFn => {
+      return (_cmd, args) => {
+        activeSpawns += 1;
+        peakActiveSpawns = Math.max(peakActiveSpawns, activeSpawns);
+        startOrder.push(projectTag);
+
+        const outPath = args[args.length - 1]!;
+        const emitter = new EventEmitter() as ChildProcess;
+        pendingJobs.push({
+          projectTag,
+          finish: () => {
+            fs.writeFileSync(outPath, Buffer.from(`STITCHED-${projectTag}`));
+            activeSpawns -= 1;
+            emitter.emit('close', 0);
+          },
+        });
+        return emitter;
+      };
+    };
+
+    const promises = [1, 2, 3, 4].map((i) =>
+      stitchFilmMasterMp4({
+        dbPath,
+        projectId: `prj_cap_${i}`,
+        aspect: '16:9',
+        scenes,
+        spawnFn: makeSpawnForProject(`job-${i}`),
+        concurrencyLimiter: limiter,
+      })
+    );
+
+    // Wait for first two jobs to enter spawnFn and next two to queue
+    const waitUntil = async (predicate: () => boolean) => {
+      const deadline = Date.now() + 3000;
+      while (!predicate() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(predicate(), 'Timed out waiting for expected concurrency state');
+    };
+
+    await waitUntil(() => pendingJobs.length === 2 && limiter.getStats().queued === 2);
+    assert.equal(activeSpawns, 2);
+    assert.equal(peakActiveSpawns, 2);
+    assert.deepEqual(startOrder, ['job-1', 'job-2']);
+
+    // Finish job 1 -> job 3 should start next (FIFO)
+    pendingJobs.shift()!.finish();
+    await waitUntil(() => startOrder.length === 3 && limiter.getStats().queued === 1);
+    assert.equal(peakActiveSpawns, 2);
+    assert.deepEqual(startOrder, ['job-1', 'job-2', 'job-3']);
+
+    // Finish job 2 -> job 4 should start next (FIFO)
+    pendingJobs.shift()!.finish();
+    await waitUntil(() => startOrder.length === 4 && limiter.getStats().queued === 0);
+    assert.equal(peakActiveSpawns, 2);
+    assert.deepEqual(startOrder, ['job-1', 'job-2', 'job-3', 'job-4']);
+
+    // Finish remaining active jobs
+    while (pendingJobs.length > 0) {
+      pendingJobs.shift()!.finish();
+    }
+
+    const receipts = await Promise.all(promises);
+    assert.equal(receipts.length, 4);
+    assert.equal(peakActiveSpawns, 2);
+    assert.deepEqual(limiter.getStats(), {
+      active: 0,
+      queued: 0,
+      maxConcurrent: 2,
+      maxQueued: 4,
+    });
+  } finally {
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('stitchFilmMasterMp4 rejects queue overflow with FilmStitchError (429)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-overflow-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_overflow');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('c1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('c2'));
+    const scenes = makeTwoTestScenes();
+
+    // 2 active + 1 queued = 3 accepted; 4th must reject with 429
+    const limiter = new FilmStitchConcurrencyLimiter(2, 1);
+    const finishers: Array<() => void> = [];
+
+    const gatedSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      const outPath = args[args.length - 1]!;
+      const emitter = new EventEmitter() as ChildProcess;
+      finishers.push(() => {
+        fs.writeFileSync(outPath, Buffer.from('OVERFLOW-OK'));
+        emitter.emit('close', 0);
+      });
+      return emitter;
+    };
+
+    const job1 = stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_overflow',
+      aspect: '16:9',
+      scenes,
+      spawnFn: gatedSpawn,
+      concurrencyLimiter: limiter,
+    });
+    const job2 = stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_overflow',
+      aspect: '16:9',
+      scenes,
+      spawnFn: gatedSpawn,
+      concurrencyLimiter: limiter,
+    });
+    const job3Queued = stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_overflow',
+      aspect: '16:9',
+      scenes,
+      spawnFn: gatedSpawn,
+      concurrencyLimiter: limiter,
+    });
+
+    const deadline = Date.now() + 3000;
+    while (
+      (finishers.length < 2 || limiter.getStats().queued < 1) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(limiter.getStats().active, 2);
+    assert.equal(limiter.getStats().queued, 1);
+
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_overflow',
+          aspect: '16:9',
+          scenes,
+          spawnFn: gatedSpawn,
+          concurrencyLimiter: limiter,
+        }),
+      (err: unknown) =>
+        err instanceof FilmStitchError &&
+        (err.statusCode === 429 || err.statusCode === 503)
+    );
+
+    // Release active jobs so the queued 3rd job can run and finish cleanly
+    finishers.shift()!();
+    finishers.shift()!();
+    const waitThirdDeadline = Date.now() + 3000;
+    while (finishers.length < 1 && Date.now() < waitThirdDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    finishers.shift()!();
+
+    const results = await Promise.all([job1, job2, job3Queued]);
+    assert.equal(results.length, 3);
+    assert.equal(limiter.getStats().active, 0);
+    assert.equal(limiter.getStats().queued, 0);
+  } finally {
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('stitchFilmMasterMp4 always releases concurrency slot on ENOENT, non-zero exit, sync throw, and timeout', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-release-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_release');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('c1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('c2'));
+    const scenes = makeTwoTestScenes();
+
+    // Capacity 1 with queue 0 so any leaked slot would immediately reject the next call with 429
+    const limiter = new FilmStitchConcurrencyLimiter(1, 0);
+
+    // 1. ENOENT error event
+    const enoentSpawn: FfmpegSpawnFn = () => {
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => {
+        const err = new Error('ENOENT') as NodeJS.ErrnoException;
+        err.code = 'ENOENT';
+        emitter.emit('error', err);
+      });
+      return emitter;
+    };
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_release',
+          aspect: '16:9',
+          scenes,
+          spawnFn: enoentSpawn,
+          concurrencyLimiter: limiter,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 503
+    );
+    assert.equal(limiter.getStats().active, 0);
+
+    // 2. Non-zero exit code
+    const nonZeroSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      const outPath = args[args.length - 1]!;
+      fs.writeFileSync(outPath, Buffer.from('partial-bad-file'));
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => emitter.emit('close', 1));
+      return emitter;
+    };
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_release',
+          aspect: '16:9',
+          scenes,
+          spawnFn: nonZeroSpawn,
+          concurrencyLimiter: limiter,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 500
+    );
+    assert.equal(limiter.getStats().active, 0);
+
+    // 3. Synchronous spawn throw
+    const syncThrowSpawn: FfmpegSpawnFn = () => {
+      throw new Error('spawn failed synchronously');
+    };
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_release',
+          aspect: '16:9',
+          scenes,
+          spawnFn: syncThrowSpawn,
+          concurrencyLimiter: limiter,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 500
+    );
+    assert.equal(limiter.getStats().active, 0);
+
+    // 4. Timeout (504)
+    let killed = false;
+    const hangingSpawn: FfmpegSpawnFn = () => {
+      const emitter = new EventEmitter() as ChildProcess;
+      emitter.kill = () => {
+        killed = true;
+        return true;
+      };
+      return emitter;
+    };
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_release',
+          aspect: '16:9',
+          scenes,
+          timeoutMs: 30,
+          spawnFn: hangingSpawn,
+          concurrencyLimiter: limiter,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 504
+    );
+    assert.equal(killed, true);
+    assert.equal(limiter.getStats().active, 0);
+
+    // 5. Subsequent stitch succeeds cleanly using the released slot, with no leftover tmp files
+    const okSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      const outPath = args[args.length - 1]!;
+      fs.writeFileSync(outPath, Buffer.from('RECOVERED-MASTER'));
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => emitter.emit('close', 0));
+      return emitter;
+    };
+    const receipt = await stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_release',
+      aspect: '16:9',
+      scenes,
+      spawnFn: okSpawn,
+      concurrencyLimiter: limiter,
+    });
+    assert.equal(receipt.fileName, 'master-16x9.mp4');
+    assert.equal(limiter.getStats().active, 0);
+    const remainingTmp = fs
+      .readdirSync(projDir)
+      .filter((f) => f.includes('.tmp.mp4'));
+    assert.deepEqual(remainingTmp, []);
+  } finally {
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('stitchFilmMasterMp4 serializes master output renames via withDestinationWriteLock without blocking FFmpeg transcode', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-lock-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_rename_lock');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('c1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('c2'));
+    const scenes = makeTwoTestScenes();
+    const finalOutputPath = path.join(projDir, 'master-16x9.mp4');
+    fs.writeFileSync(finalOutputPath, Buffer.from('PRIOR-MASTER'));
+
+    // Hold destination write lock externally before starting stitch
+    let releaseExternalLock!: () => void;
+    let externalLockAcquired = false;
+    const externalLockPromise = withDestinationWriteLock(
+      finalOutputPath,
+      async () => {
+        externalLockAcquired = true;
+        await new Promise<void>((resolve) => {
+          releaseExternalLock = resolve;
+        });
+      }
+    );
+
+    const waitLockDeadline = Date.now() + 2000;
+    while (!externalLockAcquired && Date.now() < waitLockDeadline) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(externalLockAcquired, true);
+
+    let ffmpegCompleted = false;
+    let stitchResolved = false;
+    const limiter = new FilmStitchConcurrencyLimiter(2, 4);
+
+    const mockSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      const outPath = args[args.length - 1]!;
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => {
+        fs.writeFileSync(outPath, Buffer.from('NEW-STITCHED-MASTER'));
+        ffmpegCompleted = true;
+        emitter.emit('close', 0);
+      });
+      return emitter;
+    };
+
+    const stitchPromise = stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_rename_lock',
+      aspect: '16:9',
+      scenes,
+      spawnFn: mockSpawn,
+      concurrencyLimiter: limiter,
+    }).then((res) => {
+      stitchResolved = true;
+      return res;
+    });
+
+    // FFmpeg must run and complete even while withDestinationWriteLock is held
+    const waitFfmpegDeadline = Date.now() + 2000;
+    while (!ffmpegCompleted && Date.now() < waitFfmpegDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(
+      ffmpegCompleted,
+      true,
+      'FFmpeg transcode must not block on withDestinationWriteLock'
+    );
+
+    // Give microtasks/fs.stat a moment; rename must still wait for the external lock
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(
+      stitchResolved,
+      false,
+      'Master rename must wait while withDestinationWriteLock is held'
+    );
+    assert.equal(fs.readFileSync(finalOutputPath, 'utf8'), 'PRIOR-MASTER');
+
+    // Release external lock -> rename completes
+    releaseExternalLock();
+    await externalLockPromise;
+    const receipt = await stitchPromise;
+    assert.equal(receipt.fileName, 'master-16x9.mp4');
+    assert.equal(
+      fs.readFileSync(finalOutputPath, 'utf8'),
+      'NEW-STITCHED-MASTER'
+    );
+
+    // Overlapping same-aspect stitches serialize cleanly without leaving tmp files
+    const makePayloadSpawn = (payload: string): FfmpegSpawnFn => (_cmd, args) => {
+      const outPath = args[args.length - 1]!;
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => {
+        fs.writeFileSync(outPath, Buffer.from(payload));
+        emitter.emit('close', 0);
+      });
+      return emitter;
+    };
+
+    const [r1, r2] = await Promise.all([
+      stitchFilmMasterMp4({
+        dbPath,
+        projectId: 'prj_rename_lock',
+        aspect: '16:9',
+        scenes,
+        spawnFn: makePayloadSpawn('CONCURRENT-MASTER-A'),
+        concurrencyLimiter: limiter,
+      }),
+      stitchFilmMasterMp4({
+        dbPath,
+        projectId: 'prj_rename_lock',
+        aspect: '16:9',
+        scenes,
+        spawnFn: makePayloadSpawn('CONCURRENT-MASTER-B'),
+        concurrencyLimiter: limiter,
+      }),
+    ]);
+
+    assert.equal(r1.fileName, 'master-16x9.mp4');
+    assert.equal(r2.fileName, 'master-16x9.mp4');
+    const finalContent = fs.readFileSync(finalOutputPath, 'utf8');
+    assert.ok(
+      finalContent === 'CONCURRENT-MASTER-A' ||
+        finalContent === 'CONCURRENT-MASTER-B',
+      `Expected intact final master content, got: ${finalContent}`
+    );
+    const remainingTmp = fs
+      .readdirSync(projDir)
+      .filter((f) => f.includes('.tmp.mp4'));
+    assert.deepEqual(remainingTmp, []);
+  } finally {
     fs.rmSync(tmpDir, {
       recursive: true,
       force: true,

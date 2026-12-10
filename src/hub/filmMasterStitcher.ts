@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   FilmSceneBlockCard,
@@ -9,6 +10,7 @@ import type {
 import {
   assertSafeProjectId,
   inspectProjectAudioManifest,
+  withDestinationWriteLock,
 } from './projectMediaStore';
 import { RUSKIN_MAX_LUMINANCE } from './shotPackGuardrails';
 import {
@@ -28,7 +30,114 @@ export const ALLOWED_MASTER_FILENAMES = new Set([
 ]);
 
 export const DEFAULT_FFMPEG_TIMEOUT_MS = 180_000;
+export const DEFAULT_MAX_CONCURRENT_STITCHES = 2;
+export const DEFAULT_MAX_QUEUED_STITCHES = 4;
+export const DEFAULT_MAX_FFMPEG_THREADS = 4;
 export const RUSKIN_LUMA_MAX_8BIT = Math.floor(RUSKIN_MAX_LUMINANCE * 255); // 214 (<= 0.84)
+
+/**
+ * Returns a bounded per-process FFmpeg thread count based on host CPU cores,
+ * reserving headroom for Express routes when multiple stitches run concurrently.
+ */
+export function resolveDefaultFfmpegThreads(
+  cpuCount?: number,
+  maxConcurrent = DEFAULT_MAX_CONCURRENT_STITCHES
+): number {
+  const detectedCores =
+    typeof cpuCount === 'number' && Number.isFinite(cpuCount) && cpuCount >= 1
+      ? Math.floor(cpuCount)
+      : Math.max(
+          1,
+          typeof os.availableParallelism === 'function'
+            ? os.availableParallelism()
+            : os.cpus().length
+        );
+  const safeConcurrent = Math.max(1, Math.floor(maxConcurrent));
+  const headroomCores = Math.max(1, detectedCores - 1);
+  return Math.max(
+    1,
+    Math.min(
+      DEFAULT_MAX_FFMPEG_THREADS,
+      Math.floor(headroomCores / safeConcurrent)
+    )
+  );
+}
+
+/**
+ * Bounded FIFO concurrency limiter for FFmpeg stitch subprocesses.
+ * Rejects queue overflow with FilmStitchError (HTTP 429) and guarantees slot
+ * release via try/finally on all exit, error, and timeout paths.
+ */
+export class FilmStitchConcurrencyLimiter {
+  public readonly maxConcurrent: number;
+  public readonly maxQueued: number;
+  private activeCount = 0;
+  private readonly waitQueue: Array<() => void> = [];
+
+  constructor(
+    maxConcurrent = DEFAULT_MAX_CONCURRENT_STITCHES,
+    maxQueued = DEFAULT_MAX_QUEUED_STITCHES
+  ) {
+    this.maxConcurrent = Math.max(1, Math.floor(maxConcurrent));
+    this.maxQueued = Math.max(0, Math.floor(maxQueued));
+  }
+
+  public getStats(): {
+    active: number;
+    queued: number;
+    maxConcurrent: number;
+    maxQueued: number;
+  } {
+    return {
+      active: this.activeCount,
+      queued: this.waitQueue.length,
+      maxConcurrent: this.maxConcurrent,
+      maxQueued: this.maxQueued,
+    };
+  }
+
+  private acquire(): Promise<void> {
+    if (this.activeCount < this.maxConcurrent) {
+      this.activeCount += 1;
+      return Promise.resolve();
+    }
+    if (this.waitQueue.length >= this.maxQueued) {
+      return Promise.reject(
+        new FilmStitchError(
+          `Too many concurrent film stitch jobs in progress (max ${this.maxConcurrent} active, ${this.maxQueued} queued). Please wait for an active export to finish and try again.`,
+          429
+        )
+      );
+    }
+    return new Promise<void>((resolve) => {
+      this.waitQueue.push(resolve);
+    });
+  }
+
+  private release(): void {
+    const next = this.waitQueue.shift();
+    if (next) {
+      // Transfer active slot directly to next FIFO waiter to prevent slot stealing.
+      next();
+      return;
+    }
+    this.activeCount = Math.max(0, this.activeCount - 1);
+  }
+
+  public async run<T>(fn: () => Promise<T>): Promise<T> {
+    await this.acquire();
+    try {
+      return await fn();
+    } finally {
+      this.release();
+    }
+  }
+}
+
+const defaultStitchLimiter = new FilmStitchConcurrencyLimiter(
+  DEFAULT_MAX_CONCURRENT_STITCHES,
+  DEFAULT_MAX_QUEUED_STITCHES
+);
 
 export class FilmStitchError extends Error {
   public readonly statusCode: number;
@@ -168,8 +277,15 @@ export function buildFfmpegStitchArgs(params: {
   colorLook: ValidFilmColorLook;
   audioAbsPath: string | null;
   outputAbsPath: string;
+  threads?: number;
 }): string[] {
   const { clips, aspect, colorLook, audioAbsPath, outputAbsPath } = params;
+  const threads =
+    typeof params.threads === 'number' &&
+    Number.isFinite(params.threads) &&
+    params.threads >= 1
+      ? Math.floor(params.threads)
+      : resolveDefaultFfmpegThreads();
   const width = aspect === '9:16' ? 1080 : 1920;
   const height = aspect === '9:16' ? 1920 : 1080;
 
@@ -228,6 +344,8 @@ export function buildFfmpegStitchArgs(params: {
     'yuv420p',
     '-movflags',
     '+faststart',
+    '-threads',
+    String(threads),
     outputAbsPath
   );
 
@@ -481,7 +599,9 @@ export async function stitchFilmMasterMp4(params: {
   colorLook?: string;
   ffmpegBin?: string;
   timeoutMs?: number;
+  threads?: number;
   spawnFn?: FfmpegSpawnFn;
+  concurrencyLimiter?: FilmStitchConcurrencyLimiter;
 }): Promise<StitchedMasterReceipt> {
   const safeProj = assertSafeProjectId(params.projectId);
   const aspect = parseMasterAspect(params.aspect, 'aspect');
@@ -566,19 +686,23 @@ export async function stitchFilmMasterMp4(params: {
     colorLook,
     audioAbsPath,
     outputAbsPath: tmpOutputPath,
+    threads: params.threads,
   });
 
   const spawnFn: FfmpegSpawnFn =
     params.spawnFn ??
     ((cmd, a, opts) => spawn(cmd, a, opts));
+  const limiter = params.concurrencyLimiter ?? defaultStitchLimiter;
 
   try {
-    await runFfmpegSubprocess({
-      ffmpegBin: params.ffmpegBin ?? 'ffmpeg',
-      args,
-      timeoutMs: params.timeoutMs ?? DEFAULT_FFMPEG_TIMEOUT_MS,
-      spawnFn,
-    });
+    await limiter.run(() =>
+      runFfmpegSubprocess({
+        ffmpegBin: params.ffmpegBin ?? 'ffmpeg',
+        args,
+        timeoutMs: params.timeoutMs ?? DEFAULT_FFMPEG_TIMEOUT_MS,
+        spawnFn,
+      })
+    );
 
     const outSize = await statNonEmptyFile(tmpOutputPath);
     if (outSize === null) {
@@ -588,8 +712,10 @@ export async function stitchFilmMasterMp4(params: {
       );
     }
 
-    await fs.mkdir(projectDir, { recursive: true });
-    await renameWithWindowsRetry(tmpOutputPath, finalOutputPath);
+    await withDestinationWriteLock(finalOutputPath, async () => {
+      await fs.mkdir(projectDir, { recursive: true });
+      await renameWithWindowsRetry(tmpOutputPath, finalOutputPath);
+    });
 
     const totalDurationSec = Number(
       clips.reduce((acc, c) => acc + c.durationSec, 0).toFixed(2)
