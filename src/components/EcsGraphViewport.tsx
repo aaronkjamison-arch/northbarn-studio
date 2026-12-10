@@ -20,6 +20,7 @@ import {
   auditEcsWorldPlayability,
   createEcsSimState,
   getPlayerEntity,
+  rebuildEcsRuleIndex,
   stepEcsSim,
   type EcsEndSummary,
   type EcsInputState,
@@ -327,7 +328,9 @@ export const EcsGraphViewport = forwardRef<
   }, []);
 
   const runPlayabilityAudit = useCallback((): EcsPlayabilityAudit => {
-    const audit = auditEcsWorldPlayability(genomeRef.current);
+    const audit = auditEcsWorldPlayability(genomeRef.current, {
+      bypassCache: true,
+    });
     onAuditResultRef.current?.(audit);
     return audit;
   }, []);
@@ -386,6 +389,7 @@ export const EcsGraphViewport = forwardRef<
       for (const a of genome.archetypes) {
         simRef.current.archetypeMap.set(a.id, a);
       }
+      rebuildEcsRuleIndex(simRef.current);
       sceneRebuildRef.current?.();
     }
   }, [genome, startOrRestartGame]);

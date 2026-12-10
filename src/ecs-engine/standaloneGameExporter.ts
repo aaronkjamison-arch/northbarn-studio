@@ -452,6 +452,45 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       }
     }
 
+    const MAX_ACTIVE_PROJECTILES = 64;
+    const SPATIAL_CELL_SIZE = 6;
+    const ruleBucketsScratch = [];
+    const ruleCandidatesScratch = [];
+    const staticSolidsScratch = [];
+    const liveArchsScratch = [];
+    const spatialGrid = new Map();
+    const activeCellKeysScratch = [];
+    const seenPairsScratch = new Set();
+    const candidatePairsScratch = [];
+
+    function buildRuleIndex(rules) {
+      const byTriggerAndTag = {
+        ON_COLLIDE: new Map(),
+        ON_DESTROY: new Map(),
+        ON_TIMER: new Map(),
+        ON_LOW_HP: new Map(),
+      };
+      const onTimerRules = [];
+
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!rule.enabled) continue;
+        const triggerMap = byTriggerAndTag[rule.trigger];
+        if (!triggerMap) continue;
+        let bucket = triggerMap.get(rule.subjectTag);
+        if (!bucket) {
+          bucket = [];
+          triggerMap.set(rule.subjectTag, bucket);
+        }
+        bucket.push({ order: i, rule });
+        if (rule.trigger === 'ON_TIMER') {
+          onTimerRules.push(rule);
+        }
+      }
+
+      return { byTriggerAndTag, onTimerRules };
+    }
+
     function createSimState(genome, phase = 'title', prevBestScore = 0) {
       const archetypeMap = new Map();
       for (const a of genome.archetypes) {
@@ -461,6 +500,7 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       const state = {
         genome,
         archetypeMap,
+        ruleIndex: buildRuleIndex(genome.rules),
         phase,
         outcome: 'none',
         endSummary: null,
@@ -540,12 +580,29 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       const projArch = state.archetypeMap.get(arch.projectileId);
       if (!projArch) return;
 
+      let activeProjectiles = 0;
+      for (let i = 0; i < state.entities.length; i++) {
+        const e = state.entities[i];
+        if (
+          e.hp > 0 &&
+          e.koTimer <= 0 &&
+          (e.team === 'projectile' || e.team === 'hazard')
+        ) {
+          activeProjectiles += 1;
+        }
+      }
+      if (activeProjectiles >= MAX_ACTIVE_PROJECTILES) return;
+
       const len = Math.hypot(dirX, dirY, dirZ) || 1;
       const nx = dirX / len;
       const ny = dirY / len;
       const nz = dirZ / len;
+      let spawned = 0;
 
       const spawnBolt = (angleOffset) => {
+        if (activeProjectiles >= MAX_ACTIVE_PROJECTILES) return;
+        activeProjectiles += 1;
+        spawned += 1;
         const cos = Math.cos(angleOffset);
         const sin = Math.sin(angleOffset);
         const bx = nx * cos - nz * sin;
@@ -576,8 +633,10 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
         spawnBolt(0);
       }
 
-      shooter.weaponCooldown = arch.fireCooldown;
-      addSound(state, 'laser', shooter.team === 'player' ? 0.55 : 0.38);
+      if (spawned > 0) {
+        shooter.weaponCooldown = arch.fireCooldown;
+        addSound(state, 'laser', shooter.team === 'player' ? 0.55 : 0.38);
+      }
     }
 
     function finishGame(state, outcome, reason) {
@@ -598,8 +657,59 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     }
 
     function executeRuleGraphEvent(state, trigger, subject, target) {
-      for (const rule of state.genome.rules) {
-        if (!rule.enabled || rule.trigger !== trigger) continue;
+      const triggerMap = state.ruleIndex.byTriggerAndTag[trigger];
+      if (!triggerMap || triggerMap.size === 0) return;
+
+      ruleBucketsScratch.length = 0;
+
+      const k0 = subject.team;
+      const b0 = triggerMap.get(k0);
+      if (b0) ruleBucketsScratch.push(b0);
+
+      const k1 = subject.archetypeId;
+      if (k1 !== k0) {
+        const b1 = triggerMap.get(k1);
+        if (b1) ruleBucketsScratch.push(b1);
+      }
+
+      if (k0 !== 'any' && k1 !== 'any') {
+        const bAny = triggerMap.get('any');
+        if (bAny) ruleBucketsScratch.push(bAny);
+      }
+
+      if (trigger === 'ON_COLLIDE' && target !== null) {
+        const k2 = target.team;
+        if (k2 !== k0 && k2 !== k1 && k2 !== 'any') {
+          const b2 = triggerMap.get(k2);
+          if (b2) ruleBucketsScratch.push(b2);
+        }
+        const k3 = target.archetypeId;
+        if (k3 !== k0 && k3 !== k1 && k3 !== k2 && k3 !== 'any') {
+          const b3 = triggerMap.get(k3);
+          if (b3) ruleBucketsScratch.push(b3);
+        }
+      }
+
+      const bucketCount = ruleBucketsScratch.length;
+      if (bucketCount === 0) return;
+
+      let candidates;
+      if (bucketCount === 1) {
+        candidates = ruleBucketsScratch[0];
+      } else {
+        ruleCandidatesScratch.length = 0;
+        for (let bi = 0; bi < bucketCount; bi++) {
+          const bucket = ruleBucketsScratch[bi];
+          for (let ri = 0; ri < bucket.length; ri++) {
+            ruleCandidatesScratch.push(bucket[ri]);
+          }
+        }
+        ruleCandidatesScratch.sort((a, b) => a.order - b.order);
+        candidates = ruleCandidatesScratch;
+      }
+
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const rule = candidates[ci].rule;
 
         let sub = subject;
         let tar = target;
@@ -756,9 +866,13 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
         if (sp.respawnSec <= 0) continue;
         const rem = (state.spawnerTimers[sp.id] ?? sp.respawnSec) - dt;
         if (rem <= 0) {
-          const liveOfArch = state.entities.filter(
-            (e) => e.archetypeId === sp.archetypeId && e.koTimer <= 0
-          ).length;
+          let liveOfArch = 0;
+          for (let i = 0; i < state.entities.length; i++) {
+            const e = state.entities[i];
+            if (e.archetypeId === sp.archetypeId && e.koTimer <= 0) {
+              liveOfArch += 1;
+            }
+          }
           if (liveOfArch < sp.count && state.entities.length < 95) {
             spawnFromDirective(state, sp, 1);
           }
@@ -768,16 +882,22 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
         }
       }
 
-      // Static platforms cache for 3D platformer landing & dungeon pillars
-      const staticSolids = state.entities.filter((e) => {
-        const a = state.archetypeMap.get(e.archetypeId);
-        return a?.body === 'static' && e.koTimer <= 0;
-      });
-
-      // Crowd attack token pool (max 3 simultaneous telegraphing/firing enemies)
-      let activeEnemyTelegraphs = state.entities.filter(
-        (e) => e.team === 'enemy' && e.telegraphTimer > 0
-      ).length;
+      // Static platforms scratch (only needed for sky_islands) + crowd attack token count
+      const isSkyIslands = world.spaceType === 'sky_islands';
+      staticSolidsScratch.length = 0;
+      let activeEnemyTelegraphs = 0;
+      for (let i = 0; i < state.entities.length; i++) {
+        const e = state.entities[i];
+        if (e.team === 'enemy' && e.telegraphTimer > 0) {
+          activeEnemyTelegraphs += 1;
+        }
+        if (isSkyIslands && e.koTimer <= 0) {
+          const a = state.archetypeMap.get(e.archetypeId);
+          if (a?.body === 'static') {
+            staticSolidsScratch.push(e);
+          }
+        }
+      }
 
       // 1. Update controllers, AI brains & integrate kinematics
       for (const entity of state.entities) {
@@ -1105,7 +1225,8 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
           // Ground / platform resolution
           let landed = false;
           if (world.spaceType === 'sky_islands') {
-            for (const pad of staticSolids) {
+            for (let si = 0; si < staticSolidsScratch.length; si++) {
+              const pad = staticSolidsScratch[si];
               if (pad.uid === entity.uid) continue;
               const padTop = pad.y + pad.height * 0.5;
               const horizDist = Math.hypot(entity.x - pad.x, entity.z - pad.z);
@@ -1170,22 +1291,109 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
         }
       }
 
-      // 2. Pairwise Collision Detection & ON_COLLIDE Behavior Graph Execution
+      // 2. Pairwise Collision Detection & ON_COLLIDE Behavior Graph Execution (XZ spatial hash broadphase)
       const n = state.entities.length;
-      for (let i = 0; i < n; i++) {
-        const a = state.entities[i];
-        if (a.hp <= 0 || a.koTimer > 0) continue;
-        const archA = state.archetypeMap.get(a.archetypeId);
-        if (!archA) continue;
+      if (n >= 2) {
+        liveArchsScratch.length = n;
+        for (let i = 0; i < n; i++) {
+          const e = state.entities[i];
+          liveArchsScratch[i] =
+            e.hp > 0 && e.koTimer <= 0
+              ? state.archetypeMap.get(e.archetypeId)
+              : undefined;
+        }
 
-        for (let j = i + 1; j < n; j++) {
+        for (let k = 0; k < activeCellKeysScratch.length; k++) {
+          const bucket = spatialGrid.get(activeCellKeysScratch[k]);
+          if (bucket) bucket.length = 0;
+        }
+        activeCellKeysScratch.length = 0;
+        if (spatialGrid.size > 4096) {
+          spatialGrid.clear();
+        }
+
+        const invCellSize = 1 / SPATIAL_CELL_SIZE;
+
+        for (let i = 0; i < n; i++) {
+          if (!liveArchsScratch[i]) continue;
+          const e = state.entities[i];
+          const minCx = Math.floor((e.x - e.radius) * invCellSize);
+          const maxCx = Math.floor((e.x + e.radius) * invCellSize);
+          const minCz = Math.floor((e.z - e.radius) * invCellSize);
+          const maxCz = Math.floor((e.z + e.radius) * invCellSize);
+
+          for (let cx = minCx; cx <= maxCx; cx++) {
+            const cxBits = (cx & 0xffff) << 16;
+            for (let cz = minCz; cz <= maxCz; cz++) {
+              const cellKey = cxBits | (cz & 0xffff);
+              let bucket = spatialGrid.get(cellKey);
+              if (!bucket) {
+                bucket = [];
+                spatialGrid.set(cellKey, bucket);
+              }
+              if (bucket.length === 0) {
+                activeCellKeysScratch.push(cellKey);
+              }
+              bucket.push(i);
+            }
+          }
+        }
+
+        seenPairsScratch.clear();
+        candidatePairsScratch.length = 0;
+
+        for (let i = 0; i < n; i++) {
+          const archI = liveArchsScratch[i];
+          if (!archI || archI.body === 'static') continue;
+          const e = state.entities[i];
+          const minCx = Math.floor((e.x - e.radius) * invCellSize);
+          const maxCx = Math.floor((e.x + e.radius) * invCellSize);
+          const minCz = Math.floor((e.z - e.radius) * invCellSize);
+          const maxCz = Math.floor((e.z + e.radius) * invCellSize);
+
+          for (let cx = minCx; cx <= maxCx; cx++) {
+            const cxBits = (cx & 0xffff) << 16;
+            for (let cz = minCz; cz <= maxCz; cz++) {
+              const bucket = spatialGrid.get(cxBits | (cz & 0xffff));
+              if (!bucket) continue;
+              for (let bi = 0; bi < bucket.length; bi++) {
+                const j = bucket[bi];
+                if (j === i) continue;
+                const archJ = liveArchsScratch[j];
+                if (archJ.body !== 'static' && j < i) continue;
+                const lo = i < j ? i : j;
+                const hi = i < j ? j : i;
+                const a = state.entities[lo];
+                const b = state.entities[hi];
+                if (
+                  a.team === b.team &&
+                  (a.team === 'projectile' || a.team === 'hazard')
+                ) {
+                  continue;
+                }
+                const pairKey = lo * n + hi;
+                if (!seenPairsScratch.has(pairKey)) {
+                  seenPairsScratch.add(pairKey);
+                  candidatePairsScratch.push(pairKey);
+                }
+              }
+            }
+          }
+        }
+
+        if (candidatePairsScratch.length > 1) {
+          candidatePairsScratch.sort((p1, p2) => p1 - p2);
+        }
+
+        for (let p = 0; p < candidatePairsScratch.length; p++) {
+          const pairKey = candidatePairsScratch[p];
+          const i = Math.floor(pairKey / n);
+          const j = pairKey - i * n;
+          const a = state.entities[i];
           const b = state.entities[j];
-          if (b.hp <= 0 || b.koTimer > 0) continue;
-          const archB = state.archetypeMap.get(b.archetypeId);
-          if (!archB) continue;
-
-          if (archA.body === 'static' && archB.body === 'static') continue;
-          if (a.team === b.team && (a.team === 'projectile' || a.team === 'hazard')) continue;
+          if (a.hp <= 0 || a.koTimer > 0 || b.hp <= 0 || b.koTimer > 0) continue;
+          const archA = liveArchsScratch[i];
+          const archB = liveArchsScratch[j];
 
           const dx = b.x - a.x;
           const dz = b.z - a.z;
@@ -1230,8 +1438,9 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       }
 
       // 3. ON_TIMER rules
-      for (const rule of state.genome.rules) {
-        if (!rule.enabled || rule.trigger !== 'ON_TIMER') continue;
+      const onTimerRules = state.ruleIndex.onTimerRules;
+      for (let ri = 0; ri < onTimerRules.length; ri++) {
+        const rule = onTimerRules[ri];
         const interval = Math.max(0.5, rule.amount > 0 ? 2.5 : 2.0);
         const acc = (state.timerRuleAccum[rule.id] ?? 0) + dt;
         if (acc >= interval) {
@@ -1275,9 +1484,19 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
         }
       }
 
-      state.entities = state.entities.filter(
-        (e) => !(e.hp <= 0 && e.koTimer <= 0)
-      );
+      // In-place compaction to remove dead entities without allocating a new array
+      const entities = state.entities;
+      let writeIdx = 0;
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (!(e.hp <= 0 && e.koTimer <= 0)) {
+          if (writeIdx !== i) {
+            entities[writeIdx] = e;
+          }
+          writeIdx += 1;
+        }
+      }
+      entities.length = writeIdx;
 
       // 5. Evaluate Universal Win / Loss Rules
       if (state.phase === 'playing') {
