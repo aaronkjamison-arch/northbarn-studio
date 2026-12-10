@@ -799,14 +799,13 @@ export function StudioDock({
                   <span className="text-xs font-semibold">
                     Morphogenetic Field Operators
                   </span>
-                  <button
-                    type="button"
+                  <CompactPillButton
                     onClick={onResetModulators}
-                    className={`flex items-center gap-1 text-xs font-medium cursor-pointer hover:underline ${mutedText}`}
+                    className={`rounded-lg text-xs font-medium hover:underline ${mutedText}`}
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>Reset Fields</span>
-                  </button>
+                  </CompactPillButton>
                 </div>
 
                 <div className="grid grid-cols-2 gap-x-5 gap-y-2.5">

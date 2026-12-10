@@ -1947,7 +1947,7 @@ export function FilmStudioWorkspace({
                     </p>
                   </div>
 
-                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--color-ink-primary)] cursor-pointer">
+                  <label className="inline-flex items-center gap-2 min-h-[44px] px-2.5 py-2 text-xs font-bold text-[var(--color-ink-primary)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={autoStyleSwitchEnabled}
@@ -2639,7 +2639,7 @@ export function FilmStudioWorkspace({
                               draftWipePercent: Number(e.target.value),
                             })
                           }
-                          className="w-36 accent-[#38BDF8]"
+                          className="studio-slider w-36 accent-[#38BDF8]"
                         />
                       </div>
                     )}

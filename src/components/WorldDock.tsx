@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { CompactPillButton } from './ui/CompactPillButton';
 import {
   ArrowRight,
   Camera,
@@ -1500,14 +1501,13 @@ export function WorldDock({
                   >
                     {liveActors ? 'Outdoor Fauna: On' : 'Outdoor Fauna: Off'}
                   </button>
-                  <button
-                    type="button"
+                  <CompactPillButton
                     onClick={onResetOverview}
-                    className={`flex items-center gap-1 text-xs font-medium cursor-pointer hover:underline whitespace-nowrap ${mutedText}`}
+                    className={`rounded-lg text-xs font-medium hover:underline whitespace-nowrap ${mutedText}`}
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>Reset Camera</span>
-                  </button>
+                  </CompactPillButton>
                 </div>
               </div>
 

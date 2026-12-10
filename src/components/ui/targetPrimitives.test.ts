@@ -514,3 +514,99 @@ test('audited studio components enforce 44x44px primitives, drag isolation, 320p
     assert.match(btn, /min-h-\[44px\]/, 'LatentWorldPad buttons must enforce 44px min-height');
   }
 });
+
+function findRawRangeInputsWithoutStudioSlider(source: string): string[] {
+  const missing: string[] = [];
+  const inputTags = source.matchAll(/<input\b[\s\S]*?\/>/g);
+  for (const match of inputTags) {
+    const tag = match[0];
+    if (!/type=(?:"range"|'range')/.test(tag)) continue;
+    if (!/\bstudio-slider\b/.test(tag)) {
+      const line = source.slice(0, match.index).split(/\r?\n/).length;
+      missing.push(`L${line}: ${tag.replace(/\s+/g, ' ').trim()}`);
+    }
+  }
+  return missing;
+}
+
+test('missed compact buttons, range sliders, and checkbox labels adopt 44px target primitives', () => {
+  const studioDock = readRepoFile('src', 'components', 'StudioDock.tsx');
+  assert.match(
+    studioDock,
+    /<CompactPillButton\b[^>]*onClick=\{onResetModulators\}[\s\S]*?<span>Reset Fields<\/span>[\s\S]*?<\/CompactPillButton>/,
+    'StudioDock Reset Fields must use CompactPillButton'
+  );
+  assert.doesNotMatch(
+    studioDock,
+    /<button\b[^>]*onClick=\{onResetModulators\}[\s\S]*?Reset Fields/,
+    'StudioDock Reset Fields must not remain a raw <button>'
+  );
+
+  const worldDock = readRepoFile('src', 'components', 'WorldDock.tsx');
+  assert.match(
+    worldDock,
+    /import\s*\{\s*CompactPillButton\s*\}\s*from\s*['"]\.\/ui\/CompactPillButton['"]/,
+    'WorldDock must import CompactPillButton'
+  );
+  assert.match(
+    worldDock,
+    /<CompactPillButton\b[^>]*onClick=\{onResetOverview\}[\s\S]*?<span>Reset Camera<\/span>[\s\S]*?<\/CompactPillButton>/,
+    'WorldDock Reset Camera must use CompactPillButton'
+  );
+  assert.doesNotMatch(
+    worldDock,
+    /<button\b[^>]*onClick=\{onResetOverview\}[\s\S]*?Reset Camera/,
+    'WorldDock Reset Camera must not remain a raw <button>'
+  );
+
+  const jarvisDock = readRepoFile(
+    'src',
+    'components',
+    'northbarn',
+    'JarvisSideSnapDock.tsx'
+  );
+  assert.match(
+    jarvisDock,
+    /<CompactPillButton\b[^>]*onClick=\{\(\)\s*=>\s*onImportDriveFileToVault\(df\)\}[^>]*>\s*\+ Vault\s*<\/CompactPillButton>/,
+    'JarvisSideSnapDock + Vault button must use CompactPillButton'
+  );
+  assert.doesNotMatch(
+    jarvisDock,
+    /<CompactPillButton\b[^>]*onClick=\{\(\)\s*=>\s*onImportDriveFileToVault\(df\)\}[^>]*\b(?:px-2|py-1)\b/,
+    'JarvisSideSnapDock + Vault CompactPillButton must not override padding with px-2 or py-1'
+  );
+  assert.deepEqual(
+    findRawRangeInputsWithoutStudioSlider(jarvisDock),
+    [],
+    'Every native range input in JarvisSideSnapDock.tsx must include .studio-slider'
+  );
+
+  const filmWorkspace = readRepoFile(
+    'src',
+    'components',
+    'northbarn',
+    'FilmStudioWorkspace.tsx'
+  );
+  assert.deepEqual(
+    findRawRangeInputsWithoutStudioSlider(filmWorkspace),
+    [],
+    'Every native range input in FilmStudioWorkspace.tsx must include .studio-slider'
+  );
+  assert.match(
+    filmWorkspace,
+    /<label\b[^>]*\bmin-h-\[44px\][^>]*>[\s\S]*?type="checkbox"[\s\S]*?checked=\{autoStyleSwitchEnabled\}[\s\S]*?Auto-Switch ON/,
+    'FilmStudioWorkspace Auto-Switch checkbox label must enforce min-h-[44px]'
+  );
+
+  const hubLanding = readRepoFile(
+    'src',
+    'components',
+    'northbarn',
+    'UnifiedHubLanding.tsx'
+  );
+  assert.match(
+    hubLanding,
+    /<label\b[^>]*\bmin-h-\[44px\][^>]*\bmin-w-\[44px\][^>]*>[\s\S]*?type="checkbox"[\s\S]*?checked=\{notePinned\}[\s\S]*?Pin\s*<\/label>/,
+    'UnifiedHubLanding Pin checkbox label must enforce min-h-[44px] min-w-[44px]'
+  );
+});

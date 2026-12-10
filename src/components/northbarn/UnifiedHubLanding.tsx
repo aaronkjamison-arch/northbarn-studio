@@ -1383,7 +1383,7 @@ export function UnifiedHubLanding({
                 className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
               <div className="md:col-span-2 flex items-center gap-2">
-                <label className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                <label className="flex items-center gap-1 min-h-[44px] min-w-[44px] px-2 text-xs text-[var(--color-text-muted)] whitespace-nowrap cursor-pointer">
                   <input
                     type="checkbox"
                     checked={notePinned}
