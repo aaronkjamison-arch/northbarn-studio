@@ -4901,6 +4901,23 @@ export default function App() {
           onCaptureViewportPng={handleCaptureViewportPng}
           onMountForgedGlb={handleImportGlbFile}
         />
+        <CharacterForgeModal
+          open={characterForgeOpen}
+          onClose={() => setCharacterForgeOpen(false)}
+          lockedStyleTitle={
+            nbState.studios.film.stylePacks.find(
+              (p) => p.id === nbState.studios.film.lockedStyleId
+            )?.title
+          }
+          lockedStylePrompt={
+            nbState.studios.film.stylePacks.find(
+              (p) => p.id === nbState.studios.film.lockedStyleId
+            )?.mediumPrompt
+          }
+          defaultTargetMarkId={characterForgeTargetMarkId}
+          onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
+          onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
+        />
         <AgentManualModal
           open={agentManualOpen}
           sqliteStatus={sqliteStatus}

@@ -413,6 +413,6 @@ test('POST /api/runpod/dispatch and POST /api/cloud-gpu/submit validate canonica
     assert.ok(badSubmitJson.violations?.some((v) => v.code === 'bpm_out_of_bounds'));
   } finally {
     await stopChild(child);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -2013,7 +2013,7 @@ else
 fi
 
 export WORKSPACE_DIR="\${WORKSPACE_DIR:-/workspace}"
-export HF_USER="\${HF_USER:-AJ83}"
+export HF_USER="\${HF_USER:-}"
 export HF_HOME="\${WORKSPACE_DIR}/cache/huggingface"
 export HF_HUB_ENABLE_HF_TRANSFER=1
 export TORCHINDUCTOR_CACHE_DIR="\${WORKSPACE_DIR}/cache/torchinductor"

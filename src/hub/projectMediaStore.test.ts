@@ -35,7 +35,7 @@ async function withTempMediaRoot(
   try {
     await fn(rootDir);
   } finally {
-    fs.rmSync(rootDir, { recursive: true, force: true });
+    fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -639,6 +639,6 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     assert.match(oversizedJson.error ?? '', /too large|80 MB/i);
   } finally {
     await stopChild(child);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
