@@ -512,7 +512,7 @@ test('TeaRideBeatJumpStrip beat jump buttons follow WCAG 2.2 SC 2.5.3 Label in N
   );
   const source = fs.readFileSync(sourcePath, 'utf8');
   const stripMatch = source.match(
-    /function TeaRideBeatJumpStrip\([\s\S]*?\n\}\n/
+    /function TeaRideBeatJumpStrip\([\s\S]*?\r?\n\}\r?\n/
   );
   assert.ok(stripMatch, 'TeaRide3DStageCards.tsx must define TeaRideBeatJumpStrip');
   const stripBlock = stripMatch[0];
