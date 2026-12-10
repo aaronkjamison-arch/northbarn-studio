@@ -36,6 +36,7 @@ export interface RecordedBeatControlVideo {
   targetResolution?: '3840x2160' | '1080x1920';
   dataUrl: string;
   objectUrl: string;
+  blob?: Blob;
   filename: string;
   durationSec: number;
   fps: number;
@@ -1053,6 +1054,7 @@ export function createTeaRide3DStageController(
       targetResolution: isVertical ? '1080x1920' : '3840x2160',
       dataUrl,
       objectUrl,
+      blob,
       filename,
       durationSec,
       fps,

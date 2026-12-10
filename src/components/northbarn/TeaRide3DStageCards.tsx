@@ -15,6 +15,10 @@ import {
   useFilmPlayheadSec,
 } from '../../hub/filmPlayheadStore';
 import type { StemLaneId } from '../../hub/projectMediaStore';
+import {
+  uploadBeatSnapBundleToVault,
+  uploadControlVideoToDisk,
+} from '../../hub/filmMediaOffload';
 import { computeEffectiveStemGains } from '../../hub/studioAudioPlayer';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
 import {
@@ -451,6 +455,7 @@ export function TeaRide3DStageCards({
     onSeekPlayheadRef.current(sec);
   }, []);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [statusBannerIsError, setStatusBannerIsError] = useState(false);
   const [busyCriticBeat, setBusyCriticBeat] = useState<number | null>(null);
   const [busyDispatchBeat, setBusyDispatchBeat] = useState<number | null>(null);
   const [busyControlVideoBeat, setBusyControlVideoBeat] = useState<
@@ -605,34 +610,62 @@ export function TeaRide3DStageCards({
     };
   }, [isStageAdvancing, room.activeProjectId]);
 
-  const handleResnapSingleBeat = (
+  const handleResnapSingleBeat = async (
     scene: FilmSceneBlockCard,
     aspect: CaptureAspect = '16:9'
   ) => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
     const bundle = ctrl.bakeBeatSnaps(scene, { aspect });
-    if (aspect === '9:16') {
-      setSnaps9x16ByBeat((prev) => ({ ...prev, [scene.beatNumber]: bundle }));
-      onUpdateScene(scene.beatNumber, {
-        start3DSnapUrl9x16: bundle.start3DSnapUrl,
-        end3DSnapUrl9x16: bundle.end3DSnapUrl,
-        aov3DSnapUrl9x16: bundle.aov3DSnapUrl,
-      });
-      setStatusBanner(
-        `Captured native 9:16 (1080×1920 · FOV 40) 3D Start, End, and Depth+Normal AOV snaps for Beat ${scene.beatNumber} ("${scene.title}").`
-      );
-      return;
-    }
-    setSnapsByBeat((prev) => ({ ...prev, [scene.beatNumber]: bundle }));
-    onUpdateScene(scene.beatNumber, {
-      start3DSnapUrl: bundle.start3DSnapUrl,
-      end3DSnapUrl: bundle.end3DSnapUrl,
-      aov3DSnapUrl: bundle.aov3DSnapUrl,
-    });
+    setStatusBannerIsError(false);
     setStatusBanner(
-      `Captured live 16:9 (FOV 34) Three.js 3D Start, End, and Depth+Normal AOV snaps for Beat ${scene.beatNumber} ("${scene.title}").`
+      `Uploading ${aspect} 3D Start, End, and Depth+Normal AOV snaps for Beat ${scene.beatNumber} to Media Vault...`
     );
+    try {
+      const uploaded = await uploadBeatSnapBundleToVault(bundle);
+      const uploadedBundle: Beat3DSnapBundle = {
+        ...bundle,
+        start3DSnapUrl: uploaded.start3DSnapUrl,
+        end3DSnapUrl: uploaded.end3DSnapUrl,
+        aov3DSnapUrl: uploaded.aov3DSnapUrl,
+      };
+      if (aspect === '9:16') {
+        setSnaps9x16ByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: uploadedBundle,
+        }));
+        onUpdateScene(scene.beatNumber, {
+          start3DSnapUrl9x16: uploaded.start3DSnapUrl,
+          end3DSnapUrl9x16: uploaded.end3DSnapUrl,
+          aov3DSnapUrl9x16: uploaded.aov3DSnapUrl,
+        });
+        setStatusBannerIsError(false);
+        setStatusBanner(
+          `Captured & saved native 9:16 (1080×1920 · FOV 40) 3D Start, End, and Depth+Normal AOV snaps to Media Vault for Beat ${scene.beatNumber} ("${scene.title}").`
+        );
+        return;
+      }
+      setSnapsByBeat((prev) => ({
+        ...prev,
+        [scene.beatNumber]: uploadedBundle,
+      }));
+      onUpdateScene(scene.beatNumber, {
+        start3DSnapUrl: uploaded.start3DSnapUrl,
+        end3DSnapUrl: uploaded.end3DSnapUrl,
+        aov3DSnapUrl: uploaded.aov3DSnapUrl,
+      });
+      setStatusBannerIsError(false);
+      setStatusBanner(
+        `Captured & saved live 16:9 (FOV 34) Three.js 3D Start, End, and Depth+Normal AOV snaps to Media Vault for Beat ${scene.beatNumber} ("${scene.title}").`
+      );
+    } catch (err) {
+      setStatusBannerIsError(true);
+      setStatusBanner(
+        `3D snapshot upload failed for Beat ${scene.beatNumber}: ${
+          err instanceof Error ? err.message : 'Media Vault upload error.'
+        } Snapshots were not stored inline in SQLite.`
+      );
+    }
   };
 
   const handleRecordBeatControlVideo = async (
@@ -645,23 +678,19 @@ export function TeaRide3DStageCards({
     setBusyControlVideoBeat(scene.beatNumber);
     setBusyControlVideoAspect(aspect);
     setControlVideoPct(0);
+    setStatusBannerIsError(false);
     setStatusBanner(
       aspect === '9:16'
         ? `Recording 24fps native 9:16 (1080×1920 · FOV 40) Depth+Normal control_video (.WebM) for Beat ${scene.beatNumber}...`
         : `Recording 24fps continuous 16:9 (FOV 34) Fused Depth+Normal control_video (.WebM) for Beat ${scene.beatNumber} along 3D camera rail...`
     );
     try {
-      const snap =
+      const rawSnap =
         aspect === '9:16'
           ? (snaps9x16ByBeat[scene.beatNumber] ??
             ctrl.bakeBeatSnaps(scene, { aspect: '9:16' }))
           : (snapsByBeat[scene.beatNumber] ??
             ctrl.bakeBeatSnaps(scene, { aspect: '16:9' }));
-      if (aspect === '9:16') {
-        setSnaps9x16ByBeat((prev) => ({ ...prev, [scene.beatNumber]: snap }));
-      } else {
-        setSnapsByBeat((prev) => ({ ...prev, [scene.beatNumber]: snap }));
-      }
 
       const clip = await ctrl.recordBeatAovControlVideo(scene, {
         durationSec: 2.5,
@@ -671,40 +700,74 @@ export function TeaRide3DStageCards({
         download: downloadFile,
         onProgress: (pct) => setControlVideoPct(pct),
       });
+
+      const [uploadedSnap, controlVideoUrl] = await Promise.all([
+        uploadBeatSnapBundleToVault(rawSnap),
+        uploadControlVideoToDisk(room.activeProjectId, {
+          blob: clip.blob,
+          dataUrl: clip.dataUrl,
+        }),
+      ]);
+      const uploadedBundle: Beat3DSnapBundle = {
+        ...rawSnap,
+        start3DSnapUrl: uploadedSnap.start3DSnapUrl,
+        end3DSnapUrl: uploadedSnap.end3DSnapUrl,
+        aov3DSnapUrl: uploadedSnap.aov3DSnapUrl,
+      };
+
       if (aspect === '9:16') {
-        setVideos9x16ByBeat((prev) => ({ ...prev, [scene.beatNumber]: clip }));
+        setSnaps9x16ByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: uploadedBundle,
+        }));
+        setVideos9x16ByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: { ...clip, dataUrl: controlVideoUrl },
+        }));
         onUpdateScene(scene.beatNumber, {
-          start3DSnapUrl9x16: snap.start3DSnapUrl,
-          end3DSnapUrl9x16: snap.end3DSnapUrl,
-          aov3DSnapUrl9x16: snap.aov3DSnapUrl,
-          controlVideoDataUrl9x16: clip.dataUrl,
+          start3DSnapUrl9x16: uploadedSnap.start3DSnapUrl,
+          end3DSnapUrl9x16: uploadedSnap.end3DSnapUrl,
+          aov3DSnapUrl9x16: uploadedSnap.aov3DSnapUrl,
+          controlVideoDataUrl9x16: controlVideoUrl,
           controlVideoFilename9x16: clip.filename,
           controlVideoDurationSec9x16: clip.durationSec,
           controlVideoFrameCount9x16: clip.frameCount,
         });
+        setStatusBannerIsError(false);
         setStatusBanner(
-          `Locked native 9:16 (FOV 40) ${clip.frameCount}-frame (${clip.fps}fps) Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) onto Beat ${scene.beatNumber}.`
+          `Locked native 9:16 (FOV 40) ${clip.frameCount}-frame (${clip.fps}fps) Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) on disk for Beat ${scene.beatNumber}.`
         );
       } else {
-        setVideosByBeat((prev) => ({ ...prev, [scene.beatNumber]: clip }));
+        setSnapsByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: uploadedBundle,
+        }));
+        setVideosByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: { ...clip, dataUrl: controlVideoUrl },
+        }));
         onUpdateScene(scene.beatNumber, {
-          start3DSnapUrl: snap.start3DSnapUrl,
-          end3DSnapUrl: snap.end3DSnapUrl,
-          aov3DSnapUrl: snap.aov3DSnapUrl,
-          controlVideoDataUrl: clip.dataUrl,
+          start3DSnapUrl: uploadedSnap.start3DSnapUrl,
+          end3DSnapUrl: uploadedSnap.end3DSnapUrl,
+          aov3DSnapUrl: uploadedSnap.aov3DSnapUrl,
+          controlVideoDataUrl: controlVideoUrl,
           controlVideoFilename: clip.filename,
           controlVideoDurationSec: clip.durationSec,
           controlVideoFrameCount: clip.frameCount,
         });
+        setStatusBannerIsError(false);
         setStatusBanner(
-          `Locked 16:9 (FOV 34) ${clip.frameCount}-frame (${clip.fps}fps) continuous Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) onto Beat ${scene.beatNumber} for Wan 2.2 VACE.`
+          `Locked 16:9 (FOV 34) ${clip.frameCount}-frame (${clip.fps}fps) continuous Depth+Normal control_video (${Math.max(1, Math.round(clip.byteLength / 1024))} KB) on disk for Beat ${scene.beatNumber} for Wan 2.2 VACE.`
         );
       }
     } catch (err) {
+      setStatusBannerIsError(true);
       setStatusBanner(
-        err instanceof Error
-          ? err.message
-          : 'Could not record continuous Depth+Normal control_video.'
+        `Control video or 3D snapshot upload failed for Beat ${scene.beatNumber}: ${
+          err instanceof Error
+            ? err.message
+            : 'Could not record or upload continuous Depth+Normal control_video.'
+        }`
       );
     } finally {
       setBusyControlVideoBeat(null);
@@ -774,11 +837,30 @@ export function TeaRide3DStageCards({
   const handleRunLiveBlindCritic = async (scene: FilmSceneBlockCard) => {
     setBusyCriticBeat(scene.beatNumber);
     setStatusBanner(null);
+    setStatusBannerIsError(false);
     // Refresh real 3D snaps first whenever user clicks Rebuild 3D & Run Critic
     const ctrl = controllerRef.current;
     const freshSnap = ctrl ? ctrl.bakeBeatSnaps(scene) : undefined;
+    let uploadedSnapUrls:
+      | { start3DSnapUrl: string; end3DSnapUrl: string; aov3DSnapUrl: string }
+      | undefined;
+    let snapUploadError: string | null = null;
     if (freshSnap) {
-      setSnapsByBeat((prev) => ({ ...prev, [scene.beatNumber]: freshSnap }));
+      try {
+        uploadedSnapUrls = await uploadBeatSnapBundleToVault(freshSnap);
+        setSnapsByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: {
+            ...freshSnap,
+            ...uploadedSnapUrls,
+          },
+        }));
+      } catch (err) {
+        snapUploadError =
+          err instanceof Error
+            ? err.message
+            : 'Media Vault snapshot upload failed.';
+      }
     }
 
     try {
@@ -809,16 +891,13 @@ export function TeaRide3DStageCards({
           criticScore: null,
           criticStatus: 'needs_fix',
           criticNote: `STOPPED (Blind Critic Error): ${data.error || `HTTP ${res.status}`}`,
-          ...(freshSnap
-            ? {
-                start3DSnapUrl: freshSnap.start3DSnapUrl,
-                end3DSnapUrl: freshSnap.end3DSnapUrl,
-                aov3DSnapUrl: freshSnap.aov3DSnapUrl,
-              }
-            : {}),
+          ...(uploadedSnapUrls ? uploadedSnapUrls : {}),
         });
+        setStatusBannerIsError(true);
         setStatusBanner(
-          data.error || `Blind Critic stopped with HTTP ${res.status}.`
+          snapUploadError
+            ? `3D snapshot upload failed (${snapUploadError}); ${data.error || `Blind Critic stopped with HTTP ${res.status}.`}`
+            : data.error || `Blind Critic stopped with HTTP ${res.status}.`
         );
         return;
       }
@@ -832,17 +911,19 @@ export function TeaRide3DStageCards({
         criticNote:
           data.summary ||
           'Blind Continuity Critic completed evaluation.',
-        ...(freshSnap
-          ? {
-              start3DSnapUrl: freshSnap.start3DSnapUrl,
-              end3DSnapUrl: freshSnap.end3DSnapUrl,
-              aov3DSnapUrl: freshSnap.aov3DSnapUrl,
-            }
-          : {}),
+        ...(uploadedSnapUrls ? uploadedSnapUrls : {}),
       });
-      setStatusBanner(
-        `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'unknown model'}: ${data.summary}`
-      );
+      if (snapUploadError) {
+        setStatusBannerIsError(true);
+        setStatusBanner(
+          `Blind Critic finished for Beat ${scene.beatNumber}, but 3D snapshot upload failed (${snapUploadError}). Snapshots were not stored inline in SQLite.`
+        );
+      } else {
+        setStatusBannerIsError(false);
+        setStatusBanner(
+          `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'unknown model'}: ${data.summary}`
+        );
+      }
     } catch (err) {
       const msg =
         err instanceof Error
@@ -852,15 +933,14 @@ export function TeaRide3DStageCards({
         criticScore: null,
         criticStatus: 'needs_fix',
         criticNote: `STOPPED (Blind Critic Network Error): ${msg}`,
-        ...(freshSnap
-          ? {
-              start3DSnapUrl: freshSnap.start3DSnapUrl,
-              end3DSnapUrl: freshSnap.end3DSnapUrl,
-              aov3DSnapUrl: freshSnap.aov3DSnapUrl,
-            }
-          : {}),
+        ...(uploadedSnapUrls ? uploadedSnapUrls : {}),
       });
-      setStatusBanner(msg);
+      setStatusBannerIsError(true);
+      setStatusBanner(
+        snapUploadError
+          ? `3D snapshot upload failed (${snapUploadError}); ${msg}`
+          : msg
+      );
     } finally {
       setBusyCriticBeat(null);
     }
@@ -895,7 +975,15 @@ export function TeaRide3DStageCards({
           recordedVid?.frameCount ?? scene.controlVideoFrameCount,
       };
       const msg = await onExportOrQueueShotPack(hydratedScene, mode);
+      setStatusBannerIsError(false);
       setStatusBanner(msg);
+    } catch (err) {
+      setStatusBannerIsError(true);
+      setStatusBanner(
+        err instanceof Error
+          ? err.message
+          : 'Failed to export or queue Shot Pack.'
+      );
     } finally {
       setBusyDispatchBeat(null);
     }
@@ -1021,8 +1109,12 @@ export function TeaRide3DStageCards({
 
         {statusBanner && (
           <div
-            role="status"
-            className="rounded-lg bg-[#17171F] border border-[#38BDF8]/50 px-3 py-2 text-xs text-[#E0F2FE]"
+            role={statusBannerIsError ? 'alert' : 'status'}
+            className={
+              statusBannerIsError
+                ? 'rounded-lg bg-[#2A1215] border border-[#F87171]/60 px-3 py-2 text-xs text-[#FECACA]'
+                : 'rounded-lg bg-[#17171F] border border-[#38BDF8]/50 px-3 py-2 text-xs text-[#E0F2FE]'
+            }
           >
             {statusBanner}
           </div>
@@ -1421,35 +1513,60 @@ export function TeaRide3DStageCards({
                   <button
                     type="button"
                     onClick={() => {
-                      const audit = evaluateFilmSceneContinuity(
-                        scene,
-                        room.teaMix.silentActingLocked
-                      );
-                      const ctrl = controllerRef.current;
-                      const bundle = ctrl
-                        ? ctrl.bakeBeatSnaps(scene)
-                        : undefined;
-                      if (bundle) {
-                        setSnapsByBeat((prev) => ({
-                          ...prev,
-                          [scene.beatNumber]: bundle,
-                        }));
-                      }
-                      onUpdateScene(scene.beatNumber, {
-                        ...(bundle
-                          ? {
-                              start3DSnapUrl: bundle.start3DSnapUrl,
-                              end3DSnapUrl: bundle.end3DSnapUrl,
-                              aov3DSnapUrl: bundle.aov3DSnapUrl,
-                            }
-                          : {}),
-                        criticScore: audit.score,
-                        criticStatus: audit.passed ? 'unverified' : 'needs_fix',
-                        criticNote: audit.summary,
-                      });
-                      setStatusBanner(
-                        `Saved Beat ${scene.beatNumber} ("${scene.title}") with live 3D camera anchors — ${audit.summary}`
-                      );
+                      void (async () => {
+                        const audit = evaluateFilmSceneContinuity(
+                          scene,
+                          room.teaMix.silentActingLocked
+                        );
+                        const ctrl = controllerRef.current;
+                        const bundle = ctrl
+                          ? ctrl.bakeBeatSnaps(scene)
+                          : undefined;
+                        if (bundle) {
+                          try {
+                            const uploaded =
+                              await uploadBeatSnapBundleToVault(bundle);
+                            setSnapsByBeat((prev) => ({
+                              ...prev,
+                              [scene.beatNumber]: {
+                                ...bundle,
+                                ...uploaded,
+                              },
+                            }));
+                            onUpdateScene(scene.beatNumber, {
+                              ...uploaded,
+                              criticScore: audit.score,
+                              criticStatus: audit.passed ? 'unverified' : 'needs_fix',
+                              criticNote: audit.summary,
+                            });
+                            setStatusBannerIsError(false);
+                            setStatusBanner(
+                              `Saved Beat ${scene.beatNumber} ("${scene.title}") with Media Vault 3D camera anchors — ${audit.summary}`
+                            );
+                          } catch (err) {
+                            setStatusBannerIsError(true);
+                            setStatusBanner(
+                              `3D snapshot upload failed for Beat ${scene.beatNumber}: ${
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Media Vault upload error.'
+                              } Snapshots were not stored inline in SQLite.`
+                            );
+                          }
+                          return;
+                        }
+                        onUpdateScene(scene.beatNumber, {
+                          criticScore: audit.score,
+                          criticStatus: audit.passed
+                            ? 'unverified'
+                            : 'needs_fix',
+                          criticNote: audit.summary,
+                        });
+                        setStatusBannerIsError(false);
+                        setStatusBanner(
+                          `Saved Beat ${scene.beatNumber} ("${scene.title}") — ${audit.summary}`
+                        );
+                      })();
                     }}
                     className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold studio-focus-ring"
                   >

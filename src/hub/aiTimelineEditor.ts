@@ -1,4 +1,5 @@
 import type { FilmSceneBlockCard, FilmSceneTake } from './northBarnStudioStore';
+import { stripInlineBase64FromFilmScene } from './filmMediaOffload';
 import type { StemLaneId } from './projectMediaStore';
 import {
   DomainValidationError,
@@ -717,13 +718,14 @@ export function applyAiTimelineEditOps(
         target.endSec - MIN_CLIP_DURATION_SEC
       );
 
+      const sanitizedTarget = stripInlineBase64FromFilmScene(target);
       const firstHalf: FilmSceneBlockCard = {
-        ...cloneScene(target),
+        ...cloneScene(sanitizedTarget),
         endSec: snappedSplit,
       };
       const suffix = `${Date.now().toString(36)}-${idx + 1}`;
       const secondHalf: FilmSceneBlockCard = {
-        ...cloneScene(target),
+        ...cloneScene(sanitizedTarget),
         id: `${target.id}-split-${scenes.length + 1}-${suffix.slice(-4)}`,
         title: target.title.endsWith('(Part B)')
           ? target.title
@@ -1126,8 +1128,11 @@ export function buildAiTimelineEditProposal(params: {
   ops?: AiTimelineEditOp[];
 }): AiTimelineEditProposal {
   const beforeColorLook = normalizeColorLook(params.currentColorLook);
+  const sanitizedInputScenes = Array.isArray(params.scenes)
+    ? params.scenes.map(stripInlineBase64FromFilmScene)
+    : [];
   const beforeScenes = normalizeContiguousBeatTimeline(
-    params.scenes,
+    sanitizedInputScenes,
     params.durationSec,
     params.bpm,
     { snapInteriorCuts: false }

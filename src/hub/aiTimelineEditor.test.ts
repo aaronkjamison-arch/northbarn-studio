@@ -284,3 +284,117 @@ test('plain-English direction compiler, Propose-then-Apply immutability, and 1-c
     DomainValidationError
   );
 });
+
+test('buildAiTimelineEditProposal and split_clip_at_beat never clone inline base64 strings while preserving disk-backed URLs', () => {
+  const inlineImage = `data:image/png;base64,${'A'.repeat(2048)}`;
+  const inlineWebm = `data:video/webm;base64,${'B'.repeat(4096)}`;
+  const vaultUrl = '/api/vault/images/film/vimg_0123456789abcdef01234567.png';
+  const controlUrl =
+    '/api/media/prj_starlight/control-videos/cvid_0123456789abcdef01234567.webm';
+
+  const baseScenes = createDefaultWhereStarlightFallsScenes().map((sc, idx) =>
+    idx === 0
+      ? {
+          ...sc,
+          start3DSnapUrl: inlineImage,
+          end3DSnapUrl: vaultUrl,
+          aov3DSnapUrl: inlineImage,
+          controlVideoDataUrl: inlineWebm,
+          start3DSnapUrl9x16: inlineImage,
+          end3DSnapUrl9x16: vaultUrl,
+          aov3DSnapUrl9x16: inlineImage,
+          controlVideoDataUrl9x16: controlUrl,
+        }
+      : {
+          ...sc,
+          start3DSnapUrl: vaultUrl,
+          controlVideoDataUrl: controlUrl,
+        }
+  );
+
+  // 1. Direct split_clip_at_beat via applyAiTimelineEditOps strips inline base64 and preserves disk URLs
+  const splitDirect = applyAiTimelineEditOps({
+    scenes: baseScenes,
+    durationSec: 180,
+    bpm: 120,
+    ops: [{ op: 'split_clip_at_beat', beatNumber: 1 }],
+  });
+  assert.equal(splitDirect.scenes.length, 13);
+  const serializedDirect = JSON.stringify(splitDirect.scenes);
+  assert.equal(
+    serializedDirect.includes('data:image/'),
+    false,
+    'split_clip_at_beat must not clone inline image data URLs'
+  );
+  assert.equal(
+    serializedDirect.includes('data:video/'),
+    false,
+    'split_clip_at_beat must not clone inline video data URLs'
+  );
+  assert.equal(splitDirect.scenes[0]!.end3DSnapUrl, vaultUrl);
+  assert.equal(splitDirect.scenes[1]!.end3DSnapUrl, vaultUrl);
+  assert.equal(splitDirect.scenes[0]!.controlVideoDataUrl9x16, controlUrl);
+  assert.equal(splitDirect.scenes[1]!.controlVideoDataUrl9x16, controlUrl);
+
+  // 2. buildAiTimelineEditProposal never includes inline base64 in beforeScenes or afterScenes
+  const proposal = buildAiTimelineEditProposal({
+    direction: 'split beat 1',
+    scenes: baseScenes,
+    durationSec: 180,
+    bpm: 120,
+    ops: [{ op: 'split_clip_at_beat', beatNumber: 1 }],
+  });
+  const serializedProposal = JSON.stringify(proposal);
+  assert.equal(serializedProposal.includes('data:image/'), false);
+  assert.equal(serializedProposal.includes('data:video/'), false);
+  assert.equal(proposal.afterScenes[0]!.end3DSnapUrl, vaultUrl);
+  assert.equal(proposal.afterScenes[1]!.end3DSnapUrl, vaultUrl);
+});
+
+test('96-clip Stage 6 request payload and proposal afterScenes stay under 64 KiB with zero inline base64', () => {
+  const template = createDefaultWhereStarlightFallsScenes()[0]!;
+  const clips95 = Array.from({ length: 95 }, (_, idx) => ({
+    ...template,
+    id: `scene_clip_${idx + 1}`,
+    beatNumber: idx + 1,
+    title: `Clip ${idx + 1}`,
+    startSec: idx * 2,
+    endSec: (idx + 1) * 2,
+    directorPrompt: 'Brief camera move',
+    continuityLock: 'Lock',
+    criticNote: 'OK',
+  }));
+
+  const requestBytes = Buffer.byteLength(
+    JSON.stringify({
+      direction: 'split beat 1',
+      scenes: clips95,
+      durationSec: 190,
+      bpm: 120,
+      ops: [{ op: 'split_clip_at_beat', beatNumber: 1 }],
+    }),
+    'utf8'
+  );
+  assert.ok(
+    requestBytes < 65_536,
+    `Expected 96-clip Stage 6 request JSON < 64 KiB, got ${requestBytes} bytes`
+  );
+
+  const proposal = buildAiTimelineEditProposal({
+    direction: 'split beat 1',
+    scenes: clips95,
+    durationSec: 190,
+    bpm: 120,
+    ops: [{ op: 'split_clip_at_beat', beatNumber: 1 }],
+  });
+  assert.equal(proposal.afterScenes.length, 96);
+  const afterScenesBytes = Buffer.byteLength(
+    JSON.stringify(proposal.afterScenes),
+    'utf8'
+  );
+  assert.ok(
+    afterScenesBytes < 65_536,
+    `Expected 96-clip afterScenes JSON < 64 KiB, got ${afterScenesBytes} bytes`
+  );
+  assert.equal(JSON.stringify(proposal).includes('data:'), false);
+});

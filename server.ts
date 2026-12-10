@@ -106,11 +106,14 @@ import {
   unloadOllamaModels,
 } from './src/hub/localAiRouter';
 import {
+  CONTROL_VIDEO_ALLOWED_CONTENT_TYPES,
   inspectProjectAudioManifest,
   MediaValidationError,
+  resolveControlVideoFilePath,
   resolveProjectAudioFilePath,
   resolveVaultImageFilePath,
   resolveVaultImageRootDir,
+  saveUploadedControlVideo,
   saveUploadedProjectAudio,
   saveUploadedVaultImage,
 } from './src/hub/projectMediaStore';
@@ -2604,6 +2607,92 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
     }
   );
+
+  const controlVideoRawParser = express.raw({
+    type: [...CONTROL_VIDEO_ALLOWED_CONTENT_TYPES],
+    limit: '25mb',
+  });
+
+  app.post(
+    '/api/media/:projectId/control-videos',
+    (req, res, next) => {
+      const rawContentType = req.headers['content-type'];
+      const mimeType =
+        typeof rawContentType === 'string'
+          ? rawContentType.split(';')[0]?.trim().toLowerCase() ?? ''
+          : '';
+      if (
+        !CONTROL_VIDEO_ALLOWED_CONTENT_TYPES.includes(
+          mimeType as (typeof CONTROL_VIDEO_ALLOWED_CONTENT_TYPES)[number]
+        )
+      ) {
+        res.status(415).json({
+          error:
+            'Unsupported Media Type. Control video uploads require Content-Type: video/webm.',
+        });
+        return;
+      }
+      controlVideoRawParser(req, res, (err?: unknown) => {
+        if (err) {
+          const tooLarge =
+            typeof err === 'object' &&
+            err !== null &&
+            (err as { type?: string }).type === 'entity.too.large';
+          res.status(tooLarge ? 413 : 400).json({
+            error: tooLarge
+              ? 'Uploaded control video is too large. Max is 25 MB.'
+              : 'Could not read the uploaded control video body.',
+          });
+          return;
+        }
+        next();
+      });
+    },
+    async (req, res) => {
+      try {
+        if (!Buffer.isBuffer(req.body)) {
+          throw new MediaValidationError(
+            'Binary WebM control video upload body is required.',
+            400
+          );
+        }
+        const saved = await saveUploadedControlVideo({
+          projectId: req.params.projectId,
+          bytes: req.body,
+          mediaRootDir,
+          randomHex24: randomBytes(12).toString('hex'),
+        });
+        res.json({ ok: true, video: saved });
+      } catch (err: unknown) {
+        const status = err instanceof MediaValidationError ? err.statusCode : 500;
+        const msg =
+          err instanceof Error ? err.message : 'Control video upload failed.';
+        res.status(status).json({ error: msg });
+      }
+    }
+  );
+
+  app.get('/api/media/:projectId/control-videos/:fileName', async (req, res) => {
+    try {
+      const resolved = await resolveControlVideoFilePath(
+        req.params.projectId,
+        req.params.fileName,
+        mediaRootDir
+      );
+      if (!resolved) {
+        res.status(404).json({ error: 'Control video not found on disk.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'video/webm');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(resolved.absPath);
+    } catch (err: unknown) {
+      const status = err instanceof MediaValidationError ? err.statusCode : 500;
+      const msg =
+        err instanceof Error ? err.message : 'Failed to serve control video.';
+      res.status(status).json({ error: msg });
+    }
+  });
 
   // =========================================================================
   // AI CREATIVE EDITOR (PROPOSE-THEN-APPLY, ZERO SILENT SQLITE WRITES)

@@ -41,6 +41,11 @@ import {
 } from '../../hub/shotPackV3';
 import type { ProjectAudioManifest } from '../../hub/projectMediaStore';
 import {
+  hydrateSceneMediaForShotPack,
+  mergePreservedSceneMediaUrls,
+  stripFilmScenes3DMediaFields,
+} from '../../hub/filmMediaOffload';
+import {
   StudioAudioPlayer,
   type StudioAudioPlayerSnapshot,
 } from '../../hub/studioAudioPlayer';
@@ -702,7 +707,7 @@ export function FilmStudioWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           direction: params.direction,
-          scenes: room.filmScenes,
+          scenes: stripFilmScenes3DMediaFields(room.filmScenes),
           durationSec: displayDurationSec,
           bpm: room.bpm,
           currentColorLook: selectedColorLook,
@@ -745,8 +750,12 @@ export function FilmStudioWorkspace({
     );
     setLastAiEditUndo(undoSnap);
     setSelectedColorLook(pendingAiEdit.afterColorLook);
+    const mergedAfterScenes = mergePreservedSceneMediaUrls(
+      pendingAiEdit.afterScenes,
+      room.filmScenes
+    );
     onUpdateRoom({
-      filmScenes: pendingAiEdit.afterScenes,
+      filmScenes: mergedAfterScenes,
       filmColorLook: pendingAiEdit.afterColorLook,
     });
     setAiEditStatusMsg(
@@ -816,7 +825,7 @@ export function FilmStudioWorkspace({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             aspect,
-            scenes: room.filmScenes,
+            scenes: stripFilmScenes3DMediaFields(room.filmScenes),
             colorLook: selectedColorLook,
           }),
         }
@@ -1306,7 +1315,8 @@ export function FilmStudioWorkspace({
     scene: FilmSceneBlockCard,
     mode: 'download_and_runpod' | 'drive_queue'
   ): Promise<string> => {
-    const legacyShotPack = buildRunPodAntigravityShotPack(room, scene);
+    const hydratedScene = await hydrateSceneMediaForShotPack(scene);
+    const legacyShotPack = buildRunPodAntigravityShotPack(room, hydratedScene);
     const normalized = normalizeShotPackToV3(legacyShotPack);
     if (!normalized.valid || !normalized.shotPack) {
       throw new Error(
@@ -1465,7 +1475,18 @@ export function FilmStudioWorkspace({
   const handleSubmitSceneTo48GbPod = async (
     scene: FilmSceneBlockCard
   ): Promise<{ ok: boolean; message: string }> => {
-    const legacyShotPack = buildRunPodAntigravityShotPack(room, scene);
+    let hydratedScene: FilmSceneBlockCard;
+    try {
+      hydratedScene = await hydrateSceneMediaForShotPack(scene);
+    } catch (err) {
+      const errMsg = `Beat ${scene.beatNumber} media hydration failed: ${
+        err instanceof Error ? err.message : 'could not load disk-backed 3D media'
+      }`;
+      setStage5NoticeIsError(true);
+      setStage5Notice(errMsg);
+      return { ok: false, message: errMsg };
+    }
+    const legacyShotPack = buildRunPodAntigravityShotPack(room, hydratedScene);
     const normalized = normalizeShotPackToV3(legacyShotPack);
     if (!normalized.valid || !normalized.shotPack) {
       const errMsg = `Beat ${scene.beatNumber} shot pack validation failed: ${normalized.violations
@@ -1477,9 +1498,13 @@ export function FilmStudioWorkspace({
     }
 
     const frameDataUrl =
-      scene.start3DSnapUrl || scene.start3DSnapUrl9x16 || undefined;
+      hydratedScene.start3DSnapUrl ||
+      hydratedScene.start3DSnapUrl9x16 ||
+      undefined;
     const controlVideoDataUrl =
-      scene.controlVideoDataUrl || scene.controlVideoDataUrl9x16 || undefined;
+      hydratedScene.controlVideoDataUrl ||
+      hydratedScene.controlVideoDataUrl9x16 ||
+      undefined;
 
     setPodSubmittingBeat(scene.beatNumber);
     try {
