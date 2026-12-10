@@ -174,6 +174,76 @@ export function scheduleChunkedStageBake<
   return generation;
 }
 
+export interface ParsedBlindCriticPayload {
+  ok: true;
+  passed: boolean;
+  score: number | null;
+  summary: string;
+  model: string;
+}
+
+export interface InvalidBlindCriticPayload {
+  ok: false;
+  error: string;
+}
+
+/**
+ * Strictly validates the JSON body returned by POST /api/jarvis/critic-scene
+ * so malformed HTTP 200 responses fail closed as needs_fix errors instead of
+ * displaying a neutral audit completion banner.
+ */
+export function parseBlindCriticResponsePayload(
+  raw: unknown
+): ParsedBlindCriticPayload | InvalidBlindCriticPayload {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      error: 'Blind Continuity Critic returned a malformed JSON payload.',
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.passed !== 'boolean') {
+    return {
+      ok: false,
+      error:
+        'Blind Continuity Critic response is missing a valid boolean "passed" verdict.',
+    };
+  }
+  const summary =
+    typeof obj.summary === 'string' ? obj.summary.trim() : '';
+  if (!summary) {
+    return {
+      ok: false,
+      error:
+        'Blind Continuity Critic response is missing a non-empty audit "summary".',
+    };
+  }
+  if (
+    obj.score !== undefined &&
+    obj.score !== null &&
+    (typeof obj.score !== 'number' || !Number.isFinite(obj.score))
+  ) {
+    return {
+      ok: false,
+      error:
+        'Blind Continuity Critic response returned an invalid numeric "score".',
+    };
+  }
+  return {
+    ok: true,
+    passed: obj.passed,
+    score:
+      typeof obj.score === 'number' && Number.isFinite(obj.score)
+        ? obj.score
+        : null,
+    summary,
+    model:
+      typeof obj.model === 'string' && obj.model.trim().length > 0
+        ? obj.model.trim()
+        : 'unknown model',
+  };
+}
+
 const DEFAULT_LOCKED_STYLE_TITLE = 'Mythic Oil & Chiaroscuro';
 
 /**
@@ -784,6 +854,7 @@ export function TeaRide3DStageCards({
     const canvas = masterCanvasRef.current;
     if (!canvas || recordingWebm) return;
     if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+      setStatusBannerIsError(true);
       setStatusBanner(
         'Browser MediaRecorder is unavailable in this environment — open Loom3D Full 3D Set or export Shot Packs below.'
       );
@@ -815,12 +886,14 @@ export function TeaRide3DStageCards({
         a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1500);
         setRecordingWebm(false);
+        setStatusBannerIsError(false);
         setStatusBanner(
           `Downloaded Video #1 Tea-Ride 3D Music Video clip (.WebM) for Beat ${startBeatNumber}.`
         );
       };
 
       setRecordingWebm(true);
+      setStatusBannerIsError(false);
       setStatusBanner(
         'Recording 3.5s 24fps Tea-Ride 3D spatial guide (.WebM) straight from the Three.js 3D stage...'
       );
@@ -830,6 +903,7 @@ export function TeaRide3DStageCards({
       }, 3500);
     } catch (err) {
       setRecordingWebm(false);
+      setStatusBannerIsError(true);
       setStatusBanner(
         err instanceof Error
           ? err.message
@@ -882,39 +956,65 @@ export function TeaRide3DStageCards({
           silentActingLocked: room.teaMix.silentActingLocked,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        passed?: boolean;
-        score?: number;
-        summary?: string;
-        model?: string;
-      };
+      let rawPayload: unknown = null;
+      let jsonParseError = false;
+      try {
+        rawPayload = await res.json();
+      } catch {
+        jsonParseError = true;
+      }
 
       if (!res.ok) {
+        const serverError =
+          rawPayload &&
+          typeof rawPayload === 'object' &&
+          'error' in rawPayload &&
+          typeof (rawPayload as { error?: unknown }).error === 'string'
+            ? (rawPayload as { error: string }).error
+            : null;
         onUpdateScene(scene.beatNumber, {
           criticScore: null,
           criticStatus: 'needs_fix',
-          criticNote: `STOPPED (Blind Critic Error): ${data.error || `HTTP ${res.status}`}`,
+          criticNote: `STOPPED (Blind Critic Error): ${serverError || `HTTP ${res.status}`}`,
           ...(uploadedSnapUrls ? uploadedSnapUrls : {}),
         });
         setStatusBannerIsError(true);
         setStatusBanner(
           snapUploadError
-            ? `3D snapshot upload failed (${snapUploadError}); ${data.error || `Blind Critic stopped with HTTP ${res.status}.`}`
-            : data.error || `Blind Critic stopped with HTTP ${res.status}.`
+            ? `3D snapshot upload failed (${snapUploadError}); ${serverError || `Blind Critic stopped with HTTP ${res.status}.`}`
+            : serverError || `Blind Critic stopped with HTTP ${res.status}.`
+        );
+        return;
+      }
+
+      const parsed = jsonParseError
+        ? ({
+            ok: false,
+            error:
+              'Blind Continuity Critic returned unreadable or malformed JSON on HTTP 200.',
+          } as const)
+        : parseBlindCriticResponsePayload(rawPayload);
+
+      if (!parsed.ok) {
+        onUpdateScene(scene.beatNumber, {
+          criticScore: null,
+          criticStatus: 'needs_fix',
+          criticNote: `STOPPED (Blind Critic Error): ${parsed.error}`,
+          ...(uploadedSnapUrls ? uploadedSnapUrls : {}),
+        });
+        setStatusBannerIsError(true);
+        setStatusBanner(
+          snapUploadError
+            ? `3D snapshot upload failed (${snapUploadError}); ${parsed.error}`
+            : parsed.error
         );
         return;
       }
 
       onUpdateScene(scene.beatNumber, {
-        criticScore:
-          typeof data.score === 'number' && Number.isFinite(data.score)
-            ? data.score
-            : null,
-        criticStatus: data.passed ? 'verified' : 'needs_fix',
-        criticNote:
-          data.summary ||
-          'Blind Continuity Critic completed evaluation.',
+        criticScore: parsed.score,
+        criticStatus: parsed.passed ? 'verified' : 'needs_fix',
+        criticNote: parsed.summary,
         ...(uploadedSnapUrls ? uploadedSnapUrls : {}),
       });
       if (snapUploadError) {
@@ -925,7 +1025,7 @@ export function TeaRide3DStageCards({
       } else {
         setStatusBannerIsError(false);
         setStatusBanner(
-          `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'unknown model'}: ${data.summary}`
+          `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${parsed.model}: ${parsed.summary}`
         );
       }
     } catch (err) {
@@ -1007,11 +1107,17 @@ export function TeaRide3DStageCards({
                 Video #1 · Tea-Ride 3D Music Video ({room.filmScenes.length}{' '}
                 Scenes · 3:00 @ {room.bpm} BPM)
               </h2>
-              <span className="px-2 py-0.5 rounded bg-[#0E221B] border border-[#34D399]/50 text-[10px] font-mono font-bold text-[#D1FAE5]">
+              <span
+                className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                  mountedGlbCount > 0
+                    ? 'bg-[#0E221B] border-[#34D399]/50 text-[#D1FAE5]'
+                    : 'bg-[#17171F] border-[#3F3F46] text-[#D4D4D8]'
+                }`}
+              >
                 Three.js PBR Stage ·{' '}
                 {mountedGlbCount > 0
                   ? `${mountedGlbCount} Per-Mark .GLB Active`
-                  : '4 Cast Marks Synced'}
+                  : 'No Custom .GLB Mounted'}
               </span>
             </div>
             <p className="text-xs text-[#A1A1AA] mt-0.5">
@@ -1301,13 +1407,21 @@ export function TeaRide3DStageCards({
                     beatNumber={scene.beatNumber}
                     phase="start"
                     snapUrl={startUrl}
-                    metaLabel={`z:${(snapBundle?.startZ ?? 5.4).toFixed(1)}m`}
+                    metaLabel={
+                      snapBundle
+                        ? `z:${snapBundle.startZ.toFixed(1)}m`
+                        : 'Pending capture'
+                    }
                   />
                   <Live3DStageSnapTile
                     beatNumber={scene.beatNumber}
                     phase="end"
                     snapUrl={endUrl}
-                    metaLabel={`z:${(snapBundle?.endZ ?? 3.9).toFixed(1)}m`}
+                    metaLabel={
+                      snapBundle
+                        ? `z:${snapBundle.endZ.toFixed(1)}m`
+                        : 'Pending capture'
+                    }
                   />
                   <Live3DStageSnapTile
                     beatNumber={scene.beatNumber}

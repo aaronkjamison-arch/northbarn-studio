@@ -8,6 +8,7 @@ import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudi
 import {
   TeaRide3DStageCards,
   cancelPendingStageBake,
+  parseBlindCriticResponsePayload,
   scheduleChunkedStageBake,
   shouldSkipInitialCastSync,
   type BakeTimerApi,
@@ -560,5 +561,87 @@ test('TeaRide3DStageCards pre-mounts status and alert StatusRegions with collaps
   assert.match(
     html,
     /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"[^>]*class="!m-0"/
+  );
+  // Honest unmounted/uncaptured states: never fabricate 4 Cast Marks Synced or z:5.4m/z:3.9m
+  assert.ok(html.includes('No Custom .GLB Mounted'));
+  assert.equal(html.includes('4 Cast Marks Synced'), false);
+  assert.ok(html.includes('Pending capture'));
+  assert.equal(html.includes('z:5.4m'), false);
+  assert.equal(html.includes('z:3.9m'), false);
+});
+
+test('parseBlindCriticResponsePayload rejects malformed HTTP 200 payloads and accepts valid verdicts', () => {
+  const emptyObj = parseBlindCriticResponsePayload({});
+  assert.equal(emptyObj.ok, false);
+
+  const nullPayload = parseBlindCriticResponsePayload(null);
+  assert.equal(nullPayload.ok, false);
+
+  const arrayPayload = parseBlindCriticResponsePayload([]);
+  assert.equal(arrayPayload.ok, false);
+
+  const missingSummary = parseBlindCriticResponsePayload({
+    passed: true,
+    score: 94,
+    summary: '   ',
+  });
+  assert.equal(missingSummary.ok, false);
+
+  const invalidScore = parseBlindCriticResponsePayload({
+    passed: true,
+    score: Number.NaN,
+    summary: 'All locks passed.',
+  });
+  assert.equal(invalidScore.ok, false);
+
+  const valid = parseBlindCriticResponsePayload({
+    passed: true,
+    score: 95,
+    summary: 'All 5 Continuity Locks verified.',
+    model: 'qwen3:14b',
+  });
+  assert.deepEqual(valid, {
+    ok: true,
+    passed: true,
+    score: 95,
+    summary: 'All 5 Continuity Locks verified.',
+    model: 'qwen3:14b',
+  });
+});
+
+test('TeaRide3DStageCards marks WebM recording failures as error alerts and fails closed on Blind Critic JSON errors', () => {
+  const sourcePath = path.resolve(
+    process.cwd(),
+    'src',
+    'components',
+    'northbarn',
+    'TeaRide3DStageCards.tsx'
+  );
+  const source = fs.readFileSync(sourcePath, 'utf8');
+
+  const webmMatch = source.match(
+    /const handleRecordTeaRideWebM = \(\) => \{[\s\S]*?\r?\n  \};\r?\n/
+  );
+  assert.ok(webmMatch, 'Expected handleRecordTeaRideWebM in TeaRide3DStageCards.tsx');
+  const webmBlock = webmMatch[0];
+  const errorCalls = webmBlock.match(/setStatusBannerIsError\(true\)/g) ?? [];
+  assert.ok(
+    errorCalls.length >= 2,
+    `Expected setStatusBannerIsError(true) on both unsupported MediaRecorder and catch paths, found ${errorCalls.length}`
+  );
+
+  const criticMatch = source.match(
+    /const handleRunLiveBlindCritic = async \(scene: FilmSceneBlockCard\) => \{[\s\S]*?\r?\n  \};\r?\n/
+  );
+  assert.ok(criticMatch, 'Expected handleRunLiveBlindCritic in TeaRide3DStageCards.tsx');
+  const criticBlock = criticMatch[0];
+  assert.equal(
+    criticBlock.includes('.catch(() => ({}))'),
+    false,
+    'handleRunLiveBlindCritic must not swallow invalid JSON into an empty object'
+  );
+  assert.ok(
+    criticBlock.includes('parseBlindCriticResponsePayload('),
+    'handleRunLiveBlindCritic must validate HTTP 200 payloads with parseBlindCriticResponsePayload'
   );
 });

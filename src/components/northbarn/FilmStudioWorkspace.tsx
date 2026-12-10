@@ -90,9 +90,11 @@ import {
   type AiTimelineEditProposal,
   type AiTimelineUndoSnapshot,
 } from '../../hub/aiTimelineEditor';
-import type {
-  StitchedMasterCaptionReceipt,
-  StitchedMasterReceipt,
+import {
+  canApproveFilmStage7,
+  isValidStitchedMasterReceipt,
+  type StitchedMasterCaptionReceipt,
+  type StitchedMasterReceipt,
 } from '../../hub/northBarnStudioStore';
 import { WaveformScrubberSlider } from '../ui/WaveformScrubberSlider';
 import { Accessible2DPad } from '../a11y/Accessible2DPad';
@@ -692,6 +694,9 @@ export function FilmStudioWorkspace({
   >(null);
   const [stitchStatusMsg, setStitchStatusMsg] = useState<string | null>(null);
   const [stitchErrorMsg, setStitchErrorMsg] = useState<string | null>(null);
+  const [mastersFetchError, setMastersFetchError] = useState<string | null>(
+    null
+  );
   const [captionUploading, setCaptionUploading] = useState(false);
   const [captionErrorMsg, setCaptionErrorMsg] = useState<string | null>(null);
 
@@ -707,6 +712,7 @@ export function FilmStudioWorkspace({
       setAiEditErrorMsg(null);
       setStitchStatusMsg(null);
       setStitchErrorMsg(null);
+      setMastersFetchError(null);
       setCaptionErrorMsg(null);
       setStage7BundleError(null);
       setClipBuilderNotice(null);
@@ -723,22 +729,48 @@ export function FilmStudioWorkspace({
     void fetch(
       `/api/film/${encodeURIComponent(room.activeProjectId)}/masters`
     )
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            master16x9?: StitchedMasterReceipt | null;
-            master9x16?: StitchedMasterReceipt | null;
-          } | null
-        ) => {
-          if (cancelled || !data) return;
-          setStitchedMasters({
-            master16x9: data.master16x9 ?? null,
-            master9x16: data.master9x16 ?? null,
-          });
+      .then(async (res) => {
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(
+            errBody?.error ||
+              `Could not load stitched masters from disk (HTTP ${res.status}).`
+          );
         }
-      )
-      .catch(() => undefined);
+        return (await res.json()) as {
+          master16x9?: StitchedMasterReceipt | null;
+          master9x16?: StitchedMasterReceipt | null;
+        };
+      })
+      .then((data) => {
+        if (cancelled) return;
+        const nextMasters = {
+          master16x9: data?.master16x9 ?? null,
+          master9x16: data?.master9x16 ?? null,
+        };
+        setMastersFetchError(null);
+        setStitchedMasters(nextMasters);
+        const prev16 = room.stitchedMasters?.master16x9 ?? null;
+        const prev9 = room.stitchedMasters?.master9x16 ?? null;
+        const changed =
+          prev16?.url !== nextMasters.master16x9?.url ||
+          prev16?.sizeBytes !== nextMasters.master16x9?.sizeBytes ||
+          prev9?.url !== nextMasters.master9x16?.url ||
+          prev9?.sizeBytes !== nextMasters.master9x16?.sizeBytes;
+        if (changed) {
+          onUpdateRoom({ stitchedMasters: nextMasters });
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setMastersFetchError(
+          err instanceof Error
+            ? err.message
+            : 'Network error while loading stitched masters from disk.'
+        );
+      });
     return () => {
       cancelled = true;
     };
@@ -2175,19 +2207,19 @@ export function FilmStudioWorkspace({
                     onClick={() => {
                       if (!customStylePrompt.trim() && !customStyleName.trim()) {
                         setCustomStyleSampleMsg(
-                          'Describe brushwork, medium, or lighting above first to stage a custom style description locally.'
+                          'Describe brushwork, medium, or lighting above first to save a custom style draft.'
                         );
                         return;
                       }
                       setCustomStyleSampleMsg(
-                        `Custom style description staged locally for "${
+                        `Saved local style draft for "${
                           customStyleName.trim() || 'Custom Studio Look'
-                        }" — no preview image rendered yet (connect RunPod or upload a reference sheet to render look-dev frames).`
+                        }" — style notes recorded locally (no sample image rendered).`
                       );
                     }}
-                    className="min-h-[44px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold hover:bg-[#F59E0B]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold hover:bg-[#F59E0B]/30 studio-focus-ring"
                   >
-                    Generate Style Sample
+                    Save Style Draft
                   </button>
                   <button
                     type="button"
@@ -2374,12 +2406,28 @@ export function FilmStudioWorkspace({
               <div className="xl:col-span-3 space-y-3.5">
                 <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3 flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src={STUDIO_VISUAL_ASSETS.castAiylaSinger}
-                      alt="Active music video thumbnail"
-                      referrerPolicy="no-referrer"
-                      className="h-10 w-10 rounded-lg object-cover border border-[var(--border-hairline)] shrink-0"
-                    />
+                    {(() => {
+                      const projectThumbUrl =
+                        room.filmScenes.find((s) => Boolean(s.start3DSnapUrl))
+                          ?.start3DSnapUrl || '';
+                      return projectThumbUrl ? (
+                        <img
+                          src={projectThumbUrl}
+                          alt="Active music video thumbnail"
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-10 rounded-lg object-cover border border-[var(--border-hairline)] shrink-0"
+                        />
+                      ) : (
+                        <div
+                          data-testid="stage1-project-thumbnail-placeholder"
+                          aria-label="Pending project thumbnail"
+                          className="h-10 w-10 rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--color-surface-lowest)] flex items-center justify-center text-[10px] font-mono font-bold text-[var(--color-text-muted)] shrink-0"
+                          title="No 3D capture or rendered frame yet"
+                        >
+                          3D
+                        </div>
+                      );
+                    })()}
                     <div className="min-w-0">
                       <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
                         ACTIVE MUSIC VIDEO
@@ -4247,18 +4295,21 @@ export function FilmStudioWorkspace({
                     {[
                       {
                         label: 'Start Anchor',
-                        src: sc.start3DSnapUrl || sc.paintedPreviewUrl,
+                        src: sc.start3DSnapUrl || '',
                         emptyText: 'Pending Start Capture',
+                        testId: `pending-start-placeholder-${sc.beatNumber}`,
                       },
                       {
                         label: 'Mid Depth + VACE',
                         src: sc.aov3DSnapUrl || '',
                         emptyText: 'Pending 3D Depth Capture',
+                        testId: `pending-depth-placeholder-${sc.beatNumber}`,
                       },
                       {
                         label: 'End Handoff',
-                        src: sc.end3DSnapUrl || nextScene.paintedPreviewUrl,
+                        src: sc.end3DSnapUrl || '',
                         emptyText: 'Pending End Capture',
+                        testId: `pending-end-placeholder-${sc.beatNumber}`,
                       },
                     ].map((frame) => (
                       <div
@@ -4274,7 +4325,7 @@ export function FilmStudioWorkspace({
                           />
                         ) : (
                           <div
-                            data-testid={`pending-depth-placeholder-${sc.beatNumber}`}
+                            data-testid={frame.testId}
                             className="h-24 w-full flex flex-col items-center justify-center px-2 text-center bg-[var(--color-surface-lowest)]"
                           >
                             <span className="text-[10px] font-semibold text-[var(--color-text-muted)] leading-snug">
@@ -4549,11 +4600,20 @@ export function FilmStudioWorkspace({
                     <button
                       type="button"
                       onClick={async () => {
-                        const msg = await handleExportOrQueueShotPack(
-                          sc,
-                          'download_and_runpod'
-                        );
-                        setStage5Notice(msg);
+                        try {
+                          const msg = await handleExportOrQueueShotPack(
+                            sc,
+                            'download_and_runpod'
+                          );
+                          setStage5Notice(msg);
+                        } catch (err) {
+                          setStage5NoticeIsError(true);
+                          setStage5Notice(
+                            err instanceof Error
+                              ? err.message
+                              : `Failed to export Shot Pack for Beat ${sc.beatNumber}.`
+                          );
+                        }
                       }}
                       className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold cursor-pointer studio-focus-ring"
                     >
@@ -4839,8 +4899,16 @@ export function FilmStudioWorkspace({
                           Proposed: Beat {pendingMatch.beatNumber}
                         </span>
                       )}
-                      <span className="px-2 py-0.5 rounded bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[11px] text-[var(--color-status-ok-ink)] tabular-nums">
-                        {room.bpm} BPM Downbeat Locked · {sc.shotScale}
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[11px] tabular-nums ${
+                          audioManifest?.hasPlayableAudio
+                            ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]'
+                            : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
+                        }`}
+                      >
+                        {audioManifest?.hasPlayableAudio
+                          ? `${audioManifest.stemScore?.bpm ?? room.bpm} BPM Audio Synced · ${sc.shotScale}`
+                          : `${room.bpm} BPM Target · Audio Not Loaded · ${sc.shotScale}`}
                       </span>
                     </div>
                     <p className="text-xs text-[var(--color-ink-primary)]">
@@ -4936,6 +5004,16 @@ export function FilmStudioWorkspace({
             data-testid="stage6-dual-master-stitcher"
             className="rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] p-4 space-y-3"
           >
+            <StatusRegion variant="alert" collapseWhenEmpty>
+              {mastersFetchError && (
+                <div
+                  data-testid="stage6-masters-fetch-error"
+                  className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3.5 py-2.5 text-xs font-medium text-[var(--color-status-danger-ink)]"
+                >
+                  {mastersFetchError}
+                </div>
+              )}
+            </StatusRegion>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
@@ -5151,13 +5229,28 @@ export function FilmStudioWorkspace({
                   label: `Unverified · ${auditedPassCount}/${totalScenes} Scenes Audited (Run Blind Critic & 3D Capture)`,
                 };
 
+        const hasValidMaster16x9 = isValidStitchedMasterReceipt(
+          stitchedMasters.master16x9,
+          '16:9'
+        );
+        const hasValidMaster9x16 = isValidStitchedMasterReceipt(
+          stitchedMasters.master9x16,
+          '9:16'
+        );
+        const readyMasterCount =
+          (hasValidMaster16x9 ? 1 : 0) + (hasValidMaster9x16 ? 1 : 0);
+        const canSignOffStage7 = canApproveFilmStage7({
+          studioId: room.studioId,
+          stitchedMasters,
+        });
+
         return (
         <section
           data-stage-panel="7"
           aria-label="Stage 7 — Dual Native Masters 16:9 4K Cinema and 9:16 Vertical Shorts"
           className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-lg font-bold text-[var(--color-ink-primary)]">
                 Dual Native Master Screening Room — {room.projectTitle}
@@ -5169,12 +5262,131 @@ export function FilmStudioWorkspace({
                 {room.teaMix.silentActingLocked ? 'ON' : 'OFF'}.
               </p>
             </div>
-            <span
-              data-testid="stage7-verification-banner"
-              className={`px-3 py-1.5 rounded-lg border text-xs font-bold tabular-nums ${stage7StatusBadge.className}`}
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                data-testid="stage7-blocked-badge"
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold tabular-nums ${
+                  canSignOffStage7
+                    ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]'
+                    : 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
+                }`}
+              >
+                {canSignOffStage7
+                  ? 'Stage 7 Ready · 2/2 Stitched Masters Ready'
+                  : `Stage 7 Blocked · ${readyMasterCount}/2 Stitched Masters Ready`}
+              </span>
+              <span
+                data-testid="stage7-verification-banner"
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold tabular-nums ${stage7StatusBadge.className}`}
+              >
+                {stage7StatusBadge.label}
+              </span>
+            </div>
+          </div>
+
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {mastersFetchError && (
+              <div
+                data-testid="stage7-masters-fetch-error"
+                className="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)] px-3.5 py-2.5 text-xs font-medium text-[var(--color-status-danger-ink)]"
+              >
+                {mastersFetchError}
+              </div>
+            )}
+          </StatusRegion>
+
+          {/* Slim Horizontal Missing-Masters Checklist Banner */}
+          <div
+            data-testid="stage7-missing-masters-checklist"
+            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)]"
+          >
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs">
+              <div className="inline-flex items-center gap-2 text-[var(--color-ink-primary)]">
+                {hasValidMaster16x9 ? (
+                  <svg
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[var(--color-status-ok-ink)] shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[var(--color-status-danger-ink)] shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M15 9l-6 6m0-6l6 6" strokeLinecap="round" />
+                  </svg>
+                )}
+                <span>
+                  16:9 4K Master:{' '}
+                  <span
+                    className={`font-semibold ${
+                      hasValidMaster16x9
+                        ? 'text-[var(--color-status-ok-ink)]'
+                        : 'text-[var(--color-status-danger-ink)]'
+                    }`}
+                  >
+                    {hasValidMaster16x9 ? 'Stitched on disk' : 'Not stitched on disk'}
+                  </span>
+                </span>
+              </div>
+              <div className="inline-flex items-center gap-2 text-[var(--color-ink-primary)]">
+                {hasValidMaster9x16 ? (
+                  <svg
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[var(--color-status-ok-ink)] shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[var(--color-status-danger-ink)] shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M15 9l-6 6m0-6l6 6" strokeLinecap="round" />
+                  </svg>
+                )}
+                <span>
+                  9:16 Vertical Master:{' '}
+                  <span
+                    className={`font-semibold ${
+                      hasValidMaster9x16
+                        ? 'text-[var(--color-status-ok-ink)]'
+                        : 'text-[var(--color-status-danger-ink)]'
+                    }`}
+                  >
+                    {hasValidMaster9x16 ? 'Stitched on disk' : 'Not stitched on disk'}
+                  </span>
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onUpdateRoom({ activeStage: 6 })}
+              className="min-h-[44px] inline-flex items-center justify-center px-3.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-semibold text-[var(--color-ink-primary)] transition-colors shrink-0 studio-focus-ring"
             >
-              {stage7StatusBadge.label}
-            </span>
+              Return to Stage 6 Stitcher
+            </button>
           </div>
 
           {/* Side-by-Side 16:9 Master Video A + 9:16 Master Video B */}
@@ -5199,13 +5411,13 @@ export function FilmStudioWorkspace({
                       <span className="text-[11px] font-mono text-[#38BDF8]">
                         {master16x9 && master16x9StreamUrl
                           ? `Stitched .MP4 Ready (${Math.max(1, Math.round(master16x9.sizeBytes / 1024))} KB)`
-                          : 'Unrendered · Preview Still Only'}
+                          : 'Unrendered · No 16:9 Master on Disk'}
                       </span>
                       {master16x9 && master16x9DownloadUrl && (
                         <a
                           href={master16x9DownloadUrl}
                           download={master16x9.fileName}
-                          className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                          className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] studio-focus-ring"
                         >
                           ⬇ Download 16:9 .MP4
                         </a>
@@ -5229,32 +5441,38 @@ export function FilmStudioWorkspace({
                       videoClassName="w-full h-full object-contain bg-black"
                     />
                   ) : (
-                    <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black">
-                      <img
-                        src={
-                          currentBeatFromPlayhead?.paintedPreviewUrl ??
-                          activeScene.imageUrl
-                        }
-                        alt="Master Video A 16:9 4K Cinema Screening Frame"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
-                        <p className="text-xs font-bold text-[#FEF3C7]">
-                          Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
-                          {currentBeatFromPlayhead?.title ?? activeScene.title}
-                        </p>
-                        <p className="text-[11px] text-[#D1FAE5]">
-                          {selectedColorLook} · Native Wide Horizon Rig (Unrendered)
-                        </p>
+                    <div
+                      data-testid="stage7-empty-master-16x9"
+                      className="relative aspect-video w-full rounded-xl bg-[#0a0b0e] border border-[#1d2028] shadow-inner flex flex-col items-center justify-center p-6 text-center"
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="w-12 h-12 rounded-xl bg-[#111319] border border-[#222530] flex items-center justify-center mb-3 text-[#A1A1AA]"
+                      >
+                        <svg
+                          className="w-6 h-6"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          viewBox="0 0 24 24"
+                        >
+                          <rect height="16" rx="2" width="20" x="2" y="4" />
+                          <path d="M7 4v16M17 4v16M2 8h5M17 8h5M2 12h20M2 16h5M17 16h5" />
+                        </svg>
                       </div>
+                      <h3 className="text-sm font-semibold text-[#E5E7EB]">
+                        No 16:9 Stitched Master on Disk
+                      </h3>
+                      <p className="mt-1 text-xs text-[#A1A1AA] max-w-sm">
+                        Stitch Beat 1–{room.filmScenes.length} renders in Stage 6 before Stage 7 sign-off.
+                      </p>
                     </div>
                   )}
                 </div>
               );
             })()}
 
-            {/* Master Video B: 9:16 Vertical (Native 3D Reframe or Stitched .MP4) */}
+            {/* Master Video B: 9:16 Vertical (Stitched .MP4 or Unrendered Empty Frame) */}
             {(() => {
               const master9x16 = stitchedMasters.master9x16;
               const master9x16StreamUrl = formatMasterStreamUrl(master9x16);
@@ -5270,9 +5488,7 @@ export function FilmStudioWorkspace({
                     <span className="text-[10px] font-mono text-[#A1A1AA]">
                       {master9x16 && master9x16StreamUrl
                         ? 'Stitched 9:16 .MP4 Ready'
-                        : currentBeatFromPlayhead?.start3DSnapUrl9x16
-                          ? 'Native 9:16 3D Frame (FOV 40)'
-                          : 'Preview Crop · Awaiting Native 3D Reframe'}
+                        : 'Unrendered · Awaiting 9:16 Stitch'}
                     </span>
                   </div>
                   {master9x16 && master9x16StreamUrl ? (
@@ -5294,30 +5510,17 @@ export function FilmStudioWorkspace({
                       videoClassName="w-full h-full object-contain bg-black"
                     />
                   ) : (
-                    <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
-                      <img
-                        src={
-                          currentBeatFromPlayhead?.start3DSnapUrl9x16 ??
-                          currentBeatFromPlayhead?.paintedPreviewUrl ??
-                          STUDIO_VISUAL_ASSETS.castAiylaSinger
-                        }
-                        alt={
-                          currentBeatFromPlayhead?.start3DSnapUrl9x16
-                            ? 'Master Video B Native 9:16 3D Anchor Frame (FOV 40)'
-                            : 'Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe'
-                        }
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover object-center"
-                      />
+                    <div
+                      data-testid="stage7-empty-master-9x16"
+                      className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl bg-[#0a0b0e] border border-[#1d2028] shadow-inner p-3 flex items-center justify-center"
+                    >
                       {/* Dedicated Mobile UI Safe Box Overlay */}
-                      <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
-                        <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                      <div className="w-full h-full rounded-xl border border-dashed border-[#38BDF8]/55 relative flex flex-col items-center justify-center p-4 text-center">
+                        <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-[#0d1117]/90 border border-[#38BDF8]/35 text-[10px] font-mono font-semibold tracking-wider text-[#BAE6FD] uppercase">
                           FOV 40 · MOBILE SAFE BOX
                         </span>
-                        <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                          {currentBeatFromPlayhead?.start3DSnapUrl9x16
-                            ? 'Native 9:16 3D Anchor Locked'
-                            : 'Preview Crop · Awaiting Native 3D Reframe'}
+                        <span className="text-xs font-semibold text-[#E5E7EB] leading-snug">
+                          No 9:16 Stitched Master on Disk
                         </span>
                       </div>
                     </div>
@@ -5326,7 +5529,7 @@ export function FilmStudioWorkspace({
                     <a
                       href={master9x16DownloadUrl}
                       download={master9x16.fileName}
-                      className="min-h-[44px] px-3.5 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      className="min-h-[44px] px-3.5 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] studio-focus-ring"
                     >
                       ⬇ Download 9:16 .MP4
                     </a>
@@ -5341,7 +5544,7 @@ export function FilmStudioWorkspace({
               <button
                 type="button"
                 onClick={onOpenLive3DStage}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] studio-focus-ring"
               >
                 Open Live 3D Stage &amp; Record Instant .WebM →
               </button>
@@ -5351,7 +5554,7 @@ export function FilmStudioWorkspace({
                 onClick={() => {
                   void handleExportAllShotPacksBundle('stage7');
                 }}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-xs font-bold text-[var(--color-accent-amber-ink)] disabled:opacity-50 studio-focus-ring"
               >
                 {shotPackBundleBusy
                   ? 'Hydrating Shot Packs…'
@@ -5359,13 +5562,39 @@ export function FilmStudioWorkspace({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={onApproveCurrentStage}
-              className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-            >
-              Sign Off Final 4K + 9:16 Masters ✓
-            </button>
+            <div className="flex flex-col items-end gap-1">
+              <button
+                type="button"
+                data-testid="stage7-signoff-button"
+                disabled={!canSignOffStage7}
+                aria-disabled={!canSignOffStage7}
+                aria-describedby={
+                  !canSignOffStage7 ? 'stage7-signoff-blocked-reason' : undefined
+                }
+                onClick={() => {
+                  if (canSignOffStage7) {
+                    onApproveCurrentStage();
+                  }
+                }}
+                className={`min-h-[44px] px-5 rounded-xl text-xs font-extrabold studio-focus-ring ${
+                  canSignOffStage7
+                    ? 'bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] cursor-pointer'
+                    : 'bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] cursor-not-allowed opacity-75'
+                }`}
+              >
+                {canSignOffStage7
+                  ? 'Sign Off Final 4K + 9:16 Masters ✓'
+                  : 'Sign Off Blocked'}
+              </button>
+              {!canSignOffStage7 && (
+                <span
+                  id="stage7-signoff-blocked-reason"
+                  className="text-[11px] font-medium text-[var(--color-status-danger-ink)]"
+                >
+                  Requires both stitched 16:9 and 9:16 .MP4 masters on disk.
+                </span>
+              )}
+            </div>
           </div>
 
           <StatusRegion variant="alert" collapseWhenEmpty>
