@@ -1,0 +1,596 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  FilmSceneBlockCard,
+  StitchedMasterReceipt,
+} from './northBarnStudioStore';
+import {
+  assertSafeProjectId,
+  inspectProjectAudioManifest,
+} from './projectMediaStore';
+import { RUSKIN_MAX_LUMINANCE } from './shotPackGuardrails';
+import {
+  normalizeColorLook,
+  type ValidFilmColorLook,
+} from './aiTimelineEditor';
+import { parseMasterAspect, type ValidMasterAspect } from './studioValidators';
+
+export const ALLOWED_STITCH_VIDEO_EXTENSIONS = new Set(['.mp4', '.webm']);
+export const ALLOWED_MASTER_FILENAMES = new Set([
+  'master-16x9.mp4',
+  'master-9x16.mp4',
+]);
+
+export const DEFAULT_FFMPEG_TIMEOUT_MS = 180_000;
+export const RUSKIN_LUMA_MAX_8BIT = Math.floor(RUSKIN_MAX_LUMINANCE * 255); // 214 (<= 0.84)
+
+export class FilmStitchError extends Error {
+  public readonly statusCode: number;
+  public readonly missingBeats?: number[];
+
+  constructor(
+    message: string,
+    statusCode = 400,
+    options?: { missingBeats?: number[] }
+  ) {
+    super(message);
+    this.name = 'FilmStitchError';
+    this.statusCode = statusCode;
+    this.missingBeats = options?.missingBeats;
+  }
+}
+
+export type FfmpegSpawnFn = (
+  command: string,
+  args: readonly string[],
+  options: {
+    shell: false;
+    windowsHide: true;
+    stdio: ['ignore', 'pipe', 'pipe'];
+  }
+) => ChildProcess;
+
+/**
+ * Confines all film media (rendered clips, audio, stitched masters) inside
+ * `<dirname(active DB)>/media/<projectId>/`.
+ */
+export function resolveProjectMediaRootDir(dbPath: string): string {
+  return path.join(path.dirname(path.resolve(dbPath)), 'media');
+}
+
+export function resolveProjectMediaDir(
+  dbPath: string,
+  projectId: string
+): string {
+  const safeProj = assertSafeProjectId(projectId);
+  return path.join(resolveProjectMediaRootDir(dbPath), safeProj);
+}
+
+export function assertSafeVideoFileName(fileName: unknown): string {
+  if (typeof fileName !== 'string') {
+    throw new FilmStitchError('Video filename must be a string.', 400);
+  }
+  const trimmed = fileName.trim();
+  if (
+    !trimmed ||
+    trimmed.includes('..') ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    !/^[a-zA-Z0-9._-]{2,140}$/.test(trimmed)
+  ) {
+    throw new FilmStitchError(
+      'Invalid video filename or path traversal attempt.',
+      400
+    );
+  }
+  const ext = path.extname(trimmed).toLowerCase();
+  if (!ALLOWED_STITCH_VIDEO_EXTENSIONS.has(ext)) {
+    throw new FilmStitchError(
+      `Unsupported video clip extension "${ext || '(none)'}". Allowed: .mp4, .webm.`,
+      400
+    );
+  }
+  return trimmed;
+}
+
+export function assertSafeMasterFileName(fileName: unknown): string {
+  if (typeof fileName !== 'string' || !ALLOWED_MASTER_FILENAMES.has(fileName)) {
+    throw new FilmStitchError(
+      'Invalid master filename. Allowed: master-16x9.mp4 or master-9x16.mp4.',
+      400
+    );
+  }
+  return fileName;
+}
+
+export function assertConfinedProjectPath(
+  projectDir: string,
+  fileName: string
+): string {
+  const resolvedBase = path.resolve(projectDir);
+  const resolvedTarget = path.resolve(resolvedBase, fileName);
+  const prefix = resolvedBase.endsWith(path.sep)
+    ? resolvedBase
+    : `${resolvedBase}${path.sep}`;
+  if (!resolvedTarget.startsWith(prefix)) {
+    throw new FilmStitchError(
+      'Resolved media path escapes project media directory.',
+      400
+    );
+  }
+  return resolvedTarget;
+}
+
+export function getMasterFileNameForAspect(aspect: ValidMasterAspect): string {
+  return aspect === '9:16' ? 'master-9x16.mp4' : 'master-16x9.mp4';
+}
+
+/**
+ * Returns a deterministic FFmpeg color-grade filter chain that enforces
+ * Ruskin luminance <= 0.84 (`lut=y='min(val,214)'`).
+ */
+export function buildRuskinSafeColorFilter(
+  colorLook: ValidFilmColorLook
+): string {
+  const lumaCap = `lut=y='min(val,${RUSKIN_LUMA_MAX_8BIT})'`;
+  if (colorLook === 'Indigo Starlight & Warm Birch-Amber Split') {
+    return `eq=contrast=1.06:saturation=1.08:brightness=-0.02,colorbalance=bs=0.06:rh=0.04:gh=0.01,${lumaCap}`;
+  }
+  if (colorLook === 'Silver Moonlight High-Contrast Chiaroscuro') {
+    return `eq=contrast=1.14:saturation=0.82:brightness=-0.03,colorbalance=bs=0.05:bm=0.03,${lumaCap}`;
+  }
+  // Default: Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)
+  return `eq=contrast=1.08:saturation=1.04:brightness=-0.02,colorbalance=rs=0.02:bs=0.04:rh=0.03,${lumaCap}`;
+}
+
+export interface ResolvedStitchClipInput {
+  beatNumber: number;
+  title: string;
+  absPath: string;
+  durationSec: number;
+}
+
+/**
+ * Pure explicit FFmpeg argument array builder (`shell: false`).
+ * Trims/pads each timeline clip to its exact duration, scales to 16:9 (1920x1080)
+ * or 9:16 (1080x1920), concatenates, applies the shared Ruskin-safe color filter,
+ * and optionally muxes the project's master song audio.
+ */
+export function buildFfmpegStitchArgs(params: {
+  clips: ResolvedStitchClipInput[];
+  aspect: ValidMasterAspect;
+  colorLook: ValidFilmColorLook;
+  audioAbsPath: string | null;
+  outputAbsPath: string;
+}): string[] {
+  const { clips, aspect, colorLook, audioAbsPath, outputAbsPath } = params;
+  const width = aspect === '9:16' ? 1080 : 1920;
+  const height = aspect === '9:16' ? 1920 : 1080;
+
+  const args: string[] = ['-y', '-hide_banner', '-loglevel', 'error'];
+  for (const clip of clips) {
+    args.push('-i', clip.absPath);
+  }
+  if (audioAbsPath) {
+    args.push('-i', audioAbsPath);
+  }
+
+  const filterParts: string[] = [];
+  const concatInputs: string[] = [];
+
+  for (let i = 0; i < clips.length; i += 1) {
+    const dur = Math.max(1.0, Number(clips[i]!.durationSec.toFixed(3)));
+    const label = `v${i}`;
+    filterParts.push(
+      `[${i}:v]trim=duration=${dur},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=24[${label}]`
+    );
+    concatInputs.push(`[${label}]`);
+  }
+
+  const colorFilter = buildRuskinSafeColorFilter(colorLook);
+  filterParts.push(
+    `${concatInputs.join('')}concat=n=${clips.length}:v=1:a=0[vcat]`
+  );
+  filterParts.push(`[vcat]${colorFilter}[vout]`);
+
+  args.push('-filter_complex', filterParts.join(';'));
+  args.push('-map', '[vout]');
+
+  if (audioAbsPath) {
+    const audioInputIdx = clips.length;
+    args.push(
+      '-map',
+      `${audioInputIdx}:a:0`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-shortest'
+    );
+  } else {
+    args.push('-an');
+  }
+
+  args.push(
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '20',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    outputAbsPath
+  );
+
+  return args;
+}
+
+async function statNonEmptyFile(filePath: string): Promise<number | null> {
+  try {
+    const st = await fs.stat(filePath);
+    if (!st.isFile() || st.size <= 0) return null;
+    return st.size;
+  } catch {
+    return null;
+  }
+}
+
+function getCandidateClipFileNames(
+  scene: FilmSceneBlockCard,
+  aspect: ValidMasterAspect
+): string[] {
+  const candidates: string[] = [];
+  const pushIfString = (val?: string) => {
+    if (typeof val === 'string' && val.trim()) {
+      candidates.push(val.trim());
+    }
+  };
+
+  // 1. Active take explicit file
+  if (scene.activeTakeId && Array.isArray(scene.takes)) {
+    const activeTake = scene.takes.find((t) => t.id === scene.activeTakeId);
+    if (activeTake?.videoFileName) {
+      pushIfString(activeTake.videoFileName);
+    }
+  }
+
+  // 2. Aspect-specific rendered clip file
+  if (aspect === '9:16') {
+    pushIfString(scene.renderedClipFile9x16);
+    pushIfString(scene.renderedClipFile16x9);
+  } else {
+    pushIfString(scene.renderedClipFile16x9);
+    pushIfString(scene.renderedClipFile9x16);
+  }
+
+  // 3. Deterministic disk conventions inside <dirname(active DB)>/media/<projectId>/
+  const padded = String(scene.beatNumber).padStart(2, '0');
+  const aspectTag = aspect === '9:16' ? '9x16' : '16x9';
+  candidates.push(
+    `beat-${padded}-${aspectTag}.mp4`,
+    `beat-${padded}-${aspectTag}.webm`,
+    `beat-${padded}.mp4`,
+    `beat-${padded}.webm`
+  );
+
+  return [...new Set(candidates)];
+}
+
+export async function resolveTimelineClipFiles(params: {
+  projectDir: string;
+  scenes: FilmSceneBlockCard[];
+  aspect: ValidMasterAspect;
+}): Promise<{
+  resolved: ResolvedStitchClipInput[];
+  missingBeats: number[];
+}> {
+  const resolved: ResolvedStitchClipInput[] = [];
+  const missingBeats: number[] = [];
+
+  for (const scene of params.scenes) {
+    const candidates = getCandidateClipFileNames(scene, params.aspect);
+    let foundPath: string | null = null;
+
+    for (const candidate of candidates) {
+      // Explicit user/scene filenames must pass strict path validation (fail closed on traversal)
+      const isExplicit =
+        candidate === scene.renderedClipFile16x9 ||
+        candidate === scene.renderedClipFile9x16 ||
+        scene.takes?.some((t) => t.videoFileName === candidate);
+
+      if (isExplicit) {
+        const safeName = assertSafeVideoFileName(candidate);
+        const abs = assertConfinedProjectPath(params.projectDir, safeName);
+        if ((await statNonEmptyFile(abs)) !== null) {
+          foundPath = abs;
+          break;
+        }
+      } else {
+        const safeName = assertSafeVideoFileName(candidate);
+        const abs = assertConfinedProjectPath(params.projectDir, safeName);
+        if ((await statNonEmptyFile(abs)) !== null) {
+          foundPath = abs;
+          break;
+        }
+      }
+    }
+
+    if (!foundPath) {
+      missingBeats.push(scene.beatNumber);
+    } else {
+      resolved.push({
+        beatNumber: scene.beatNumber,
+        title: scene.title,
+        absPath: foundPath,
+        durationSec: Math.max(1.0, scene.endSec - scene.startSec),
+      });
+    }
+  }
+
+  return { resolved, missingBeats };
+}
+
+async function runFfmpegSubprocess(params: {
+  ffmpegBin: string;
+  args: readonly string[];
+  timeoutMs: number;
+  spawnFn: FfmpegSpawnFn;
+}): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let stderrText = '';
+
+    let child: ChildProcess;
+    try {
+      child = params.spawnFn(params.ffmpegBin, params.args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        reject(
+          new FilmStitchError(
+            'Local FFmpeg is not installed or not found on PATH. Install FFmpeg to stitch full-song .mp4 masters.',
+            503
+          )
+        );
+        return;
+      }
+      reject(
+        new FilmStitchError(
+          `Failed to start FFmpeg: ${err instanceof Error ? err.message : String(err)}`,
+          500
+        )
+      );
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore kill error
+      }
+      reject(
+        new FilmStitchError(
+          `FFmpeg stitch timed out after ${Math.round(params.timeoutMs / 1000)}s.`,
+          504
+        )
+      );
+    }, params.timeoutMs);
+
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      if (stderrText.length < 2048) {
+        stderrText += chunk.toString();
+      }
+    });
+
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err.code === 'ENOENT') {
+        reject(
+          new FilmStitchError(
+            'Local FFmpeg is not installed or not found on PATH. Install FFmpeg to stitch full-song .mp4 masters.',
+            503
+          )
+        );
+        return;
+      }
+      reject(
+        new FilmStitchError(`FFmpeg process error: ${err.message}`, 500)
+      );
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const detail = stderrText.trim().slice(0, 400);
+      reject(
+        new FilmStitchError(
+          `FFmpeg failed with exit code ${code ?? 'unknown'}.${detail ? ` ${detail}` : ''}`,
+          500
+        )
+      );
+    });
+  });
+}
+
+export async function stitchFilmMasterMp4(params: {
+  dbPath: string;
+  projectId: string;
+  aspect: unknown;
+  scenes: FilmSceneBlockCard[];
+  colorLook?: string;
+  ffmpegBin?: string;
+  timeoutMs?: number;
+  spawnFn?: FfmpegSpawnFn;
+}): Promise<StitchedMasterReceipt> {
+  const safeProj = assertSafeProjectId(params.projectId);
+  const aspect = parseMasterAspect(params.aspect, 'aspect');
+
+  if (!Array.isArray(params.scenes) || params.scenes.length === 0) {
+    throw new FilmStitchError(
+      'Cannot stitch master video: timeline has no scenes.',
+      422
+    );
+  }
+
+  const colorLook = normalizeColorLook(params.colorLook);
+  const mediaRootDir = resolveProjectMediaRootDir(params.dbPath);
+  const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
+
+  const { resolved: clips, missingBeats } = await resolveTimelineClipFiles({
+    projectDir,
+    scenes: params.scenes,
+    aspect,
+  });
+
+  if (missingBeats.length > 0) {
+    const sample = missingBeats.slice(0, 6).join(', ');
+    const more =
+      missingBeats.length > 6 ? ` (+${missingBeats.length - 6} more)` : '';
+    throw new FilmStitchError(
+      `Cannot stitch ${aspect} master: ${missingBeats.length} of ${params.scenes.length} timeline clip${missingBeats.length === 1 ? ' is' : 's are'} missing a real rendered .mp4/.webm file on disk (Beats: ${sample}${more}). Render clips into ${projectDir} first — North Barn Studio never invents stub videos.`,
+      422,
+      { missingBeats }
+    );
+  }
+
+  // Locate real project master audio if present on disk
+  let audioAbsPath: string | null = null;
+  const manifest = await inspectProjectAudioManifest(safeProj, mediaRootDir);
+  if (manifest.masterTrack) {
+    const candidateAudio = assertConfinedProjectPath(
+      projectDir,
+      manifest.masterTrack.fileName
+    );
+    if ((await statNonEmptyFile(candidateAudio)) !== null) {
+      audioAbsPath = candidateAudio;
+    }
+  }
+
+  const masterFileName = getMasterFileNameForAspect(aspect);
+  const finalOutputPath = assertConfinedProjectPath(projectDir, masterFileName);
+  const tmpFileName = `${masterFileName}.${Date.now()}.${randomBytes(6).toString('hex')}.tmp.mp4`;
+  const tmpOutputPath = assertConfinedProjectPath(projectDir, tmpFileName);
+
+  const args = buildFfmpegStitchArgs({
+    clips,
+    aspect,
+    colorLook,
+    audioAbsPath,
+    outputAbsPath: tmpOutputPath,
+  });
+
+  const spawnFn: FfmpegSpawnFn =
+    params.spawnFn ??
+    ((cmd, a, opts) => spawn(cmd, a, opts));
+
+  try {
+    await runFfmpegSubprocess({
+      ffmpegBin: params.ffmpegBin ?? 'ffmpeg',
+      args,
+      timeoutMs: params.timeoutMs ?? DEFAULT_FFMPEG_TIMEOUT_MS,
+      spawnFn,
+    });
+
+    const outSize = await statNonEmptyFile(tmpOutputPath);
+    if (outSize === null) {
+      throw new FilmStitchError(
+        'FFmpeg exited without producing a non-empty .mp4 output file.',
+        500
+      );
+    }
+
+    await fs.rename(tmpOutputPath, finalOutputPath);
+
+    const totalDurationSec = Number(
+      clips.reduce((acc, c) => acc + c.durationSec, 0).toFixed(2)
+    );
+
+    return {
+      aspect,
+      fileName: masterFileName,
+      url: `/api/film/${encodeURIComponent(safeProj)}/master/${encodeURIComponent(masterFileName)}`,
+      sizeBytes: outSize,
+      durationSec: totalDurationSec,
+      colorLook,
+      clipCount: clips.length,
+      stitchedAtIso: new Date().toISOString(),
+    };
+  } catch (err) {
+    await fs.unlink(tmpOutputPath).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function resolveStitchedMasterFilePath(params: {
+  dbPath: string;
+  projectId: string;
+  fileName: string;
+}): Promise<{ absPath: string; sizeBytes: number; fileName: string } | null> {
+  const safeProj = assertSafeProjectId(params.projectId);
+  const safeFile = assertSafeMasterFileName(params.fileName);
+  const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
+  const absPath = assertConfinedProjectPath(projectDir, safeFile);
+  const sizeBytes = await statNonEmptyFile(absPath);
+  if (sizeBytes === null) return null;
+  return { absPath, sizeBytes, fileName: safeFile };
+}
+
+export async function inspectStitchedMasters(params: {
+  dbPath: string;
+  projectId: string;
+}): Promise<{
+  master16x9: StitchedMasterReceipt | null;
+  master9x16: StitchedMasterReceipt | null;
+}> {
+  const safeProj = assertSafeProjectId(params.projectId);
+  const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
+
+  const inspectOne = async (
+    aspect: ValidMasterAspect
+  ): Promise<StitchedMasterReceipt | null> => {
+    const fileName = getMasterFileNameForAspect(aspect);
+    const absPath = assertConfinedProjectPath(projectDir, fileName);
+    try {
+      const st = await fs.stat(absPath);
+      if (!st.isFile() || st.size <= 0) return null;
+      return {
+        aspect,
+        fileName,
+        url: `/api/film/${encodeURIComponent(safeProj)}/master/${encodeURIComponent(fileName)}`,
+        sizeBytes: st.size,
+        durationSec: 0,
+        colorLook: normalizeColorLook(),
+        clipCount: 0,
+        stitchedAtIso: st.mtime.toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const [master16x9, master9x16] = await Promise.all([
+    inspectOne('16:9'),
+    inspectOne('9:16'),
+  ]);
+
+  return { master16x9, master9x16 };
+}

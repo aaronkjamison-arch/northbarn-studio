@@ -163,11 +163,11 @@ test('studioValidators parses all canonical allowlists and throws DomainValidati
   for (const v of VALID_VACE_MOTION_PRESET_IDS) assert.equal(parseVaceMotionPresetId(v), v);
   for (const t of VALID_CLOUD_GPU_FOLDER_TYPES) assert.equal(parseCloudGpuFolderType(t), t);
 
-  // Beat numbers 1..12 succeed; missing, 0, 13, floats, and non-numbers fail closed
-  for (let beat = 1; beat <= 12; beat++) {
+  // Beat numbers 1..MAX_BEAT_NUMBER (including >12 split clips) succeed; missing, 0, >MAX, floats, and non-numbers fail closed
+  for (const beat of [1, 12, 13, 24, 96]) {
     assert.equal(parseBeatNumber(beat), beat);
   }
-  for (const badBeat of [undefined, null, 0, 13, -1, 1.5, '1', 'abc', Number.NaN, Number.POSITIVE_INFINITY]) {
+  for (const badBeat of [undefined, null, 0, 97, -1, 1.5, '1', 'abc', Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.throws(
       () => parseBeatNumber(badBeat),
       (err: unknown) =>
@@ -265,11 +265,11 @@ test('server.ts fails closed with HTTP 400 on invalid studioScope, beatNumber, C
       assert.match(body.error ?? '', /studioScope/i);
     }
 
-    // 2. POST /api/jarvis/critic-scene requires integer beatNumber in [1, 12]
+    // 2. POST /api/jarvis/critic-scene requires integer beatNumber in [1, MAX_BEAT_NUMBER]
     for (const badPayload of [
       { title: 'Missing beat' },
       { beatNumber: 0, title: 'Beat 0' },
-      { beatNumber: 13, title: 'Beat 13' },
+      { beatNumber: 97, title: 'Beat 97' },
       { beatNumber: 1.5, title: 'Float beat' },
       { beatNumber: '3', title: 'String beat' },
       { beatNumber: 'invalid', title: 'Non-numeric beat' },

@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  DEFAULT_FILM_COLOR_LOOK,
+  MIN_CLIP_DURATION_SEC,
+  VALID_FILM_COLOR_LOOKS,
+  applyAiTimelineEditOps,
+  buildAiTimelineEditProposal,
+  compileDirectionToAiEditOps,
+  createAiTimelineUndoSnapshot,
+  getBeatDurationSec,
+  normalizeContiguousBeatTimeline,
+  restoreAiTimelineUndoSnapshot,
+  type StemEnvelopeMap,
+} from './aiTimelineEditor';
+import {
+  createDefaultWhereStarlightFallsScenes,
+  type FilmSceneBlockCard,
+} from './northBarnStudioStore';
+
+function assertContiguousInvariant(
+  scenes: FilmSceneBlockCard[],
+  expectedDurationSec: number
+): void {
+  assert.ok(scenes.length > 0, 'Timeline must have at least 1 clip');
+  assert.equal(scenes[0]!.startSec, 0, 'First clip must start at 0s');
+  const expectedEnd = Math.round(expectedDurationSec * 100) / 100;
+  assert.equal(
+    scenes[scenes.length - 1]!.endSec,
+    expectedEnd,
+    `Last clip must end at ${expectedEnd}s`
+  );
+
+  for (let i = 0; i < scenes.length; i += 1) {
+    const sc = scenes[i]!;
+    assert.equal(sc.beatNumber, i + 1, 'beatNumber must be sequential 1..N');
+    const span = Math.round((sc.endSec - sc.startSec) * 100) / 100;
+    assert.ok(
+      span >= MIN_CLIP_DURATION_SEC - 0.001,
+      `Beat ${sc.beatNumber} duration ${span}s must be >= ${MIN_CLIP_DURATION_SEC}s`
+    );
+    if (i > 0) {
+      assert.equal(
+        sc.startSec,
+        scenes[i - 1]!.endSec,
+        `Zero gaps/overlaps between Beat ${i} and Beat ${i + 1}`
+      );
+    }
+  }
+}
+
+test('normalizeContiguousBeatTimeline enforces 0..durationSec contiguity across arbitrary song lengths and >12 clips', () => {
+  const base12 = createDefaultWhereStarlightFallsScenes();
+  const base16: FilmSceneBlockCard[] = [
+    ...base12,
+    ...base12.slice(0, 4).map((sc, idx) => ({
+      ...sc,
+      id: `${sc.id}-extra-${idx + 1}`,
+      beatNumber: 13 + idx,
+      title: `${sc.title} (Extra ${idx + 1})`,
+    })),
+  ];
+
+  for (const durationSec of [45, 93.4, 180, 265.5]) {
+    const normalized = normalizeContiguousBeatTimeline(base16, durationSec, 120, {
+      snapInteriorCuts: true,
+    });
+    assert.equal(normalized.length, 16);
+    assertContiguousInvariant(normalized, durationSec);
+
+    // At 120 BPM, beatSec = 0.5s — verify interior cuts snap to 0.5s beat boundaries
+    const beatSec = getBeatDurationSec(120);
+    for (let i = 0; i < normalized.length - 1; i += 1) {
+      const cut = normalized[i]!.endSec;
+      const distToBeat = Math.abs(cut / beatSec - Math.round(cut / beatSec));
+      assert.ok(
+        distToBeat < 0.02,
+        `Cut ${cut}s should align with 120 BPM beat grid (0.5s)`
+      );
+    }
+  }
+});
+
+test('pace_to_song_energy holds longer on low-energy intro and cuts faster on high-energy drum drop', () => {
+  const base = createDefaultWhereStarlightFallsScenes();
+  // Low energy first third, high drum energy middle third, gentle outro
+  const drums = Array.from({ length: 44 }, (_, i) =>
+    i < 14 ? 0.08 : i < 30 ? 0.96 : 0.2
+  );
+  const bass = Array.from({ length: 44 }, (_, i) =>
+    i < 14 ? 0.1 : i < 30 ? 0.9 : 0.25
+  );
+  const melodics = Array.from({ length: 44 }, () => 0.35);
+  const vocals = Array.from({ length: 44 }, () => 0.25);
+  const stemEnvelopes: StemEnvelopeMap = { drums, bass, melodics, vocals };
+
+  const res = applyAiTimelineEditOps({
+    scenes: base,
+    durationSec: 180,
+    bpm: 120,
+    stemEnvelopes,
+    ops: [{ op: 'pace_to_song_energy', intensity: 'punchy' }],
+  });
+
+  assertContiguousInvariant(res.scenes, 180);
+  assert.equal(res.appliedOps.length, 1);
+
+  const introSpan = res.scenes[0]!.endSec - res.scenes[0]!.startSec;
+  const dropSpan = res.scenes[5]!.endSec - res.scenes[5]!.startSec;
+  assert.ok(
+    introSpan > dropSpan * 1.4,
+    `Expected low-energy intro (${introSpan.toFixed(2)}s) to hold significantly longer than drum drop (${dropSpan.toFixed(2)}s)`
+  );
+});
+
+test('split_clip_at_beat, merge_adjacent_clips, nudge_cut_beats, select_clip_take, reorder_clips, and set_color_look maintain invariants', () => {
+  const base = createDefaultWhereStarlightFallsScenes();
+
+  // 1. Split twice to push >12 clips (12 -> 14 clips)
+  const splitRes = applyAiTimelineEditOps({
+    scenes: base,
+    durationSec: 180,
+    bpm: 120,
+    ops: [
+      { op: 'split_clip_at_beat', beatNumber: 1 },
+      { op: 'split_clip_at_beat', beatNumber: 5 },
+    ],
+  });
+  assert.equal(splitRes.scenes.length, 14);
+  assertContiguousInvariant(splitRes.scenes, 180);
+
+  // 2. Merge adjacent clips (14 -> 13 clips)
+  const mergeRes = applyAiTimelineEditOps({
+    scenes: splitRes.scenes,
+    durationSec: 180,
+    bpm: 120,
+    ops: [{ op: 'merge_adjacent_clips', beatNumber: 1 }],
+  });
+  assert.equal(mergeRes.scenes.length, 13);
+  assertContiguousInvariant(mergeRes.scenes, 180);
+
+  // 3. Nudge cut by +2 beats at 120 BPM (+1.0s)
+  const beforeCut = mergeRes.scenes[0]!.endSec;
+  const nudgeRes = applyAiTimelineEditOps({
+    scenes: mergeRes.scenes,
+    durationSec: 180,
+    bpm: 120,
+    ops: [{ op: 'nudge_cut_beats', beatNumber: 1, deltaBeats: 2 }],
+  });
+  assertContiguousInvariant(nudgeRes.scenes, 180);
+  assert.equal(nudgeRes.scenes[0]!.endSec, beforeCut + 1);
+
+  // 4. Select take 2 on clip 5 + reorder clip 3 to 1 + set color look
+  const movedTitle = nudgeRes.scenes[2]!.title;
+  const comboRes = applyAiTimelineEditOps({
+    scenes: nudgeRes.scenes,
+    durationSec: 180,
+    bpm: 120,
+    ops: [
+      { op: 'select_clip_take', beatNumber: 5, takeIndex: 2 },
+      { op: 'reorder_clips', fromBeatNumber: 3, toBeatNumber: 1 },
+      { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[1] },
+    ],
+  });
+  assertContiguousInvariant(comboRes.scenes, 180);
+  assert.equal(comboRes.scenes[0]!.title, movedTitle);
+  assert.equal(comboRes.colorLook, VALID_FILM_COLOR_LOOKS[1]);
+  const takeClip = comboRes.scenes.find((s) => s.activeTakeId === 'take-2');
+  assert.ok(takeClip, 'Selected take-2 must persist on clip');
+});
+
+test('plain-English direction compiler, Propose-then-Apply immutability, and 1-click Undo', () => {
+  const original = createDefaultWhereStarlightFallsScenes();
+  const originalSnapshotJson = JSON.stringify(original);
+
+  const opsDrum = compileDirectionToAiEditOps(
+    'Cut faster when the drums hit',
+    original
+  );
+  assert.equal(opsDrum[0]?.op, 'pace_to_song_energy');
+
+  const opsHold = compileDirectionToAiEditOps(
+    'Hold longer on the opening scene',
+    original
+  );
+  assert.equal(opsHold[0]?.op, 'nudge_cut_beats');
+  if (opsHold[0]?.op === 'nudge_cut_beats') {
+    assert.equal(opsHold[0].beatNumber, 1);
+    assert.ok(opsHold[0].deltaBeats > 0);
+  }
+
+  const opsTake = compileDirectionToAiEditOps(
+    'Use Take 2 on clip 5',
+    original
+  );
+  assert.deepEqual(opsTake[0], {
+    op: 'select_clip_take',
+    beatNumber: 5,
+    takeIndex: 2,
+  });
+
+  // Propose-then-Apply never mutates original input array
+  const proposal = buildAiTimelineEditProposal({
+    direction: 'Use Take 2 on clip 5 and hold longer on the opening scene',
+    scenes: original,
+    durationSec: 180,
+    bpm: 96,
+    currentColorLook: DEFAULT_FILM_COLOR_LOOK,
+  });
+  assert.equal(JSON.stringify(original), originalSnapshotJson);
+  assert.ok(proposal.cutsAdjustedCount >= 2);
+  assert.match(proposal.headline, /Pending AI Edit — \d+ cuts? adjusted/);
+  assertContiguousInvariant(proposal.afterScenes, 180);
+
+  // Undo restores exact pre-edit state
+  const undoSnap = createAiTimelineUndoSnapshot(
+    original,
+    DEFAULT_FILM_COLOR_LOOK,
+    proposal.direction
+  );
+  const restored = restoreAiTimelineUndoSnapshot(undoSnap);
+  assert.deepEqual(restored.scenes, original);
+  assert.equal(restored.colorLook, DEFAULT_FILM_COLOR_LOOK);
+});

@@ -1386,6 +1386,26 @@ export type Stage1SubStepId =
   | 'song_beats'
   | 'art_style';
 
+export interface FilmSceneTake {
+  id: string;
+  label: string;
+  videoFileName?: string;
+  videoUrl?: string;
+  aspect?: '16:9' | '9:16';
+  createdAtIso?: string;
+}
+
+export interface StitchedMasterReceipt {
+  aspect: '16:9' | '9:16';
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  durationSec: number;
+  colorLook: string;
+  clipCount: number;
+  stitchedAtIso: string;
+}
+
 export interface FilmSceneBlockCard {
   id: string;
   beatNumber: number;
@@ -1411,6 +1431,17 @@ export interface FilmSceneBlockCard {
   controlVideoFilename?: string;
   controlVideoDurationSec?: number;
   controlVideoFrameCount?: number;
+  start3DSnapUrl9x16?: string;
+  end3DSnapUrl9x16?: string;
+  aov3DSnapUrl9x16?: string;
+  controlVideoDataUrl9x16?: string;
+  controlVideoFilename9x16?: string;
+  controlVideoDurationSec9x16?: number;
+  controlVideoFrameCount9x16?: number;
+  takes?: FilmSceneTake[];
+  activeTakeId?: string;
+  renderedClipFile16x9?: string;
+  renderedClipFile9x16?: string;
 }
 
 export interface FilmSceneContinuityAudit {
@@ -1607,6 +1638,11 @@ export interface IsolatedStudioRoomState {
   // Film-specific look-dev & music sync state
   stage1SubStep: Stage1SubStepId;
   filmScenes: FilmSceneBlockCard[];
+  filmColorLook?: string;
+  stitchedMasters?: {
+    master16x9?: StitchedMasterReceipt | null;
+    master9x16?: StitchedMasterReceipt | null;
+  };
   pipelineTrack: 'track_1_narrative_3d' | 'track_2_pure_code_60fps';
   activeSceneKey: 'clearing' | 'lantern' | 'shoreline' | 'rimlight';
   aspectMask: '16:9' | '2.39:1';

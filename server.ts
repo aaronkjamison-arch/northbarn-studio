@@ -71,9 +71,21 @@ import {
   parseCloudGpuFolderType,
   parseCloudGpuSubfolder,
   parseCloudPipelineId,
+  parseMasterAspect,
   parseStudioScope,
   parseVaceMotionPresetId,
 } from './src/hub/studioValidators';
+import {
+  buildAiTimelineEditProposal,
+  type AiTimelineEditOp,
+  type StemEnvelopeMap,
+} from './src/hub/aiTimelineEditor';
+import {
+  FilmStitchError,
+  inspectStitchedMasters,
+  resolveStitchedMasterFilePath,
+  stitchFilmMasterMp4,
+} from './src/hub/filmMasterStitcher';
 import { randomBytes } from 'node:crypto';
 import {
   LocalAiError,
@@ -2416,6 +2428,248 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
     }
   );
+
+  // =========================================================================
+  // AI CREATIVE EDITOR (PROPOSE-THEN-APPLY, ZERO SILENT SQLITE WRITES)
+  // & LOCAL FFMPEG DUAL-MASTER (16:9 + 9:16) STITCHER + RANGE 206 STREAMING
+  // =========================================================================
+  app.post('/api/jarvis/edit-timeline', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        direction?: unknown;
+        scenes?: unknown;
+        durationSec?: unknown;
+        bpm?: unknown;
+        currentColorLook?: unknown;
+        stemEnvelopes?: unknown;
+        ops?: unknown;
+      };
+
+      if (!Array.isArray(body.scenes) || body.scenes.length === 0) {
+        res.status(400).json({
+          error: 'Timeline scenes array is required and must be non-empty.',
+        });
+        return;
+      }
+
+      const direction =
+        typeof body.direction === 'string' ? body.direction.trim().slice(0, 600) : '';
+      const rawOps = Array.isArray(body.ops)
+        ? (body.ops as AiTimelineEditOp[])
+        : undefined;
+
+      if (!direction && (!rawOps || rawOps.length === 0)) {
+        res.status(400).json({
+          error:
+            'Provide either a plain-English editing direction or explicit AI edit operations.',
+        });
+        return;
+      }
+
+      const durationSec =
+        typeof body.durationSec === 'number' &&
+        Number.isFinite(body.durationSec) &&
+        body.durationSec >= 1
+          ? body.durationSec
+          : 180;
+      const bpm =
+        typeof body.bpm === 'number' && Number.isFinite(body.bpm) && body.bpm > 0
+          ? body.bpm
+          : 96;
+
+      const stemEnvelopes =
+        body.stemEnvelopes &&
+        typeof body.stemEnvelopes === 'object' &&
+        !Array.isArray(body.stemEnvelopes)
+          ? (body.stemEnvelopes as StemEnvelopeMap)
+          : null;
+
+      const proposal = buildAiTimelineEditProposal({
+        direction,
+        scenes: body.scenes,
+        durationSec,
+        bpm,
+        currentColorLook:
+          typeof body.currentColorLook === 'string'
+            ? body.currentColorLook
+            : undefined,
+        stemEnvelopes,
+        ops: rawOps,
+      });
+
+      res.json({ ok: true, proposal });
+    } catch (err: unknown) {
+      const status =
+        err instanceof DomainValidationError ? err.statusCode : 500;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to build AI timeline edit proposal.';
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.get('/api/film/:projectId/masters', async (req, res) => {
+    try {
+      const masters = await inspectStitchedMasters({
+        dbPath: sqliteStore.dbPath,
+        projectId: req.params.projectId,
+      });
+      res.json({ ok: true, ...masters });
+    } catch (err: unknown) {
+      const status =
+        err instanceof FilmStitchError || err instanceof MediaValidationError
+          ? err.statusCode
+          : 500;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to inspect stitched master files.';
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/film/:projectId/stitch-master', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        aspect?: unknown;
+        scenes?: unknown;
+        colorLook?: unknown;
+      };
+      const aspect = parseMasterAspect(body.aspect, 'aspect');
+      if (!Array.isArray(body.scenes) || body.scenes.length === 0) {
+        res.status(422).json({
+          error: 'Cannot stitch master video: timeline has no scenes.',
+        });
+        return;
+      }
+
+      const master = await stitchFilmMasterMp4({
+        dbPath: sqliteStore.dbPath,
+        projectId: req.params.projectId,
+        aspect,
+        scenes: body.scenes,
+        colorLook:
+          typeof body.colorLook === 'string' ? body.colorLook : undefined,
+      });
+
+      res.json({ ok: true, master });
+    } catch (err: unknown) {
+      if (err instanceof DomainValidationError) {
+        res.status(err.statusCode).json(err.toHttpErrorBody());
+        return;
+      }
+      if (err instanceof FilmStitchError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          ...(err.missingBeats ? { missingBeats: err.missingBeats } : {}),
+        });
+        return;
+      }
+      if (err instanceof MediaValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const msg =
+        err instanceof Error ? err.message : 'Failed to stitch master video.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.get('/api/film/:projectId/master/:fileName', async (req, res) => {
+    try {
+      const resolved = await resolveStitchedMasterFilePath({
+        dbPath: sqliteStore.dbPath,
+        projectId: req.params.projectId,
+        fileName: req.params.fileName,
+      });
+      if (!resolved) {
+        res.status(404).json({
+          error: 'Stitched master video not found on disk.',
+        });
+        return;
+      }
+
+      const totalSize = resolved.sizeBytes;
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.query.download === '1' || req.query.download === 'true') {
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${resolved.fileName}"`
+        );
+      }
+
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        if (!match) {
+          res.status(416);
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          res.end();
+          return;
+        }
+        const startStr = match[1] ?? '';
+        const endStr = match[2] ?? '';
+        let start = startStr ? Number.parseInt(startStr, 10) : 0;
+        let end = endStr ? Number.parseInt(endStr, 10) : totalSize - 1;
+        if (!startStr && endStr) {
+          const suffixLen = Number.parseInt(endStr, 10);
+          start = Math.max(0, totalSize - suffixLen);
+          end = totalSize - 1;
+        }
+        if (
+          !Number.isFinite(start) ||
+          !Number.isFinite(end) ||
+          start < 0 ||
+          start >= totalSize ||
+          end < start
+        ) {
+          res.status(416);
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          res.end();
+          return;
+        }
+        end = Math.min(end, totalSize - 1);
+        const chunkSize = end - start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(chunkSize));
+        const stream = fs.createReadStream(resolved.absPath, { start, end });
+        stream.on('error', () => {
+          if (!res.headersSent) {
+            res.status(500).end();
+          } else {
+            res.end();
+          }
+        });
+        stream.pipe(res);
+        return;
+      }
+
+      res.setHeader('Content-Length', String(totalSize));
+      const stream = fs.createReadStream(resolved.absPath);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(500).end();
+        } else {
+          res.end();
+        }
+      });
+      stream.pipe(res);
+    } catch (err: unknown) {
+      const status =
+        err instanceof FilmStitchError || err instanceof MediaValidationError
+          ? err.statusCode
+          : 500;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to stream stitched master video.';
+      res.status(status).json({ error: msg });
+    }
+  });
 
   // =========================================================================
   // CONTINUITY VAULT IMAGES (real uploads on disk, PNG/JPEG/WEBP, max 10 MB)
