@@ -7,6 +7,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {
   POD_PINNED_REPOS,
   build48GbComfyWorkflow,
@@ -2161,9 +2163,14 @@ test('openPinnedCloudGpuStream resolves on headers, enforces SSRF/redirect/size/
     timeoutRes.cleanup();
 
     // 8. Peak arrayBuffers memory stays bounded while streaming 48 MiB
+    // Sweep dead socket ArrayBuffers deterministically across large-heap V8 hosts (e.g. Windows workstations)
+    v8.setFlagsFromString('--expose_gc');
+    const forceGc = vm.runInNewContext('gc') as () => void;
+    forceGc();
     const baselineArrayBuffers = process.memoryUsage().arrayBuffers;
     let peakDelta = 0;
     let totalStreamed = 0;
+    let bytesSinceGc = 0;
     const largeRes = await openPinnedCloudGpuStream(target, '/large-stream', {
       timeoutMs: 15000,
       maxResponseBytes: MAX_CLOUD_GPU_ARTIFACT_BYTES,
@@ -2172,12 +2179,20 @@ test('openPinnedCloudGpuStream resolves on headers, enforces SSRF/redirect/size/
     await new Promise<void>((resolve, reject) => {
       largeRes.stream.on('data', (chunk: Buffer) => {
         totalStreamed += chunk.byteLength;
-        const delta = process.memoryUsage().arrayBuffers - baselineArrayBuffers;
-        if (delta > peakDelta) peakDelta = delta;
+        bytesSinceGc += chunk.byteLength;
+        if (bytesSinceGc >= 4 * 1024 * 1024) {
+          forceGc();
+          bytesSinceGc = 0;
+          const delta = process.memoryUsage().arrayBuffers - baselineArrayBuffers;
+          if (delta > peakDelta) peakDelta = delta;
+        }
       });
       largeRes.stream.on('end', resolve);
       largeRes.stream.on('error', reject);
     });
+    forceGc();
+    const finalDelta = process.memoryUsage().arrayBuffers - baselineArrayBuffers;
+    if (finalDelta > peakDelta) peakDelta = finalDelta;
     largeRes.cleanup();
     assert.equal(totalStreamed, 48 * 1024 * 1024);
     assert.ok(
