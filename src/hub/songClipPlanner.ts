@@ -38,6 +38,14 @@ export interface BuildSongLengthFilmScenesOptions {
   projectTitle?: string;
   silentActingLocked?: boolean;
   existingScenes?: FilmSceneBlockCard[];
+  /**
+   * When true (default whenever `existingScenes` is passed), preserves existing
+   * custom `title`, `directorPrompt`, and `continuityLock` per beatNumber.
+   * Set to `false` when rebuilding clips to match a new song or updated story
+   * blueprint so every clip gets fresh beat-matched titles & prompts while
+   * still retaining any captured 3D snaps/control videos.
+   */
+  preserveExistingPrompts?: boolean;
 }
 
 export const SONG_CLIP_MIN_DURATION_SEC = 2.0;
@@ -384,6 +392,7 @@ export function buildSongLengthFilmScenes(
   const bpm = clampBpm(options.bpm);
   const pacingMode: SongClipPacingMode = options.pacingMode ?? 'auto_energy';
   const silentActingLocked = options.silentActingLocked ?? true;
+  const preserveExistingPrompts = options.preserveExistingPrompts ?? true;
   const projectTitle =
     options.projectTitle?.trim() || 'Untitled Music Video';
   const storyExcerpts = extractStoryExcerpts(options.storyOrConceptText);
@@ -435,21 +444,24 @@ export function buildSongLengthFilmScenes(
       `${actMeta.sectionName}: ${excerpt} ${preset.cameraMove}. ${silentClause}`
     );
 
-    const directorPrompt = existing?.directorPrompt?.trim()
-      ? silentActingLocked
-        ? sanitizeSilentActingText(existing.directorPrompt)
-        : existing.directorPrompt.trim()
-      : generatedPrompt;
+    const directorPrompt =
+      preserveExistingPrompts && existing?.directorPrompt?.trim()
+        ? silentActingLocked
+          ? sanitizeSilentActingText(existing.directorPrompt)
+          : existing.directorPrompt.trim()
+        : generatedPrompt;
 
-    const continuityLock = existing?.continuityLock?.trim()
-      ? existing.continuityLock.trim()
-      : `${projectTitle} · ${actMeta.actLabel} · Ruskin <= 84% · ${
-          silentActingLocked ? 'Silent Acting Locked' : 'Performance Open'
-        }`;
+    const continuityLock =
+      preserveExistingPrompts && existing?.continuityLock?.trim()
+        ? existing.continuityLock.trim()
+        : `${projectTitle} · ${actMeta.actLabel} · Ruskin <= 84% · ${
+            silentActingLocked ? 'Silent Acting Locked' : 'Performance Open'
+          }`;
 
-    const title = existing?.title?.trim()
-      ? existing.title.trim()
-      : `${actMeta.sectionName} #${beatNumber}`;
+    const title =
+      preserveExistingPrompts && existing?.title?.trim()
+        ? existing.title.trim()
+        : `${actMeta.sectionName} #${beatNumber}`;
 
     scenes.push({
       id: existing?.id || `scene_beat_${beatNumber}`,

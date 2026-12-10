@@ -2563,7 +2563,12 @@ export function updateFilmSceneBlock(
       const audit = evaluateFilmSceneContinuity(
         merged,
         filmRoom.teaMix.silentActingLocked,
-        { totalScenes }
+        {
+          totalScenes,
+          enforceCanonicalStarlightRules:
+            filmRoom.activeProjectId === 'prj_90f9526b6de8' &&
+            totalScenes === 12,
+        }
       );
       merged.criticScore = audit.score;
       merged.criticStatus = audit.passed ? 'unverified' : 'needs_fix';

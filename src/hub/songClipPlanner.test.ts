@@ -12,6 +12,9 @@ import {
 import {
   createDefaultWhereStarlightFallsScenes,
   evaluateFilmSceneContinuity,
+  createInitialNorthBarnMultiStudioState,
+  selectStudioProjectPreset,
+  updateFilmSceneBlock,
   type FilmSceneBlockCard,
 } from './northBarnStudioStore';
 import { MAX_BEAT_NUMBER } from './studioValidators';
@@ -208,6 +211,32 @@ test('buildSongLengthFilmScenes enforces Silent Acting Lock and preserves existi
       `Scene #${sc.beatNumber} violated Silent Acting Lock: ${sc.directorPrompt}`
     );
   }
+
+  // Rebuilding with preserveExistingPrompts: false generates fresh story-driven titles & prompts while retaining 3D snaps
+  const rebuiltFreshPrompts = buildSongLengthFilmScenes({
+    durationSec: 60,
+    bpm: 120,
+    silentActingLocked: true,
+    storyOrConceptText:
+      'A neon tram glides across rain-slicked cobbles at midnight.',
+    projectTitle: 'Midnight Tram',
+    existingScenes: existing,
+    preserveExistingPrompts: false,
+  });
+  assert.equal(rebuiltFreshPrompts[0].start3DSnapUrl, existing[0].start3DSnapUrl);
+  assert.equal(
+    rebuiltFreshPrompts[0].controlVideoDataUrl,
+    existing[0].controlVideoDataUrl
+  );
+  assert.ok(
+    rebuiltFreshPrompts[0].directorPrompt.includes('neon tram'),
+    `Expected regenerated directorPrompt to use new storyOrConceptText, got: ${rebuiltFreshPrompts[0].directorPrompt}`
+  );
+  assert.notEqual(
+    rebuiltFreshPrompts[0].title,
+    'Mirror-Pond Crystal Tear',
+    'Expected fresh section title when preserveExistingPrompts is false'
+  );
 });
 
 test('evaluateFilmSceneContinuity stays backward-compatible for 12-beat canon and skips Starlight rules on custom-length timelines', () => {
@@ -244,6 +273,22 @@ test('evaluateFilmSceneContinuity stays backward-compatible for 12-beat canon an
     { totalScenes: 36 }
   );
   assert.equal(customLipSync.passed, false);
+
+  // Non-Starlight project with 12 clips must NOT falsely enforce Mirror Pond torch ban on updateFilmSceneBlock
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const harmonicState = selectStudioProjectPreset(
+    baseState,
+    'film',
+    'prj_harmonic_frequencies_track2'
+  );
+  const updatedHarmonic = updateFilmSceneBlock(harmonicState, 12, {
+    directorPrompt:
+      'Wide tracking shot across a stone courtyard lit by warm flaming torches.',
+  });
+  const harmonicBeat12 = updatedHarmonic.studios.film.filmScenes.find(
+    (s) => s.beatNumber === 12
+  );
+  assert.notEqual(harmonicBeat12?.criticStatus, 'needs_fix');
 });
 
 test('App.tsx mounts <CharacterForgeModal in BOTH Hub (workspace === "hub") and legacy workbench branches', () => {
@@ -280,6 +325,10 @@ test('App.tsx mounts <CharacterForgeModal in BOTH Hub (workspace === "hub") and 
   assert.ok(
     matches.some((m) => m.index !== undefined && m.index > hubCloseIdx),
     'Expected <CharacterForgeModal inside the legacy workbench branch'
+  );
+  assert.ok(
+    appSource.includes('data.scenePatch.beatNumber <= MAX_BEAT_NUMBER'),
+    'Expected App.tsx Jarvis scenePatch guard to allow up to MAX_BEAT_NUMBER (96) clips'
   );
 });
 
@@ -324,5 +373,14 @@ test('FilmStudioWorkspace.tsx wires /api/cloud-gpu/submit and has zero min-h-[30
     undersizedMatches,
     null,
     `Found remaining < 44px min-h classes in FilmStudioWorkspace.tsx: ${undersizedMatches?.join(', ')}`
+  );
+  assert.ok(
+    workspaceSource.includes("'prj_90f9526b6de8'"),
+    'FilmStudioWorkspace.tsx must recognize canonical Where Starlight Falls project ID prj_90f9526b6de8 for Restore 12-Beat Preset'
+  );
+  assert.equal(
+    /<button\b[\s\S]{0,280}?className="[^"]*\bh-(?:8|9|10)\b/.test(workspaceSource),
+    false,
+    'FilmStudioWorkspace.tsx must not use h-8/h-9/h-10 (< 44px) on <button> elements'
   );
 });
