@@ -157,7 +157,7 @@ function normalizeDestinationLockKey(destPath: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-async function withDestinationWriteLock<T>(
+export async function withDestinationWriteLock<T>(
   destPath: string,
   fn: () => Promise<T>
 ): Promise<T> {
