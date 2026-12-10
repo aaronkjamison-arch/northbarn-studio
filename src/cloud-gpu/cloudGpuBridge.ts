@@ -568,6 +568,7 @@ export interface EndpointValidationResult {
   hostname?: string;
   isTrustedLoopbackComfy?: boolean;
   error?: string;
+  warning?: string;
 }
 
 const TRUSTED_SAME_POD_COMFY_ORIGINS = new Set([
@@ -603,12 +604,20 @@ export function validateCloudGpuEndpoint(
   try {
     parsed = new URL(candidate);
   } catch {
+    if (!rawUrl.trim() && configuredEnvUrl && configuredEnvUrl.trim()) {
+      return {
+        ok: false,
+        error:
+          'Configured server Cloud GPU endpoint URL (CLOUD_GPU_COMFY_URL / CLOUD_GPU_ENDPOINT_URL) is malformed. Include https:// and your pod proxy hostname.',
+      };
+    }
     return {
       ok: false,
       error: 'Invalid URL format. Include https:// and your pod proxy hostname.',
     };
   }
 
+  let envWarning: string | undefined;
   if (configuredEnvUrl && configuredEnvUrl.trim()) {
     try {
       const envParsed = new URL(configuredEnvUrl.trim());
@@ -625,7 +634,8 @@ export function validateCloudGpuEndpoint(
         };
       }
     } catch {
-      // Ignore malformed configuredEnvUrl; continue with strict HTTPS validation below.
+      envWarning =
+        'Configured server Cloud GPU endpoint URL (CLOUD_GPU_COMFY_URL / CLOUD_GPU_ENDPOINT_URL) is malformed and could not be parsed.';
     }
   }
 
@@ -633,6 +643,7 @@ export function validateCloudGpuEndpoint(
     return {
       ok: false,
       error: 'Cloud GPU endpoint must use https:// (RunPod proxy or Cloudflare tunnel).',
+      ...(envWarning ? { warning: envWarning } : {}),
     };
   }
 
@@ -710,6 +721,7 @@ export function validateCloudGpuEndpoint(
       ok: false,
       error:
         'Host must be an approved GPU cloud proxy (*.proxy.runpod.net, *.vast.ai, *.trycloudflare.com) or match CLOUD_GPU_COMFY_URL.',
+      ...(envWarning ? { warning: envWarning } : {}),
     };
   }
 
@@ -717,6 +729,7 @@ export function validateCloudGpuEndpoint(
     ok: true,
     normalizedOrigin: parsed.origin,
     hostname: host,
+    ...(envWarning ? { warning: envWarning } : {}),
   };
 }
 
@@ -1215,7 +1228,7 @@ export function build48GbComfyWorkflow(
       pipelineId: opts.pipelineId,
       clientId: 'loom3d-northbarn-48gb',
       vramProfile: 'northbarn-48gb-smart-swap',
-      torchCompileApplied: Boolean(opts.enableTorchCompile),
+      torchCompileApplied: false,
       outputNodeId: '14',
       promptGraph,
     };
@@ -1999,17 +2012,23 @@ if [ -z "\${COMFY_AUTH_TOKEN}" ]; then
 fi
 
 echo "==> Checking GPU memory floor (>= 44,000 MiB required for 14B BF16 + 4K pipelines)..."
-if command -v nvidia-smi >/dev/null 2>&1; then
-  VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d '[:space:]')"
-  GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1)"
-  echo "Detected GPU: \${GPU_NAME} (\${VRAM_MIB} MiB)"
+if ! command -v nvidia-smi >/dev/null 2>&1; then
+  echo "ERROR: nvidia-smi not found; refusing to boot without >= 44,000 MiB GPU VRAM verification." >&2
+  exit 1
+fi
 
-  if [ -n "\${VRAM_MIB}" ] && [ "\${VRAM_MIB}" -lt 44000 ]; then
-    echo "ERROR: Pod has only \${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)." >&2
-    exit 1
-  fi
-else
-  echo "WARNING: nvidia-smi not found; continuing without GPU VRAM verification." >&2
+VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)"
+GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+
+if [ -z "\${VRAM_MIB}" ] || [[ ! "\${VRAM_MIB}" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: Unable to read numeric GPU VRAM from nvidia-smi (got: '\${VRAM_MIB}'). Refusing to boot without >= 44,000 MiB GPU verification." >&2
+  exit 1
+fi
+
+echo "Detected GPU: \${GPU_NAME:-unknown} (\${VRAM_MIB} MiB)"
+if [ "\${VRAM_MIB}" -lt 44000 ]; then
+  echo "ERROR: Pod has only \${VRAM_MIB} MiB. Boot an A40 (48GB), L40S (48GB), or RTX 6000 Ada (48GB)." >&2
+  exit 1
 fi
 
 export WORKSPACE_DIR="\${WORKSPACE_DIR:-/workspace}"

@@ -407,6 +407,7 @@ export function CloudGpuDrawer({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
+  const [submitMessageIsError, setSubmitMessageIsError] = useState(false);
   const [activeJobs, setActiveJobs] = useState<ActiveCloudJob[]>([]);
   const activeJobsRef = useRef<ActiveCloudJob[]>(activeJobs);
   activeJobsRef.current = activeJobs;
@@ -707,6 +708,14 @@ export function CloudGpuDrawer({
       lastProbedOriginRef.current = probedOrigin;
       setTelemetry(data.telemetry);
       setProbeLatencyMs(data.latencyMs ?? null);
+      if (typeof data.warning === 'string' && data.warning.trim()) {
+        setPodError(data.warning);
+      } else if (!data.telemetry.connected) {
+        setPodError(
+          data.telemetry.tierSummary ||
+            'Pod VRAM unverified: ComfyUI /system_stats did not report a CUDA device with valid total VRAM.'
+        );
+      }
       if (typeof data.normalizedOrigin === 'string') {
         handleSaveEndpointInput(data.normalizedOrigin);
       }
@@ -744,6 +753,8 @@ export function CloudGpuDrawer({
       }
       if (typeof data.warning === 'string' && data.warning.trim()) {
         setPodError(data.warning);
+      } else if (data.ok === false) {
+        setPodError('VRAM freed, but post-free telemetry could not be verified.');
       }
     } catch {
       setPodError('Network error while calling ComfyUI /free.');
@@ -812,6 +823,7 @@ export function CloudGpuDrawer({
 
   const handleQueueOnPod = async () => {
     setSubmitMessage(null);
+    setSubmitMessageIsError(false);
     const check = validateCloudGpuEndpoint(
       effectiveEndpoint,
       serverDefaultUrl ?? undefined
@@ -845,9 +857,24 @@ export function CloudGpuDrawer({
           frameDataUrl: framePng ?? undefined,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => null)) as {
+        promptId?: string;
+        queueNumber?: number;
+        error?: string;
+      } | null;
       if (!res.ok) {
-        setSubmitMessage(data?.error || 'Failed to queue job on 48 GB pod.');
+        setSubmitMessageIsError(true);
+        setSubmitMessage(
+          data?.error ||
+            `Failed to queue job on 48 GB pod (HTTP ${res.status}).`
+        );
+        return;
+      }
+      if (!data || typeof data.promptId !== 'string' || !data.promptId) {
+        setSubmitMessageIsError(true);
+        setSubmitMessage(
+          'Pod returned an invalid submit response (missing promptId).'
+        );
         return;
       }
 
@@ -860,11 +887,17 @@ export function CloudGpuDrawer({
         artifacts: [],
       };
       setActiveJobs((prev) => [newJob, ...prev.slice(0, 7)]);
+      setSubmitMessageIsError(false);
       setSubmitMessage(
         `Queued #${data.queueNumber ?? 0} on pod (${String(data.promptId).slice(0, 8)}).`
       );
-    } catch {
-      setSubmitMessage('Network error while submitting job to 48 GB pod.');
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message ? err.message : 'network error';
+      setSubmitMessageIsError(true);
+      setSubmitMessage(
+        `Network error while submitting job to 48 GB pod: ${detail}`
+      );
     } finally {
       setSubmitting(false);
     }
@@ -876,6 +909,7 @@ export function CloudGpuDrawer({
   ) => {
     if (!effectiveEndpoint) return;
     setMountingFile(artifact.filename);
+    setSubmitMessageIsError(false);
     try {
       const res = await fetch('/api/cloud-gpu/download-output', {
         method: 'POST',
@@ -888,7 +922,24 @@ export function CloudGpuDrawer({
         }),
       });
       if (!res.ok) {
-        setSubmitMessage('Could not download finished artifact from pod.');
+        const rawBody = await res.text().catch(() => '');
+        let detail = '';
+        if (rawBody) {
+          try {
+            const parsed = JSON.parse(rawBody) as { error?: string };
+            if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+              detail = parsed.error.trim();
+            }
+          } catch {
+            detail = rawBody.trim().slice(0, 200);
+          }
+        }
+        setSubmitMessageIsError(true);
+        setSubmitMessage(
+          detail
+            ? `Download failed (HTTP ${res.status}): ${detail}`
+            : `Download failed (HTTP ${res.status}): Could not download finished artifact from pod.`
+        );
         return;
       }
       const blob = await res.blob();
@@ -897,14 +948,20 @@ export function CloudGpuDrawer({
           type: 'model/gltf-binary',
         });
         await onMountForgedGlb(file);
+        setSubmitMessageIsError(false);
         setSubmitMessage(
           `Mounted ${artifact.filename} into live 3D Sculpt, Cinema & Game Engine.`
         );
       } else {
         triggerDownloadBlob(blob, artifact.filename);
       }
-    } catch {
-      setSubmitMessage('Failed while pulling artifact from 48 GB pod.');
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message ? err.message : 'network error';
+      setSubmitMessageIsError(true);
+      setSubmitMessage(
+        `Failed while pulling artifact from 48 GB pod: ${detail}`
+      );
     } finally {
       setMountingFile(null);
     }
@@ -1188,40 +1245,102 @@ export function CloudGpuDrawer({
             </div>
 
             {/* Peak VRAM & Per-Shot Cost Readout */}
-            <div className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}>
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold whitespace-nowrap">
-                  48 GB Memory Budget
-                </span>
-                <span
-                  className={`font-mono-tabular text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                    isDarkTheme ? 'text-emerald-400' : 'text-emerald-700'
-                  }`}
-                >
-                  {estimate.pipeline.peakVramGb} / 48.0 GB · {estimate.headroomGb} GB free
-                </span>
-              </div>
-              <div
-                className={`h-2 w-full rounded-sm overflow-hidden ${
-                  isDarkTheme ? 'bg-slate-800' : 'bg-slate-200'
-                }`}
-              >
+            {(() => {
+              const isLiveVramVerified = Boolean(
+                telemetry?.connected && telemetry.vramTotalGiB > 0
+              );
+              const liveUsedGiB = isLiveVramVerified
+                ? Number(
+                    Math.max(
+                      0,
+                      (telemetry?.vramTotalGiB ?? 0) -
+                        (telemetry?.vramFreeGiB ?? 0)
+                    ).toFixed(1)
+                  )
+                : 0;
+              const liveUsedPct = isLiveVramVerified
+                ? Math.min(
+                    100,
+                    Math.max(
+                      0,
+                      Math.round(
+                        (liveUsedGiB / (telemetry?.vramTotalGiB ?? 1)) * 100
+                      )
+                    )
+                  )
+                : estimate.vramUtilizationPct;
+              const isUnder48Gb =
+                isLiveVramVerified &&
+                telemetry?.tierVerdict === 'under_48gb_warning';
+
+              return (
                 <div
-                  style={{ width: `${estimate.vramUtilizationPct}%` }}
-                  className={`h-full ${isDarkTheme ? 'bg-emerald-400' : 'bg-emerald-600'}`}
-                />
-              </div>
-              <div
-                className={`flex items-center justify-between text-[11px] font-mono-tabular ${mutedText}`}
-              >
-                <span>Est. run: ~{estimate.estimatedSeconds}s</span>
-                <span>·</span>
-                <span>Est. cost: ${estimate.estimatedCostUsd.toFixed(3)} / take</span>
-              </div>
-              <p className={`text-[11px] leading-snug ${mutedText}`}>
-                {estimate.pipeline.vramNote48Gb}
-              </p>
-            </div>
+                  data-testid="cloud-gpu-vram-budget-card"
+                  className={`p-3 rounded-lg border space-y-2 ${surfaceBg}`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold">
+                      {isLiveVramVerified
+                        ? '48 GB Memory Budget (Live Pod VRAM)'
+                        : '48 GB Memory Budget (Static Estimate)'}
+                    </span>
+                  </div>
+                  <div
+                    className={`h-2 w-full rounded-sm overflow-hidden ${
+                      isDarkTheme ? 'bg-slate-800' : 'bg-slate-200'
+                    }`}
+                  >
+                    <div
+                      data-testid="cloud-gpu-vram-budget-bar"
+                      style={{ width: `${liveUsedPct}%` }}
+                      className={`h-full ${
+                        isLiveVramVerified
+                          ? isUnder48Gb
+                            ? isDarkTheme
+                              ? 'bg-amber-400'
+                              : 'bg-amber-600'
+                            : isDarkTheme
+                              ? 'bg-emerald-400'
+                              : 'bg-emerald-600'
+                          : isDarkTheme
+                            ? 'bg-slate-500'
+                            : 'bg-slate-400'
+                      }`}
+                    />
+                  </div>
+                  <div
+                    data-testid="cloud-gpu-vram-budget-readout"
+                    className={`font-mono-tabular text-[11px] font-semibold ${
+                      isLiveVramVerified
+                        ? isUnder48Gb
+                          ? 'text-[var(--color-accent-amber-ink)]'
+                          : isDarkTheme
+                            ? 'text-emerald-400'
+                            : 'text-emerald-700'
+                        : mutedText
+                    }`}
+                  >
+                    {isLiveVramVerified
+                      ? `${liveUsedGiB} / ${telemetry?.vramTotalGiB} GiB · ${telemetry?.vramFreeGiB} GiB free`
+                      : `${estimate.pipeline.peakVramGb} / 48.0 GB · ${estimate.headroomGb} GB free`}
+                  </div>
+                  <div
+                    className={`flex items-center justify-between text-[11px] font-mono-tabular ${mutedText}`}
+                  >
+                    <span>Est. run: ~{estimate.estimatedSeconds}s</span>
+                    <span>·</span>
+                    <span>
+                      Est. cost: ${estimate.estimatedCostUsd.toFixed(3)} / take
+                    </span>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${mutedText}`}>
+                    {isLiveVramVerified
+                      ? `Live telemetry verified (${telemetry?.gpuName}) · ${estimate.pipeline.vramNote48Gb}`
+                      : 'Connect and probe a 48 GB pod to verify live VRAM.'}
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* Wan 2.2 TeaRideSampler Motion Lock (0.62 / 0.72 / 0.82) */}
             {pipelineId === 'wan22_vace_48gb' && (
@@ -1358,13 +1477,18 @@ export function CloudGpuDrawer({
               )}
 
               <StatusRegion
-                variant="status"
+                variant={submitMessageIsError ? 'alert' : 'status'}
                 className={!submitMessage ? '!m-0' : undefined}
               >
                 {submitMessage && (
                   <p
+                    data-testid="cloud-gpu-submit-message"
                     className={`text-[11px] font-mono-tabular leading-snug ${
-                      isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                      submitMessageIsError
+                        ? 'rounded-lg border p-2.5 bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
+                        : isDarkTheme
+                          ? 'text-sky-300'
+                          : 'text-sky-700'
                     }`}
                   >
                     {submitMessage}

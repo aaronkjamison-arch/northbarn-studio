@@ -320,13 +320,83 @@ G:id|trigger|subjectTag|targetTag|effect|amount|spawnArchetypeId
 - effect: DAMAGE | SCORE | HEAL | BOUNCE_IMPULSE | DESTROY_SUBJECT | DESTROY_TARGET | SPAWN_BURST | WIN_MATCH
 - spawnArchetypeId: archetypeId to drop on effect (e.g. pickup drop on ON_DESTROY enemy) or none`;
 
+class CloudGpuInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudGpuInputError';
+  }
+}
+
+function isUpstreamTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as {
+    name?: string;
+    code?: string;
+    message?: string;
+    cause?: unknown;
+  };
+  if (
+    e.name === 'TimeoutError' ||
+    e.name === 'AbortError' ||
+    e.code === 'ETIMEDOUT' ||
+    e.code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    e.code === 'UND_ERR_HEADERS_TIMEOUT' ||
+    e.code === 'UND_ERR_BODY_TIMEOUT'
+  ) {
+    return true;
+  }
+  if (typeof e.message === 'string' && /\btimed out\b|\btimeout\b/i.test(e.message)) {
+    return true;
+  }
+  return e.cause ? isUpstreamTimeoutError(e.cause) : false;
+}
+
+function sendCloudGpuRouteError(
+  res: express.Response,
+  err: unknown,
+  fallbackMessage: string
+): void {
+  if (res.headersSent) return;
+  if (err instanceof DomainValidationError) {
+    res.status(err.statusCode).json(err.toHttpErrorBody());
+    return;
+  }
+  if (err instanceof CloudGpuInputError) {
+    res.status(400).json({ error: err.message });
+    return;
+  }
+  if (err instanceof PinnedCloudGpuResponseTooLargeError) {
+    res.status(413).json({
+      error: 'Output artifact exceeds 120 MB proxy limit.',
+    });
+    return;
+  }
+  const msg =
+    err instanceof Error && err.message ? err.message : fallbackMessage;
+  const status = isUpstreamTimeoutError(err) ? 504 : 502;
+  res.status(status).json({ error: msg });
+}
+
 async function resolveSafeCloudGpuOrigin(
   rawUrl?: unknown
 ): Promise<ResolvedCloudGpuTarget> {
-  return resolveSafeCloudGpuOriginWithLookup(
-    rawUrl,
-    getConfiguredComfyUrl()
-  );
+  const configuredEnvUrl = getConfiguredComfyUrl();
+  const input = typeof rawUrl === 'string' ? rawUrl : '';
+  const check = validateCloudGpuEndpoint(input, configuredEnvUrl);
+  if (!check.ok || !check.normalizedOrigin || !check.hostname) {
+    throw new CloudGpuInputError(
+      check.error || 'Invalid Cloud GPU endpoint URL.'
+    );
+  }
+  try {
+    return await resolveSafeCloudGpuOriginWithLookup(rawUrl, configuredEnvUrl);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('blocked private or local network')) {
+      throw new CloudGpuInputError(msg);
+    }
+    throw err;
+  }
 }
 
 function buildCloudGpuHeaders(
@@ -841,7 +911,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       const origin = target.normalizedOrigin;
       const t0 = Date.now();
 
-      const [statsRes, queueRes] = await Promise.all([
+      const [statsResult, queueResult] = await Promise.allSettled([
         fetchPinnedCloudGpu(target, '/system_stats', {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
@@ -851,8 +921,13 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
           timeoutMs: 8000,
-        }).catch(() => null),
+        }),
       ]);
+
+      if (statsResult.status === 'rejected') {
+        throw statsResult.reason;
+      }
+      const statsRes = statsResult.value;
 
       if (!statsRes.ok) {
         res.status(502).json({
@@ -862,18 +937,34 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       }
 
       const statsJson = await statsRes.json();
-      const queueJson = queueRes && queueRes.ok ? await queueRes.json() : undefined;
+      let queueJson: unknown = undefined;
+      let warning: string | undefined;
+      if (queueResult.status === 'rejected') {
+        const qMsg =
+          queueResult.reason instanceof Error
+            ? queueResult.reason.message
+            : 'network error';
+        warning = `ComfyUI /queue check failed (${qMsg}); queue depth could not be verified.`;
+      } else if (!queueResult.value.ok) {
+        warning = `ComfyUI /queue returned HTTP ${queueResult.value.status}; queue depth could not be verified.`;
+      } else {
+        try {
+          queueJson = await queueResult.value.json();
+        } catch {
+          warning =
+            'ComfyUI /queue returned non-JSON payload; queue depth could not be verified.';
+        }
+      }
       const telemetry = parseComfySystemStats(statsJson, queueJson);
 
       res.json({
         normalizedOrigin: origin,
         latencyMs: Date.now() - t0,
         telemetry,
+        ...(warning ? { warning } : {}),
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to reach 48 GB Cloud GPU pod.';
-      res.status(400).json({ error: msg });
+      sendCloudGpuRouteError(res, err, 'Unable to reach 48 GB Cloud GPU pod.');
     }
   });
 
@@ -932,15 +1023,18 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         }`;
       }
 
+      const verified = Boolean(telemetry?.connected) && !warning;
       res.json({
-        ok: true,
+        ok: verified,
         telemetry,
         ...(warning ? { warning } : {}),
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to release cached VRAM on pod.';
-      res.status(400).json({ error: msg });
+      sendCloudGpuRouteError(
+        res,
+        err,
+        'Failed to release cached VRAM on pod.'
+      );
     }
   });
 
@@ -1163,7 +1257,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           uploadedImageName,
           ...(uploadedControlVideoName ? { uploadedControlVideoName } : {}),
           vramProfile: plan.vramProfile,
-          torchCompileApplied: Boolean(enableTorchCompile),
+          torchCompileApplied: plan.segments.some(
+            (s) => s.workflow.torchCompileApplied
+          ),
           schemaVersion: plan.schemaVersion,
           segments: plan.segments.map((s) => ({
             segmentIndex: s.segmentIndex,
@@ -1226,13 +1322,11 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         torchCompileApplied: bundle.torchCompileApplied,
       });
     } catch (err: unknown) {
-      if (err instanceof DomainValidationError) {
-        res.status(err.statusCode).json(err.toHttpErrorBody());
-        return;
-      }
-      const msg =
-        err instanceof Error ? err.message : 'Failed to queue job on 48 GB Cloud GPU.';
-      res.status(400).json({ error: msg });
+      sendCloudGpuRouteError(
+        res,
+        err,
+        'Failed to queue job on 48 GB Cloud GPU.'
+      );
     }
   });
 
@@ -1271,22 +1365,54 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
           timeoutMs: 8000,
-        }).catch(() => null);
+        });
 
-        let queuePosition = 'queued';
-        if (queueRes && queueRes.ok) {
-          const q = (await queueRes.json()) as {
-            queue_running?: unknown[];
-            queue_pending?: unknown[];
-          };
-          const runningHit = (q.queue_running ?? []).some(
-            (row) => Array.isArray(row) && row[1] === promptId
-          );
-          if (runningHit) queuePosition = 'running';
+        if (!queueRes.ok) {
+          res.status(502).json({
+            error: `ComfyUI /queue returned HTTP ${queueRes.status}.`,
+          });
+          return;
         }
+
+        const qRaw = await queueRes.json();
+        if (!qRaw || typeof qRaw !== 'object' || Array.isArray(qRaw)) {
+          res.status(502).json({
+            error: 'ComfyUI /queue returned an invalid payload.',
+          });
+          return;
+        }
+        const q = qRaw as {
+          queue_running?: unknown[];
+          queue_pending?: unknown[];
+        };
+        const runningHit =
+          Array.isArray(q.queue_running) &&
+          q.queue_running.some((row) => Array.isArray(row) && row[1] === promptId);
+        if (runningHit) {
+          res.json({
+            promptId,
+            state: 'running',
+            artifacts: [],
+          });
+          return;
+        }
+
+        const pendingHit =
+          Array.isArray(q.queue_pending) &&
+          q.queue_pending.some((row) => Array.isArray(row) && row[1] === promptId);
+        if (pendingHit) {
+          res.json({
+            promptId,
+            state: 'queued',
+            artifacts: [],
+          });
+          return;
+        }
+
         res.json({
           promptId,
-          state: queuePosition,
+          state: 'error',
+          error: `Job ${promptId} was not found in ComfyUI /history or /queue (pod may have restarted or dropped the job). Re-submit the render to recover.`,
           artifacts: [],
         });
         return;
@@ -1313,9 +1439,11 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         artifacts,
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to poll 48 GB Cloud GPU job status.';
-      res.status(400).json({ error: msg });
+      sendCloudGpuRouteError(
+        res,
+        err,
+        'Failed to poll 48 GB Cloud GPU job status.'
+      );
     }
   });
 
@@ -1537,14 +1665,11 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         viewRes.cleanup();
       }
     } catch (err: unknown) {
-      if (res.headersSent) return;
-      if (err instanceof DomainValidationError) {
-        res.status(err.statusCode).json(err.toHttpErrorBody());
-        return;
-      }
-      const msg =
-        err instanceof Error ? err.message : 'Failed to fetch output artifact from pod.';
-      res.status(400).json({ error: msg });
+      sendCloudGpuRouteError(
+        res,
+        err,
+        'Failed to fetch output artifact from pod.'
+      );
     }
   });
 
