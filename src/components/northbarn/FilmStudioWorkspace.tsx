@@ -252,12 +252,14 @@ function FilmWaveformScrubber({
   audioIsLoading,
   waveformBars64,
   displayDurationSec,
+  onPreviewPlayhead = setPlayheadSec,
   onJumpPlayhead,
 }: {
   audioCanPlay: boolean;
   audioIsLoading: boolean;
   waveformBars64: number[];
   displayDurationSec: number;
+  onPreviewPlayhead?: (sec: number) => void;
   onJumpPlayhead: (sec: number) => void;
 }) {
   const playheadSec = useFilmPlayheadSec();
@@ -266,10 +268,11 @@ function FilmWaveformScrubber({
       <WaveformScrubberSlider
         bars={waveformBars64}
         min={0}
-        max={Math.max(1, Math.round(displayDurationSec))}
-        step={1}
-        value={Math.round(playheadSec)}
-        onChange={onJumpPlayhead}
+        max={Math.max(0.1, Number(displayDurationSec.toFixed(1)))}
+        step={0.1}
+        value={playheadSec}
+        onChange={(sec) => onPreviewPlayhead(sec)}
+        onCommit={onJumpPlayhead}
         ariaLabel="Song Beat Waveform Scrubber"
         formatValueText={(sec, maxSec) =>
           `${formatTimecode(sec)} of ${formatTimecode(maxSec)}`
@@ -2153,6 +2156,7 @@ export function FilmStudioWorkspace({
                     audioIsLoading={audioIsLoading}
                     waveformBars64={audioSnap.waveformBars64}
                     displayDurationSec={displayDurationSec}
+                    onPreviewPlayhead={setPlayheadSec}
                     onJumpPlayhead={handleJumpPlayhead}
                   />
                 </div>
@@ -2859,16 +2863,15 @@ export function FilmStudioWorkspace({
                         />
                         <CompactPillButton
                           onClick={() => onTogglePinVaultEntity(ent.id)}
-                          aria-label={`${
-                            ent.pinnedToWorldBible ? 'Unpin' : 'Pin'
-                          } ${ent.name} (${ent.angleLabel})`}
+                          aria-pressed={ent.pinnedToWorldBible}
+                          aria-label={`Pin ${ent.name} (${ent.angleLabel})`}
                           className={`absolute top-2 right-2 rounded text-[10px] font-bold border ${
                             ent.pinnedToWorldBible
                               ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                               : 'bg-[#09090B]/85 border-[#252530] text-[#F4F4F5]'
                           }`}
                         >
-                          {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
+                          {ent.pinnedToWorldBible ? 'Pin ✓' : 'Pin'}
                         </CompactPillButton>
                       </div>
 

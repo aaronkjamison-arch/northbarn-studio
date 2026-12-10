@@ -194,12 +194,12 @@
   border-top: 1px solid var(--border-divider);
 }
 
-/* Custom precision range slider (24x24px WCAG 2.2 SC 2.5.8 target parity) */
+/* Custom precision range slider (44px hit target per DESIGN.md §3.1, 24x24px visual thumb) */
 input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
-  min-height: 24px;
-  height: 24px;
+  min-height: 44px;
+  height: 44px;
   background: transparent;
   cursor: pointer;
 }
@@ -250,12 +250,12 @@ input[type='range'].studio-slider::-moz-range-thumb:hover {
 }
 
 input[type='range'].studio-slider:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--color-accent-sky);
   outline-offset: 2px;
 }
 
 input[type='range'].studio-slider:focus-visible::-moz-range-thumb {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--color-accent-sky);
   outline-offset: 2px;
 }
 

@@ -548,7 +548,7 @@ export function StudioDock({
 
                 {referenceImage ? (
                   <div
-                    className={`flex items-center gap-1.5 h-9 pl-1 pr-2 rounded-lg border shrink-0 ${subtleSurface}`}
+                    className={`flex items-center gap-1.5 min-h-[44px] pl-1 pr-2 rounded-lg border shrink-0 ${subtleSurface}`}
                   >
                     <img
                       src={referenceImage.previewUrl}
@@ -951,14 +951,15 @@ export function StudioDock({
 
                 {/* Radial C_n Symmetry & Golden-Angle Fractal Branching */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className={`text-xs ${mutedText}`}>Radial Fold:</span>
                     <div
-                      className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                      className={`flex flex-wrap items-center p-0.5 rounded-lg border ${subtleSurface}`}
                     >
                       {RADIAL_OPTIONS.map((n) => (
                         <CompactPillButton
                           key={n}
+                          aria-pressed={modulators.radialSymmetry === n}
                           onClick={() =>
                             onChangeModulators({ ...modulators, radialSymmetry: n })
                           }
@@ -976,14 +977,15 @@ export function StudioDock({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className={`text-xs ${mutedText}`}>Phyllotaxis:</span>
                     <div
-                      className={`flex items-center p-0.5 rounded-lg border ${subtleSurface}`}
+                      className={`flex flex-wrap items-center p-0.5 rounded-lg border ${subtleSurface}`}
                     >
                       {[0, 1, 2].map((d) => (
                         <CompactPillButton
                           key={d}
+                          aria-pressed={modulators.fractalDepth === d}
                           onClick={() =>
                             onChangeModulators({ ...modulators, fractalDepth: d })
                           }
@@ -1117,7 +1119,7 @@ export function StudioDock({
                   {/* Active part & node controls */}
                   <div className="flex flex-col gap-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-semibold">{activePart.name}</span>
                         <CompactPillButton
                           onClick={() =>
@@ -1137,6 +1139,7 @@ export function StudioDock({
                           {activePart.booleanOp === 'subtract' ? 'Carve Cut (−)' : 'Solid (+)'}
                         </CompactPillButton>
                         <CompactPillButton
+                          aria-pressed={activePart.mirrorX}
                           onClick={() =>
                             updateActivePart((p) => ({ ...p, mirrorX: !p.mirrorX }))
                           }
@@ -1223,6 +1226,7 @@ export function StudioDock({
                           {activePart.nodes.map((node, ni) => (
                             <CompactPillButton
                               key={node.id}
+                              aria-pressed={selectedNodeIdx === ni}
                               onClick={() => onSelectNodeIdx(ni)}
                               className={`text-xs font-mono-tabular rounded border ${
                                 selectedNodeIdx === ni
@@ -1243,7 +1247,7 @@ export function StudioDock({
                                 return p;
                               })
                             }
-                            className={`ml-auto min-h-6 text-xs px-2 py-0.5 rounded border cursor-pointer ${subtleSurface}`}
+                            className={`ml-auto min-h-[44px] text-xs px-2 py-0.5 rounded border cursor-pointer ${subtleSurface}`}
                           >
                             {PROFILES.map((pr) => (
                               <option key={pr} value={pr}>

@@ -228,13 +228,14 @@ export function FilmDirectorPanel({
     <div className="flex flex-col gap-3.5" data-testid="film-director-panel">
       {/* 1. Template Switcher + Master Film Timeline Transport */}
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Film className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span className="text-xs font-semibold truncate">{project.title}</span>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-1">
             <CompactPillButton
+              aria-pressed={project.templateId === 'ai_pop_music_video'}
               onClick={() => {
                 const next = createDefaultMusicVideoFilmProject();
                 onChangeProject(next);
@@ -249,6 +250,7 @@ export function FilmDirectorPanel({
               Music Video
             </CompactPillButton>
             <CompactPillButton
+              aria-pressed={project.templateId === 'narrative_dialogue'}
               onClick={() => {
                 const next = createDialogueSceneFilmProject();
                 onChangeProject(next);
@@ -312,15 +314,13 @@ export function FilmDirectorPanel({
               })
             }
             aria-pressed={project.vocalGuideAudio}
-            aria-label={
-              project.vocalGuideAudio
-                ? 'Mute synthesized vocal formant and beat audio guide'
-                : 'Enable synthesized vocal formant and beat audio guide'
-            }
+            aria-label="Synthesized vocal formant and beat audio guide"
             title="Toggle synthesized vocal formant & beat audio guide"
             className={`p-1.5 rounded-lg border ${
               project.vocalGuideAudio
-                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                ? isDarkSky
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  : 'bg-emerald-500/15 border-emerald-600 text-emerald-800'
                 : subtleSurface
             }`}
           >
@@ -381,7 +381,9 @@ export function FilmDirectorPanel({
               <IconButton
                 onClick={() => handleDeleteScene(activeScene.id)}
                 aria-label="Delete active scene"
-                className={`rounded-md border text-rose-400 ${subtleSurface}`}
+                className={`rounded-md border ${
+                  isDarkSky ? 'text-rose-400' : 'text-rose-700'
+                } ${subtleSurface}`}
                 title="Delete current scene"
               >
                 <Trash2 className="w-3 h-3" />
@@ -529,7 +531,7 @@ export function FilmDirectorPanel({
 
       {/* 3. Character Movements, Waypoints, Singing & Talking Lip-Sync */}
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Mic className="w-3.5 h-3.5 text-amber-400" />
             <span className="text-xs font-semibold">
@@ -539,7 +541,11 @@ export function FilmDirectorPanel({
           {onOpenCharacterForge && (
             <CompactPillButton
               onClick={() => onOpenCharacterForge(selectedActorDir.markId)}
-              className="rounded-md bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[10px] font-semibold hover:bg-amber-400/25"
+              className={`rounded-md border text-[10px] font-semibold ${
+                isDarkSky
+                  ? 'bg-amber-400/15 border-amber-400/50 text-amber-300 hover:bg-amber-400/25'
+                  : 'bg-amber-500/15 border-amber-600/60 text-amber-900 hover:bg-amber-500/25'
+              }`}
             >
               Forge Rigged .GLB
             </CompactPillButton>
@@ -853,15 +859,16 @@ export function FilmDirectorPanel({
 
         {/* Vocal Performance & Phoneme-to-Viseme Lip-Sync Script */}
         <div className={`p-2.5 rounded-lg border flex flex-col gap-2 ${subtleSurface}`}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold flex items-center gap-1">
               <UserCheck className="w-3 h-3 text-sky-400" />
               Lip-Sync Voice Mode
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {(['silent', 'talking', 'singing'] as FilmVocalMode[]).map((vm) => (
                 <CompactPillButton
                   key={vm}
+                  aria-pressed={selectedActorDir.vocalMode === vm}
                   onClick={() => updateSelectedActor({ vocalMode: vm })}
                   className={`rounded text-[10px] font-medium capitalize ${
                     selectedActorDir.vocalMode === vm
