@@ -4,7 +4,15 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
+import {
+  approveStudioStage,
+  autoFinishStudioStages,
+  canApproveAppStage7,
+  createInitialNorthBarnMultiStudioState,
+  isStudioStageUnlocked,
+  reconcileAppStudioRoomState,
+  selectStudioProjectPreset,
+} from '../../hub/northBarnStudioStore';
 import {
   ContinuityImageRejectedError,
   validateContinuityImageUrl,
@@ -449,11 +457,23 @@ test('Stage 2 SVG Vector Forge rasterizes to a 120x120 PNG accepted by validateC
   );
 });
 
-test('App Stage 1 CTA contrast badge color matches WCAG grade (green AAA/AA, amber AA Large, red Fail)', () => {
-  assert.equal(getWcagGradeTextColorClass('AAA'), 'text-[#34D399]');
-  assert.equal(getWcagGradeTextColorClass('AA'), 'text-[#34D399]');
-  assert.equal(getWcagGradeTextColorClass('AA Large'), 'text-[#F59E0B]');
-  assert.equal(getWcagGradeTextColorClass('Fail'), 'text-[#F87171]');
+test('App Stage 1 CTA contrast badge color uses Dual-Theme semantic status ink classes (AAA/AA, AA Large, Fail)', () => {
+  assert.equal(
+    getWcagGradeTextColorClass('AAA'),
+    'text-[var(--color-status-ok-ink)]'
+  );
+  assert.equal(
+    getWcagGradeTextColorClass('AA'),
+    'text-[var(--color-status-ok-ink)]'
+  );
+  assert.equal(
+    getWcagGradeTextColorClass('AA Large'),
+    'text-[var(--color-accent-amber-ink)]'
+  );
+  assert.equal(
+    getWcagGradeTextColorClass('Fail'),
+    'text-[var(--color-status-danger-ink)]'
+  );
 
   const initialState = createInitialNorthBarnMultiStudioState();
   const baseHandlers = {
@@ -482,21 +502,21 @@ test('App Stage 1 CTA contrast badge color matches WCAG grade (green AAA/AA, amb
   };
 
   const aaaBadge = renderStage1Badge('#F59E0B');
-  assert.ok(aaaBadge.includes('text-[#34D399]'));
+  assert.ok(aaaBadge.includes('text-[var(--color-status-ok-ink)]'));
   assert.ok(aaaBadge.includes('AAA'));
 
   // #666666 on #09090B is 3.45:1 -> AA Large
   assert.equal(computeAppThemeContrastAudit('#666666').accentCtaButton.grade, 'AA Large');
   const aaLargeBadge = renderStage1Badge('#666666');
-  assert.ok(aaLargeBadge.includes('text-[#F59E0B]'));
-  assert.ok(!aaLargeBadge.includes('text-[#34D399]'));
+  assert.ok(aaLargeBadge.includes('text-[var(--color-accent-amber-ink)]'));
+  assert.ok(!aaLargeBadge.includes('text-[var(--color-status-ok-ink)]'));
   assert.ok(aaLargeBadge.includes('AA Large'));
 
   // #1E1B4B on #09090B -> Fail
   assert.equal(computeAppThemeContrastAudit('#1E1B4B').accentCtaButton.grade, 'Fail');
   const failBadge = renderStage1Badge('#1E1B4B');
-  assert.ok(failBadge.includes('text-[#F87171]'));
-  assert.ok(!failBadge.includes('text-[#34D399]'));
+  assert.ok(failBadge.includes('text-[var(--color-status-danger-ink)]'));
+  assert.ok(!failBadge.includes('text-[var(--color-status-ok-ink)]'));
   assert.ok(failBadge.includes('Fail'));
 });
 
@@ -745,16 +765,16 @@ test('Stage 2 renders honest No image yet placeholder plus accessible >=44px Pin
   assert.ok(stage2Markup.includes('data-vault-image-state="empty"'));
   assert.ok(stage2Markup.includes('No image yet'));
 
-  // Pinned card controls
+  // Pinned card controls (state-invariant aria-label + visible Pin ✓ satisfying WCAG 2.5.3)
   const pinnedBtn = stage2Markup.match(
     /<button[^>]*data-testid="app-vault-pin-vault_nb_crest"[^>]*>[\s\S]*?<\/button>/
   );
   assert.ok(pinnedBtn, 'expected Pin toggle button on vault_nb_crest');
   assert.ok(pinnedBtn[0].includes('aria-pressed="true"'));
-  assert.ok(pinnedBtn[0].includes('aria-label="Unpin Port Clock &amp; North Barn Layered SVG Kit"'));
+  assert.ok(pinnedBtn[0].includes('aria-label="Pin Port Clock &amp; North Barn Layered SVG Kit"'));
   assert.ok(pinnedBtn[0].includes('min-h-[44px] min-w-[44px]'));
   assert.ok(pinnedBtn[0].includes('focus-visible:outline-2'));
-  assert.ok(pinnedBtn[0].includes('>Pinned<'));
+  assert.ok(pinnedBtn[0].includes('>Pin ✓<'));
 
   // Unpinned card controls
   const unpinnedBtn = stage2Markup.match(
@@ -788,4 +808,221 @@ test('Stage 2 renders honest No image yet placeholder plus accessible >=44px Pin
     appTsxSource.includes("handleTogglePinVaultEntity('app', id)"),
     'src/App.tsx must wire onTogglePinVaultEntity to handleTogglePinVaultEntity(\'app\', id)'
   );
+});
+
+test('Unrounded WCAG 4.5:1 threshold and #141923 Dark Card contrast check catch borderline failing accents while passing curated presets', () => {
+  // #0A82A5 vs #09090B has unrounded contrast ~4.49946:1 (< 4.5), even though .toFixed(2) rounds to "4.50"
+  const borderlineAudit = computeAppThemeContrastAudit('#0A82A5');
+  assert.equal(borderlineAudit.accentCtaButton.ratio.toFixed(2), '4.50');
+  assert.equal(
+    borderlineAudit.accentCtaButton.passesAa,
+    false,
+    'unrounded 4.499:1 ratio must NOT falsely pass 4.5:1 AA threshold via .toFixed(2) rounding'
+  );
+  assert.equal(borderlineAudit.accentCtaButton.grade, 'AA Large');
+  assert.ok(
+    getRequiredContrastFailures(borderlineAudit).some(
+      (f) => f.id === 'accent-cta'
+    ),
+    'expected #0A82A5 to trigger required accent-cta failure'
+  );
+
+  // #7E7E7E passes CTA (#09090B -> 4.90:1) and Obsidian Dark (#0B0E14 -> 4.79:1)
+  // but fails exported Dark Card surface (#141923 -> 4.35:1)
+  const darkCardEdgeAudit = computeAppThemeContrastAudit('#7E7E7E');
+  assert.equal(darkCardEdgeAudit.accentCtaButton.passesAa, true);
+  assert.equal(darkCardEdgeAudit.accentOnDark.passesAa, true);
+  assert.equal(darkCardEdgeAudit.accentOnDarkSurface.passesAa, false);
+  const darkCardFailures = getRequiredContrastFailures(darkCardEdgeAudit);
+  assert.equal(darkCardFailures.length, 1);
+  assert.equal(darkCardFailures[0].id, 'accent-dark-surface');
+  assert.ok(darkCardFailures[0].label.includes('#141923'));
+
+  // All three curated App Studio accents pass >= 8.1:1 on #141923 with 0 required failures
+  for (const curatedHex of ['#F59E0B', '#38BDF8', '#2DD4BF']) {
+    const audit = computeAppThemeContrastAudit(curatedHex);
+    assert.ok(
+      audit.accentOnDarkSurface.ratio >= 8.1,
+      `expected ${curatedHex} on #141923 >= 8.1:1, got ${audit.accentOnDarkSurface.ratio}`
+    );
+    assert.equal(
+      getRequiredContrastFailures(audit).length,
+      0,
+      `expected 0 required contrast failures for curated accent ${curatedHex}`
+    );
+  }
+});
+
+test('Store-level App Stage 7 contrast gate blocks sign-off on failing accents, revokes post-sign-off edits to 6, and caps Auto-Finish honestly', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+
+  // Unlock up to Stage 7 (highestApprovedStage: 6, activeStage: 7)
+  let stateAtStage7 = {
+    ...initial,
+    studios: {
+      ...initial.studios,
+      app: {
+        ...initial.studios.app,
+        activeStage: 7,
+        highestApprovedStage: 6,
+        appAccentHex: '#1E1B4B',
+      },
+    },
+  };
+  assert.equal(canApproveAppStage7(stateAtStage7.studios.app), false);
+
+  // approveStudioStage blocks Stage 7 when contrast fails
+  const blockedApprove = approveStudioStage(stateAtStage7, 'app', 7);
+  assert.equal(blockedApprove, stateAtStage7);
+  assert.equal(blockedApprove.studios.app.highestApprovedStage, 6);
+
+  // Passing accent (#F59E0B) approves Stage 7
+  stateAtStage7 = {
+    ...stateAtStage7,
+    studios: {
+      ...stateAtStage7.studios,
+      app: {
+        ...stateAtStage7.studios.app,
+        appAccentHex: '#F59E0B',
+      },
+    },
+  };
+  assert.equal(canApproveAppStage7(stateAtStage7.studios.app), true);
+  const approvedState = approveStudioStage(stateAtStage7, 'app', 7);
+  assert.equal(approvedState.studios.app.highestApprovedStage, 7);
+
+  // Post-sign-off edit to failing accent revokes highestApprovedStage 7 -> 6 while keeping Stage 7 unlocked
+  const reconciledAfterEdit = reconcileAppStudioRoomState({
+    ...approvedState.studios.app,
+    appAccentHex: '#1E1B4B',
+  });
+  assert.equal(reconciledAfterEdit.highestApprovedStage, 6);
+  assert.equal(isStudioStageUnlocked(reconciledAfterEdit, 7), true);
+
+  // autoFinishStudioStages approves Stage 7 on passing accent and pauses at 6 on failing accent
+  const autoPass = autoFinishStudioStages(initial, 'app');
+  assert.equal(autoPass.studios.app.activeStage, 7);
+  assert.equal(autoPass.studios.app.highestApprovedStage, 7);
+  assert.equal(autoPass.studios.app.directorMode, 'one_shot');
+
+  const failingStart = {
+    ...initial,
+    studios: {
+      ...initial.studios,
+      app: {
+        ...initial.studios.app,
+        appAccentHex: '#1E1B4B',
+      },
+    },
+  };
+  const autoPaused = autoFinishStudioStages(failingStart, 'app');
+  assert.equal(autoPaused.studios.app.activeStage, 7);
+  assert.equal(autoPaused.studios.app.highestApprovedStage, 6);
+  assert.equal(autoPaused.studios.app.directorMode, 'one_shot');
+  assert.match(autoPaused.studios.app.historyLog[0].summary, /paused/i);
+
+  // selectStudioProjectPreset resets appOfflineReady to false on App preset switch
+  const withOfflineFlag = {
+    ...approvedState,
+    studios: {
+      ...approvedState.studios,
+      app: {
+        ...approvedState.studios.app,
+        appOfflineReady: true,
+      },
+    },
+  };
+  const switchedPreset = selectStudioProjectPreset(
+    withOfflineFlag,
+    'app',
+    'prj_nb_storefront'
+  );
+  assert.equal(switchedPreset.studios.app.appOfflineReady, false);
+  assert.equal(switchedPreset.studios.app.highestApprovedStage, 7);
+
+  // Verify src/App.tsx wires canApproveAppStage7 and reconcileAppStudioRoomState across TopBar & room handlers
+  const appTsxSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    appTsxSource.includes('canApproveAppStage7'),
+    'src/App.tsx must guard Stage 7 sign-off with canApproveAppStage7'
+  );
+  assert.ok(
+    appTsxSource.includes('reconcileAppStudioRoomState'),
+    'src/App.tsx must reconcile App Studio room updates with reconcileAppStudioRoomState'
+  );
+});
+
+test('Honest Stage 3/4 offline copy, Sunlight >=3:1 CTA borders, and >=44px interactive controls hold across AppWebStudioWorkspace', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  // Stage 3 honest local session copy when !appOfflineReady
+  const stage3LocalMarkup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 3, appOfflineReady: false },
+      ...baseHandlers,
+    })
+  );
+  assert.ok(
+    stage3LocalMarkup.includes(
+      'Tracks local session tasks (Service Worker not yet enabled)'
+    )
+  );
+  assert.ok(
+    !stage3LocalMarkup.includes('Syncs straight to IndexedDB &amp; Cloud Vault')
+  );
+
+  // Stage 4 honest local session copy when !appOfflineReady
+  const stage4LocalMarkup = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 4, appOfflineReady: false },
+      ...baseHandlers,
+    })
+  );
+  assert.ok(stage4LocalMarkup.includes('3 local session field records'));
+  assert.ok(!stage4LocalMarkup.includes('synced field records'));
+
+  // Exported Dual-Theme HTML bundle CTA includes >= 3:1 dark border for Sunlight surfaces
+  const bundleHtml = buildDualThemeBundleHtml({
+    projectTitle: 'Port Companion',
+    appAccentHex: '#F59E0B',
+    appHeadline: 'Ship vs Port Clock',
+    storyOrConceptText: 'Offline buffer',
+    appPrimaryCta: 'Start Buffer',
+    appSvgBadgeText: 'PORT',
+    svgShape: 'hex',
+  });
+  assert.ok(
+    bundleHtml.includes('border: 1.5px solid rgba(17, 24, 39, 0.65);'),
+    'exported .cta must render a >= 3:1 dark border for light surface contrast'
+  );
+  assert.ok(!bundleHtml.includes('border: 0;'));
+
+  // Source-level guardrail: zero sub-44px min-h classes remain in AppWebStudioWorkspace.tsx
+  const appWorkspaceSource = fs.readFileSync(
+    path.resolve(
+      process.cwd(),
+      'src/components/northbarn/AppWebStudioWorkspace.tsx'
+    ),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    appWorkspaceSource,
+    /min-h-\[(?:30|34|36|38|40)px\]/,
+    'AppWebStudioWorkspace.tsx must not contain sub-44px min-h interactive controls'
+  );
+  assert.ok(appWorkspaceSource.includes('border-[#111827]/60'));
+  assert.ok(appWorkspaceSource.includes('border-[#111827]/65'));
 });

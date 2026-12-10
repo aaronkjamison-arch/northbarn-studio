@@ -110,12 +110,14 @@ import {
   autoFinishStudioStages,
   bounceBackStudioStage,
   buildGameAntiCheatReceipt,
+  canApproveAppStage7,
   canApproveGameStage6,
   createInitialNorthBarnMultiStudioState,
   generateMultiAngleVaultSuite,
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
+  reconcileAppStudioRoomState,
   reconcileGameStudioRoomState,
   resolveGameStudioEngineLaunchPayload,
   sanitizeGameArmedMagicTricks,
@@ -1254,6 +1256,10 @@ export default function App() {
     if (res.loadedDocsCount > 0) {
       setNbState((prev) => ({
         ...res.hydratedState,
+        studios: {
+          ...res.hydratedState.studios,
+          app: reconcileAppStudioRoomState(res.hydratedState.studios.app),
+        },
         activeRoute: prev.activeRoute,
         snapDockOpen: prev.snapDockOpen,
         snapDockTab: prev.snapDockTab,
@@ -1375,7 +1381,9 @@ export default function App() {
       const nextRoom =
         studioId === 'game'
           ? reconcileGameStudioRoomState(rawNextRoom)
-          : rawNextRoom;
+          : studioId === 'app'
+            ? reconcileAppStudioRoomState(rawNextRoom)
+            : rawNextRoom;
       const nextState: NorthBarnMultiStudioState = {
         ...current,
         studios: {
@@ -1400,6 +1408,13 @@ export default function App() {
         studioId === 'game' &&
         room.activeStage === STUDIO_STAGE_DEFINITIONS.game.length &&
         !canApproveGameStage6(room)
+      ) {
+        return;
+      }
+      if (
+        studioId === 'app' &&
+        room.activeStage === STUDIO_STAGE_DEFINITIONS.app.length &&
+        !canApproveAppStage7(room)
       ) {
         return;
       }
@@ -4407,6 +4422,16 @@ export default function App() {
                 } else {
                   updatedRoom = sanitized;
                 }
+              } else if (params.studioId === 'app') {
+                const sanitized = reconcileAppStudioRoomState(updatedRoom);
+                updatedRoom = params.autoProduce
+                  ? {
+                      ...sanitized,
+                      highestApprovedStage: canApproveAppStage7(sanitized)
+                        ? maxStg
+                        : maxStg - 1,
+                    }
+                  : sanitized;
               }
               const nextState: NorthBarnMultiStudioState = {
                 ...current,

@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  classifyWcagContrast,
+  computeAppThemeContrastAudit,
+  computeRelativeLuminance,
+  computeWcagContrastRatio,
+  DEFAULT_APP_ACCENT_HEX,
+  getRequiredContrastFailures,
+  sanitizeAccentHex,
   STUDIO_STAGE_DEFINITIONS,
+  type AppThemeContrastAudit,
   type DirectorMode,
   type IsolatedStudioRoomState,
+  type RequiredContrastFailure,
   type SnapDockTabId,
   type VaultEntitySheet,
+  type WcagContrastCheck,
+  type WcagContrastGrade,
 } from '../../hub/northBarnStudioStore';
 import {
   uploadVaultImageFile,
@@ -16,8 +27,19 @@ import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
 import { Tabs, TabList, Tab, TabPanel } from '../ui/Tabs';
 
-export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
-const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export {
+  classifyWcagContrast,
+  computeAppThemeContrastAudit,
+  computeRelativeLuminance,
+  computeWcagContrastRatio,
+  DEFAULT_APP_ACCENT_HEX,
+  getRequiredContrastFailures,
+  sanitizeAccentHex,
+  type AppThemeContrastAudit,
+  type RequiredContrastFailure,
+  type WcagContrastCheck,
+  type WcagContrastGrade,
+};
 
 export type SvgBadgeShape = 'hex' | 'shield' | 'circle';
 
@@ -30,145 +52,14 @@ export function escapeHtmlSvg(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function sanitizeAccentHex(
-  value: string | null | undefined,
-  fallback: string = DEFAULT_APP_ACCENT_HEX
-): string {
-  const safeFallback = STRICT_HEX_COLOR_RE.test(fallback)
-    ? fallback
-    : DEFAULT_APP_ACCENT_HEX;
-  if (typeof value !== 'string') {
-    return safeFallback;
-  }
-  return STRICT_HEX_COLOR_RE.test(value) ? value : safeFallback;
-}
-
-export type WcagContrastGrade = 'AAA' | 'AA' | 'AA Large' | 'Fail';
-
-export interface WcagContrastCheck {
-  foreground: string;
-  background: string;
-  ratio: number;
-  grade: WcagContrastGrade;
-  passesAa: boolean;
-}
-
-export interface AppThemeContrastAudit {
-  accentHex: string;
-  obsidianDarkText: WcagContrastCheck;
-  sunlightPaperText: WcagContrastCheck;
-  accentCtaButton: WcagContrastCheck;
-  accentOnDark: WcagContrastCheck;
-  accentOnLight: WcagContrastCheck;
-}
-
-/**
- * Computes WCAG 2.1/2.2 relative luminance for a `#RRGGBB` sRGB color.
- */
-export function computeRelativeLuminance(hex: string): number {
-  const safe = sanitizeAccentHex(hex);
-  const r = parseInt(safe.slice(1, 3), 16) / 255;
-  const g = parseInt(safe.slice(3, 5), 16) / 255;
-  const b = parseInt(safe.slice(5, 7), 16) / 255;
-  const linearize = (c: number) =>
-    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
-}
-
-/**
- * Computes WCAG 2.1/2.2 contrast ratio `(L1 + 0.05) / (L2 + 0.05)` between two `#RRGGBB` colors.
- */
-export function computeWcagContrastRatio(hexA: string, hexB: string): number {
-  const lumA = computeRelativeLuminance(hexA);
-  const lumB = computeRelativeLuminance(hexB);
-  const lighter = Math.max(lumA, lumB);
-  const darker = Math.min(lumA, lumB);
-  return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
-}
-
-export function classifyWcagContrast(ratio: number): WcagContrastGrade {
-  if (ratio >= 7) return 'AAA';
-  if (ratio >= 4.5) return 'AA';
-  if (ratio >= 3) return 'AA Large';
-  return 'Fail';
-}
-
 export function getWcagGradeTextColorClass(grade: WcagContrastGrade): string {
-  if (grade === 'AAA' || grade === 'AA') return 'text-[#34D399]';
-  if (grade === 'AA Large') return 'text-[#F59E0B]';
-  return 'text-[#F87171]';
-}
-
-function buildContrastCheck(
-  foreground: string,
-  background: string
-): WcagContrastCheck {
-  const ratio = computeWcagContrastRatio(foreground, background);
-  return {
-    foreground,
-    background,
-    ratio,
-    grade: classifyWcagContrast(ratio),
-    passesAa: ratio >= 4.5,
-  };
-}
-
-/**
- * Computes live WCAG contrast metrics for the App & Web Studio Dual-Theme tokens
- * and the active `appAccentHex`.
- */
-export function computeAppThemeContrastAudit(
-  appAccentHex?: string | null
-): AppThemeContrastAudit {
-  const accentHex = sanitizeAccentHex(appAccentHex);
-  return {
-    accentHex,
-    obsidianDarkText: buildContrastCheck('#F4F5F7', '#0B0E14'),
-    sunlightPaperText: buildContrastCheck('#111827', '#F4F5F7'),
-    accentCtaButton: buildContrastCheck('#09090B', accentHex),
-    accentOnDark: buildContrastCheck(accentHex, '#0B0E14'),
-    accentOnLight: buildContrastCheck(accentHex, '#F4F5F7'),
-  };
-}
-
-export interface RequiredContrastFailure {
-  id: 'obsidian-text' | 'sunlight-text' | 'accent-cta' | 'accent-dark';
-  label: string;
-  check: WcagContrastCheck;
-}
-
-/**
- * Returns every required WCAG AA (>= 4.5:1) contrast check that currently fails
- * for the active Dual-Theme contract. `accentOnLight` is audited in Stage 6 as
- * advisory because Sunlight Paper buttons pair `accentHex` fills with `#09090B`
- * dark ink (`accentCtaButton`) rather than placing raw accent text on `#F4F5F7`.
- */
-export function getRequiredContrastFailures(
-  audit: AppThemeContrastAudit
-): RequiredContrastFailure[] {
-  const requiredChecks: RequiredContrastFailure[] = [
-    {
-      id: 'obsidian-text',
-      label: 'Obsidian Dark Text (#F4F5F7 on #0B0E14)',
-      check: audit.obsidianDarkText,
-    },
-    {
-      id: 'sunlight-text',
-      label: 'Sunlight Paper Text (#111827 on #F4F5F7)',
-      check: audit.sunlightPaperText,
-    },
-    {
-      id: 'accent-cta',
-      label: `CTA Button Ink (#09090B on ${audit.accentHex})`,
-      check: audit.accentCtaButton,
-    },
-    {
-      id: 'accent-dark',
-      label: `Accent on Obsidian Dark (${audit.accentHex} on #0B0E14)`,
-      check: audit.accentOnDark,
-    },
-  ];
-  return requiredChecks.filter((entry) => !entry.check.passesAa);
+  if (grade === 'AAA' || grade === 'AA') {
+    return 'text-[var(--color-status-ok-ink)]';
+  }
+  if (grade === 'AA Large') {
+    return 'text-[var(--color-accent-amber-ink)]';
+  }
+  return 'text-[var(--color-status-danger-ink)]';
 }
 
 export function buildAppBrandSvgMarkup(options: {
@@ -330,7 +221,7 @@ export function buildDualThemeBundleHtml(options: {
   }
   body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 2rem; }
   .card { max-width: 680px; margin: 0 auto; background: var(--surface); border-radius: 16px; padding: 2rem; border: 1px solid rgba(128,128,128,0.22); }
-  .cta { background: var(--accent); color: #09090B; border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 700; cursor: pointer; }
+  .cta { background: var(--accent); color: #09090B; border: 1.5px solid rgba(17, 24, 39, 0.65); border-radius: 10px; padding: 12px 20px; font-weight: 700; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -617,21 +508,21 @@ export function AppWebStudioWorkspace({
                   room.directorMode === 'co_direct' ? 'one_shot' : 'co_direct'
                 )
               }
-              className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Mode: {room.directorMode === 'co_direct' ? 'Co-Direct' : 'One-Shot'}
             </button>
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Plan With App Jarvis
             </button>
             <button
               type="button"
               onClick={onAutoFinishAllStages}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Auto-Finish 1→7
             </button>
@@ -643,7 +534,7 @@ export function AppWebStudioWorkspace({
         <div
           role="alert"
           data-testid="app-vault-save-error"
-          className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-start justify-between gap-3"
+          className="rounded-xl bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/70 px-4 py-2.5 text-xs text-[var(--color-status-danger-ink)] flex items-center justify-between gap-3"
         >
           <span>
             <strong className="font-bold">Vault sheet NOT saved:</strong>{' '}
@@ -652,7 +543,7 @@ export function AppWebStudioWorkspace({
           <button
             type="button"
             onClick={() => setVaultSaveError(null)}
-            className="px-2 py-0.5 rounded bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--color-status-danger)]/60 text-[11px] font-semibold text-[var(--color-status-danger-ink)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
           >
             Dismiss
           </button>
@@ -754,7 +645,7 @@ export function AppWebStudioWorkspace({
                   'Expand our App & Web blueprint into a complete multi-screen architecture showing how navigation menus, forms, and offline persistence connect.'
                 );
               }}
-              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] min-w-[44px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Ask App Jarvis to Map All Screens &amp; Menus →
             </button>
@@ -811,7 +702,7 @@ export function AppWebStudioWorkspace({
                 </p>
                 <span
                   style={{ backgroundColor: safeAccentHex }}
-                  className="inline-block px-3 py-1.5 rounded-lg text-[#09090B] text-xs font-bold"
+                  className="inline-block px-3 py-1.5 rounded-lg border border-[#111827]/60 text-[#09090B] text-xs font-bold"
                 >
                   {room.appPrimaryCta}
                 </span>
@@ -832,7 +723,7 @@ export function AppWebStudioWorkspace({
             <h2 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
               Editable Layered SVG Brand Vector Forge
             </h2>
-            <div className="grid grid-cols-2 gap-3 items-center bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded-xl p-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] rounded-xl p-4">
               <div className="flex flex-col items-center justify-center p-3 rounded-lg bg-[#0B0E14] border border-[#252530]">
                 <img
                   src={svgDataUrl}
@@ -861,7 +752,7 @@ export function AppWebStudioWorkspace({
                   key={shape}
                   pressed={svgShape === shape}
                   onClick={() => setSvgShape(shape)}
-                  className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                     svgShape === shape
                       ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                       : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -878,7 +769,7 @@ export function AppWebStudioWorkspace({
                 }
                 aria-label="SVG Vector Emblem Text"
                 placeholder="SVG Emblem Label"
-                className="flex-1 min-h-[36px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="flex-1 min-w-[160px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               />
             </div>
 
@@ -897,7 +788,7 @@ export function AppWebStudioWorkspace({
               type="button"
               disabled={svgLockBusy}
               onClick={() => void handleLockSvgVector()}
-              className="w-full min-h-[40px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] min-w-[44px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {svgLockBusy
                 ? 'Rasterizing SVG to PNG…'
@@ -948,11 +839,7 @@ export function AppWebStudioWorkspace({
                       <ToggleButton
                         pressed={ent.pinnedToWorldBible}
                         data-testid={`app-vault-pin-${ent.id}`}
-                        aria-label={
-                          ent.pinnedToWorldBible
-                            ? `Unpin ${ent.name}`
-                            : `Pin ${ent.name}`
-                        }
+                        aria-label={`Pin ${ent.name}`}
                         onClick={() => onTogglePinVaultEntity(ent.id)}
                         className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                           ent.pinnedToWorldBible
@@ -960,7 +847,7 @@ export function AppWebStudioWorkspace({
                             : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[#F59E0B] text-[var(--color-ink-primary)]'
                         }`}
                       >
-                        {ent.pinnedToWorldBible ? 'Pinned' : 'Pin'}
+                        {ent.pinnedToWorldBible ? 'Pin ✓' : 'Pin'}
                       </ToggleButton>
                     )}
                     {onRemoveVaultEntity && (
@@ -1004,7 +891,7 @@ export function AppWebStudioWorkspace({
                   type="button"
                   disabled={vaultImageBusy}
                   onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[34px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
                 </button>
@@ -1012,7 +899,7 @@ export function AppWebStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => setVaultAssetImageUrl('')}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Clear Image
                   </button>
@@ -1036,7 +923,7 @@ export function AppWebStudioWorkspace({
                   onChange={(e) => setVaultAssetName(e.target.value)}
                   placeholder="New brand screenshot or UI reference..."
                   aria-label="New app vault asset name"
-                  className="flex-1 min-w-[180px] min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="flex-1 min-w-[180px] min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 />
                 <button
                   type="button"
@@ -1060,7 +947,7 @@ export function AppWebStudioWorkspace({
                     setVaultAssetName('');
                     setVaultAssetImageUrl('');
                   }}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                 >
                   + Lock App Asset
                 </button>
@@ -1092,7 +979,11 @@ export function AppWebStudioWorkspace({
                 <h3 className="text-sm font-bold text-[var(--color-ink-primary)]">
                   {scr.title}
                 </h3>
-                <p className="text-xs text-[var(--color-status-healthy)]">{scr.connectsTo}</p>
+                <p className="text-xs text-[var(--color-status-healthy)]">
+                  {scr.id === 'nav_workspace' && !room.appOfflineReady
+                    ? 'Tracks local session tasks (Service Worker not yet enabled)'
+                    : scr.connectsTo}
+                </p>
               </div>
             ))}
           </div>
@@ -1110,14 +1001,14 @@ export function AppWebStudioWorkspace({
             <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
               Interactive Component State Verifier
             </h2>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['populated', 'empty', 'loading', 'error'] as const).map(
                 (mode) => (
                   <ToggleButton
                     key={mode}
                     pressed={uiStateMode === mode}
                     onClick={() => setUiStateMode(mode)}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                    className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
                       uiStateMode === mode
                         ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                         : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -1133,7 +1024,8 @@ export function AppWebStudioWorkspace({
           <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4">
             {uiStateMode === 'populated' && (
               <p className="text-xs text-[var(--color-status-ok-ink)]">
-                Populated State: {prototypeTasks.length} synced field records rendered with clear primary CTA hierarchy.
+                Populated State: {prototypeTasks.length}{' '}
+                {room.appOfflineReady ? 'offline-ready' : 'local session'} field records rendered with clear primary CTA hierarchy.
               </p>
             )}
             {uiStateMode === 'empty' && (
@@ -1179,7 +1071,7 @@ export function AppWebStudioWorkspace({
               ]);
               setNewTaskText('');
             }}
-            className="flex items-center gap-2"
+            className="flex flex-wrap items-center gap-2"
           >
             <input
               type="text"
@@ -1187,11 +1079,11 @@ export function AppWebStudioWorkspace({
               onChange={(e) => setNewTaskText(e.target.value)}
               placeholder="Add live record to test prototype state..."
               aria-label="New prototype checklist item"
-              className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             <button
               type="submit"
-              className="min-h-[40px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               + Add Record
             </button>
@@ -1201,7 +1093,7 @@ export function AppWebStudioWorkspace({
             {prototypeTasks.map((item) => (
               <label
                 key={item.id}
-                className="flex items-center gap-3 p-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs cursor-pointer"
+                className="flex items-center gap-3 min-h-[44px] p-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs cursor-pointer"
               >
                 <input
                   type="checkbox"
@@ -1266,6 +1158,11 @@ export function AppWebStudioWorkspace({
                   id: 'accent-dark',
                   label: `Accent on Obsidian Dark (${contrastAudit.accentHex} on #0B0E14)`,
                   check: contrastAudit.accentOnDark,
+                },
+                {
+                  id: 'accent-dark-surface',
+                  label: `Accent on Dark Card (${contrastAudit.accentHex} on #141923)`,
+                  check: contrastAudit.accentOnDarkSurface,
                 },
                 {
                   id: 'accent-light',
@@ -1588,7 +1485,7 @@ export function AppWebStudioWorkspace({
               onValueChange={handlePreviewMenuChange}
             >
               <div className="xl:col-span-4 mx-auto w-full max-w-[320px] rounded-[24px] bg-[#F4F5F7] border-2 border-[#D1D5DB] p-4 text-[#111827] space-y-3.5 shadow-xl">
-                <div className="flex items-center justify-between border-b border-[#D1D5DB] pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D1D5DB] pb-2.5">
                   <div className="flex items-center gap-2">
                     <img
                       src={svgDataUrl}
@@ -1728,7 +1625,7 @@ export function AppWebStudioWorkspace({
                   data-testid="stage7-mobile-cta"
                   onClick={() => handlePreviewCtaClick('mobile_sunlight')}
                   style={{ backgroundColor: safeAccentHex }}
-                  className="w-full min-h-[44px] min-w-[44px] px-4 rounded-xl border border-[#111827]/40 text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
+                  className="w-full min-h-[44px] min-w-[44px] px-4 rounded-xl border border-[#111827]/65 text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
                 >
                   {room.appPrimaryCta}
                 </button>
@@ -1741,7 +1638,7 @@ export function AppWebStudioWorkspace({
       {/* Non-Destructive Bounce-Back (Stages 2..7) */}
       {room.activeStage > 1 && (
         <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[30px] flex items-center justify-between rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
             <span>
               Send Revision Note to an Earlier App Stage (Preserves All{' '}
               {room.vaultEntities.length} Brand Vectors &amp; Screens)
@@ -1753,7 +1650,7 @@ export function AppWebStudioWorkspace({
               aria-label="Target earlier app stage"
               value={bounceStage}
               onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               {STUDIO_STAGE_DEFINITIONS.app
                 .filter((s) => s.stage < room.activeStage)
@@ -1769,7 +1666,7 @@ export function AppWebStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="Describe screen, contrast, or SVG revision..."
               aria-label="App revision note"
-              className="flex-1 min-w-[220px] min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             />
             <button
               type="button"
@@ -1778,7 +1675,7 @@ export function AppWebStudioWorkspace({
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
             >
               Re-Open Stage ↩
             </button>
