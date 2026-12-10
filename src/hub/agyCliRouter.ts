@@ -254,7 +254,12 @@ export const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
     let timedOut = false;
     let bufferExceeded = false;
 
-    const child = spawn(file, args, {
+    const isWinNodeScript =
+      process.platform === 'win32' && /\.(?:mjs|cjs|js)$/i.test(file);
+    const spawnFile = isWinNodeScript ? process.execPath : file;
+    const spawnArgs = isWinNodeScript ? [file, ...args] : args;
+
+    const child = spawn(spawnFile, spawnArgs, {
       cwd: options.cwd,
       env: options.env ?? buildMinimalAgyEnv(),
       shell: false,
