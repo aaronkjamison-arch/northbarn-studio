@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appendScopedJarvisMessage,
+  applyOsProofManualSignOff,
   approveStudioStage,
   autoFinishStudioStages,
   bounceBackStudioStage,
@@ -12,6 +13,7 @@ import {
   getScopedPermanentNotes,
   importDriveFileToStudioVault,
   isStudioStageUnlocked,
+  runOsProofTaskGuardSpoofTest,
   selectStudioProjectPreset,
   STUDIO_STAGE_DEFINITIONS,
   STUDIO_VISUAL_ASSETS,
@@ -20,6 +22,7 @@ import {
   updateFilmSceneBlock,
   type IsolatedStudioRoomState,
 } from './northBarnStudioStore';
+import { loadAllPersistedStudioStateFromSqlite } from './studioSqlitePersistence';
 import {
   RUSKIN_MAX_LUMINANCE,
   SHOT_PACK_BPM_MAX,
@@ -165,13 +168,13 @@ test('scoped permanent rules, project presets, and Drive imports stay isolated p
   assert.equal(switchedGame.studios.film.activeProjectId, 'prj_90f9526b6de8');
 });
 
-test('Blind Continuity Critic catches Silent Acting, Mirror Pond torches/water, and Two-Foe violations', () => {
+test('Blind Continuity Critic catches Silent Acting, Mirror Pond torches/water, and Two-Foe violations without fabricating scores', () => {
   const state = createInitialNorthBarnMultiStudioState();
   const beat1 = state.studios.film.filmScenes[0];
-  assert.equal(
-    evaluateFilmSceneContinuity(beat1, true).passed,
-    true
-  );
+  const passAudit = evaluateFilmSceneContinuity(beat1, true);
+  assert.equal(passAudit.passed, true);
+  assert.equal(passAudit.score, null);
+  assert.equal(passAudit.summary.includes('Ruskin <= 84% verified'), false);
 
   // Injecting torches + standing in water + singing lyrics into Beat 1 triggers NEEDS FIX
   const violatedState = updateFilmSceneBlock(state, 1, {
@@ -180,9 +183,18 @@ test('Blind Continuity Critic catches Silent Acting, Mirror Pond torches/water, 
   });
   const updatedBeat1 = violatedState.studios.film.filmScenes[0];
   assert.equal(updatedBeat1.criticStatus, 'needs_fix');
-  assert.equal(updatedBeat1.criticScore < 70, true);
+  assert.equal(updatedBeat1.criticScore, null);
   assert.ok(updatedBeat1.criticNote.includes('Silent Acting Lock violation'));
   assert.ok(updatedBeat1.criticNote.includes('Mirror Pond'));
+
+  // Fixing the prompt clears NEEDS FIX back to unverified (never fabricating 'verified' without a real critic run)
+  const fixedState = updateFilmSceneBlock(violatedState, 1, {
+    directorPrompt: beat1.directorPrompt,
+  });
+  const fixedBeat1 = fixedState.studios.film.filmScenes[0];
+  assert.equal(fixedBeat1.criticStatus, 'unverified');
+  assert.equal(fixedBeat1.criticScore, null);
+  assert.equal(fixedBeat1.criticNote.includes('Ruskin <= 84% verified'), false);
 });
 
 test('Multi-Angle Suite generator and RunPod/Antigravity Shot Pack builder produce deterministic artifacts', () => {
@@ -329,5 +341,141 @@ test('canonical 12-scene manifests from createInitialNorthBarnMultiStudioState p
       true,
       `Canonical beat ${scene.beatNumber} failed validation: ${JSON.stringify(validation.violations)}`
     );
+  }
+});
+
+test('fresh store initializes all 12 Film scenes as unverified with null criticScore and never fabricates OS Proof SHAs', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+
+  assert.equal(state.studios.film.filmScenes.length, 12);
+  for (const scene of state.studios.film.filmScenes) {
+    assert.equal(scene.criticStatus, 'unverified');
+    assert.equal(scene.criticScore, null);
+    assert.equal(scene.criticNote.includes('Ruskin <= 84% verified'), false);
+    assert.match(scene.criticNote, /pending/i);
+  }
+
+  const forbiddenShas = new Set([
+    'a91c4e2',
+    'b48f19d',
+    'c72e80a',
+    'd15a93c',
+    'e64b01f',
+    'f09a44b',
+  ]);
+  assert.equal(state.osProofSpoofsBlocked, 0);
+  assert.equal(state.osProofLastGuardReport, null);
+  assert.equal(state.osProofStages.length, 6);
+  for (const st of state.osProofStages) {
+    assert.notEqual(st.status, 'verified');
+    assert.equal(st.shaShort, null);
+    assert.equal(forbiddenShas.has(String(st.shaShort)), false);
+  }
+  assert.deepEqual(
+    state.osProofStages.map((s) => s.status),
+    ['pending', 'pending', 'pending', 'pending', 'pending', 'awaiting_human']
+  );
+});
+
+test('applyOsProofManualSignOff records timestamped local sign-off without fabricated git SHA', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+  const signedIso = '2026-12-09T18:00:00.000Z';
+  const signed = applyOsProofManualSignOff(initial, signedIso);
+
+  const stage6 = signed.osProofStages.find((s) => s.stage === 6);
+  assert.ok(stage6);
+  assert.equal(stage6.status, 'verified');
+  assert.equal(stage6.shaShort, null);
+  assert.ok(stage6.receiptOutput.includes(signedIso));
+  assert.equal(stage6.receiptOutput.includes('f09a44b'), false);
+  // Stages 1..5 remain pending
+  for (const st of signed.osProofStages.filter((s) => s.stage < 6)) {
+    assert.equal(st.status, 'pending');
+    assert.equal(st.shaShort, null);
+  }
+});
+
+test('runOsProofTaskGuardSpoofTest runs real taskGuard enforcement and only increments when violations are caught', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+
+  // Default simulated cheater attempt must trigger real Task Guard interventions
+  const spoofRun = runOsProofTaskGuardSpoofTest(initial);
+  assert.ok(spoofRun.caughtCount > 0);
+  assert.equal(spoofRun.nextState.osProofSpoofsBlocked, 1);
+  assert.ok(spoofRun.nextState.osProofLastGuardReport);
+  assert.ok(
+    spoofRun.nextState.osProofLastGuardReport.includes('Task Guard caught')
+  );
+
+  // Clean payload with zero violations must NOT increment osProofSpoofsBlocked
+  const cleanRun = runOsProofTaskGuardSpoofTest(spoofRun.nextState, {
+    prompt: 'Switch workspace to cinema',
+    rogueSteps: [
+      {
+        tool: 'set_workspace',
+        args: { workspace: 'world' },
+        reason: 'Valid workspace switch',
+      },
+    ],
+  });
+  assert.equal(cleanRun.caughtCount, 0);
+  assert.equal(cleanRun.nextState.osProofSpoofsBlocked, 1);
+  assert.ok(
+    cleanRun.nextState.osProofLastGuardReport?.includes('0 spoof violations')
+  );
+});
+
+test('SQLite persistence hydration preserves unverified filmScenes with null criticScore', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const base = createInitialNorthBarnMultiStudioState();
+  const persistedScenes = base.studios.film.filmScenes;
+
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        status: {
+          engine: 'node:sqlite',
+          dbPath: '/tmp/test.db',
+          runpodTargetDbPath: '/workspace/data/northbarn-hub.db',
+          journalMode: 'wal',
+          foreignKeysEnabled: true,
+          strictTables: ['studio_rooms', 'continuity_entities', 'agent_memories'],
+          counts: { rooms: 1, entities: 0, memories: 0, total: 1 },
+        },
+        rooms: [
+          {
+            studioId: 'film',
+            projectTitle: base.studios.film.projectTitle,
+            kindTag: base.studios.film.kindTag,
+            activeStage: 4,
+            highestApprovedStage: 3,
+            directorMode: 'co_direct',
+            storyOrConceptText: base.studios.film.storyOrConceptText,
+            lockedStyleId: base.studios.film.lockedStyleId,
+            gameRuleFence: 'standard',
+            appHeadline: '',
+            appPrimaryCta: '',
+            roomExtraJson: JSON.stringify({ filmScenes: persistedScenes }),
+            updatedAt: '2026-12-09T18:00:00.000Z',
+          },
+        ],
+        entities: [],
+        memories: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+
+  const res = await loadAllPersistedStudioStateFromSqlite(base);
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.hydratedState.studios.film.filmScenes.length, 12);
+    for (const sc of res.hydratedState.studios.film.filmScenes) {
+      assert.equal(sc.criticStatus, 'unverified');
+      assert.equal(sc.criticScore, null);
+    }
   }
 });

@@ -648,19 +648,31 @@ export function UnifiedHubLanding({
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[var(--color-text-muted)] tabular-nums">
-              <span className="text-[var(--color-status-healthy)] font-medium">
-                Verified {verifiedOsCount}/6
+              <span
+                className={
+                  verifiedOsCount > 0
+                    ? 'text-[var(--color-status-healthy)] font-medium'
+                    : 'text-[var(--color-text-muted)] font-medium'
+                }
+              >
+                Verified {verifiedOsCount}/6 Stages
               </span>
               <span aria-hidden="true">·</span>
               <span>Strikes {state.osProofStrikes}/3</span>
               <span aria-hidden="true">·</span>
-              <span className="text-[var(--color-accent-primary)]">
+              <span
+                className={
+                  state.osProofSpoofsBlocked > 0
+                    ? 'text-[var(--color-accent-sky-ink)] font-medium'
+                    : 'text-[var(--color-accent-sky)] font-medium'
+                }
+              >
                 {state.osProofSpoofsBlocked} Spoofs Blocked
               </span>
               <button
                 type="button"
                 onClick={onTestTaskGuardSpoofBlock}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-sans font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-sans font-medium text-[var(--color-ink-primary)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Test Anti-Cheat Guard
               </button>
@@ -678,8 +690,27 @@ export function UnifiedHubLanding({
                 st.status === 'verified'
                   ? 'bg-[var(--color-status-emerald)]'
                   : st.status === 'bounced'
-                    ? 'bg-red-400'
-                    : 'bg-[var(--color-accent-container)]';
+                    ? 'bg-[var(--color-status-danger)]'
+                    : st.status === 'awaiting_human'
+                      ? 'bg-[var(--color-accent-container)]'
+                      : 'bg-[var(--color-border-control)]';
+              const statusLabel =
+                st.status === 'verified'
+                  ? '✓'
+                  : st.status === 'bounced'
+                    ? '↩'
+                    : st.status === 'awaiting_human'
+                      ? 'Gate'
+                      : 'Pending';
+              const pillClass = selected
+                ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-ink-primary)]'
+                : st.status === 'awaiting_human'
+                  ? 'bg-[var(--color-accent-amber-bg)] border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)] hover:border-[#F59E0B]'
+                  : st.status === 'bounced'
+                    ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)]/60 text-[var(--color-status-danger-ink)]'
+                    : st.status === 'verified'
+                      ? 'bg-[var(--color-surface-lowest)] border-[var(--color-status-healthy)]/50 text-[var(--color-ink-primary)]'
+                      : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]';
               return (
                 <button
                   key={st.stage}
@@ -690,24 +721,17 @@ export function UnifiedHubLanding({
                       prev === st.stage ? null : st.stage
                     )
                   }
-                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-medium border inline-flex items-center gap-2 transition-colors tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
-                    selected
-                      ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-container)] text-[var(--color-ink-primary)]'
-                      : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-[var(--color-ink-primary)]'
-                  }`}
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-medium border inline-flex items-center gap-2 transition-colors motion-reduce:transition-none tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${pillClass}`}
                 >
                   <span
                     aria-hidden="true"
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`}
                   />
                   <span>{st.label}</span>
-                  <span className="text-[11px] text-[var(--color-text-muted)]">
-                    {st.status === 'verified'
-                      ? '✓'
-                      : st.status === 'bounced'
-                        ? '↩'
-                        : 'Gate'}
+                  <span aria-hidden="true" className="opacity-60">
+                    ·
                   </span>
+                  <span className="text-[11px]">{statusLabel}</span>
                 </button>
               );
             })}
@@ -716,7 +740,7 @@ export function UnifiedHubLanding({
               <button
                 type="button"
                 onClick={onMarkOsProofDone}
-                className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] hover:opacity-95 text-xs font-bold transition-opacity motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Mark Done ✓
               </button>
@@ -724,12 +748,23 @@ export function UnifiedHubLanding({
                 type="button"
                 aria-expanded={osBounceOpen}
                 onClick={() => setOsBounceOpen((v) => !v)}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
               >
                 Send Back with Fixes
               </button>
             </div>
           </div>
+
+          {state.osProofLastGuardReport && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="os-proof-guard-report"
+              className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--color-accent-sky)]/50 px-3.5 py-2.5 text-xs font-mono text-[var(--color-accent-sky-ink)] leading-relaxed"
+            >
+              {state.osProofLastGuardReport}
+            </div>
+          )}
 
           {osBounceOpen && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -763,7 +798,10 @@ export function UnifiedHubLanding({
             <div className="rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-4 space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-mono text-[var(--color-accent-primary)] tabular-nums">
-                  {activeReceipt.label} · Receipt SHA {activeReceipt.shaShort}
+                  {activeReceipt.label} ·{' '}
+                  {activeReceipt.shaShort
+                    ? `Receipt SHA ${activeReceipt.shaShort}`
+                    : 'No git SHA recorded yet'}
                 </span>
                 <button
                   type="button"
@@ -773,7 +811,15 @@ export function UnifiedHubLanding({
                   Close Receipt
                 </button>
               </div>
-              <pre className="text-xs font-mono text-[var(--color-status-healthy)] whitespace-pre-wrap overflow-x-auto">
+              <pre
+                className={`text-xs font-mono whitespace-pre-wrap overflow-x-auto ${
+                  activeReceipt.status === 'verified'
+                    ? 'text-[var(--color-status-healthy)]'
+                    : activeReceipt.status === 'bounced'
+                      ? 'text-[var(--color-status-danger-ink)]'
+                      : 'text-[var(--color-text-muted)]'
+                }`}
+              >
                 {activeReceipt.receiptOutput}
               </pre>
             </div>

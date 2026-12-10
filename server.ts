@@ -1934,7 +1934,12 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         rubricLevel >= 2;
       const finalScore = finalPassed
         ? Math.max(88, decisionScore)
-        : Math.min(76, Math.min(deterministic.score, decisionScore));
+        : Math.min(
+            76,
+            deterministic.score !== null
+              ? Math.min(deterministic.score, decisionScore)
+              : decisionScore
+          );
       const confidence = Math.max(
         0,
         Math.min(1, Number(parsed.confidence) || 0)

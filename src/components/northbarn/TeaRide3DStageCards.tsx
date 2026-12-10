@@ -654,7 +654,7 @@ export function TeaRide3DStageCards({
           : {}),
       });
       setStatusBanner(
-        `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'ollama:qwen3:14b'}: ${data.summary}`
+        `Beat ${scene.beatNumber} rebuilt on Three.js 3D stage & audited by ${data.model || 'unknown model'}: ${data.summary}`
       );
     } catch (err) {
       setStatusBanner(
@@ -862,19 +862,28 @@ export function TeaRide3DStageCards({
                 </div>
 
                 <span
+                  data-critic-status={scene.criticStatus}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-bold border tabular-nums ${
-                    scene.criticStatus === 'needs_fix'
-                      ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
-                      : scene.criticStatus === 'queued_runpod'
-                        ? 'bg-[#0C2233] border-[#38BDF8] text-[#E0F2FE]'
-                        : 'bg-[#0E221B] border-[#34D399]/60 text-[#D1FAE5]'
+                    scene.criticStatus === 'verified'
+                      ? 'bg-[#0E221B] border-[#34D399]/60 text-[#D1FAE5]'
+                      : scene.criticStatus === 'needs_fix'
+                        ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
+                        : scene.criticStatus === 'queued_runpod'
+                          ? 'bg-[#0C2233] border-[#38BDF8] text-[#E0F2FE]'
+                          : 'bg-[#1C1B1D] border-[#64748B]/60 text-[#E5E1E4]'
                   }`}
                 >
-                  {scene.criticStatus === 'needs_fix'
-                    ? `NEEDS FIX · ${scene.criticScore}/100`
-                    : scene.criticStatus === 'queued_runpod'
-                      ? `QUEUED · ${scene.runpodJobId || 'Shot Pack'}`
-                      : `Blind Critic ✓ ${scene.criticScore}/100`}
+                  {scene.criticStatus === 'verified'
+                    ? scene.criticScore !== null
+                      ? `Blind Critic ✓ ${scene.criticScore}/100`
+                      : 'Blind Critic ✓'
+                    : scene.criticStatus === 'needs_fix'
+                      ? scene.criticScore !== null
+                        ? `NEEDS FIX · ${scene.criticScore}/100`
+                        : 'NEEDS FIX'
+                      : scene.criticStatus === 'queued_runpod'
+                        ? `QUEUED · ${scene.runpodJobId || 'Shot Pack'}`
+                        : 'Unverified'}
                 </span>
               </div>
 
@@ -1151,9 +1160,11 @@ export function TeaRide3DStageCards({
               {/* Blind Continuity Critic Explanation Line */}
               <div
                 className={`rounded-lg px-3 py-2 text-[11px] border ${
-                  scene.criticStatus === 'needs_fix'
-                    ? 'bg-[#291015]/80 border-[#F87171]/60 text-[#FEE2E2]'
-                    : 'bg-[#0D1518] border-[#252530] text-[#D1FAE5]'
+                  scene.criticStatus === 'verified'
+                    ? 'bg-[#0D1518] border-[#34D399]/40 text-[#D1FAE5]'
+                    : scene.criticStatus === 'needs_fix'
+                      ? 'bg-[#291015]/80 border-[#F87171]/60 text-[#FEE2E2]'
+                      : 'bg-[#141418] border-[#252530] text-[#A1A1AA]'
                 }`}
               >
                 {scene.criticNote}
@@ -1172,14 +1183,14 @@ export function TeaRide3DStageCards({
                       handleResnapSingleBeat(scene);
                       onUpdateScene(scene.beatNumber, {
                         criticScore: audit.score,
-                        criticStatus: audit.passed ? 'verified' : 'needs_fix',
+                        criticStatus: audit.passed ? 'unverified' : 'needs_fix',
                         criticNote: audit.summary,
                       });
                       setStatusBanner(
                         `Saved Beat ${scene.beatNumber} ("${scene.title}") with live 3D camera anchors — ${audit.summary}`
                       );
                     }}
-                    className="min-h-[36px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+                    className="min-h-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
                   >
                     Save &amp; Snap 3D Scene
                   </button>
