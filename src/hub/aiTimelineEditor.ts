@@ -8,6 +8,8 @@ import {
 } from './studioValidators';
 
 export const MIN_CLIP_DURATION_SEC = 1.0;
+export const MAX_STITCH_CLIP_DURATION_SEC = 60;
+export const MAX_STITCH_TOTAL_DURATION_SEC = 900;
 
 export const VALID_FILM_COLOR_LOOKS = [
   'Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)',
@@ -85,7 +87,8 @@ export function parseTimelineScenesInput(
       `Invalid ${field}: timeline cannot exceed ${MAX_BEAT_NUMBER} clips (received ${raw.length}).`
     );
   }
-  return raw.map((item, idx) => {
+  let totalDurationSec = 0;
+  const scenes = raw.map((item, idx) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new DomainValidationError(
         `${field}[${idx}]`,
@@ -126,8 +129,31 @@ export function parseTimelineScenesInput(
         `Invalid ${field}[${idx}].endSec: must be a finite number greater than startSec.`
       );
     }
+    const clipDurationSec = rec.endSec - rec.startSec;
+    if (
+      !Number.isFinite(clipDurationSec) ||
+      clipDurationSec > MAX_STITCH_CLIP_DURATION_SEC
+    ) {
+      throw new DomainValidationError(
+        `${field}[${idx}].endSec`,
+        `Invalid ${field}[${idx}]: clip duration (${clipDurationSec.toFixed(2)}s) exceeds maximum ${MAX_STITCH_CLIP_DURATION_SEC}s.`
+      );
+    }
+    totalDurationSec += Math.max(MIN_CLIP_DURATION_SEC, clipDurationSec);
     return rec as FilmSceneBlockCard;
   });
+
+  if (
+    !Number.isFinite(totalDurationSec) ||
+    totalDurationSec > MAX_STITCH_TOTAL_DURATION_SEC
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}: total timeline duration (${totalDurationSec.toFixed(2)}s) exceeds maximum ${MAX_STITCH_TOTAL_DURATION_SEC}s.`
+    );
+  }
+
+  return scenes;
 }
 
 export function parseAiTimelineEditOps(

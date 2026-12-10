@@ -17,6 +17,8 @@ import {
   DEFAULT_MAX_FFMPEG_THREADS,
   FilmStitchConcurrencyLimiter,
   FilmStitchError,
+  MAX_STITCH_CLIP_DURATION_SEC,
+  MAX_STITCH_TOTAL_DURATION_SEC,
   RUSKIN_LUMA_MAX_8BIT,
   assertConfinedProjectPath,
   assertSafeMasterFileName,
@@ -521,6 +523,47 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
       }
     );
     assert.equal(stitchRes.status, 422);
+
+    // 2b. POST /api/film/:projectId/stitch-master rejects oversized clip (86400s) and total > 900s with 400
+    const oversizedClipRes = await fetch(
+      `${baseUrl}/api/film/prj_dos_verify/stitch-master`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aspect: '16:9',
+          scenes: [
+            {
+              id: 'clip-1',
+              title: 'Clip 1',
+              beatNumber: 1,
+              startSec: 0,
+              endSec: 86400,
+            },
+          ],
+        }),
+      }
+    );
+    assert.equal(oversizedClipRes.status, 400);
+
+    const oversizedTotalRes = await fetch(
+      `${baseUrl}/api/film/prj_dos_verify/stitch-master`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aspect: '16:9',
+          scenes: Array.from({ length: 16 }, (_, idx) => ({
+            id: `clip-${idx + 1}`,
+            title: `Clip ${idx + 1}`,
+            beatNumber: idx + 1,
+            startSec: idx * 60,
+            endSec: (idx + 1) * 60,
+          })),
+        }),
+      }
+    );
+    assert.equal(oversizedTotalRes.status, 400);
 
     // 3. GET /api/film/:projectId/master/master-16x9.mp4 supports HTTP Range 206
     const projDir = resolveProjectMediaDir(dbPath, 'prj_http_demo');
@@ -1100,6 +1143,237 @@ test('stitchFilmMasterMp4 serializes master output renames via withDestinationWr
       .readdirSync(projDir)
       .filter((f) => f.includes('.tmp.mp4'));
     assert.deepEqual(remainingTmp, []);
+  } finally {
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('buildFfmpegStitchArgs enforces per-clip and total duration caps (400)', () => {
+  assert.equal(MAX_STITCH_CLIP_DURATION_SEC, 60);
+  assert.equal(MAX_STITCH_TOTAL_DURATION_SEC, 900);
+
+  const sampleClipPath = path.join(os.tmpdir(), 'clip.mp4');
+  const sampleOutPath = path.join(os.tmpdir(), 'master-16x9.mp4');
+
+  // Oversized single clip (86400s)
+  assert.throws(
+    () =>
+      buildFfmpegStitchArgs({
+        clips: [
+          {
+            beatNumber: 1,
+            title: 'Oversized',
+            absPath: sampleClipPath,
+            durationSec: 86400,
+          },
+        ],
+        aspect: '16:9',
+        colorLook: DEFAULT_FILM_COLOR_LOOK,
+        audioAbsPath: null,
+        outputAbsPath: sampleOutPath,
+      }),
+    (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+  );
+
+  // Invalid non-positive / non-finite clip durations
+  for (const badDuration of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () =>
+        buildFfmpegStitchArgs({
+          clips: [
+            {
+              beatNumber: 1,
+              title: 'Invalid',
+              absPath: sampleClipPath,
+              durationSec: badDuration,
+            },
+          ],
+          aspect: '16:9',
+          colorLook: DEFAULT_FILM_COLOR_LOOK,
+          audioAbsPath: null,
+          outputAbsPath: sampleOutPath,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+  }
+
+  // Total duration > 900s (16 clips x 60s = 960s)
+  assert.throws(
+    () =>
+      buildFfmpegStitchArgs({
+        clips: Array.from({ length: 16 }, (_, idx) => ({
+          beatNumber: idx + 1,
+          title: `Beat ${idx + 1}`,
+          absPath: sampleClipPath,
+          durationSec: 60,
+        })),
+        aspect: '16:9',
+        colorLook: DEFAULT_FILM_COLOR_LOOK,
+        audioAbsPath: null,
+        outputAbsPath: sampleOutPath,
+      }),
+    (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+  );
+
+  // Floor-inflated total > 900s (15 x 59.5s + 10 x 0.5s => 902.5s after 1.0s floor)
+  assert.throws(
+    () =>
+      buildFfmpegStitchArgs({
+        clips: [
+          ...Array.from({ length: 15 }, (_, idx) => ({
+            beatNumber: idx + 1,
+            title: `Beat ${idx + 1}`,
+            absPath: sampleClipPath,
+            durationSec: 59.5,
+          })),
+          ...Array.from({ length: 10 }, (_, idx) => ({
+            beatNumber: 16 + idx,
+            title: `Short ${idx + 1}`,
+            absPath: sampleClipPath,
+            durationSec: 0.5,
+          })),
+        ],
+        aspect: '16:9',
+        colorLook: DEFAULT_FILM_COLOR_LOOK,
+        audioAbsPath: null,
+        outputAbsPath: sampleOutPath,
+      }),
+    (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+  );
+
+  // Valid boundary: 15 clips x 60s = 900s succeeds
+  const validArgs = buildFfmpegStitchArgs({
+    clips: Array.from({ length: 15 }, (_, idx) => ({
+      beatNumber: idx + 1,
+      title: `Beat ${idx + 1}`,
+      absPath: sampleClipPath,
+      durationSec: 60,
+    })),
+    aspect: '16:9',
+    colorLook: DEFAULT_FILM_COLOR_LOOK,
+    audioAbsPath: null,
+    outputAbsPath: sampleOutPath,
+  });
+  assert.equal(validArgs[validArgs.length - 1], sampleOutPath);
+});
+
+test('stitchFilmMasterMp4 rejects oversized clips, total > 900s, and negative startSec with 400 without spawning ffmpeg', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-caps-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const template = makeTwoTestScenes()[0]!;
+    const makeScene = (
+      beatNumber: number,
+      startSec: number,
+      endSec: number
+    ): FilmSceneBlockCard => ({
+      ...template,
+      id: `cap-clip-${beatNumber}`,
+      title: `Cap Clip ${beatNumber}`,
+      beatNumber,
+      startSec,
+      endSec,
+    });
+
+    let spawnCount = 0;
+    const failIfSpawned: FfmpegSpawnFn = () => {
+      spawnCount += 1;
+      throw new Error('FFmpeg must not be spawned for invalid duration timelines');
+    };
+
+    // 1. Single oversized clip (86400s) -> 400 before file resolution or spawn
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_cap_dos',
+          aspect: '16:9',
+          scenes: [makeScene(1, 0, 86400)],
+          spawnFn: failIfSpawned,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+
+    // 2. Total duration > 900s (16 x 60s = 960s) -> 400 before file resolution or spawn
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_cap_dos',
+          aspect: '16:9',
+          scenes: Array.from({ length: 16 }, (_, idx) =>
+            makeScene(idx + 1, idx * 60, (idx + 1) * 60)
+          ),
+          spawnFn: failIfSpawned,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+
+    // 3. Floor-inflated total > 900s (15 x 59.5s + 10 x 0.5s => 902.5s) -> 400
+    const floorScenes: FilmSceneBlockCard[] = [];
+    let cursor = 0;
+    for (let i = 0; i < 15; i += 1) {
+      floorScenes.push(makeScene(i + 1, cursor, cursor + 59.5));
+      cursor += 59.5;
+    }
+    for (let i = 0; i < 10; i += 1) {
+      floorScenes.push(makeScene(16 + i, cursor, cursor + 0.5));
+      cursor += 0.5;
+    }
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_cap_dos',
+          aspect: '16:9',
+          scenes: floorScenes,
+          spawnFn: failIfSpawned,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+
+    // 4. Negative startSec -> 400 before file resolution or spawn
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_cap_dos',
+          aspect: '16:9',
+          scenes: [makeScene(1, -10, 5)],
+          spawnFn: failIfSpawned,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+
+    assert.equal(spawnCount, 0, 'FFmpeg must never be invoked on rejected timelines');
+
+    // 5. Valid timeline at exact 60s clip boundary succeeds cleanly
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_cap_valid');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('valid-clip'));
+
+    const okSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      const outPath = args[args.length - 1]!;
+      fs.writeFileSync(outPath, Buffer.from('VALID-60S-MASTER'));
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => emitter.emit('close', 0));
+      return emitter;
+    };
+
+    const receipt = await stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_cap_valid',
+      aspect: '16:9',
+      scenes: [makeScene(1, 0, MAX_STITCH_CLIP_DURATION_SEC)],
+      spawnFn: okSpawn,
+    });
+    assert.equal(receipt.durationSec, MAX_STITCH_CLIP_DURATION_SEC);
+    assert.equal(receipt.clipCount, 1);
   } finally {
     fs.rmSync(tmpDir, {
       recursive: true,

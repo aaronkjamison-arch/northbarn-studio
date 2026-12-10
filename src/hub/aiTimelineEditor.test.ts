@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_FILM_COLOR_LOOK,
+  MAX_STITCH_CLIP_DURATION_SEC,
+  MAX_STITCH_TOTAL_DURATION_SEC,
   MIN_CLIP_DURATION_SEC,
   VALID_FILM_COLOR_LOOKS,
   applyAiTimelineEditOps,
@@ -397,4 +399,85 @@ test('96-clip Stage 6 request payload and proposal afterScenes stay under 64 KiB
     `Expected 96-clip afterScenes JSON < 64 KiB, got ${afterScenesBytes} bytes`
   );
   assert.equal(JSON.stringify(proposal).includes('data:'), false);
+});
+
+test('parseTimelineScenesInput enforces per-clip and total duration caps and rejects negative startSec', () => {
+  assert.equal(MAX_STITCH_CLIP_DURATION_SEC, 60);
+  assert.equal(MAX_STITCH_TOTAL_DURATION_SEC, 900);
+
+  const template = createDefaultWhereStarlightFallsScenes()[0]!;
+  const makeScene = (
+    beatNumber: number,
+    startSec: number,
+    endSec: number
+  ): FilmSceneBlockCard => ({
+    ...template,
+    id: `clip-${beatNumber}`,
+    title: `Clip ${beatNumber}`,
+    beatNumber,
+    startSec,
+    endSec,
+  });
+
+  // Oversized single clip (86400s and just above 60s)
+  assert.throws(
+    () => parseTimelineScenesInput([makeScene(1, 0, 86400)]),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.statusCode === 400
+  );
+  assert.throws(
+    () =>
+      parseTimelineScenesInput([
+        makeScene(1, 0, MAX_STITCH_CLIP_DURATION_SEC + 0.01),
+      ]),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.statusCode === 400
+  );
+
+  // Negative startSec
+  assert.throws(
+    () => parseTimelineScenesInput([makeScene(1, -5, 5)]),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.statusCode === 400
+  );
+
+  // Total duration > 900s (16 clips x 60s = 960s)
+  const overTotalScenes = Array.from({ length: 16 }, (_, idx) =>
+    makeScene(idx + 1, idx * 60, (idx + 1) * 60)
+  );
+  assert.throws(
+    () => parseTimelineScenesInput(overTotalScenes),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.statusCode === 400
+  );
+
+  // Floor edge case: 15 clips x 59.5s (892.5s) + 10 short clips x 0.5s (raw 897.5s, floored 902.5s > 900s)
+  const floorInflatedScenes: FilmSceneBlockCard[] = [];
+  let cursor = 0;
+  for (let i = 0; i < 15; i += 1) {
+    floorInflatedScenes.push(makeScene(i + 1, cursor, cursor + 59.5));
+    cursor += 59.5;
+  }
+  for (let i = 0; i < 10; i += 1) {
+    floorInflatedScenes.push(makeScene(16 + i, cursor, cursor + 0.5));
+    cursor += 0.5;
+  }
+  assert.throws(
+    () => parseTimelineScenesInput(floorInflatedScenes),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.statusCode === 400
+  );
+
+  // Valid boundary timelines: single 60s clip and 15 x 60s = 900s total
+  const singleMax = parseTimelineScenesInput([
+    makeScene(1, 0, MAX_STITCH_CLIP_DURATION_SEC),
+  ]);
+  assert.equal(singleMax.length, 1);
+
+  const exactMaxTotal = parseTimelineScenesInput(
+    Array.from({ length: 15 }, (_, idx) =>
+      makeScene(idx + 1, idx * 60, (idx + 1) * 60)
+    )
+  );
+  assert.equal(exactMaxTotal.length, 15);
 });
