@@ -501,3 +501,37 @@ test('TeaRide3DStageCards.tsx wires generation/timer cancellation and preserves 
     'PR #55 studio-focus-ring focus styling must remain intact'
   );
 });
+
+test('TeaRideBeatJumpStrip beat jump buttons follow WCAG 2.2 SC 2.5.3 Label in Name with sr-only context', () => {
+  const sourcePath = path.resolve(
+    process.cwd(),
+    'src',
+    'components',
+    'northbarn',
+    'TeaRide3DStageCards.tsx'
+  );
+  const source = fs.readFileSync(sourcePath, 'utf8');
+  const stripMatch = source.match(
+    /function TeaRideBeatJumpStrip\([\s\S]*?\r?\n\}\r?\n/
+  );
+  assert.ok(stripMatch, 'TeaRide3DStageCards.tsx must define TeaRideBeatJumpStrip');
+  const stripBlock = stripMatch[0];
+
+  const buttonMatches = stripBlock.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
+  assert.equal(
+    buttonMatches.length,
+    1,
+    'TeaRideBeatJumpStrip should render a single mapped beat jump <button> template'
+  );
+  const beatJumpButton = buttonMatches[0]!;
+  assert.doesNotMatch(
+    beatJumpButton,
+    /\baria-label=/,
+    'TeaRideBeatJumpStrip beat jump buttons must not override visible B{beatNumber} label with aria-label'
+  );
+  assert.match(
+    beatJumpButton,
+    /B\{sc\.beatNumber\}\s*<span className="sr-only"> Jump 3D Stage to Beat \{sc\.beatNumber\} \{sc\.title\}<\/span>/,
+    'TeaRideBeatJumpStrip beat jump buttons must append sr-only context with leading space after B{sc.beatNumber}'
+  );
+});

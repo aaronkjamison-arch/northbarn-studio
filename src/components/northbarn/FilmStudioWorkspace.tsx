@@ -4682,7 +4682,7 @@ export function FilmStudioWorkspace({
                           `Switch Beat ${sc.beatNumber} to Take ${nextTakeIndex}`
                         )
                       }
-                      aria-label={`Cycle active take on Beat ${sc.beatNumber} (currently ${activeTakeLabel})`}
+                      srContext={`for Beat ${sc.beatNumber}, cycle active take`}
                       className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-[11px] font-bold text-[var(--color-ink-primary)]"
                     >
                       {activeTakeLabel}
@@ -4701,7 +4701,7 @@ export function FilmStudioWorkspace({
                           `Nudge Beat ${sc.beatNumber} by -1 beat`
                         )
                       }
-                      aria-label={`Nudge Beat ${sc.beatNumber} cut earlier by 1 beat`}
+                      srContext={`for Beat ${sc.beatNumber}, nudge cut earlier`}
                       className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-[11px] font-mono font-bold text-[var(--color-ink-primary)]"
                     >
                       -1 Beat
@@ -4720,7 +4720,7 @@ export function FilmStudioWorkspace({
                           `Nudge Beat ${sc.beatNumber} by +1 beat`
                         )
                       }
-                      aria-label={`Nudge Beat ${sc.beatNumber} cut later by 1 beat`}
+                      srContext={`for Beat ${sc.beatNumber}, nudge cut later`}
                       className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-[11px] font-mono font-bold text-[var(--color-ink-primary)]"
                     >
                       +1 Beat
@@ -4738,7 +4738,7 @@ export function FilmStudioWorkspace({
                           `Split Beat ${sc.beatNumber} on beat`
                         )
                       }
-                      aria-label={`Split Beat ${sc.beatNumber} on beat`}
+                      srContext={`for Beat ${sc.beatNumber}`}
                       className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-bold text-[var(--color-accent-amber-ink)]"
                     >
                       Split on Beat

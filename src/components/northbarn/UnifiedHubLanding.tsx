@@ -1416,11 +1416,11 @@ export function UnifiedHubLanding({
                   </div>
                   <button
                     type="button"
-                    aria-label={`Delete memory ${n.title}`}
                     onClick={() => onDeletePermanentNote(n.id)}
                     className="px-2 py-1 rounded text-xs text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)] border border-[var(--border-hairline)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Remove
+                    <span className="sr-only"> memory {n.title}</span>
                   </button>
                 </div>
               ))}

@@ -343,7 +343,6 @@ function TeaRideBeatJumpStrip({
             key={sc.id}
             type="button"
             onClick={() => onSeekPlayhead(sc.startSec + 0.5)}
-            aria-label={`Jump 3D Stage to Beat ${sc.beatNumber} ${sc.title}`}
             className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold border tabular-nums ${
               isCurrent
                 ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
@@ -351,6 +350,7 @@ function TeaRideBeatJumpStrip({
             }`}
           >
             B{sc.beatNumber}
+            <span className="sr-only"> Jump 3D Stage to Beat {sc.beatNumber} {sc.title}</span>
           </button>
         );
       })}
