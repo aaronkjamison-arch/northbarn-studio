@@ -1243,7 +1243,7 @@ export function EngineDock({
                         className={`px-2.5 py-1 rounded-md border text-[11px] font-mono-tabular cursor-pointer transition-colors ${
                           r.enabled
                             ? 'bg-sky-500/18 border-sky-400/60 text-sky-100'
-                            : 'bg-slate-900 border-slate-800 text-slate-500 line-through'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 line-through'
                         }`}
                       >
                         {r.trigger}({r.subjectTag}→{r.targetTag}) ⇒ {r.effect}({r.amount})

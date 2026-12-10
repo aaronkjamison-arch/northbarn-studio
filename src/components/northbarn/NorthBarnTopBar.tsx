@@ -237,13 +237,13 @@ export function NorthBarnTopBar({
               onClick={onToggleHubJarvis}
               className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 rounded-full border text-xs font-medium transition-colors ${FOCUS_RING} ${
                 hubJarvisOpen
-                  ? 'bg-[var(--color-accent-container)] border-[var(--color-accent-container)] text-[#09090B] font-semibold'
+                  ? 'bg-[var(--color-accent-container)] border-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] font-semibold'
                   : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  hubJarvisOpen ? 'bg-[#09090B]' : 'bg-[var(--color-accent-container)]'
+                  hubJarvisOpen ? 'bg-[var(--color-accent-amber-on-fill)]' : 'bg-[var(--color-accent-container)]'
                 }`}
               />
               <span>Jarvis Chat</span>
@@ -466,7 +466,7 @@ export function NorthBarnTopBar({
         <button
           type="button"
           onClick={onApproveCurrentStage}
-          className={`min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold transition-all tabular-nums ${FOCUS_RING}`}
+          className={`min-h-[44px] px-3.5 rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] hover:brightness-105 text-xs font-bold transition-all tabular-nums ${FOCUS_RING}`}
         >
           {isFinalStage
             ? `Sign Off Stage ${maxStages} ✓`

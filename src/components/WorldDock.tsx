@@ -636,7 +636,7 @@ export function WorldDock({
                     <span className={`text-[11px] leading-snug ${mutedText}`}>
                       Click or drag map to place {selectedMark.roleLabel} in (x, z) space.
                     </span>
-                    <span className="text-[11px] font-mono-tabular text-sky-400">
+                    <span className="text-[11px] font-mono-tabular text-[var(--color-accent-sky)]">
                       x={selectedMark.x.toFixed(1)}m · z={selectedMark.z.toFixed(1)}m
                     </span>
                   </div>
@@ -676,7 +676,15 @@ export function WorldDock({
                             />
                             <span>{mark.roleLabel}</span>
                             {hasDedicatedGlb && (
-                              <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-400 text-[9px] font-mono font-bold">
+                              <span
+                                className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold ${
+                                  isSel
+                                    ? isDarkSky
+                                      ? 'bg-emerald-200/70 text-emerald-900'
+                                      : 'bg-emerald-500/25 text-emerald-200'
+                                    : 'bg-[var(--color-status-ok-bg)] text-[var(--color-status-healthy)]'
+                                }`}
+                              >
                                 .GLB
                               </span>
                             )}
@@ -691,7 +699,7 @@ export function WorldDock({
                         }
                         className={`px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap ${
                           selectedMark.enabled
-                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            ? 'bg-emerald-700 text-white border-emerald-700'
                             : subtleSurface
                         }`}
                       >
@@ -828,7 +836,7 @@ export function WorldDock({
                         {selectedMark.roleLabel} .GLB Slot:
                       </span>
                       {markGlbSlots?.[selectedMark.id] ? (
-                        <span className="text-[11px] font-mono-tabular text-emerald-400 truncate max-w-[210px]">
+                        <span className="text-[11px] font-mono-tabular text-[var(--color-status-healthy)] truncate max-w-[210px]">
                           {markGlbSlots[selectedMark.id]!.filename} (
                           {markGlbSlots[selectedMark.id]!.boneCount} bones ·{' '}
                           {markGlbSlots[selectedMark.id]!.clipNames.length} clips)
@@ -872,7 +880,7 @@ export function WorldDock({
                           type="button"
                           disabled={busyMarkGlbId === selectedMark.id}
                           onClick={() => markGlbInputRef.current?.click()}
-                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-sky-600 text-white hover:bg-sky-500 text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] hover:brightness-105 text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
                         >
                           <Upload className="w-3 h-3" />
                           <span>Upload .GLB → {selectedMark.roleLabel}</span>
@@ -1073,7 +1081,7 @@ export function WorldDock({
                       type="button"
                       disabled={recordingControlVideo}
                       onClick={() => void onCaptureShotPackWithControlVideo()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
                     >
                       <Film className="w-3.5 h-3.5" />
                       <span>
@@ -1324,7 +1332,7 @@ export function WorldDock({
               </form>
 
               {(validationMsg || synthError) && (
-                <p className="text-xs font-medium text-red-500" role="alert">
+                <p className="text-xs font-medium text-[var(--color-status-danger)]" role="alert">
                   {validationMsg ?? synthError}
                 </p>
               )}
@@ -1494,7 +1502,7 @@ export function WorldDock({
                     onClick={onToggleLiveActors}
                     className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
                       liveActors
-                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
                         : subtleSurface
                     }`}
                   >
@@ -1651,7 +1659,7 @@ export function WorldDock({
                       onClick={onToggleDiagnostics}
                       className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                         showDiagnostics
-                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
                           : subtleSurface
                       }`}
                     >
@@ -1775,7 +1783,7 @@ export function WorldDock({
                       onClick={onToggleDiagnostics}
                       className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
                         showDiagnostics
-                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
                           : subtleSurface
                       }`}
                     >

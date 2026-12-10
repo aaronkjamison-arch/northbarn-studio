@@ -596,7 +596,7 @@ export function StudioDock({
               </form>
 
               {(validationMsg || synthError) && (
-                <p className="text-xs font-medium text-red-600" role="alert">
+                <p className="text-xs font-medium text-[var(--color-status-danger)]" role="alert">
                   {validationMsg ?? synthError}
                 </p>
               )}
@@ -732,7 +732,7 @@ export function StudioDock({
               </div>
 
               {glbImportError && (
-                <p className="text-xs font-medium text-rose-500" role="alert">
+                <p className="text-xs font-medium text-[var(--color-status-danger)]" role="alert">
                   {glbImportError}
                 </p>
               )}
@@ -1408,7 +1408,7 @@ export function StudioDock({
                     onClick={onTogglePhysicsOverlay}
                     className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                       showPhysicsOverlay
-                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
                         : isDark
                           ? 'bg-[#232833] border-slate-700 text-slate-200'
                           : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -1904,7 +1904,7 @@ export function StudioDock({
                   <span
                     className={`px-2 py-1 rounded-md text-[11px] font-mono-tabular border ${
                       activeRendererBackend === 'webgpu'
-                        ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                        ? 'bg-[var(--color-status-ok-bg)] border-[var(--color-status-healthy)]/50 text-[var(--color-status-healthy)]'
                         : subtleSurface
                     }`}
                   >
@@ -1925,7 +1925,7 @@ export function StudioDock({
                           );
                         }
                       }}
-                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-sky-600 text-white hover:bg-sky-500 cursor-pointer whitespace-nowrap"
+                      className="px-2.5 py-1 text-xs font-medium rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] hover:brightness-105 cursor-pointer whitespace-nowrap"
                     >
                       WGSL Relax
                     </button>
@@ -1937,7 +1937,7 @@ export function StudioDock({
                       onClick={onToggleGpuFlowField}
                       className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
                         gpuFlowField
-                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
                           : subtleSurface
                       }`}
                     >
@@ -1973,7 +1973,7 @@ export function StudioDock({
                     LOD2 Mobile
                   </button>
                   {relaxNote && (
-                    <span className="text-[11px] font-mono-tabular text-sky-400">
+                    <span className="text-[11px] font-mono-tabular text-[var(--color-accent-sky)]">
                       {relaxNote}
                     </span>
                   )}

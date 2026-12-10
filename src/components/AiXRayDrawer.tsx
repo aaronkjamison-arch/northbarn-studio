@@ -291,7 +291,7 @@ export function AiXRayDrawer({
                     type="button"
                     onClick={onStopDriving}
                     aria-label="Stop driving"
-                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg bg-rose-500 text-white hover:bg-rose-600 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg bg-rose-700 text-white hover:bg-rose-800 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <Square className="w-3 h-3 fill-current" />
                     Stop
@@ -317,7 +317,7 @@ export function AiXRayDrawer({
             <div className={`p-3 rounded-lg border space-y-2 ${cardBg}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--color-status-healthy)] shrink-0" />
                   <span>Task Guard: Hard Cages On</span>
                 </div>
                 <button
@@ -393,12 +393,12 @@ export function AiXRayDrawer({
                           {span.status === 'running' ? (
                             <Loader2
                               aria-hidden="true"
-                              className="w-3.5 h-3.5 text-sky-400 animate-spin motion-reduce:animate-none shrink-0 mt-0.5"
+                              className="w-3.5 h-3.5 text-[var(--color-accent-sky)] animate-spin motion-reduce:animate-none shrink-0 mt-0.5"
                             />
                           ) : span.status === 'error' ? (
-                            <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                            <AlertCircle className="w-3.5 h-3.5 text-[var(--color-status-danger)] shrink-0 mt-0.5" />
                           ) : (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-status-healthy)] shrink-0 mt-0.5" />
                           )}
                           <div className="min-w-0">
                             <div className="font-mono-tabular font-medium truncate">
@@ -464,7 +464,7 @@ export function AiXRayDrawer({
             {groundTruthSummary && (
               <div className={`p-3 rounded-lg border ${cardBg}`}>
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-                  <Cpu className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <Cpu className="w-3.5 h-3.5 text-[var(--color-status-healthy)] shrink-0" />
                   Live 3D Ground-Truth Receipt
                 </div>
                 <p className={`mt-1 text-[11px] font-mono-tabular leading-relaxed ${mutedText}`}>
@@ -507,7 +507,7 @@ export function AiXRayDrawer({
                     }`}
                   >
                     <div className="font-semibold flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="w-3 h-3 text-[var(--color-status-healthy)] shrink-0" />
                       <span>{spec.label}</span>
                     </div>
                     <p className={`mt-0.5 pl-4.5 leading-snug ${mutedText}`}>
@@ -528,7 +528,7 @@ export function AiXRayDrawer({
 
               {guardHistory.length === 0 ? (
                 <div className={`p-4 rounded-lg border text-center space-y-1 ${cardBg}`}>
-                  <ShieldCheck className="w-5 h-5 mx-auto text-emerald-400" />
+                  <ShieldCheck className="w-5 h-5 mx-auto text-[var(--color-status-healthy)]" />
                   <p className="text-xs font-medium">Zero violations so far</p>
                   <p className={`text-[11px] ${mutedText}`}>
                     Click &ldquo;Simulate Rogue Agent&rdquo; above to watch Task Guard catch a lazy/cheating agent and force it to finish the real job.
@@ -540,12 +540,12 @@ export function AiXRayDrawer({
                     key={iv.id}
                     className={`p-3 rounded-lg border space-y-1 text-[11px] ${cardBg}`}
                   >
-                    <div className="font-semibold flex items-center gap-1.5 text-amber-400">
+                    <div className="font-semibold flex items-center gap-1.5 text-[var(--color-accent-primary)]">
                       <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                       <span>{iv.title}</span>
                     </div>
                     <p className={mutedText}>{iv.caughtDetail}</p>
-                    <p className="font-medium text-emerald-400">
+                    <p className="font-medium text-[var(--color-status-healthy)]">
                       Fixed: {iv.correctionApplied}
                     </p>
                   </div>
@@ -604,10 +604,10 @@ export function AiXRayDrawer({
                       <span
                         className={`text-[10px] font-mono-tabular shrink-0 ${
                           turn.status === 'ok'
-                            ? 'text-emerald-400'
+                            ? 'text-[var(--color-status-healthy)]'
                             : turn.status === 'running'
-                              ? 'text-sky-400'
-                              : 'text-rose-400'
+                              ? 'text-[var(--color-accent-sky)]'
+                              : 'text-[var(--color-status-danger)]'
                         }`}
                       >
                         {turn.status.toUpperCase()}
@@ -633,7 +633,7 @@ export function AiXRayDrawer({
                               className="w-full text-left cursor-pointer group"
                             >
                               <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                                <span className="truncate group-hover:text-sky-400 transition-colors">
+                                <span className="truncate group-hover:text-[var(--color-accent-sky)] transition-colors">
                                   {span.tool}
                                 </span>
                                 <span className={mutedText}>
@@ -704,7 +704,7 @@ export function AiXRayDrawer({
                 <div className={`text-[10px] uppercase tracking-wider ${mutedText}`}>
                   Cached
                 </div>
-                <div className="mt-0.5 text-sm font-mono-tabular font-semibold text-emerald-400">
+                <div className="mt-0.5 text-sm font-mono-tabular font-semibold text-[var(--color-status-healthy)]">
                   {contextBreakdown.cachedTokens.toLocaleString()}
                 </div>
                 <div className={`text-[10px] font-mono-tabular ${mutedText}`}>

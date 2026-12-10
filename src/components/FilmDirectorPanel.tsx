@@ -142,7 +142,7 @@ function FilmTimelineScrubber({
   return (
     <div className="flex-1 flex flex-col gap-0.5 min-w-0">
       <div className="flex items-center justify-between text-[10px] font-mono-tabular">
-        <span className="text-sky-400 font-semibold truncate">
+        <span className="text-[var(--color-accent-sky)] font-semibold truncate">
           Cut {activeSceneIndex + 1}/{sceneCount}
         </span>
         <span>
@@ -265,7 +265,7 @@ function FilmVaceLockBadge({ project }: { project: FilmDirectorProject }) {
   const liveFrame = evaluateFilmProjectAtTime(project, playheadSec);
 
   return (
-    <span className="text-[10px] font-mono-tabular text-emerald-400">
+    <span className="text-[10px] font-mono-tabular text-[var(--color-status-healthy)]">
       VACE Lock {liveFrame.recommendedVaceStrength.toFixed(2)}
     </span>
   );
@@ -378,7 +378,7 @@ export function FilmDirectorPanel({
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Film className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <Film className="w-3.5 h-3.5 text-[var(--color-accent-sky)] shrink-0" />
             <span className="text-xs font-semibold truncate">{project.title}</span>
           </div>
           <div className="flex flex-wrap items-center gap-1">
@@ -641,7 +641,7 @@ export function FilmDirectorPanel({
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Mic className="w-3.5 h-3.5 text-amber-400" />
+            <Mic className="w-3.5 h-3.5 text-[var(--color-accent-primary)]" />
             <span className="text-xs font-semibold">
               Character Blocking, Singing & Talking
             </span>
@@ -688,12 +688,28 @@ export function FilmDirectorPanel({
                 />
                 <span>{meta.roleLabel}</span>
                 {act.vocalMode !== 'silent' && act.enabled && (
-                  <span className="text-[9px] font-mono uppercase px-1 rounded bg-sky-500/20 text-sky-400">
+                  <span
+                    className={`text-[9px] font-mono uppercase px-1 rounded ${
+                      isSel
+                        ? isDarkSky
+                          ? 'bg-sky-200/70 text-sky-900'
+                          : 'bg-sky-500/25 text-sky-200'
+                        : 'bg-[var(--color-accent-sky-bg)] text-[var(--color-accent-sky)]'
+                    }`}
+                  >
                     {act.vocalMode === 'singing' ? 'SING' : 'TALK'}
                   </span>
                 )}
                 {hasGlb && (
-                  <span className="text-[9px] font-mono font-bold text-emerald-400">
+                  <span
+                    className={`text-[9px] font-mono font-bold ${
+                      isSel
+                        ? isDarkSky
+                          ? 'text-emerald-800'
+                          : 'text-emerald-200'
+                        : 'text-[var(--color-status-healthy)]'
+                    }`}
+                  >
                     GLB
                   </span>
                 )}
@@ -866,7 +882,7 @@ export function FilmDirectorPanel({
               <span>Hold Mark (Stationary)</span>
             </button>
 
-            <span className="text-[10px] font-mono-tabular text-sky-400 truncate">
+            <span className="text-[10px] font-mono-tabular text-[var(--color-accent-sky)] truncate">
               ({selectedActorDir.startX},{selectedActorDir.startZ}) → (
               {selectedActorDir.endX},{selectedActorDir.endZ})m
             </span>
@@ -958,7 +974,7 @@ export function FilmDirectorPanel({
         <div className={`p-2.5 rounded-lg border flex flex-col gap-2 ${subtleSurface}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold flex items-center gap-1">
-              <UserCheck className="w-3 h-3 text-sky-400" />
+              <UserCheck className="w-3 h-3 text-[var(--color-accent-sky)]" />
               Lip-Sync Voice Mode
             </span>
             <div className="flex flex-wrap items-center gap-1">
@@ -1061,7 +1077,7 @@ export function FilmDirectorPanel({
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold flex items-center gap-1.5">
-            <Camera className="w-3.5 h-3.5 text-sky-400" />
+            <Camera className="w-3.5 h-3.5 text-[var(--color-accent-sky)]" />
             Camera Movement & Lens
           </span>
           <FilmVaceLockBadge project={project} />
@@ -1215,7 +1231,7 @@ export function FilmDirectorPanel({
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold flex items-center gap-1.5">
-            <Video className="w-3.5 h-3.5 text-emerald-400" />
+            <Video className="w-3.5 h-3.5 text-[var(--color-status-healthy)]" />
             3D Base → Video Realism Overlay
           </span>
           <span className={`text-[10px] ${mutedText}`}>Wan 2.2 VACE / V2V</span>

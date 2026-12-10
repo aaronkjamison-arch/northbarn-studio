@@ -868,7 +868,7 @@ export function CharacterForgeModal({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] hover:brightness-105 text-[11px] font-semibold cursor-pointer"
                     >
                       <ImagePlus className="w-3.5 h-3.5" />
                       <span>
@@ -1184,7 +1184,7 @@ export function CharacterForgeModal({
                   type="button"
                   disabled={building || mounting}
                   onClick={() => void handleBuildAndMountInWorld('full')}
-                  className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5" />
                   <span>Load &amp; Play in World</span>
@@ -1193,7 +1193,7 @@ export function CharacterForgeModal({
                   type="button"
                   disabled={building || mounting}
                   onClick={() => void handleBuildAndMountInWorld('face')}
-                  className="h-9 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3 rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] hover:brightness-105 disabled:opacity-60 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <span>Load &amp; Inspect Face Close-Up</span>
                 </button>

@@ -30,6 +30,7 @@ const OBSIDIAN_SURFACE_TOKENS = [
   '--color-accent-primary',
   '--color-accent-container',
   '--color-accent-amber-ink',
+  '--color-accent-amber-on-fill',
   '--color-accent-sky',
   '--color-accent-sky-ink',
   '--color-accent-sky-on-fill',
@@ -166,8 +167,11 @@ test('src/index.css defines all semantic contrast tokens in @theme, dark, and li
   assert.equal(darkTokens['--color-surface-highest'], '#353437');
   assert.equal(darkTokens['--color-surface-bright'], '#39393B');
   assert.equal(darkTokens['--color-focus-ring'], '#F59E0B');
+  assert.equal(darkTokens['--color-accent-amber-on-fill'], '#09090B');
   assert.equal(lightTokens['--color-surface-canvas'], '#F4F5F7');
   assert.equal(lightTokens['--color-focus-ring'], '#B45309');
+  assert.equal(lightTokens['--color-accent-container'], '#B45309');
+  assert.equal(lightTokens['--color-accent-amber-on-fill'], '#FFFFFF');
   assert.match(
     cssContent,
     /:root\s*,\s*\[data-theme=['"]dark['"]\]\s*\{[\s\S]*?color-scheme:\s*dark;/,
@@ -293,6 +297,12 @@ test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', ()
       ratio >= 3.0,
       `Dark --color-focus-ring (${darkTokens['--color-focus-ring']}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 3.0:1`
     );
+
+    const accentContainerRatio = contrastRatio(darkTokens['--color-accent-container'], bg);
+    assert.ok(
+      accentContainerRatio >= 3.0,
+      `Dark --color-accent-container (${darkTokens['--color-accent-container']}) on ${bg} has contrast ${accentContainerRatio.toFixed(2)}:1, expected >= 3.0:1`
+    );
   }
 });
 
@@ -339,6 +349,12 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
       );
     }
 
+    const accentContainerRatio = contrastRatio(lightTokens['--color-accent-container'], bg);
+    assert.ok(
+      accentContainerRatio >= 3.0,
+      `Light --color-accent-container (${lightTokens['--color-accent-container']}) on ${bg} has contrast ${accentContainerRatio.toFixed(2)}:1, expected >= 3.0:1`
+    );
+
     for (const token of [
       '--color-ink-primary',
       '--color-ink-soft',
@@ -360,7 +376,7 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
     }
   }
 
-  // Also verify --color-focus-ring against --color-surface-bright (#CBD5E1) in light mode
+  // Also verify --color-focus-ring and --color-accent-container against --color-surface-bright (#CBD5E1) in light mode
   const brightLightRatio = contrastRatio(
     lightTokens['--color-focus-ring'],
     lightTokens['--color-surface-bright']
@@ -368,6 +384,15 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
   assert.ok(
     brightLightRatio >= 3.0,
     `Light --color-focus-ring (${lightTokens['--color-focus-ring']}) on --color-surface-bright (${lightTokens['--color-surface-bright']}) has contrast ${brightLightRatio.toFixed(2)}:1, expected >= 3.0:1`
+  );
+
+  const brightAccentContainerRatio = contrastRatio(
+    lightTokens['--color-accent-container'],
+    lightTokens['--color-surface-bright']
+  );
+  assert.ok(
+    brightAccentContainerRatio >= 3.0,
+    `Light --color-accent-container (${lightTokens['--color-accent-container']}) on --color-surface-bright (${lightTokens['--color-surface-bright']}) has contrast ${brightAccentContainerRatio.toFixed(2)}:1, expected >= 3.0:1`
   );
 });
 
@@ -385,6 +410,15 @@ test('paired sky fill and alpha-composited danger button tokens meet WCAG 2.2 AA
     assert.ok(
       skyRatio >= 4.5,
       `${theme.name} --color-accent-sky-on-fill (${theme.hex['--color-accent-sky-on-fill']}) on --color-accent-sky (${theme.hex['--color-accent-sky']}) has contrast ${skyRatio.toFixed(2)}:1, expected >= 4.5:1`
+    );
+
+    const amberOnFillRatio = contrastRatio(
+      theme.hex['--color-accent-amber-on-fill'],
+      theme.hex['--color-accent-container']
+    );
+    assert.ok(
+      amberOnFillRatio >= 4.5,
+      `${theme.name} --color-accent-amber-on-fill (${theme.hex['--color-accent-amber-on-fill']}) on --color-accent-container (${theme.hex['--color-accent-container']}) has contrast ${amberOnFillRatio.toFixed(2)}:1, expected >= 4.5:1`
     );
 
     const dangerBgRgba = theme.rgba['--color-status-danger-bg'];
@@ -474,6 +508,11 @@ test('.studio-slider binds var(--color-slider-track) across WebKit/Firefox and s
     forcedColorsBlock,
     /\[class\*='border-border-control'\]\s*\{\s*border-color:\s*ButtonBorder;\s*\}/,
     'forced-colors block must map border-border-control to ButtonBorder'
+  );
+  assert.match(
+    forcedColorsBlock,
+    /\.studio-splitter-grip\s*\{[\s\S]*?background-color:\s*ButtonBorder;/,
+    'forced-colors block must map .studio-splitter-grip to ButtonBorder'
   );
 });
 
@@ -582,6 +621,21 @@ test('dark-surface previews and accessibility primitives preserve >= 3:1 focus r
     /focus-visible:outline-sky-400/,
     'KeyboardResizableSplitter must use .studio-focus-ring instead of hardcoded focus-visible:outline-sky-400'
   );
+  assert.doesNotMatch(
+    splitterSource,
+    /\bbg-slate-500\/70\b/,
+    'KeyboardResizableSplitter grip must use bg-[var(--color-border-control)] instead of low-contrast bg-slate-500/70'
+  );
+  assert.match(
+    splitterSource,
+    /bg-\[var\(--color-border-control\)\]/,
+    'KeyboardResizableSplitter grip must bind bg-[var(--color-border-control)]'
+  );
+  assert.match(
+    splitterSource,
+    /group-hover:bg-\[var\(--color-accent-sky\)\]/,
+    'KeyboardResizableSplitter grip hover must bind group-hover:bg-[var(--color-accent-sky)]'
+  );
   assert.equal(
     (splitterSource.match(/\bstudio-focus-ring\b/g) ?? []).length >= 3,
     true,
@@ -636,4 +690,52 @@ test('src/App.tsx binds data-theme from isDarkTheme on root workspace containers
     matches.length >= 2,
     `Expected data-theme={isDarkTheme ? 'dark' : 'light'} on hub and workbench root containers, found ${matches.length}`
   );
+});
+
+test('migrated components forbid hardcoded amber-container dark text and low-contrast filled buttons', () => {
+  const amberOnFillFiles = [
+    'src/components/northbarn/AgentManualModal.tsx',
+    'src/components/northbarn/NorthBarnTopBar.tsx',
+    'src/components/northbarn/ContinuityVaultInspectorModal.tsx',
+    'src/components/northbarn/SqliteSyncInspectorDrawer.tsx',
+  ];
+
+  for (const relPath of amberOnFillFiles) {
+    const source = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.doesNotMatch(
+      source,
+      /bg-\[var\(--color-accent-container\)\][^\n]*text-\[#09090b\]|text-\[#09090b\][^\n]*bg-\[var\(--color-accent-container\)\]/i,
+      `${relPath} must use text-[var(--color-accent-amber-on-fill)] instead of text-[#09090B] on bg-[var(--color-accent-container)]`
+    );
+  }
+
+  const allTsxFiles = walkSourceFiles(SRC_DIR).filter(
+    (file) => file.endsWith('.tsx') && !file.endsWith('.test.tsx')
+  );
+  const lowContrastFillPatterns: Array<{ pattern: RegExp; label: string }> = [
+    {
+      pattern: /\bbg-emerald-600\b[^\n]*\btext-white\b|\btext-white\b[^\n]*\bbg-emerald-600\b/,
+      label: 'bg-emerald-600 text-white (use bg-emerald-700 text-white)',
+    },
+    {
+      pattern: /\bbg-sky-600\b[^\n]*\btext-white\b|\btext-white\b[^\n]*\bbg-sky-600\b/,
+      label: 'bg-sky-600 text-white (use bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)])',
+    },
+    {
+      pattern: /\bbg-rose-500\b[^\n]*\btext-white\b|\btext-white\b[^\n]*\bbg-rose-500\b/,
+      label: 'bg-rose-500 text-white (use bg-rose-700 text-white)',
+    },
+  ];
+
+  for (const file of allTsxFiles) {
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    const source = fs.readFileSync(file, 'utf8');
+    for (const { pattern, label } of lowContrastFillPatterns) {
+      assert.doesNotMatch(
+        source,
+        pattern,
+        `${rel} contains forbidden low-contrast button pairing: ${label}`
+      );
+    }
+  }
 });

@@ -115,7 +115,7 @@ export function ContinuityVaultInspectorModal({
                 onOpenInStudio(entity.studioId);
                 onClose();
               }}
-              className={`min-h-[44px] px-3.5 rounded-xl bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold transition-all ${FOCUS_RING}`}
+              className={`min-h-[44px] px-3.5 rounded-xl bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] hover:brightness-105 text-xs font-bold transition-all ${FOCUS_RING}`}
             >
               Open in {studioLabel} →
             </button>
