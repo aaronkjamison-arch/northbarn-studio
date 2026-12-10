@@ -171,6 +171,7 @@ import {
   createEcsSimState,
   getPlayerEntity,
   IDLE_ECS_INPUT,
+  MAX_ACTIVE_PROJECTILES,
   stepEcsSim,
   type EcsInputState,
   type EcsSimState,
@@ -1013,6 +1014,93 @@ test('EngineExportModal lazy-loads standaloneGameExporter, guards async export e
       `EngineExportModal button #${idx + 1} must have high-contrast semantic focus-visible ring`
     );
   }
+});
+
+test('Exported standalone runtime maintains parity with ecsSim.ts for multi-cell large-radius collisions, wildcard rule order, and projectile caps', () => {
+  // 1. Large-radius multi-cell collision & wildcard rule ordering parity
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  const pillarArch = genome.archetypes.find((a) => a.body === 'static')!;
+  pillarArch.radius = 8.0;
+  genome.rules = [
+    {
+      id: 'r_any_1',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'any',
+      targetTag: pillarArch.id,
+      effect: 'SCORE',
+      amount: 100,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_player_2',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'player',
+      targetTag: pillarArch.id,
+      effect: 'SCORE',
+      amount: 200,
+      spawnArchetypeId: 'none',
+    },
+  ];
+
+  const canonical = createEcsSimState(structuredClone(genome), 'playing');
+  const { runtime } = createHeadlessExportRuntime(structuredClone(genome), { autostart: true });
+  const exported = runtime.getState();
+
+  for (const st of [canonical, exported]) {
+    const player = st.entities.find((e) => e.team === 'player')!;
+    const pillar = st.entities.find((e) => e.archetypeId === pillarArch.id)!;
+    st.entities = [player, pillar];
+    pillar.x = 0;
+    pillar.y = 0;
+    pillar.z = 0;
+    pillar.radius = 8.0;
+    player.x = 8.4;
+    player.y = 0;
+    player.z = 0;
+    player.vx = 0;
+    player.vz = 0;
+  }
+
+  stepEcsSim(canonical, 1 / 60, IDLE_ECS_INPUT);
+  runtime.step(1 / 60, IDLE_ECS_INPUT);
+
+  assert.equal(exported.score, canonical.score);
+  assert.equal(exported.score, 330);
+  assert.ok(Math.abs(exported.entities[0].x - canonical.entities[0].x) < 1e-6);
+  assert.ok(exported.entities[0].x > 8.7, 'Expected large-radius multi-cell separation in exported runtime');
+
+  // 2. Projectile cap parity in exported standalone runtime
+  const capGenome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const shipArch = capGenome.archetypes.find((a) => a.team === 'player')!;
+  shipArch.weapon = 'spread_pulse';
+  shipArch.fireCooldown = 0.01;
+
+  const capCanonical = createEcsSimState(structuredClone(capGenome), 'playing');
+  const { runtime: capRt } = createHeadlessExportRuntime(structuredClone(capGenome), { autostart: true });
+  const capExported = capRt.getState();
+
+  capCanonical.entities = [capCanonical.entities.find((e) => e.team === 'player')!];
+  capExported.entities = [capExported.entities.find((e) => e.team === 'player')!];
+
+  for (let i = 0; i < 40; i++) {
+    capCanonical.entities[0].weaponCooldown = 0;
+    capExported.entities[0].weaponCooldown = 0;
+    const fireInput = { ...IDLE_ECS_INPUT, jumpOrFireHeld: true };
+    stepEcsSim(capCanonical, 1 / 60, fireInput);
+    capRt.step(1 / 60, fireInput);
+  }
+
+  const canonicalProj = capCanonical.entities.filter(
+    (e) => e.team === 'projectile' || e.team === 'hazard'
+  ).length;
+  const exportedProj = capExported.entities.filter(
+    (e) => e.team === 'projectile' || e.team === 'hazard'
+  ).length;
+  assert.equal(canonicalProj, MAX_ACTIVE_PROJECTILES);
+  assert.equal(exportedProj, MAX_ACTIVE_PROJECTILES);
+  assert.equal(capExported.entities.length, capCanonical.entities.length);
 });
 
 

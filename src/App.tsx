@@ -1673,11 +1673,7 @@ export default function App() {
       setLastTuneReport(null);
       setEcsCameraOverride(null);
       setEcsGenome(launch.ecsGenome);
-      setEcsAudit(
-        launch.engineMode === 'ecs'
-          ? auditEcsWorldPlayability(launch.ecsGenome)
-          : null
-      );
+      setEcsAudit(null);
       setEngineMode(launch.engineMode);
       setEngineTab(launch.engineTab);
       setWorkspace('engine');
@@ -5297,7 +5293,6 @@ export default function App() {
           onReplaceEcsGenome={(next) => {
             setEcsGenome(next);
             setEcsSynthError(null);
-            setEcsAudit(auditEcsWorldPlayability(next));
           }}
           onPatchEcsGenome={(updater) =>
             setEcsGenome((prev) => {
@@ -5311,7 +5306,7 @@ export default function App() {
           onRunEcsAudit={() => {
             const audit =
               ecsViewportRef.current?.runPlayabilityAudit() ??
-              auditEcsWorldPlayability(ecsGenome);
+              auditEcsWorldPlayability(ecsGenome, { bypassCache: true });
             setEcsAudit(audit);
           }}
           onResetEcsGame={() => ecsViewportRef.current?.resetGame()}
