@@ -2347,7 +2347,10 @@ export function FilmStudioWorkspace({
               {/* CENTER HERO COLUMN (6 cols): 16:9 Cinema Monitor + Google Flow Combiner + 12-Beat Reel + Song Waveform */}
               <div className="xl:col-span-6 space-y-3.5">
                 <div className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] overflow-hidden">
-                  <div className="relative aspect-video bg-[#09090B] overflow-hidden">
+                  <div
+                    data-theme="dark"
+                    className="relative aspect-video bg-[#09090B] overflow-hidden"
+                  >
                     <img
                       src={
                         currentBeatFromPlayhead?.paintedPreviewUrl ??
@@ -4877,7 +4880,10 @@ export function FilmStudioWorkspace({
           </div>
 
           {/* Side-by-Side 16:9 Master Video A + 9:16 Master Video B */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center bg-[#09090B] rounded-2xl border border-[#252530] p-4">
+          <div
+            data-theme="dark"
+            className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center bg-[#09090B] rounded-2xl border border-[#252530] p-4"
+          >
             {/* Master Video A: 16:9 4K Cinema (FOV 32–35) */}
             <div className="xl:col-span-8 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">

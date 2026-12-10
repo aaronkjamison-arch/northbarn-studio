@@ -301,7 +301,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                                   step.codeBlock!.content
                                 )
                               }
-                              className="text-[var(--color-accent-sky)] hover:underline font-semibold"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-2.5 rounded text-[var(--color-accent-sky)] hover:underline font-semibold studio-focus-ring"
                             >
                               {copiedId === step.stepNumber ? 'Copied ✓' : 'Copy'}
                             </button>
@@ -404,7 +404,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       setRefCategory('all');
                       setSearchQuery('');
                     }}
-                    className="min-h-[38px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] text-xs font-bold"
+                    className="min-h-[44px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] text-xs font-bold studio-focus-ring"
                   >
                     Reset Filters
                   </button>

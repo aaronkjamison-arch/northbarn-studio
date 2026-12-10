@@ -1346,7 +1346,10 @@ export function AppWebStudioWorkspace({
               value={previewActiveMenu}
               onValueChange={handlePreviewMenuChange}
             >
-              <div className="xl:col-span-8 rounded-2xl bg-[#0B0E14] border border-[#252530] p-5 space-y-4">
+              <div
+                data-theme="dark"
+                className="xl:col-span-8 rounded-2xl bg-[#0B0E14] border border-[#252530] p-5 space-y-4"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252530] pb-3">
                   <div className="flex items-center gap-2.5">
                     <img
@@ -1515,7 +1518,10 @@ export function AppWebStudioWorkspace({
               value={previewActiveMenu}
               onValueChange={handlePreviewMenuChange}
             >
-              <div className="xl:col-span-4 mx-auto w-full max-w-[320px] rounded-[24px] bg-[#F4F5F7] border-2 border-[#D1D5DB] p-4 text-[#111827] space-y-3.5 shadow-xl">
+              <div
+                data-theme="light"
+                className="xl:col-span-4 mx-auto w-full max-w-[320px] rounded-[24px] bg-[#F4F5F7] border-2 border-[#D1D5DB] p-4 text-[#111827] space-y-3.5 shadow-xl"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D1D5DB] pb-2.5">
                   <div className="flex items-center gap-2">
                     <img

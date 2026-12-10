@@ -458,6 +458,7 @@ export function CharacterForgeModal({
       aria-modal="true"
       aria-labelledby="character-forge-modal-title"
       data-testid="character-forge-modal"
+      data-theme="dark"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto"
     >
       <div className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-[#0F1219] border border-slate-700/90 text-slate-100 shadow-2xl overflow-hidden">
@@ -513,7 +514,7 @@ export function CharacterForgeModal({
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg bg-[#090B10] border border-slate-700 text-xs text-slate-100"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
                 />
               </div>
               <div className="sm:col-span-6 space-y-1">
@@ -551,7 +552,7 @@ export function CharacterForgeModal({
                 rows={2}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#090B10] border border-slate-700 text-xs text-slate-100 leading-relaxed"
+                className="w-full px-3 py-2 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 leading-relaxed studio-focus-ring"
               />
             </div>
 
@@ -741,7 +742,7 @@ export function CharacterForgeModal({
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, skinToneHex: e.target.value }))
                     }
-                    className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    className="w-6 h-6 rounded border border-border-control bg-transparent cursor-pointer studio-focus-ring"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
@@ -753,7 +754,7 @@ export function CharacterForgeModal({
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, gownSilkHex: e.target.value }))
                     }
-                    className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    className="w-6 h-6 rounded border border-border-control bg-transparent cursor-pointer studio-focus-ring"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
@@ -765,7 +766,7 @@ export function CharacterForgeModal({
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, gownTrimHex: e.target.value }))
                     }
-                    className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    className="w-6 h-6 rounded border border-border-control bg-transparent cursor-pointer studio-focus-ring"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
@@ -777,7 +778,7 @@ export function CharacterForgeModal({
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, hairHex: e.target.value }))
                     }
-                    className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    className="w-6 h-6 rounded border border-border-control bg-transparent cursor-pointer studio-focus-ring"
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
@@ -789,7 +790,7 @@ export function CharacterForgeModal({
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, eyeIrisHex: e.target.value }))
                     }
-                    className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    className="w-6 h-6 rounded border border-border-control bg-transparent cursor-pointer studio-focus-ring"
                   />
                 </label>
               </div>
@@ -1149,7 +1150,7 @@ export function CharacterForgeModal({
                     aria-label="Target WorldViewport character slot"
                     value={targetMarkId}
                     onChange={(e) => setTargetMarkId(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#090B10] border border-slate-700 text-xs text-slate-100"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
                   >
                     {CAST_SLOT_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -1167,7 +1168,7 @@ export function CharacterForgeModal({
                     onChange={(e) =>
                       setTargetClip(e.target.value as HumanoidClipName)
                     }
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#090B10] border border-slate-700 text-xs text-slate-100"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
                   >
                     {CLIP_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -1234,7 +1235,7 @@ export function CharacterForgeModal({
                   onChange={(e) =>
                     setStyleEngine(e.target.value as ZeroApiStyleEngineId)
                   }
-                  className="flex-1 min-w-[180px] h-8 px-2.5 rounded-lg bg-[#090B10] border border-slate-700 text-xs text-slate-100"
+                  className="flex-1 min-w-[180px] min-h-[44px] px-2.5 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
                 >
                   <option value="qwen_image_edit_style_48gb">
                     Qwen-Image-Edit 2511 (20B BF16 · 3-Image Lock)

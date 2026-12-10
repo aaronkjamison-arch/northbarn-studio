@@ -772,7 +772,7 @@ export function TeaRide3DStageCards({
   };
 
   return (
-    <div className="space-y-4">
+    <div data-theme="dark" className="space-y-4">
       {/* TOP MASTER PLAYER: VIDEO #1 · REAL THREE.JS 3D STAGE */}
       <div className="rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -804,7 +804,7 @@ export function TeaRide3DStageCards({
             <button
               type="button"
               onClick={bakeAllTwelveBeats}
-              className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-bold text-[#F4F4F5]"
+              className="min-h-[44px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8]/60 text-xs font-bold text-[#F4F4F5] studio-focus-ring"
             >
               Re-Snap All {room.filmScenes.length} Beats (3D)
             </button>
@@ -812,7 +812,7 @@ export function TeaRide3DStageCards({
               <button
                 type="button"
                 onClick={onOpenRunpodGpu}
-                className="min-h-[38px] px-3 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-xs font-bold text-[#D1FAE5]"
+                className="min-h-[44px] px-3 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-xs font-bold text-[#D1FAE5] studio-focus-ring"
               >
                 {runpodState === 'connected'
                   ? `RunPod GPU (${runpodRunningPods} Running)`
@@ -827,7 +827,7 @@ export function TeaRide3DStageCards({
               type="button"
               onClick={handleRecordTeaRideWebM}
               disabled={recordingWebm}
-              className="min-h-[38px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50"
+              className="min-h-[44px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50 studio-focus-ring"
             >
               {recordingWebm
                 ? 'Recording 3D .WebM...'
@@ -836,7 +836,7 @@ export function TeaRide3DStageCards({
             <button
               type="button"
               onClick={onOpenLive3DStage}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold studio-focus-ring"
             >
               Open Full Loom3D 3D Set →
             </button>
@@ -873,7 +873,7 @@ export function TeaRide3DStageCards({
             <button
               type="button"
               onClick={() => setStagePlaying((p) => !p)}
-              className="min-h-[38px] px-4 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold"
+              className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold studio-focus-ring"
             >
               {stagePlaying ? '❚❚ Pause 3D Stage' : '▶ Play 3D Stage'}
             </button>
@@ -988,7 +988,7 @@ export function TeaRide3DStageCards({
                     handleStageSeek(scene.startSec + 0.2);
                     setStagePlaying(true);
                   }}
-                  className="absolute bottom-2.5 right-2.5 min-h-[32px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors"
+                  className="absolute bottom-2.5 right-2.5 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors studio-focus-ring"
                 >
                   ▶ Preview {scene.startSec.toFixed(0)}s–
                   {scene.endSec.toFixed(0)}s in 3D Stage
@@ -1129,7 +1129,7 @@ export function TeaRide3DStageCards({
                     onChange={(e) =>
                       onUpdateScene(scene.beatNumber, { title: e.target.value })
                     }
-                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
                   />
                 </div>
                 <div className="sm:col-span-3">
@@ -1149,7 +1149,7 @@ export function TeaRide3DStageCards({
                         startSec: Number(e.target.value) || 0,
                       })
                     }
-                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5] tabular-nums"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
                   />
                 </div>
                 <div className="sm:col-span-3">
@@ -1169,7 +1169,7 @@ export function TeaRide3DStageCards({
                         endSec: Number(e.target.value) || scene.startSec + 15,
                       })
                     }
-                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5] tabular-nums"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
                   />
                 </div>
               </div>
@@ -1191,7 +1191,7 @@ export function TeaRide3DStageCards({
                         shotScale: e.target.value,
                       })
                     }
-                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
                   />
                 </div>
                 <div className="sm:col-span-5">
@@ -1210,7 +1210,7 @@ export function TeaRide3DStageCards({
                         cameraMove: e.target.value,
                       })
                     }
-                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5]"
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -1243,7 +1243,7 @@ export function TeaRide3DStageCards({
                         }));
                       }
                     }}
-                    className="w-full min-h-[36px] px-1.5 rounded-lg bg-[#0D0D12] border border-[#252530] text-xs text-[#F4F4F5] tabular-nums"
+                    className="w-full min-h-[44px] px-1.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
                   >
                     <option value={0.62}>0.62</option>
                     <option value={0.72}>0.72</option>
@@ -1268,7 +1268,7 @@ export function TeaRide3DStageCards({
                       directorPrompt: e.target.value,
                     })
                   }
-                  className="w-full rounded-lg bg-[#0D0D12] border border-[#252530] p-2.5 text-xs text-[#F4F4F5] leading-relaxed"
+                  className="w-full rounded-lg bg-[#0D0D12] border border-border-control p-2.5 text-xs text-[#F4F4F5] leading-relaxed studio-focus-ring"
                 />
               </div>
 

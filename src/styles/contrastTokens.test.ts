@@ -168,6 +168,16 @@ test('src/index.css defines all semantic contrast tokens in @theme, dark, and li
   assert.equal(darkTokens['--color-focus-ring'], '#F59E0B');
   assert.equal(lightTokens['--color-surface-canvas'], '#F4F5F7');
   assert.equal(lightTokens['--color-focus-ring'], '#B45309');
+  assert.match(
+    cssContent,
+    /:root\s*,\s*\[data-theme=['"]dark['"]\]\s*\{[\s\S]*?color-scheme:\s*dark;/,
+    'Dark theme scope must declare color-scheme: dark'
+  );
+  assert.match(
+    cssContent,
+    /\[data-theme=['"]light['"]\]\s*\{[\s\S]*?color-scheme:\s*light;/,
+    'Light theme scope must declare color-scheme: light'
+  );
 });
 
 test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
@@ -552,9 +562,71 @@ test('src/ forbids hardcoded #F59E0B focus outlines and hairline-bordered native
           /border-\[var\(--border-hairline\)\]/,
           `${rel}:${control.line} <${control.tag}> must use border-border-control instead of border-[var(--border-hairline)]`
         );
+        assert.doesNotMatch(
+          control.text,
+          /border-\[#252530\]/i,
+          `${rel}:${control.line} <${control.tag}> must use border-border-control instead of low-contrast border-[#252530]`
+        );
       }
     }
   }
+});
+
+test('dark-surface previews and accessibility primitives preserve >= 3:1 focus rings under Sunlight Paper mode', () => {
+  const splitterSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/a11y/KeyboardResizableSplitter.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    splitterSource,
+    /focus-visible:outline-sky-400/,
+    'KeyboardResizableSplitter must use .studio-focus-ring instead of hardcoded focus-visible:outline-sky-400'
+  );
+  assert.equal(
+    (splitterSource.match(/\bstudio-focus-ring\b/g) ?? []).length >= 3,
+    true,
+    'KeyboardResizableSplitter separator and both width step buttons must use .studio-focus-ring'
+  );
+
+  const padSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/a11y/Accessible2DPad.tsx'),
+    'utf8'
+  );
+  assert.match(
+    padSource,
+    /focus-visible:outline-blue-600/,
+    'Accessible2DPad must branch focus rings to high-contrast blue-600 on light surfaces'
+  );
+
+  const appWebSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/AppWebStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appWebSource,
+    /data-theme="dark"\s+className="xl:col-span-8 rounded-2xl bg-\[#0B0E14\]/,
+    'AppWebStudioWorkspace Stage 7 Obsidian Dark preview must isolate data-theme="dark"'
+  );
+
+  const teaRideSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/TeaRide3DStageCards.tsx'),
+    'utf8'
+  );
+  assert.match(
+    teaRideSource,
+    /<div data-theme="dark" className="space-y-4">/,
+    'TeaRide3DStageCards must isolate data-theme="dark" for its hardcoded dark cinema surfaces'
+  );
+
+  const forgeModalSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CharacterForgeModal.tsx'),
+    'utf8'
+  );
+  assert.match(
+    forgeModalSource,
+    /data-testid="character-forge-modal"\s+data-theme="dark"/,
+    'CharacterForgeModal must isolate data-theme="dark" for its dark modal shell'
+  );
 });
 
 test('src/App.tsx binds data-theme from isDarkTheme on root workspace containers', () => {

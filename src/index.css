@@ -36,6 +36,7 @@
 @layer base {
   :root,
   [data-theme='dark'] {
+    color-scheme: dark;
     --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
     --font-sans: 'DM Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -80,6 +81,7 @@
   }
 
   [data-theme='light'] {
+    color-scheme: light;
     --color-text-muted: #475569;
     --color-text-placeholder: #475569;
     --color-icon-subtle: #64748b;
