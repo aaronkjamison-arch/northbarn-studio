@@ -59,6 +59,7 @@ export interface CharacterForgeSpec {
   targetTriangles?: number;
   effectiveGridResolution?: number;
   textureSize?: number;
+  includePreview?: boolean;
   preferCpuBackend?: boolean;
   sculpt?: Partial<CharacterSculptParams>;
   referenceImages?: CharacterReferenceImageInput[];
