@@ -21,7 +21,7 @@ const STUDIO_LABELS: Record<IsolatedStudioId, string> = {
 };
 
 const FOCUS_RING =
-  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]';
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]';
 
 export function ContinuityVaultInspectorModal({
   entity,
@@ -99,6 +99,7 @@ export function ContinuityVaultInspectorModal({
             <button
               type="button"
               aria-pressed={isLocked}
+              aria-label="Lock to World Bible"
               onClick={() => onTogglePin(entity.studioId, entity.id)}
               className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${FOCUS_RING} ${
                 isLocked
@@ -106,7 +107,7 @@ export function ContinuityVaultInspectorModal({
                   : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
               }`}
             >
-              {isLocked ? 'Unlock Sheet' : 'Lock to World Bible'}
+              {isLocked ? 'Lock to World Bible ✓' : 'Lock to World Bible'}
             </button>
             <button
               type="button"

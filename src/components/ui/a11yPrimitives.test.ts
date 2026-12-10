@@ -666,11 +666,11 @@ test('NorthBarnTopBar hub action group and ContinuityVaultInspectorModal header 
   );
 
   const modalActionGroupClass = modalHtml.match(
-    /<div class="([^"]+)">\s*<button[^>]*aria-pressed="(?:true|false)"[^>]*>(?:Unlock Sheet|Lock to World Bible)<\/button>/
+    /<div class="([^"]+)">\s*<button[^>]*aria-pressed="(?:true|false)"[^>]*aria-label="Lock to World Bible"[^>]*>Lock to World Bible(?: ✓)?<\/button>/
   )?.[1];
   assert.ok(
     modalActionGroupClass,
-    'ContinuityVaultInspectorModal must render its header horizontal action group'
+    'ContinuityVaultInspectorModal must render its header horizontal action group with state-invariant Lock to World Bible toggle'
   );
   assert.match(modalActionGroupClass, /\bflex-wrap\b/);
   assert.match(modalActionGroupClass, /\bmin-w-0\b/);
@@ -680,8 +680,54 @@ test('NorthBarnTopBar hub action group and ContinuityVaultInspectorModal header 
     /\bshrink-0\b/,
     'ContinuityVaultInspectorModal header action group must not set shrink-0 so controls wrap at 320px'
   );
+  assert.match(
+    modalHtml,
+    /focus-visible:outline-\[var\(--color-accent-sky\)\]/,
+    'ContinuityVaultInspectorModal controls must use dual-theme --color-accent-sky focus ring'
+  );
   assert.match(modalHtml, /Open in Music &amp; Video Studio →/);
   assert.match(modalHtml, />Close<\/button>/);
+
+  // Studio-mode NorthBarnTopBar: state-invariant Stage Guide toggle, WCAG 2.5.3 SQLite compact label in aria-label, semantic danger dot, and dual-theme focus ring
+  const studioTopBarHtml = renderToStaticMarkup(
+    React.createElement(NorthBarnTopBar, {
+      activeRoute: 'film',
+      activeRoom: initialState.studios.film,
+      onNavigateRoute: noop,
+      onSelectStage: noop,
+      onApproveCurrentStage: noop,
+      onToggleGuide: noop,
+      snapDockOpen: false,
+      snapDockTab: 'jarvis',
+      onToggleSnapTab: noop,
+      hubJarvisOpen: false,
+      onToggleHubJarvis: noop,
+      onOpenHistoryModal: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      driveConnected: false,
+      sqliteSaveError: 'disk full',
+      readOnlyMode: true,
+      onOpenSqliteInspector: noop,
+      onToggleTheme: noop,
+      onGoogleSignIn: noop,
+    })
+  );
+  assert.match(
+    studioTopBarHtml,
+    /aria-pressed="true"[^>]*aria-label="Stage Guide"[^>]*>Stage Guide ✓<\/button>/
+  );
+  assert.match(
+    studioTopBarHtml,
+    /aria-label="Save Failed — SQLite WAL · Save Failed \(Open SQLite Sync Inspector\)"/
+  );
+  assert.match(studioTopBarHtml, /bg-\[var\(--color-status-danger\)\]/);
+  assert.doesNotMatch(studioTopBarHtml, /\bbg-red-400\b/);
+  assert.match(
+    studioTopBarHtml,
+    /focus-visible:outline-\[var\(--color-accent-sky\)\]/
+  );
 });
 
 test('index.html and src/index.css enforce reflow and prefers-reduced-motion rules', () => {

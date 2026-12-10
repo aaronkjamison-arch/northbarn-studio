@@ -42,7 +42,7 @@ export interface NorthBarnTopBarProps {
 }
 
 const FOCUS_RING =
-  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]';
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]';
 
 export function NorthBarnTopBar({
   activeRoute,
@@ -75,7 +75,7 @@ export function NorthBarnTopBar({
 }: NorthBarnTopBarProps) {
   const hasUnsavedRooms = unsavedRoomCount > 0;
   const sqliteDotClass = sqliteSaveError
-    ? 'bg-red-400'
+    ? 'bg-[var(--color-status-danger)]'
     : readOnlyMode || hasUnsavedRooms || !sqliteHydrated
       ? 'bg-[var(--color-accent-container)]'
       : 'bg-[var(--color-status-emerald)]';
@@ -361,10 +361,11 @@ export function NorthBarnTopBar({
       </nav>
 
       {/* Right: Guide toggle, Side Snap Dock, SQLite Inspector, Theme Toggle & Approve CTA */}
-      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
         <button
           type="button"
           aria-pressed={activeRoom.guideVisible}
+          aria-label="Stage Guide"
           onClick={onToggleGuide}
           className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium border transition-colors ${FOCUS_RING} ${
             activeRoom.guideVisible
@@ -372,7 +373,7 @@ export function NorthBarnTopBar({
               : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
           }`}
         >
-          Guide {activeRoom.guideVisible ? 'ON' : 'OFF'}
+          {activeRoom.guideVisible ? 'Stage Guide ✓' : 'Stage Guide'}
         </button>
 
         <div
@@ -420,7 +421,7 @@ export function NorthBarnTopBar({
             type="button"
             aria-expanded={sqliteInspectorOpen}
             onClick={onOpenSqliteInspector}
-            aria-label="Open SQLite Sync Inspector"
+            aria-label={`${sqliteCompactLabel} — ${sqliteStatusText} (Open SQLite Sync Inspector)`}
             title={sqliteStatusText}
             className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${FOCUS_RING} ${
               sqliteSaveError
@@ -431,7 +432,13 @@ export function NorthBarnTopBar({
             }`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${sqliteDotClass}`} />
-            <span className={sqliteSaveError || hasUnsavedRooms ? 'inline' : 'hidden xl:inline'}>
+            <span
+              className={
+                sqliteSaveError || hasUnsavedRooms || readOnlyMode
+                  ? 'inline'
+                  : 'hidden xl:inline'
+              }
+            >
               {sqliteCompactLabel}
             </span>
           </button>
