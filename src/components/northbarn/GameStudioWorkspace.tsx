@@ -23,6 +23,7 @@ import { VaultImage } from './VaultImage';
 import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
 import { StatusRegion } from '../ui/StatusRegion';
+import { FormField, useFieldValidation } from '../ui/FormField';
 
 export interface GameStage6AntiCheatBanner {
   status: 'pass' | 'flagged' | 'unaudited' | 'stale';
@@ -186,6 +187,18 @@ export function GameStudioWorkspace({
   // Bounce-back form
   const [bounceStage, setBounceStage] = useState(1);
   const [bounceNote, setBounceNote] = useState('');
+  const rigNameValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a rig or arena name before locking a game asset.',
+  });
+  const bounceNoteValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a revision note before re-opening an earlier stage.',
+  });
 
   useEffect(() => {
     const onVaultSaveError = (evt: Event) => {
@@ -207,6 +220,7 @@ export function GameStudioWorkspace({
       setRigImageUrl(savedUrl);
       if (!rigName.trim() && file.name) {
         setRigName(file.name.replace(/\.[^.]+$/, ''));
+        if (rigNameValidation.error) rigNameValidation.clearError();
       }
     } catch (err) {
       setVaultImageError(
@@ -656,31 +670,55 @@ export function GameStudioWorkspace({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
-                  aria-label="Game asset kind"
-                  value={rigKind}
-                  onChange={(e) =>
-                    setRigKind(e.target.value as VaultEntitySheet['kind'])
-                  }
-                  className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-start">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="game-rig-kind-select"
+                    className="block text-xs font-semibold text-[var(--color-text-muted)]"
+                  >
+                    Game Asset Kind
+                  </label>
+                  <select
+                    id="game-rig-kind-select"
+                    value={rigKind}
+                    onChange={(e) =>
+                      setRigKind(e.target.value as VaultEntitySheet['kind'])
+                    }
+                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+                  >
+                    <option value="character">3D Skater / Hero Rig</option>
+                    <option value="place">3D Rink / Arena</option>
+                    <option value="prop">Equipment / Puck / Prop</option>
+                  </select>
+                </div>
+                <FormField
+                  id="game-rig-name-input"
+                  label="Asset or Arena Name"
+                  required
+                  error={rigNameValidation.error}
+                  className="space-y-1"
                 >
-                  <option value="character">3D Skater / Hero Rig</option>
-                  <option value="place">3D Rink / Arena</option>
-                  <option value="prop">Equipment / Puck / Prop</option>
-                </select>
-                <input
-                  type="text"
-                  value={rigName}
-                  onChange={(e) => setRigName(e.target.value)}
-                  placeholder="New rig or arena name..."
-                  aria-label="New game rig or arena name"
-                  className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
-                />
+                  {(controlProps) => (
+                    <input
+                      ref={rigNameValidation.inputRef}
+                      {...controlProps}
+                      type="text"
+                      value={rigName}
+                      onChange={(e) => {
+                        setRigName(e.target.value);
+                        if (rigNameValidation.error) {
+                          rigNameValidation.clearError();
+                        }
+                      }}
+                      placeholder="New rig or arena name..."
+                      className="w-full min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
+                    />
+                  )}
+                </FormField>
                 <button
                   type="button"
                   onClick={() => {
-                    if (!rigName.trim()) return;
+                    if (!rigNameValidation.validateOnSubmit(rigName)) return;
                     onAddVaultEntity({
                       kind: rigKind,
                       name: rigName.trim(),
@@ -699,7 +737,7 @@ export function GameStudioWorkspace({
                     setRigConnects('');
                     setRigImageUrl('');
                   }}
-                  className="min-h-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
+                  className="sm:mt-5 min-h-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
                 >
                   + Lock Game Asset
                 </button>
@@ -1058,37 +1096,61 @@ export function GameStudioWorkspace({
             </span>
             <span className="text-[11px] text-[var(--color-accent-sky)]">Safe Re-Open</span>
           </summary>
-          <div className="pt-3 flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Target earlier game stage"
-              value={bounceStage}
-              onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+          <div className="pt-3 flex flex-wrap items-start gap-2">
+            <div className="space-y-1">
+              <label
+                htmlFor="game-bounce-stage-select"
+                className="block text-xs font-semibold text-[var(--color-text-muted)]"
+              >
+                Target Earlier Stage
+              </label>
+              <select
+                id="game-bounce-stage-select"
+                value={bounceStage}
+                onChange={(e) => setBounceStage(Number(e.target.value))}
+                className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+              >
+                {STUDIO_STAGE_DEFINITIONS.game
+                  .filter((s) => s.stage < room.activeStage)
+                  .map((s) => (
+                    <option key={s.stage} value={s.stage}>
+                      {s.shortLabel}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <FormField
+              id="game-bounce-note-input"
+              label="Revision Note"
+              required
+              error={bounceNoteValidation.error}
+              className="flex-1 min-w-[220px] space-y-1"
             >
-              {STUDIO_STAGE_DEFINITIONS.game
-                .filter((s) => s.stage < room.activeStage)
-                .map((s) => (
-                  <option key={s.stage} value={s.stage}>
-                    {s.shortLabel}
-                  </option>
-                ))}
-            </select>
-            <input
-              type="text"
-              value={bounceNote}
-              onChange={(e) => setBounceNote(e.target.value)}
-              placeholder="Describe control, physics, or menu adjustment..."
-              aria-label="Game revision note"
-              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
-            />
+              {(controlProps) => (
+                <input
+                  ref={bounceNoteValidation.inputRef}
+                  {...controlProps}
+                  type="text"
+                  value={bounceNote}
+                  onChange={(e) => {
+                    setBounceNote(e.target.value);
+                    if (bounceNoteValidation.error) {
+                      bounceNoteValidation.clearError();
+                    }
+                  }}
+                  placeholder="Describe control, physics, or menu adjustment..."
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
+                />
+              )}
+            </FormField>
             <button
               type="button"
               onClick={() => {
-                if (!bounceNote.trim()) return;
+                if (!bounceNoteValidation.validateOnSubmit(bounceNote)) return;
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
+              className="sm:mt-5 min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
             >
               Re-Open Stage ↩
             </button>

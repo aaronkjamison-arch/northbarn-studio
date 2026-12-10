@@ -1026,3 +1026,49 @@ test('Honest Stage 3/4 offline copy, Sunlight >=3:1 CTA borders, and >=44px inte
   assert.ok(appWorkspaceSource.includes('border-[#111827]/60'));
   assert.ok(appWorkspaceSource.includes('border-[#111827]/65'));
 });
+
+test('AppWebStudioWorkspace Stage 2 and bounce-back forms render persistent visible labels and pre-mounted FormField alert regions', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const stage2Html = renderToStaticMarkup(
+    React.createElement(AppWebStudioWorkspace, {
+      room: { ...initialState.studios.app, activeStage: 2 },
+      onUpdateRoom: () => {},
+      onSelectDirectorMode: () => {},
+      onOpenSnapTab: () => {},
+      onAskJarvisQuickPrompt: () => {},
+      onAutoFinishAllStages: () => {},
+      onApproveCurrentStage: () => {},
+      onBounceBackStage: () => {},
+      onAddVaultEntity: () => {},
+    })
+  );
+
+  // Persistent visible label for SVG emblem input
+  assert.match(
+    stage2Html,
+    /<label[^>]*for="app-svg-badge-text-input"[^>]*>SVG Vector Emblem Text<\/label>/
+  );
+  assert.match(stage2Html, /id="app-svg-badge-text-input"/);
+
+  // Stage 2 vault asset name FormField
+  assert.match(
+    stage2Html,
+    /<label[^>]*for="app-vault-asset-name-input"[^>]*>App Vault Asset Name<\/label>/
+  );
+  assert.match(stage2Html, /id="app-vault-asset-name-input"[^>]*aria-required="true"/);
+  assert.match(
+    stage2Html,
+    /role="alert"[^>]*aria-live="assertive"[^>]*id="app-vault-asset-name-input-error"/
+  );
+
+  // Bounce-back revision note FormField
+  assert.match(
+    stage2Html,
+    /<label[^>]*for="app-bounce-note-input"[^>]*>Revision Note<\/label>/
+  );
+  assert.match(stage2Html, /id="app-bounce-note-input"[^>]*aria-required="true"/);
+  assert.match(
+    stage2Html,
+    /role="alert"[^>]*aria-live="assertive"[^>]*id="app-bounce-note-input-error"/
+  );
+});

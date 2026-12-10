@@ -4227,16 +4227,19 @@ export default function App() {
           onOpenRunpodGpu={() => setCloudGpuOpen((v) => !v)}
         />
 
-        {nbState.activeRoute !== 'hub' &&
-          (sqliteSaveError ||
-            unsavedRoomStudios.length > 0 ||
-            sqliteReadOnlyMode) && (
-            <div className="px-4 sm:px-6 pt-3 pb-1 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] space-y-2">
+        {nbState.activeRoute !== 'hub' && (
+          <div
+            className={
+              sqliteSaveError ||
+              unsavedRoomStudios.length > 0 ||
+              sqliteReadOnlyMode
+                ? 'px-4 sm:px-6 pt-3 pb-1 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] space-y-2'
+                : ''
+            }
+          >
+            <StatusRegion variant="alert" collapseWhenEmpty>
               {sqliteSaveError && (
-                <div
-                  role="alert"
-                  className="max-w-7xl mx-auto rounded-xl bg-[var(--color-surface-low)] border border-red-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
-                >
+                <div className="max-w-7xl mx-auto rounded-xl bg-[var(--color-surface-low)] border border-red-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <span
                       aria-hidden="true"
@@ -4280,12 +4283,15 @@ export default function App() {
                   </div>
                 </div>
               )}
+            </StatusRegion>
 
+            <StatusRegion
+              variant="status"
+              collapseWhenEmpty
+              className="space-y-2"
+            >
               {unsavedRoomStudios.length > 0 && !sqliteSaveError && (
-                <div
-                  role="status"
-                  className="max-w-7xl mx-auto rounded-xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
-                >
+                <div className="max-w-7xl mx-auto rounded-xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       aria-hidden="true"
@@ -4306,10 +4312,7 @@ export default function App() {
               )}
 
               {sqliteReadOnlyMode && (
-                <div
-                  role="status"
-                  className="max-w-7xl mx-auto rounded-xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 px-4 py-2 flex flex-wrap items-center justify-between gap-3"
-                >
+                <div className="max-w-7xl mx-auto rounded-xl bg-[var(--color-surface-low)] border border-[var(--color-accent-container)]/40 px-4 py-2 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs font-medium text-[var(--color-ink-primary)]">
                     Read-Only Recovery Mode Active — SQLite writes paused.
                   </p>
@@ -4322,8 +4325,9 @@ export default function App() {
                   </button>
                 </div>
               )}
-            </div>
-          )}
+            </StatusRegion>
+          </div>
+        )}
 
         {nbState.activeRoute === 'hub' ? (
           <UnifiedHubLanding

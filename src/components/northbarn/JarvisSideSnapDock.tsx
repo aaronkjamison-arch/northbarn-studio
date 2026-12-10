@@ -197,6 +197,12 @@ export function JarvisSideSnapDock({
   const [researchQuery, setResearchQuery] = useState('twilight pine lantern cinema');
   const [newRuleTitle, setNewRuleTitle] = useState('');
   const [newRuleText, setNewRuleText] = useState('');
+  const newRuleTextValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a rule instruction before saving to persistent memory.',
+  });
   const [selectedRigAngle, setSelectedRigAngle] = useState<string>('Front');
   const [zoomContactSheet, setZoomContactSheet] =
     useState<ReferenceContactSheetItem | null>(null);
@@ -784,26 +790,52 @@ export function JarvisSideSnapDock({
                 + Pin Permanent Rule to {room.studioId.toUpperCase()} Jarvis Memory
               </summary>
               <div className="pt-2 pb-1 space-y-2">
-                <input
-                  type="text"
-                  value={newRuleTitle}
-                  onChange={(e) => setNewRuleTitle(e.target.value)}
-                  placeholder="Rule title (e.g. Aiyla Outfit Continuity)"
-                  aria-label="Permanent rule title"
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
-                />
-                <input
-                  type="text"
-                  value={newRuleText}
-                  onChange={(e) => setNewRuleText(e.target.value)}
-                  placeholder="What Jarvis must always enforce in this studio..."
-                  aria-label="Permanent rule text"
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
-                />
+                <FormField
+                  id="jarvis-new-rule-title"
+                  label="Rule Title (Optional)"
+                  className="space-y-1"
+                >
+                  {(controlProps) => (
+                    <input
+                      {...controlProps}
+                      type="text"
+                      value={newRuleTitle}
+                      onChange={(e) => setNewRuleTitle(e.target.value)}
+                      placeholder="Rule title (e.g. Aiyla Outfit Continuity)"
+                      className="w-full min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  id="jarvis-new-rule-text"
+                  label="Rule Instruction"
+                  required
+                  error={newRuleTextValidation.error}
+                  className="space-y-1"
+                >
+                  {(controlProps) => (
+                    <input
+                      ref={newRuleTextValidation.inputRef}
+                      {...controlProps}
+                      type="text"
+                      value={newRuleText}
+                      onChange={(e) => {
+                        setNewRuleText(e.target.value);
+                        if (newRuleTextValidation.error) {
+                          newRuleTextValidation.clearError();
+                        }
+                      }}
+                      placeholder="What Jarvis must always enforce in this studio..."
+                      className="w-full min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
+                    />
+                  )}
+                </FormField>
                 <button
                   type="button"
                   onClick={() => {
-                    if (!newRuleText.trim()) return;
+                    if (!newRuleTextValidation.validateOnSubmit(newRuleText)) {
+                      return;
+                    }
                     onAddPermanentMemory(
                       newRuleTitle.trim() || `Stage ${room.activeStage} Rule`,
                       newRuleText.trim(),
@@ -812,7 +844,7 @@ export function JarvisSideSnapDock({
                     setNewRuleTitle('');
                     setNewRuleText('');
                   }}
-                  className="w-full min-h-[38px] rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-bold hover:brightness-105"
+                  className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-bold hover:brightness-105 studio-focus-ring"
                 >
                   Save Rule to Persistent Memory
                 </button>

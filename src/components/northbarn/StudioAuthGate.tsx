@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { FormField, useFieldValidation } from '../ui/FormField';
 import { ToggleButton } from '../ui/ToggleButton';
+import { StatusRegion } from '../ui/StatusRegion';
 
 export interface AuthStatusResponse {
   authEnabled: boolean;
@@ -185,132 +186,127 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
     }
   };
 
-  if (checking) {
-    return (
-      <main
-        id="studio-main"
-        tabIndex={-1}
-        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6"
-      >
-        <div className="flex items-center gap-3 text-xs text-[var(--color-text-muted)]">
-          <span
-            aria-hidden="true"
-            className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--color-accent-container)] animate-pulse motion-reduce:animate-none"
-          />
-          <span>Connecting to North Barn Studio Hub…</span>
-        </div>
-      </main>
-    );
-  }
+  const showGateShell =
+    checking || Boolean(statusError) || (authEnabled && !authenticated);
 
-  if (statusError) {
+  if (showGateShell) {
     return (
       <main
         id="studio-main"
         tabIndex={-1}
-        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6"
+        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex flex-col items-center justify-center p-6"
       >
-        <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-4">
-          <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
-            NB · North Barn Studio
-          </div>
-          <h1 className="text-lg font-bold text-[var(--color-ink-primary)]">
-            Studio Server Unreachable
-          </h1>
-          <p className="text-sm text-[var(--color-text-muted)]">{statusError}</p>
-          <button
-            type="button"
-            onClick={() => void checkStatus()}
-            className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-          >
-            Retry Connection
-          </button>
-        </div>
-      </main>
-    );
-  }
-
-  if (authEnabled && !authenticated) {
-    return (
-      <main
-        id="studio-main"
-        tabIndex={-1}
-        className="min-h-screen w-full bg-[var(--color-surface-canvas)] text-[var(--color-ink-primary)] flex items-center justify-center p-6"
-      >
-        <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-5">
-          <div className="space-y-2">
-            <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
-              NB · North Barn Studio
+        <StatusRegion variant="status" collapseWhenEmpty>
+          {checking && (
+            <div className="flex items-center gap-3 text-xs text-[var(--color-text-muted)]">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--color-accent-container)] animate-pulse motion-reduce:animate-none"
+              />
+              <span>Connecting to North Barn Studio Hub…</span>
             </div>
-            <h1 className="text-xl font-bold text-[var(--color-ink-primary)]">
-              Studio Access Required
-            </h1>
-            <p className="text-sm text-[var(--color-text-muted)]">
-              This studio hub is protected. Enter your{' '}
-              <code className="px-1.5 py-0.5 rounded bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-accent-amber-ink)] text-xs">
-                NORTHBARN_API_TOKEN
-              </code>{' '}
-              to start an authenticated browser session.
+          )}
+        </StatusRegion>
+
+        <StatusRegion variant="alert" collapseWhenEmpty>
+          {!checking && statusError && (
+            <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-4">
+              <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
+                NB · North Barn Studio
+              </div>
+              <h1 className="text-lg font-bold text-[var(--color-ink-primary)]">
+                Studio Server Unreachable
+              </h1>
+              <p className="text-sm text-[var(--color-text-muted)]">
+                {statusError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void checkStatus()}
+                className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+              >
+                Retry Connection
+              </button>
+            </div>
+          )}
+        </StatusRegion>
+
+        {!checking && !statusError && authEnabled && !authenticated && (
+          <div className="w-full max-w-md rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 shadow-2xl space-y-5">
+            <div className="space-y-2">
+              <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/50 text-[var(--color-accent-amber-ink)] text-xs font-extrabold tracking-wide">
+                NB · North Barn Studio
+              </div>
+              <h1 className="text-xl font-bold text-[var(--color-ink-primary)]">
+                Studio Access Required
+              </h1>
+              <p className="text-sm text-[var(--color-text-muted)]">
+                This studio hub is protected. Enter your{' '}
+                <code className="px-1.5 py-0.5 rounded bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-accent-amber-ink)] text-xs">
+                  NORTHBARN_API_TOKEN
+                </code>{' '}
+                to start an authenticated browser session.
+              </p>
+            </div>
+
+            <form
+              noValidate
+              onSubmit={(e) => void handleSubmit(e)}
+              className="space-y-4"
+            >
+              <FormField
+                id="northbarn-access-token"
+                label="Access Token"
+                labelClassName="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
+                required
+                error={tokenValidation.error}
+                errorTextClassName="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/50 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
+              >
+                {(controlProps) => (
+                  <div className="relative flex items-center">
+                    <input
+                      ref={tokenValidation.inputRef}
+                      {...controlProps}
+                      type={showToken ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      autoFocus
+                      value={tokenInput}
+                      onChange={(e) => {
+                        setTokenInput(e.target.value);
+                        if (tokenValidation.error) tokenValidation.clearError();
+                      }}
+                      placeholder="Paste NORTHBARN_API_TOKEN"
+                      disabled={submitting}
+                      className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-border-control focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                    />
+                    <ToggleButton
+                      pressed={showToken}
+                      aria-label="Show access token"
+                      onClick={() => setShowToken((prev) => !prev)}
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    >
+                      {showToken ? 'Show ✓' : 'Show'}
+                    </ToggleButton>
+                  </div>
+                )}
+              </FormField>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+              >
+                {submitting ? 'Signing In…' : 'Sign In to Studio'}
+              </button>
+            </form>
+
+            <p className="text-[11px] text-[var(--color-text-muted)]">
+              Session credentials are stored exclusively in an{' '}
+              <code className="text-[var(--color-ink-soft)]">HttpOnly</code>,{' '}
+              <code className="text-[var(--color-ink-soft)]">SameSite=Strict</code> cookie.
             </p>
           </div>
-
-          <form
-            noValidate
-            onSubmit={(e) => void handleSubmit(e)}
-            className="space-y-4"
-          >
-            <FormField
-              id="northbarn-access-token"
-              label="Access Token"
-              labelClassName="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
-              required
-              error={tokenValidation.error}
-              errorTextClassName="rounded-lg bg-[var(--color-status-danger-bg)] border border-[var(--color-status-danger)]/50 px-3 py-2 text-xs text-[var(--color-status-danger-ink)]"
-            >
-              {(controlProps) => (
-                <div className="relative flex items-center">
-                  <input
-                    ref={tokenValidation.inputRef}
-                    {...controlProps}
-                    type={showToken ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    autoFocus
-                    value={tokenInput}
-                    onChange={(e) => {
-                      setTokenInput(e.target.value);
-                      if (tokenValidation.error) tokenValidation.clearError();
-                    }}
-                    placeholder="Paste NORTHBARN_API_TOKEN"
-                    disabled={submitting}
-                    className="w-full min-h-[44px] rounded-lg bg-[var(--color-surface-lowest)] border border-border-control focus:border-[var(--color-accent-container)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] px-3 pr-20 text-sm text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
-                  />
-                  <ToggleButton
-                    pressed={showToken}
-                    aria-label="Show access token"
-                    onClick={() => setShowToken((prev) => !prev)}
-                    className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                  >
-                    {showToken ? 'Show ✓' : 'Show'}
-                  </ToggleButton>
-                </div>
-              )}
-            </FormField>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-            >
-              {submitting ? 'Signing In…' : 'Sign In to Studio'}
-            </button>
-          </form>
-
-          <p className="text-[11px] text-[var(--color-text-muted)]">
-            Session credentials are stored exclusively in an{' '}
-            <code className="text-[var(--color-ink-soft)]">HttpOnly</code>,{' '}
-            <code className="text-[var(--color-ink-soft)]">SameSite=Strict</code> cookie.
-          </p>
-        </div>
+        )}
       </main>
     );
   }

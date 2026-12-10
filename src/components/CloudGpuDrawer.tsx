@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import { StatusRegion } from './ui/StatusRegion';
+import { FormField } from './ui/FormField';
 import {
   Camera,
   Check,
@@ -317,6 +318,28 @@ const RUNPOD_STATE_LABELS = {
   config_error: 'Status check failed',
 } as const;
 
+export function detectCloudJobStateTransitions(
+  prevStates: Map<string, ActiveCloudJob['state']>,
+  jobs: ReadonlyArray<Pick<ActiveCloudJob, 'promptId' | 'title' | 'state'>>
+): string | null {
+  const transitions: string[] = [];
+  const nextIds = new Set<string>();
+  for (const job of jobs) {
+    nextIds.add(job.promptId);
+    const prev = prevStates.get(job.promptId);
+    if (prev !== job.state) {
+      transitions.push(`${job.title}: ${job.state}.`);
+      prevStates.set(job.promptId, job.state);
+    }
+  }
+  for (const id of prevStates.keys()) {
+    if (!nextIds.has(id)) {
+      prevStates.delete(id);
+    }
+  }
+  return transitions.length > 0 ? transitions.join(' ') : null;
+}
+
 export function CloudGpuDrawer({
   open,
   onClose,
@@ -387,6 +410,20 @@ export function CloudGpuDrawer({
   const [activeJobs, setActiveJobs] = useState<ActiveCloudJob[]>([]);
   const activeJobsRef = useRef<ActiveCloudJob[]>(activeJobs);
   activeJobsRef.current = activeJobs;
+  const prevJobStatesRef = useRef<Map<string, ActiveCloudJob['state']>>(
+    new Map()
+  );
+  const [jobStatusAnnouncement, setJobStatusAnnouncement] = useState<string>('');
+
+  useEffect(() => {
+    const nextAnnouncement = detectCloudJobStateTransitions(
+      prevJobStatesRef.current,
+      activeJobs
+    );
+    if (nextAnnouncement) {
+      setJobStatusAnnouncement(nextAnnouncement);
+    }
+  }, [activeJobs]);
   const [hasOpened, setHasOpened] = useState(open);
   const [mountingFile, setMountingFile] = useState<string | null>(null);
   const [copiedBootScript, setCopiedBootScript] = useState(false);
@@ -1337,6 +1374,13 @@ export function CloudGpuDrawer({
             </div>
 
             {/* Live Queued & Completed Pod Jobs */}
+            <StatusRegion
+              variant="status"
+              className="sr-only"
+              data-testid="cloud-gpu-job-status-live"
+            >
+              {jobStatusAnnouncement}
+            </StatusRegion>
             {activeJobs.length > 0 && (
               <div className="space-y-2">
                 <div className="text-xs font-semibold">48 GB Pod Job Queue</div>
@@ -1583,41 +1627,37 @@ export function CloudGpuDrawer({
               )}
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="runpod-endpoint-url"
-                className="block text-xs font-semibold"
-              >
-                RunPod or Vast.ai HTTPS Pod URL (Port 8188)
-              </label>
-              <input
-                id="runpod-endpoint-url"
-                type="url"
-                value={endpointUrl}
-                onChange={(e) => handleSaveEndpointInput(e.target.value)}
-                placeholder="https://<pod-id>-8188.proxy.runpod.net"
-                className={`w-full px-3 py-2 text-xs font-mono font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder transition-colors ${
-                  isDarkTheme
-                    ? 'bg-[#121722] text-slate-100 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
-                    : 'bg-white text-slate-900 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
-                }`}
-              />
-              <p className={`text-[11px] leading-snug ${mutedText}`}>
-                Supports RunPod HTTPS proxy (`*.proxy.runpod.net`) and Vast.ai Cloudflare tunnels (`*.trycloudflare.com`).
-                {hasServerAuthToken
+            <FormField
+              id="runpod-endpoint-url"
+              label="RunPod or Vast.ai HTTPS Pod URL (Port 8188)"
+              labelClassName="block text-xs font-semibold"
+              hint={`Supports RunPod HTTPS proxy (\`*.proxy.runpod.net\`) and Vast.ai Cloudflare tunnels (\`*.trycloudflare.com\`).${
+                hasServerAuthToken
                   ? ' Server bearer token active via CLOUD_GPU_AUTH_TOKEN.'
-                  : ' Optional bearer auth stays strictly on the server via CLOUD_GPU_AUTH_TOKEN.'}
-              </p>
-              {urlValidation && !urlValidation.ok && (
-                <p
-                  className={`text-[11px] leading-snug ${
-                    isDarkTheme ? 'text-amber-400' : 'text-amber-700'
+                  : ' Optional bearer auth stays strictly on the server via CLOUD_GPU_AUTH_TOKEN.'
+              }`}
+              hintClassName={`text-[11px] leading-snug ${mutedText}`}
+              error={urlValidation && !urlValidation.ok ? urlValidation.error : null}
+              errorTextClassName={`text-[11px] leading-snug font-medium ${
+                isDarkTheme ? 'text-amber-400' : 'text-amber-700'
+              }`}
+              className="space-y-1.5"
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="url"
+                  value={endpointUrl}
+                  onChange={(e) => handleSaveEndpointInput(e.target.value)}
+                  placeholder="https://<pod-id>-8188.proxy.runpod.net"
+                  className={`w-full min-h-[44px] px-3 py-2 text-xs font-mono font-medium rounded-lg border border-border-control placeholder:font-normal placeholder:text-text-placeholder transition-colors ${
+                    isDarkTheme
+                      ? 'bg-[#121722] text-slate-100 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                      : 'bg-white text-slate-900 focus:border-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600'
                   }`}
-                >
-                  {urlValidation.error}
-                </p>
+                />
               )}
-            </div>
+            </FormField>
 
             <div className="flex items-center gap-2">
               <button

@@ -675,3 +675,31 @@ test('SQLite round-trip persists Game Studio physics, cartridge, armed tricks, a
     assert.ok(stage3CleanedHtml.includes('Audit Pending'));
   }
 });
+
+test('GameStudioWorkspace Stage 2 and bounce-back forms render persistent visible labels and pre-mounted FormField alert regions', () => {
+  const initial = createInitialNorthBarnMultiStudioState();
+  const stage2Html = renderGameWorkspace({
+    ...initial.studios.game,
+    activeStage: 2,
+  });
+
+  assert.match(
+    stage2Html,
+    /<label[^>]*for="game-rig-name-input"[^>]*>Asset or Arena Name<\/label>/
+  );
+  assert.match(stage2Html, /id="game-rig-name-input"[^>]*aria-required="true"/);
+  assert.match(
+    stage2Html,
+    /role="alert"[^>]*aria-live="assertive"[^>]*id="game-rig-name-input-error"/
+  );
+
+  assert.match(
+    stage2Html,
+    /<label[^>]*for="game-bounce-note-input"[^>]*>Revision Note<\/label>/
+  );
+  assert.match(stage2Html, /id="game-bounce-note-input"[^>]*aria-required="true"/);
+  assert.match(
+    stage2Html,
+    /role="alert"[^>]*aria-live="assertive"[^>]*id="game-bounce-note-input-error"/
+  );
+});

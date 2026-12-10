@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ToggleButton } from '../ui/ToggleButton';
+import { StatusRegion } from '../ui/StatusRegion';
 import {
   AGENT_PLAYBOOKS,
   AGENT_ROLE_PROFILES,
@@ -101,6 +102,13 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 overflow-y-auto"
     >
       <div className="w-full max-w-6xl max-h-[92vh] flex flex-col rounded-2xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] overflow-hidden shadow-2xl">
+        <StatusRegion
+          variant="status"
+          className="sr-only"
+          data-testid="agent-manual-copy-status"
+        >
+          {copiedId ? 'Copied to clipboard.' : ''}
+        </StatusRegion>
         {/* Top Modal Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 bg-[var(--color-surface-low)] border-b border-[var(--border-divider)] shrink-0">
           <div className="space-y-0.5">
@@ -419,23 +427,32 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                 </div>
               </div>
 
-              {filteredReferences.length === 0 ? (
-                <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-8 text-center space-y-3">
-                  <p className="text-sm text-[var(--color-text-muted)]">
-                    No tools or endpoints matched "{searchQuery}".
+              <StatusRegion variant="status" collapseWhenEmpty>
+                {filteredReferences.length === 0 ? (
+                  <div className="rounded-xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-8 text-center space-y-3">
+                    <p className="text-sm text-[var(--color-text-muted)]">
+                      No tools or endpoints matched "{searchQuery}".
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRefCategory('all');
+                        setSearchQuery('');
+                      }}
+                      className="min-h-[44px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] text-xs font-bold studio-focus-ring"
+                    >
+                      Reset Filters
+                    </button>
+                  </div>
+                ) : searchQuery.trim().length > 0 || refCategory !== 'all' ? (
+                  <p className="sr-only">
+                    Showing {filteredReferences.length} matching reference{' '}
+                    {filteredReferences.length === 1 ? 'item' : 'items'}.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRefCategory('all');
-                      setSearchQuery('');
-                    }}
-                    className="min-h-[44px] px-4 rounded-lg bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)] text-xs font-bold studio-focus-ring"
-                  >
-                    Reset Filters
-                  </button>
-                </div>
-              ) : (
+                ) : null}
+              </StatusRegion>
+
+              {filteredReferences.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {filteredReferences.map((item) => (
                     <div

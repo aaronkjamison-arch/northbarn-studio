@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
 import {
+  TeaRide3DStageCards,
   cancelPendingStageBake,
   scheduleChunkedStageBake,
   shouldSkipInitialCastSync,
@@ -533,5 +537,28 @@ test('TeaRideBeatJumpStrip beat jump buttons follow WCAG 2.2 SC 2.5.3 Label in N
     beatJumpButton,
     /B\{sc\.beatNumber\}\s*<span className="sr-only"> Jump 3D Stage to Beat \{sc\.beatNumber\} \{sc\.title\}<\/span>/,
     'TeaRideBeatJumpStrip beat jump buttons must append sr-only context with leading space after B{sc.beatNumber}'
+  );
+});
+
+test('TeaRide3DStageCards pre-mounts status and alert StatusRegions with collapseWhenEmpty at rest', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const html = renderToStaticMarkup(
+    React.createElement(TeaRide3DStageCards, {
+      room: initialState.studios.film,
+      driveConnected: false,
+      runpodConfigured: false,
+      onUpdateScene: () => {},
+      onSeekPlayhead: () => {},
+      onOpenLive3DStage: () => {},
+      onExportOrQueueShotPack: async () => '',
+    })
+  );
+  assert.match(
+    html,
+    /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"[^>]*class="!m-0"/
+  );
+  assert.match(
+    html,
+    /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"[^>]*class="!m-0"/
   );
 });
