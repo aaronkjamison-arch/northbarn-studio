@@ -682,6 +682,8 @@ test('buildFfmpegStitchArgs appends bounded -threads before outputAbsPath and ke
 
 test('stitchFilmMasterMp4 enforces bounded concurrency cap with FIFO queuing', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-cap-'));
+  const pendingJobs: Array<{ projectTag: string; finish: () => void }> = [];
+  const promises: Array<Promise<unknown>> = [];
   try {
     const dbPath = path.join(tmpDir, 'northbarn-hub.db');
     const scenes = makeTwoTestScenes();
@@ -698,7 +700,6 @@ test('stitchFilmMasterMp4 enforces bounded concurrency cap with FIFO queuing', a
     let activeSpawns = 0;
     let peakActiveSpawns = 0;
     const startOrder: string[] = [];
-    const pendingJobs: Array<{ projectTag: string; finish: () => void }> = [];
 
     const makeSpawnForProject = (projectTag: string): FfmpegSpawnFn => {
       return (_cmd, args) => {
@@ -720,18 +721,6 @@ test('stitchFilmMasterMp4 enforces bounded concurrency cap with FIFO queuing', a
       };
     };
 
-    const promises = [1, 2, 3, 4].map((i) =>
-      stitchFilmMasterMp4({
-        dbPath,
-        projectId: `prj_cap_${i}`,
-        aspect: '16:9',
-        scenes,
-        spawnFn: makeSpawnForProject(`job-${i}`),
-        concurrencyLimiter: limiter,
-      })
-    );
-
-    // Wait for first two jobs to enter spawnFn and next two to queue
     const waitUntil = async (predicate: () => boolean) => {
       const deadline = Date.now() + 3000;
       while (!predicate() && Date.now() < deadline) {
@@ -740,7 +729,25 @@ test('stitchFilmMasterMp4 enforces bounded concurrency cap with FIFO queuing', a
       assert.ok(predicate(), 'Timed out waiting for expected concurrency state');
     };
 
-    await waitUntil(() => pendingJobs.length === 2 && limiter.getStats().queued === 2);
+    // Enqueue jobs 1..4 deterministically across Windows NTFS / POSIX fs.stat threadpools
+    for (const i of [1, 2, 3, 4]) {
+      promises.push(
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: `prj_cap_${i}`,
+          aspect: '16:9',
+          scenes,
+          spawnFn: makeSpawnForProject(`job-${i}`),
+          concurrencyLimiter: limiter,
+        })
+      );
+      if (i <= 2) {
+        await waitUntil(() => pendingJobs.length === i);
+      } else {
+        await waitUntil(() => limiter.getStats().queued === i - 2);
+      }
+    }
+
     assert.equal(activeSpawns, 2);
     assert.equal(peakActiveSpawns, 2);
     assert.deepEqual(startOrder, ['job-1', 'job-2']);
@@ -772,6 +779,10 @@ test('stitchFilmMasterMp4 enforces bounded concurrency cap with FIFO queuing', a
       maxQueued: 4,
     });
   } finally {
+    while (pendingJobs.length > 0) {
+      pendingJobs.shift()!.finish();
+    }
+    await Promise.allSettled(promises);
     fs.rmSync(tmpDir, {
       recursive: true,
       force: true,
