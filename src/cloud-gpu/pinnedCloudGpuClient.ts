@@ -45,29 +45,43 @@ export type DnsLookupAllFn = (
   options: { all: true }
 ) => Promise<Array<{ address: string; family: number }>>;
 
-export async function resolveSafeCloudGpuOriginWithLookup(
-  rawUrl: unknown,
-  configuredEnvUrl: string | undefined,
-  lookupAll: DnsLookupAllFn = (hostname, options) => dns.lookup(hostname, options)
-): Promise<ResolvedCloudGpuTarget> {
-  const input = typeof rawUrl === 'string' ? rawUrl : '';
-  const check = validateCloudGpuEndpoint(input, configuredEnvUrl);
-  if (!check.ok || !check.normalizedOrigin || !check.hostname) {
-    throw new Error(check.error || 'Invalid Cloud GPU endpoint URL.');
-  }
+export const CLOUD_GPU_DNS_CACHE_TTL_MS = 30_000;
+const MAX_DNS_CACHE_ENTRIES = 64;
 
-  if (check.isTrustedLoopbackComfy) {
-    return {
-      normalizedOrigin: check.normalizedOrigin,
-      hostname: '127.0.0.1',
-      pinnedIp: { address: '127.0.0.1', family: 4 },
-      isTrustedLoopbackComfy: true,
-    };
-  }
+interface CachedDnsEntry {
+  records: Array<{ address: string; family: number }>;
+  expiresAt: number;
+}
 
-  const records = await lookupAll(check.hostname, { all: true });
+const defaultDnsLookupAll: DnsLookupAllFn = (hostname, options) =>
+  dns.lookup(hostname, options);
+
+let dnsCacheByLookup = new WeakMap<
+  DnsLookupAllFn,
+  Map<string, CachedDnsEntry>
+>();
+
+export function clearCloudGpuDnsCache(): void {
+  dnsCacheByLookup = new WeakMap<DnsLookupAllFn, Map<string, CachedDnsEntry>>();
+}
+
+function getDnsCacheForLookup(
+  lookupAll: DnsLookupAllFn
+): Map<string, CachedDnsEntry> {
+  let cache = dnsCacheByLookup.get(lookupAll);
+  if (!cache) {
+    cache = new Map<string, CachedDnsEntry>();
+    dnsCacheByLookup.set(lookupAll, cache);
+  }
+  return cache;
+}
+
+function validateAndPickPinnedIp(
+  hostname: string,
+  records: Array<{ address: string; family: number }>
+): PinnedIpAddress {
   if (!records.length) {
-    throw new Error(`Could not resolve Cloud GPU host ${check.hostname}.`);
+    throw new Error(`Could not resolve Cloud GPU host ${hostname}.`);
   }
 
   for (const rec of records) {
@@ -85,17 +99,95 @@ export async function resolveSafeCloudGpuOriginWithLookup(
 
   if (!preferred || (preferred.family !== 4 && preferred.family !== 6)) {
     throw new Error(
-      `Resolved Cloud GPU host ${check.hostname} returned an unsupported address family.`
+      `Resolved Cloud GPU host ${hostname} returned an unsupported address family.`
     );
+  }
+
+  return {
+    address: preferred.address,
+    family: preferred.family,
+  };
+}
+
+export interface ResolveCloudGpuOriginOptions {
+  now?: () => number;
+  ttlMs?: number;
+}
+
+export async function resolveSafeCloudGpuOriginWithLookup(
+  rawUrl: unknown,
+  configuredEnvUrl: string | undefined,
+  lookupAll: DnsLookupAllFn = defaultDnsLookupAll,
+  options: ResolveCloudGpuOriginOptions = {}
+): Promise<ResolvedCloudGpuTarget> {
+  const input = typeof rawUrl === 'string' ? rawUrl : '';
+  const check = validateCloudGpuEndpoint(input, configuredEnvUrl);
+  if (!check.ok || !check.normalizedOrigin || !check.hostname) {
+    throw new Error(check.error || 'Invalid Cloud GPU endpoint URL.');
+  }
+
+  if (check.isTrustedLoopbackComfy) {
+    return {
+      normalizedOrigin: check.normalizedOrigin,
+      hostname: '127.0.0.1',
+      pinnedIp: { address: '127.0.0.1', family: 4 },
+      isTrustedLoopbackComfy: true,
+    };
+  }
+
+  const nowFn = options.now ?? Date.now;
+  const ttlMs = Math.max(0, options.ttlMs ?? CLOUD_GPU_DNS_CACHE_TTL_MS);
+  const cacheKey = check.hostname.trim().toLowerCase().replace(/\.+$/, '');
+  const cache = getDnsCacheForLookup(lookupAll);
+  const now = nowFn();
+
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    if (cached.expiresAt > now) {
+      try {
+        const pinnedIp = validateAndPickPinnedIp(check.hostname, cached.records);
+        return {
+          normalizedOrigin: check.normalizedOrigin,
+          hostname: check.hostname,
+          pinnedIp,
+          isTrustedLoopbackComfy: false,
+        };
+      } catch (err) {
+        cache.delete(cacheKey);
+        throw err;
+      }
+    }
+    cache.delete(cacheKey);
+  }
+
+  const records = await lookupAll(check.hostname, { all: true });
+  const pinnedIp = validateAndPickPinnedIp(check.hostname, records);
+
+  if (ttlMs > 0) {
+    // Evict expired entries and cap cache size before inserting
+    for (const [k, entry] of cache.entries()) {
+      if (entry.expiresAt <= now) {
+        cache.delete(k);
+      }
+    }
+    while (cache.size >= MAX_DNS_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+    cache.set(cacheKey, {
+      records: records.map((rec) => ({
+        address: rec.address,
+        family: rec.family,
+      })),
+      expiresAt: now + ttlMs,
+    });
   }
 
   return {
     normalizedOrigin: check.normalizedOrigin,
     hostname: check.hostname,
-    pinnedIp: {
-      address: preferred.address,
-      family: preferred.family,
-    },
+    pinnedIp,
     isTrustedLoopbackComfy: false,
   };
 }
@@ -165,20 +257,166 @@ export interface PinnedCloudGpuStreamResponse {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
+const MAX_POOLED_AGENTS = 16;
+const AGENT_IDLE_EVICT_MS = 60_000;
+const AGENT_SWEEP_INTERVAL_MS = 30_000;
+
+interface PooledAgentEntry {
+  key: string;
+  agent: http.Agent | https.Agent;
+  inFlightCount: number;
+  lastUsedAt: number;
+}
+
+const pooledAgents = new Map<string, PooledAgentEntry>();
+let agentSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopAgentSweepTimerIfEmpty(): void {
+  if (pooledAgents.size === 0 && agentSweepTimer !== null) {
+    clearInterval(agentSweepTimer);
+    agentSweepTimer = null;
+  }
+}
+
+export function evictIdlePinnedCloudGpuAgents(
+  now = Date.now(),
+  idleTtlMs = AGENT_IDLE_EVICT_MS
+): number {
+  let evicted = 0;
+  for (const [key, entry] of pooledAgents.entries()) {
+    if (entry.inFlightCount === 0 && now - entry.lastUsedAt >= idleTtlMs) {
+      entry.agent.destroy();
+      pooledAgents.delete(key);
+      evicted += 1;
+    }
+  }
+  stopAgentSweepTimerIfEmpty();
+  return evicted;
+}
+
+function ensureAgentSweepTimer(): void {
+  if (agentSweepTimer !== null) return;
+  agentSweepTimer = setInterval(() => {
+    evictIdlePinnedCloudGpuAgents();
+  }, AGENT_SWEEP_INTERVAL_MS);
+  agentSweepTimer.unref?.();
+}
+
+export function destroyPooledCloudGpuAgents(): void {
+  for (const entry of pooledAgents.values()) {
+    entry.agent.destroy();
+  }
+  pooledAgents.clear();
+  stopAgentSweepTimerIfEmpty();
+}
+
+export function getPinnedCloudGpuAgentPoolSize(): number {
+  return pooledAgents.size;
+}
+
+function acquirePinnedAgent(
+  poolKey: string,
+  isHttps: boolean,
+  pooled: boolean
+): { agent: http.Agent | https.Agent; release: () => void } {
+  if (!pooled) {
+    const oneShot = isHttps
+      ? new https.Agent({ keepAlive: false, maxSockets: 1 })
+      : new http.Agent({ keepAlive: false, maxSockets: 1 });
+    return {
+      agent: oneShot,
+      release: () => {
+        oneShot.destroy();
+      },
+    };
+  }
+
+  const now = Date.now();
+  evictIdlePinnedCloudGpuAgents(now);
+
+  const existing = pooledAgents.get(poolKey);
+  if (existing) {
+    existing.inFlightCount += 1;
+    existing.lastUsedAt = now;
+    // Refresh LRU order
+    pooledAgents.delete(poolKey);
+    pooledAgents.set(poolKey, existing);
+    return {
+      agent: existing.agent,
+      release: () => {
+        existing.inFlightCount = Math.max(0, existing.inFlightCount - 1);
+        existing.lastUsedAt = Date.now();
+      },
+    };
+  }
+
+  // Enforce bounded pool size by evicting the oldest idle agent
+  if (pooledAgents.size >= MAX_POOLED_AGENTS) {
+    let evictedIdle = false;
+    for (const [key, entry] of pooledAgents.entries()) {
+      if (entry.inFlightCount === 0) {
+        entry.agent.destroy();
+        pooledAgents.delete(key);
+        evictedIdle = true;
+        break;
+      }
+    }
+    if (!evictedIdle) {
+      // All pooled slots are actively in-flight; fall back to a one-shot agent
+      const fallback = isHttps
+        ? new https.Agent({ keepAlive: false, maxSockets: 1 })
+        : new http.Agent({ keepAlive: false, maxSockets: 1 });
+      return {
+        agent: fallback,
+        release: () => {
+          fallback.destroy();
+        },
+      };
+    }
+  }
+
+  const agentOptions: http.AgentOptions = {
+    keepAlive: true,
+    keepAliveMsecs: 15_000,
+    maxSockets: 6,
+    maxFreeSockets: 2,
+    scheduling: 'lifo',
+  };
+  const created = isHttps
+    ? new https.Agent(agentOptions)
+    : new http.Agent(agentOptions);
+  const entry: PooledAgentEntry = {
+    key: poolKey,
+    agent: created,
+    inFlightCount: 1,
+    lastUsedAt: now,
+  };
+  pooledAgents.set(poolKey, entry);
+  ensureAgentSweepTimer();
+
+  return {
+    agent: created,
+    release: () => {
+      entry.inFlightCount = Math.max(0, entry.inFlightCount - 1);
+      entry.lastUsedAt = Date.now();
+    },
+  };
+}
 
 interface PreparedPinnedCloudGpuRequest {
   isHttps: boolean;
   timeoutMs: number;
   maxResponseBytes: number;
   bodyBuffer: Buffer | null;
-  agent: http.Agent | https.Agent;
+  releaseAgent: () => void;
   reqOptions: https.RequestOptions;
 }
 
 async function preparePinnedCloudGpuRequest(
   target: ResolvedCloudGpuTarget,
   pathAndQuery: string,
-  options: PinnedCloudGpuFetchOptions = {}
+  options: PinnedCloudGpuFetchOptions = {},
+  pooled = false
 ): Promise<PreparedPinnedCloudGpuRequest> {
   const url = new URL(pathAndQuery, target.normalizedOrigin);
   if (url.origin !== target.normalizedOrigin) {
@@ -214,9 +452,12 @@ async function preparePinnedCloudGpuRequest(
   }
 
   const pinnedLookup = createPinnedLookup(target.hostname, target.pinnedIp);
-  const agent = isHttps
-    ? new https.Agent({ keepAlive: false, maxSockets: 1 })
-    : new http.Agent({ keepAlive: false, maxSockets: 1 });
+  const poolKey = `${url.protocol}|${target.normalizedOrigin}|${target.pinnedIp.family}|${target.pinnedIp.address}`;
+  const { agent, release: releaseAgent } = acquirePinnedAgent(
+    poolKey,
+    isHttps,
+    pooled
+  );
 
   const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
   const reqOptions: https.RequestOptions = {
@@ -241,24 +482,25 @@ async function preparePinnedCloudGpuRequest(
     timeoutMs,
     maxResponseBytes,
     bodyBuffer,
-    agent,
+    releaseAgent,
     reqOptions,
   };
 }
 
-export async function openPinnedCloudGpuStream(
+async function openPinnedCloudGpuStreamInternal(
   target: ResolvedCloudGpuTarget,
   pathAndQuery: string,
-  options: PinnedCloudGpuFetchOptions = {}
+  options: PinnedCloudGpuFetchOptions = {},
+  pooled = false
 ): Promise<PinnedCloudGpuStreamResponse> {
   const {
     isHttps,
     timeoutMs,
     maxResponseBytes,
     bodyBuffer,
-    agent,
+    releaseAgent,
     reqOptions,
-  } = await preparePinnedCloudGpuRequest(target, pathAndQuery, options);
+  } = await preparePinnedCloudGpuRequest(target, pathAndQuery, options, pooled);
 
   return await new Promise<PinnedCloudGpuStreamResponse>((resolve, reject) => {
     let settled = false;
@@ -277,7 +519,7 @@ export async function openPinnedCloudGpuStream(
       if (cleanedUp) return;
       cleanedUp = true;
       clearRequestTimer();
-      agent.destroy();
+      releaseAgent();
     };
 
     const destroyUpstream = (reason?: Error) => {
@@ -396,13 +638,26 @@ export async function openPinnedCloudGpuStream(
   });
 }
 
+export async function openPinnedCloudGpuStream(
+  target: ResolvedCloudGpuTarget,
+  pathAndQuery: string,
+  options: PinnedCloudGpuFetchOptions = {}
+): Promise<PinnedCloudGpuStreamResponse> {
+  return openPinnedCloudGpuStreamInternal(target, pathAndQuery, options, false);
+}
+
 export async function fetchPinnedCloudGpu(
   target: ResolvedCloudGpuTarget,
   pathAndQuery: string,
   options: PinnedCloudGpuFetchOptions = {}
 ): Promise<PinnedCloudGpuResponse> {
   const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
-  const streamRes = await openPinnedCloudGpuStream(target, pathAndQuery, options);
+  const streamRes = await openPinnedCloudGpuStreamInternal(
+    target,
+    pathAndQuery,
+    options,
+    true
+  );
 
   return await new Promise<PinnedCloudGpuResponse>((resolve, reject) => {
     let settled = false;
