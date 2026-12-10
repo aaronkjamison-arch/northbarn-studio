@@ -19,6 +19,7 @@ import {
   type TeaStemMixLevels,
   type VaultEntitySheet,
 } from './northBarnStudioStore';
+import { isSafeStitchedMasterUrl } from './studioValidators';
 
 export interface ClientSqliteHubStatus {
   engine: 'node:sqlite';
@@ -125,6 +126,31 @@ interface PersistedRoomExtra {
   gameAuditReceipt?: PersistedGameAntiCheatReceipt | null;
   appAccentHex?: string;
   appSvgBadgeText?: string;
+}
+
+function sanitizeHydratedStitchedMasterReceipt(
+  val: unknown
+): StitchedMasterReceipt | null {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return null;
+  const candidate = val as Partial<StitchedMasterReceipt>;
+  if (!isSafeStitchedMasterUrl(candidate.url)) return null;
+  return candidate as StitchedMasterReceipt;
+}
+
+function sanitizeHydratedStitchedMasters(
+  val: unknown
+): IsolatedStudioRoomState['stitchedMasters'] {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) {
+    return undefined;
+  }
+  const raw = val as {
+    master16x9?: unknown;
+    master9x16?: unknown;
+  };
+  return {
+    master16x9: sanitizeHydratedStitchedMasterReceipt(raw.master16x9),
+    master9x16: sanitizeHydratedStitchedMasterReceipt(raw.master9x16),
+  };
 }
 
 function hydrateGameAuditReceipt(
@@ -928,8 +954,10 @@ export async function loadAllPersistedStudioStateFromSqlite(
           ? extra.filmColorLook
           : nextStudios[sId].filmColorLook,
       stitchedMasters:
-        extra.stitchedMasters && typeof extra.stitchedMasters === 'object'
-          ? extra.stitchedMasters
+        extra.stitchedMasters &&
+        typeof extra.stitchedMasters === 'object' &&
+        !Array.isArray(extra.stitchedMasters)
+          ? sanitizeHydratedStitchedMasters(extra.stitchedMasters)
           : nextStudios[sId].stitchedMasters,
       historyLog:
         Array.isArray(extra.historyLog) && extra.historyLog.length > 0

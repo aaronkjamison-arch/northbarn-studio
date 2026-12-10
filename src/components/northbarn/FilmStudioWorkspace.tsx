@@ -39,6 +39,7 @@ import {
   buildNorthBarnShotPackBundleV3,
   normalizeShotPackToV3,
 } from '../../hub/shotPackV3';
+import { isSafeStitchedMasterUrl } from '../../hub/studioValidators';
 import type { ProjectAudioManifest } from '../../hub/projectMediaStore';
 import {
   hydrateSceneMediaForShotPack,
@@ -258,9 +259,12 @@ function formatTimecode(sec: number): string {
 }
 
 function formatMasterStreamUrl(
-  master: StitchedMasterReceipt,
+  master: StitchedMasterReceipt | null | undefined,
   options?: { download?: boolean }
-): string {
+): string | null {
+  if (!master || !isSafeStitchedMasterUrl(master.url)) {
+    return null;
+  }
   const params = new URLSearchParams();
   if (master.stitchedAtIso) {
     params.set('v', master.stitchedAtIso);
@@ -4803,77 +4807,93 @@ export function FilmStudioWorkspace({
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {/* 16:9 Master Output Slot */}
-              <div className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
-                    16:9 Cinema Master (master-16x9.mp4)
-                  </strong>
-                  {stitchedMasters.master16x9 ? (
-                    <a
-                      href={formatMasterStreamUrl(stitchedMasters.master16x9, {
-                        download: true,
-                      })}
-                      download={stitchedMasters.master16x9.fileName}
-                      className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                    >
-                      ⬇ Download .MP4
-                    </a>
-                  ) : (
-                    <span className="text-[11px] text-[var(--color-text-muted)]">
-                      Not stitched yet
-                    </span>
-                  )}
-                </div>
-                {stitchedMasters.master16x9 ? (
-                  <video
-                    controls
-                    src={formatMasterStreamUrl(stitchedMasters.master16x9)}
-                    className="w-full aspect-video rounded-lg bg-black border border-[var(--border-hairline)]"
-                  />
-                ) : (
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Unrendered — render timeline clips and click “Stitch 16:9
-                    Master (.MP4)” to assemble a playable video.
-                  </p>
-                )}
-              </div>
+              {(() => {
+                const master16x9 = stitchedMasters.master16x9;
+                const master16x9StreamUrl = formatMasterStreamUrl(master16x9);
+                const master16x9DownloadUrl = formatMasterStreamUrl(
+                  master16x9,
+                  { download: true }
+                );
+                return (
+                  <div className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
+                        16:9 Cinema Master (master-16x9.mp4)
+                      </strong>
+                      {master16x9 && master16x9DownloadUrl ? (
+                        <a
+                          href={master16x9DownloadUrl}
+                          download={master16x9.fileName}
+                          className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                        >
+                          ⬇ Download .MP4
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-[var(--color-text-muted)]">
+                          Not stitched yet
+                        </span>
+                      )}
+                    </div>
+                    {master16x9 && master16x9StreamUrl ? (
+                      <video
+                        controls
+                        src={master16x9StreamUrl}
+                        className="w-full aspect-video rounded-lg bg-black border border-[var(--border-hairline)]"
+                      />
+                    ) : (
+                      <p className="text-xs text-[var(--color-text-muted)]">
+                        Unrendered — render timeline clips and click “Stitch 16:9
+                        Master (.MP4)” to assemble a playable video.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* 9:16 Master Output Slot */}
-              <div className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
-                    9:16 Vertical Master (master-9x16.mp4)
-                  </strong>
-                  {stitchedMasters.master9x16 ? (
-                    <a
-                      href={formatMasterStreamUrl(stitchedMasters.master9x16, {
-                        download: true,
-                      })}
-                      download={stitchedMasters.master9x16.fileName}
-                      className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                    >
-                      ⬇ Download .MP4
-                    </a>
-                  ) : (
-                    <span className="text-[11px] text-[var(--color-text-muted)]">
-                      Not stitched yet
-                    </span>
-                  )}
-                </div>
-                {stitchedMasters.master9x16 ? (
-                  <video
-                    controls
-                    src={formatMasterStreamUrl(stitchedMasters.master9x16)}
-                    className="w-full max-w-[200px] mx-auto aspect-[9/16] rounded-lg bg-black border border-[var(--border-hairline)]"
-                  />
-                ) : (
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    Unrendered — capture native 9:16 (FOV 40) clips and click
-                    “Stitch 9:16 Master (.MP4)” to assemble a playable vertical
-                    master.
-                  </p>
-                )}
-              </div>
+              {(() => {
+                const master9x16 = stitchedMasters.master9x16;
+                const master9x16StreamUrl = formatMasterStreamUrl(master9x16);
+                const master9x16DownloadUrl = formatMasterStreamUrl(
+                  master9x16,
+                  { download: true }
+                );
+                return (
+                  <div className="rounded-lg bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-bold text-[var(--color-ink-primary)]">
+                        9:16 Vertical Master (master-9x16.mp4)
+                      </strong>
+                      {master9x16 && master9x16DownloadUrl ? (
+                        <a
+                          href={master9x16DownloadUrl}
+                          download={master9x16.fileName}
+                          className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-xs font-bold text-[var(--color-status-ok-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                        >
+                          ⬇ Download .MP4
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-[var(--color-text-muted)]">
+                          Not stitched yet
+                        </span>
+                      )}
+                    </div>
+                    {master9x16 && master9x16StreamUrl ? (
+                      <video
+                        controls
+                        src={master9x16StreamUrl}
+                        className="w-full max-w-[200px] mx-auto aspect-[9/16] rounded-lg bg-black border border-[var(--border-hairline)]"
+                      />
+                    ) : (
+                      <p className="text-xs text-[var(--color-text-muted)]">
+                        Unrendered — capture native 9:16 (FOV 40) clips and click
+                        “Stitch 9:16 Master (.MP4)” to assemble a playable vertical
+                        master.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </section>
@@ -4963,125 +4983,139 @@ export function FilmStudioWorkspace({
             className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center bg-[#09090B] rounded-2xl border border-[#252530] p-4"
           >
             {/* Master Video A: 16:9 4K Cinema (FOV 32–35) */}
-            <div className="xl:col-span-8 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-xs font-extrabold text-[#FEF3C7]">
-                  Master Video A · 16:9 4K Cinema Master (3840×2160 · FOV 34)
-                </strong>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono text-[#38BDF8]">
-                    {stitchedMasters.master16x9
-                      ? `Stitched .MP4 Ready (${Math.max(1, Math.round(stitchedMasters.master16x9.sizeBytes / 1024))} KB)`
-                      : 'Unrendered · Preview Still Only'}
-                  </span>
-                  {stitchedMasters.master16x9 && (
+            {(() => {
+              const master16x9 = stitchedMasters.master16x9;
+              const master16x9StreamUrl = formatMasterStreamUrl(master16x9);
+              const master16x9DownloadUrl = formatMasterStreamUrl(master16x9, {
+                download: true,
+              });
+              return (
+                <div className="xl:col-span-8 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-xs font-extrabold text-[#FEF3C7]">
+                      Master Video A · 16:9 4K Cinema Master (3840×2160 · FOV 34)
+                    </strong>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-mono text-[#38BDF8]">
+                        {master16x9 && master16x9StreamUrl
+                          ? `Stitched .MP4 Ready (${Math.max(1, Math.round(master16x9.sizeBytes / 1024))} KB)`
+                          : 'Unrendered · Preview Still Only'}
+                      </span>
+                      {master16x9 && master16x9DownloadUrl && (
+                        <a
+                          href={master16x9DownloadUrl}
+                          download={master16x9.fileName}
+                          className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                        >
+                          ⬇ Download 16:9 .MP4
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black">
+                    {master16x9 && master16x9StreamUrl ? (
+                      <video
+                        controls
+                        src={master16x9StreamUrl}
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : (
+                      <>
+                        <img
+                          src={
+                            currentBeatFromPlayhead?.paintedPreviewUrl ??
+                            activeScene.imageUrl
+                          }
+                          alt="Master Video A 16:9 4K Cinema Screening Frame"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
+                          <p className="text-xs font-bold text-[#FEF3C7]">
+                            Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
+                            {currentBeatFromPlayhead?.title ?? activeScene.title}
+                          </p>
+                          <p className="text-[11px] text-[#D1FAE5]">
+                            {selectedColorLook} · Native Wide Horizon Rig (Unrendered)
+                          </p>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Master Video B: 9:16 Vertical (Native 3D Reframe or Stitched .MP4) */}
+            {(() => {
+              const master9x16 = stitchedMasters.master9x16;
+              const master9x16StreamUrl = formatMasterStreamUrl(master9x16);
+              const master9x16DownloadUrl = formatMasterStreamUrl(master9x16, {
+                download: true,
+              });
+              return (
+                <div className="xl:col-span-4 flex flex-col items-center space-y-2">
+                  <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-xs font-extrabold text-[#38BDF8]">
+                      Master Video B · 9:16 Vertical (1080×1920 · FOV 40)
+                    </strong>
+                    <span className="text-[10px] font-mono text-[#A1A1AA]">
+                      {master9x16 && master9x16StreamUrl
+                        ? 'Stitched 9:16 .MP4 Ready'
+                        : currentBeatFromPlayhead?.start3DSnapUrl9x16
+                          ? 'Native 9:16 3D Frame (FOV 40)'
+                          : 'Preview Crop · Awaiting Native 3D Reframe'}
+                    </span>
+                  </div>
+                  <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
+                    {master9x16 && master9x16StreamUrl ? (
+                      <video
+                        controls
+                        src={master9x16StreamUrl}
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : (
+                      <>
+                        <img
+                          src={
+                            currentBeatFromPlayhead?.start3DSnapUrl9x16 ??
+                            currentBeatFromPlayhead?.paintedPreviewUrl ??
+                            STUDIO_VISUAL_ASSETS.castAiylaSinger
+                          }
+                          alt={
+                            currentBeatFromPlayhead?.start3DSnapUrl9x16
+                              ? 'Master Video B Native 9:16 3D Anchor Frame (FOV 40)'
+                              : 'Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe'
+                          }
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-center"
+                        />
+                        {/* Dedicated Mobile UI Safe Box Overlay */}
+                        <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
+                          <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                            FOV 40 · MOBILE SAFE BOX
+                          </span>
+                          <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
+                            {currentBeatFromPlayhead?.start3DSnapUrl9x16
+                              ? 'Native 9:16 3D Anchor Locked'
+                              : 'Preview Crop · Awaiting Native 3D Reframe'}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {master9x16 && master9x16DownloadUrl && (
                     <a
-                      href={formatMasterStreamUrl(stitchedMasters.master16x9, {
-                        download: true,
-                      })}
-                      download={stitchedMasters.master16x9.fileName}
-                      className="min-h-[44px] px-3 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      href={master9x16DownloadUrl}
+                      download={master9x16.fileName}
+                      className="min-h-[44px] px-3.5 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     >
-                      ⬇ Download 16:9 .MP4
+                      ⬇ Download 9:16 .MP4
                     </a>
                   )}
                 </div>
-              </div>
-              <div className="relative aspect-video w-full rounded-xl overflow-hidden border-2 border-[#F59E0B]/60 bg-black">
-                {stitchedMasters.master16x9 ? (
-                  <video
-                    controls
-                    src={formatMasterStreamUrl(stitchedMasters.master16x9)}
-                    className="w-full h-full object-contain bg-black"
-                  />
-                ) : (
-                  <>
-                    <img
-                      src={
-                        currentBeatFromPlayhead?.paintedPreviewUrl ??
-                        activeScene.imageUrl
-                      }
-                      alt="Master Video A 16:9 4K Cinema Screening Frame"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B] to-transparent p-3">
-                      <p className="text-xs font-bold text-[#FEF3C7]">
-                        Beat {currentBeatFromPlayhead?.beatNumber ?? 1}:{' '}
-                        {currentBeatFromPlayhead?.title ?? activeScene.title}
-                      </p>
-                      <p className="text-[11px] text-[#D1FAE5]">
-                        {selectedColorLook} · Native Wide Horizon Rig (Unrendered)
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Master Video B: 9:16 Vertical (Native 3D Reframe or Stitched .MP4) */}
-            <div className="xl:col-span-4 flex flex-col items-center space-y-2">
-              <div className="w-full flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-xs font-extrabold text-[#38BDF8]">
-                  Master Video B · 9:16 Vertical (1080×1920 · FOV 40)
-                </strong>
-                <span className="text-[10px] font-mono text-[#A1A1AA]">
-                  {stitchedMasters.master9x16
-                    ? 'Stitched 9:16 .MP4 Ready'
-                    : currentBeatFromPlayhead?.start3DSnapUrl9x16
-                      ? 'Native 9:16 3D Frame (FOV 40)'
-                      : 'Preview Crop · Awaiting Native 3D Reframe'}
-                </span>
-              </div>
-              <div className="relative w-full max-w-[225px] aspect-[9/16] rounded-2xl overflow-hidden border-2 border-[#38BDF8]/70 bg-[#0D0D12]">
-                {stitchedMasters.master9x16 ? (
-                  <video
-                    controls
-                    src={formatMasterStreamUrl(stitchedMasters.master9x16)}
-                    className="w-full h-full object-contain bg-black"
-                  />
-                ) : (
-                  <>
-                    <img
-                      src={
-                        currentBeatFromPlayhead?.start3DSnapUrl9x16 ??
-                        currentBeatFromPlayhead?.paintedPreviewUrl ??
-                        STUDIO_VISUAL_ASSETS.castAiylaSinger
-                      }
-                      alt={
-                        currentBeatFromPlayhead?.start3DSnapUrl9x16
-                          ? 'Master Video B Native 9:16 3D Anchor Frame (FOV 40)'
-                          : 'Master Video B 9:16 CSS Preview Crop Awaiting Native 3D Reframe'
-                      }
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-center"
-                    />
-                    {/* Dedicated Mobile UI Safe Box Overlay */}
-                    <div className="absolute inset-x-3 top-8 bottom-16 border border-dashed border-[#38BDF8]/75 rounded-lg pointer-events-none flex flex-col justify-between p-2">
-                      <span className="text-[9px] font-mono font-bold text-[#E0F2FE] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                        FOV 40 · MOBILE SAFE BOX
-                      </span>
-                      <span className="text-[9px] font-mono text-[#FEF3C7] bg-[#09090B]/80 px-1.5 py-0.5 rounded self-start">
-                        {currentBeatFromPlayhead?.start3DSnapUrl9x16
-                          ? 'Native 9:16 3D Anchor Locked'
-                          : 'Preview Crop · Awaiting Native 3D Reframe'}
-                      </span>
-                    </div>
-                  </>
-                )}
-              </div>
-              {stitchedMasters.master9x16 && (
-                <a
-                  href={formatMasterStreamUrl(stitchedMasters.master9x16, {
-                    download: true,
-                  })}
-                  download={stitchedMasters.master9x16.fileName}
-                  className="min-h-[44px] px-3.5 inline-flex items-center rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                >
-                  ⬇ Download 9:16 .MP4
-                </a>
-              )}
-            </div>
+              );
+            })()}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">

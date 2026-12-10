@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
   DomainValidationError,
+  isSafeStitchedMasterUrl,
   parseContinuityEntityKind,
   parseDirectorMode,
   parseGameRuleFence,
@@ -133,6 +134,38 @@ export class RoomExtraValidationError extends Error {
   }
 }
 
+function validateRoomExtraStitchedMasters(
+  roomExtraObj: Record<string, unknown>
+): void {
+  const rawMasters = roomExtraObj.stitchedMasters;
+  if (rawMasters === undefined || rawMasters === null) {
+    return;
+  }
+  if (typeof rawMasters !== 'object' || Array.isArray(rawMasters)) {
+    throw new RoomExtraValidationError(
+      400,
+      'roomExtra.stitchedMasters must be a JSON object. Existing room data was preserved.'
+    );
+  }
+  const masters = rawMasters as Record<string, unknown>;
+  for (const key of ['master16x9', 'master9x16'] as const) {
+    const entry = masters[key];
+    if (entry === undefined || entry === null) {
+      continue;
+    }
+    const url =
+      typeof entry === 'object' && !Array.isArray(entry)
+        ? (entry as Record<string, unknown>).url
+        : undefined;
+    if (!isSafeStitchedMasterUrl(url)) {
+      throw new RoomExtraValidationError(
+        400,
+        `roomExtra.stitchedMasters.${key}.url must be a canonical /api/film/<projectId>/master/master-(16x9|9x16).mp4 path. Existing room data was preserved.`
+      );
+    }
+  }
+}
+
 export function serializeAndValidateRoomExtra(roomExtra: unknown): string {
   if (roomExtra === undefined || roomExtra === null) {
     return '{}';
@@ -162,6 +195,7 @@ export function serializeAndValidateRoomExtra(roomExtra: unknown): string {
         'roomExtra JSON must represent a JSON object. Existing room data was preserved.'
       );
     }
+    validateRoomExtraStitchedMasters(parsed as Record<string, unknown>);
     return roomExtra;
   }
 
@@ -198,6 +232,8 @@ export function serializeAndValidateRoomExtra(roomExtra: unknown): string {
       byteLength
     );
   }
+
+  validateRoomExtraStitchedMasters(roomExtra as Record<string, unknown>);
 
   return serialized;
 }
