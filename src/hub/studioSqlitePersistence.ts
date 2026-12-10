@@ -34,6 +34,83 @@ export interface ClientSqliteHubStatus {
     memories: number;
     total: number;
   };
+  bootGitSha?: string | null;
+  diskGitSha?: string | null;
+  serverStartedAt?: string;
+  backendDrift?: boolean;
+}
+
+export interface FrontendBackendGitDriftStatus {
+  drifted: boolean;
+  bootGitSha: string | null;
+  diskGitSha: string | null;
+  clientGitSha: string | null;
+  message: string | null;
+}
+
+export function getClientGitSha(): string | null {
+  try {
+    if (
+      typeof __NORTHBARN_CLIENT_GIT_SHA__ === 'string' &&
+      __NORTHBARN_CLIENT_GIT_SHA__.trim()
+    ) {
+      return __NORTHBARN_CLIENT_GIT_SHA__.trim();
+    }
+  } catch {
+    // Undefined outside Vite build (e.g. direct tsx SSR/unit tests)
+  }
+  return null;
+}
+
+export function evaluateFrontendBackendGitDrift(
+  sqliteStatus: ClientSqliteHubStatus | null,
+  clientGitSha: string | null
+): FrontendBackendGitDriftStatus {
+  const bootGitSha =
+    typeof sqliteStatus?.bootGitSha === 'string' &&
+    sqliteStatus.bootGitSha.trim()
+      ? sqliteStatus.bootGitSha.trim()
+      : null;
+  const diskGitSha =
+    typeof sqliteStatus?.diskGitSha === 'string' &&
+    sqliteStatus.diskGitSha.trim()
+      ? sqliteStatus.diskGitSha.trim()
+      : null;
+  const normalizedClientSha =
+    typeof clientGitSha === 'string' && clientGitSha.trim()
+      ? clientGitSha.trim()
+      : null;
+
+  const backendDrift =
+    sqliteStatus?.backendDrift === true ||
+    Boolean(bootGitSha && diskGitSha && bootGitSha !== diskGitSha);
+  const clientServerMismatch = Boolean(
+    bootGitSha && normalizedClientSha && bootGitSha !== normalizedClientSha
+  );
+
+  if (!backendDrift && !clientServerMismatch) {
+    return {
+      drifted: false,
+      bootGitSha,
+      diskGitSha,
+      clientGitSha: normalizedClientSha,
+      message: null,
+    };
+  }
+
+  const runningSha = bootGitSha ?? 'unknown';
+  const expectedSha =
+    diskGitSha && diskGitSha !== bootGitSha
+      ? diskGitSha
+      : normalizedClientSha ?? diskGitSha ?? 'unknown';
+
+  return {
+    drifted: true,
+    bootGitSha,
+    diskGitSha,
+    clientGitSha: normalizedClientSha,
+    message: `Backend server out of sync (running ${runningSha} vs ${expectedSha} on disk) — restart server to load latest routes.`,
+  };
 }
 
 export type SqlitePersistenceFailureKind =

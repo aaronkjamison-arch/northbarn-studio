@@ -7,6 +7,7 @@ import {
   type SnapDockTabId,
 } from '../../hub/northBarnStudioStore';
 import { ResponsiveTopBar } from '../a11y/ResponsiveLayout';
+import { StatusRegion } from '../ui/StatusRegion';
 
 export interface NorthBarnTopBarProps {
   activeRoute: 'hub' | IsolatedStudioId;
@@ -39,6 +40,9 @@ export interface NorthBarnTopBarProps {
   onGoogleSignIn: () => void;
   runpodOpen?: boolean;
   onOpenRunpodGpu?: () => void;
+  backendDriftWarning?: string | null;
+  onRecheckSync?: () => void | Promise<unknown>;
+  recheckingSync?: boolean;
 }
 
 const FOCUS_RING =
@@ -72,6 +76,9 @@ export function NorthBarnTopBar({
   onOpenAgentManual,
   runpodOpen = false,
   onOpenRunpodGpu,
+  backendDriftWarning = null,
+  onRecheckSync,
+  recheckingSync = false,
 }: NorthBarnTopBarProps) {
   const hasUnsavedRooms = unsavedRoomCount > 0;
   const sqliteDotClass = sqliteSaveError
@@ -102,12 +109,18 @@ export function NorthBarnTopBar({
         ? 'Unsaved'
         : 'WAL';
 
-  if (activeRoute === 'hub' || !activeRoom) {
-    return (
-      <ResponsiveTopBar
-        id="studio-topbar"
-        className="relative z-20 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] px-4 sm:px-6"
-      >
+  const isHubTopBar = activeRoute === 'hub' || !activeRoom;
+  const stages = activeRoom ? STUDIO_STAGE_DEFINITIONS[activeRoom.studioId] : [];
+  const maxStages = stages.length;
+  const isFinalStage = activeRoom ? activeRoom.activeStage === maxStages : false;
+
+  return (
+    <>
+      {isHubTopBar ? (
+        <ResponsiveTopBar
+          id="studio-topbar"
+          className="relative z-20 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] px-4 sm:px-6"
+        >
         <div className="w-full max-w-7xl mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
           {/* Left: Minimalist Brand Wordmark + Studio Nav Links */}
           <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -275,18 +288,11 @@ export function NorthBarnTopBar({
           </div>
         </div>
       </ResponsiveTopBar>
-    );
-  }
-
-  const stages = STUDIO_STAGE_DEFINITIONS[activeRoom.studioId];
-  const maxStages = stages.length;
-  const isFinalStage = activeRoom.activeStage === maxStages;
-
-  return (
-    <ResponsiveTopBar
-      id="studio-topbar"
-      className="relative z-20 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] px-3 sm:px-5 gap-x-2 gap-y-2"
-    >
+      ) : (
+        <ResponsiveTopBar
+          id="studio-topbar"
+          className="relative z-20 bg-[var(--color-surface-canvas)] border-b border-[var(--border-divider)] px-3 sm:px-5 gap-x-2 gap-y-2"
+        >
       {/* Left: Back to Hub + Active Project Title + Stage Indicator */}
       <div className="flex flex-wrap items-center gap-2 min-w-0">
         <button
@@ -474,5 +480,38 @@ export function NorthBarnTopBar({
         </button>
       </div>
     </ResponsiveTopBar>
+      )}
+      <StatusRegion
+        variant="alert"
+        collapseWhenEmpty
+        className={
+          backendDriftWarning
+            ? 'relative z-20 w-full shrink-0 bg-[var(--color-status-danger-bg)] border-b border-[var(--color-status-danger)]/50 px-4 sm:px-6 py-2'
+            : 'w-full shrink-0'
+        }
+      >
+        {backendDriftWarning && (
+          <div className="w-full max-w-7xl mx-auto min-h-[44px] flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[var(--color-status-danger-ink)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-2 h-2 rounded-full bg-[var(--color-status-danger)] shrink-0"
+                aria-hidden="true"
+              />
+              <span className="break-words">{backendDriftWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void onRecheckSync?.();
+              }}
+              disabled={recheckingSync}
+              className="min-h-[44px] px-3.5 rounded-lg border border-[var(--color-status-danger)]/60 bg-[var(--color-surface-low)] text-[var(--color-status-danger-ink)] hover:border-[var(--color-status-danger)] disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 studio-focus-ring"
+            >
+              {recheckingSync ? 'Rechecking…' : 'Recheck Sync'}
+            </button>
+          </div>
+        )}
+      </StatusRegion>
+    </>
   );
 }

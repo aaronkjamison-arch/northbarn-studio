@@ -141,11 +141,22 @@ import {
   FrontendStartupGuardError,
   resolveFrontendServingMode,
 } from './src/hub/viteSecurityGuard';
+import {
+  computeBackendDrift,
+  createDiskGitShaResolver,
+  resolveBootGitSha,
+} from './src/hub/gitShaDrift';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const BOOT_GIT_SHA = resolveBootGitSha(__dirname);
+const SERVER_STARTED_AT = new Date().toISOString();
+const getDiskGitSha = createDiskGitShaResolver({
+  cwd: __dirname,
+  ttlMs: 5000,
+});
 
 function sendAiRouteError(
   res: express.Response,
@@ -2294,9 +2305,20 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   // =========================================================================
   const sqliteStore = getSharedNorthBarnSqliteStore();
 
-  app.get('/api/hub/sqlite-status', (_req, res) => {
+  app.get('/api/hub/sqlite-status', async (_req, res) => {
     try {
-      res.json(sqliteStore.getStatus());
+      const diskGitSha = await getDiskGitSha();
+      const backendDrift = computeBackendDrift(BOOT_GIT_SHA, diskGitSha);
+      if (BOOT_GIT_SHA) {
+        res.setHeader('X-NorthBarn-Boot-Sha', BOOT_GIT_SHA);
+      }
+      res.json({
+        ...sqliteStore.getStatus(),
+        bootGitSha: BOOT_GIT_SHA,
+        diskGitSha,
+        serverStartedAt: SERVER_STARTED_AT,
+        backendDrift,
+      });
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to query SQLite status.';
