@@ -307,15 +307,13 @@ export function parseAiTimelineEditOps(
       };
     }
     if (opName === 'set_color_look') {
-      if (typeof rec.colorLook !== 'string' || !rec.colorLook.trim()) {
-        throw new DomainValidationError(
-          `${field}[${idx}].colorLook`,
-          `Invalid ${field}[${idx}].colorLook: non-empty string is required.`
-        );
-      }
+      const colorLook = parseFilmColorLook(
+        rec.colorLook,
+        `${field}[${idx}].colorLook`
+      );
       return {
         op: 'set_color_look',
-        colorLook: rec.colorLook.trim(),
+        colorLook,
       };
     }
     throw new DomainValidationError(
@@ -377,6 +375,30 @@ export function clampTimelineBpm(bpm: number): number {
 
 export function getBeatDurationSec(bpm: number): number {
   return 60 / clampTimelineBpm(bpm);
+}
+
+export function parseFilmColorLook(
+  raw: unknown,
+  field = 'colorLook'
+): ValidFilmColorLook {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field}: expected one of ${VALID_FILM_COLOR_LOOKS.join(', ')}.`,
+      { received: raw, allowedValues: VALID_FILM_COLOR_LOOKS }
+    );
+  }
+  const trimmed = raw.trim();
+  for (const look of VALID_FILM_COLOR_LOOKS) {
+    if (look === trimmed) {
+      return look;
+    }
+  }
+  throw new DomainValidationError(
+    field,
+    `Invalid ${field} (${JSON.stringify(raw)}). Allowed values: ${VALID_FILM_COLOR_LOOKS.join(', ')}.`,
+    { received: raw, allowedValues: VALID_FILM_COLOR_LOOKS }
+  );
 }
 
 export function normalizeColorLook(raw?: string | null): ValidFilmColorLook {
@@ -865,10 +887,24 @@ export function applyAiTimelineEditOps(
           ? Math.max(1, Math.min(8, op.takeIndex))
           : 1;
       const takes = ensureTakeSlots(target, requestedTakeIndex);
-      const chosen =
-        (op.takeId
-          ? takes.find((t) => t.id === op.takeId)
-          : takes[requestedTakeIndex - 1]) ?? takes[0]!;
+      let chosen: FilmSceneTake | undefined;
+      if (op.takeId) {
+        chosen = takes.find((t) => t.id === op.takeId);
+        if (!chosen) {
+          skippedNotes.push(
+            `Skipped select_clip_take on Beat ${target.beatNumber}: takeId "${op.takeId}" was not found.`
+          );
+          continue;
+        }
+      } else {
+        chosen = takes[requestedTakeIndex - 1];
+        if (!chosen) {
+          skippedNotes.push(
+            `Skipped select_clip_take on Beat ${target.beatNumber}: take index ${requestedTakeIndex} was not found.`
+          );
+          continue;
+        }
+      }
 
       scenes = scenes.map((sc, i) =>
         i === idx
@@ -926,7 +962,15 @@ export function applyAiTimelineEditOps(
     }
 
     if (op.op === 'set_color_look') {
-      const resolvedLook = normalizeColorLook(op.colorLook);
+      let resolvedLook: ValidFilmColorLook;
+      try {
+        resolvedLook = parseFilmColorLook(op.colorLook, 'colorLook');
+      } catch {
+        skippedNotes.push(
+          `Skipped set_color_look: unknown colorLook (${JSON.stringify(op.colorLook)}). Allowed values: ${VALID_FILM_COLOR_LOOKS.join(', ')}.`
+        );
+        continue;
+      }
       colorLook = resolvedLook;
       appliedOps.push({ op: 'set_color_look', colorLook: resolvedLook });
       summaryLines.push(`Set shared color grade to "${resolvedLook}".`);

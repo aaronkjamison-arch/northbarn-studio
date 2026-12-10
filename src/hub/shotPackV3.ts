@@ -168,6 +168,11 @@ const VALID_RUNNER_TARGETS = new Set<ShotPackRunnerTarget>([
   'google_drive_bridge',
 ]);
 
+const VALID_RENDERER_ENGINES = new Set<ShotPackV3Anchors['rendererEngine']>([
+  'threejs_stage_v2',
+  'loom3d_cinema_stage_v2',
+]);
+
 const DEFAULT_RUNNER_TARGETS: ShotPackRunnerTarget[] = [
   'runpod_serverless',
   'antigravity_local',
@@ -603,6 +608,18 @@ export function validateNorthBarnShotPackV3(
   } else {
     const anchors = payload.vace3DAnchors;
     if (
+      typeof anchors.rendererEngine !== 'string' ||
+      !VALID_RENDERER_ENGINES.has(
+        anchors.rendererEngine as ShotPackV3Anchors['rendererEngine']
+      )
+    ) {
+      violations.push({
+        field: 'vace3DAnchors.rendererEngine',
+        code: 'invalid_renderer_engine',
+        message: `vace3DAnchors.rendererEngine must be one of: ${Array.from(VALID_RENDERER_ENGINES).join(', ')}.`,
+      });
+    }
+    if (
       anchors.control_video_duration_sec !== null &&
       anchors.control_video_duration_sec !== undefined &&
       (typeof anchors.control_video_duration_sec !== 'number' ||
@@ -675,27 +692,62 @@ export function adaptNorthBarnV2ToV3(
   const anchors = isPlainRecord(payload.vace3DAnchors) ? payload.vace3DAnchors : {};
   const startCam = guide.startCameraTransform as ShotPackCameraTransform;
   const endCam = guide.endCameraTransform as ShotPackCameraTransform;
-  const fovViolations: ShotPackValidationIssue[] = [];
+  const adapterViolations: ShotPackValidationIssue[] = [];
   if (startCam.fovDeg <= 0) {
-    fovViolations.push({
+    adapterViolations.push({
       field: 'spatial3DGuide.startCameraTransform.fovDeg',
       code: 'invalid_camera_fov',
       message: 'spatial3DGuide.startCameraTransform.fovDeg must be a positive finite number > 0.',
     });
   }
   if (endCam.fovDeg <= 0) {
-    fovViolations.push({
+    adapterViolations.push({
       field: 'spatial3DGuide.endCameraTransform.fovDeg',
       code: 'invalid_camera_fov',
       message: 'spatial3DGuide.endCameraTransform.fovDeg must be a positive finite number > 0.',
     });
   }
-  if (fovViolations.length > 0) {
+  let validatedSceneKey: ShotPackSceneKey | null = null;
+  if (
+    typeof guide.sceneKey === 'string' &&
+    VALID_SCENE_KEYS.has(guide.sceneKey as ShotPackSceneKey)
+  ) {
+    validatedSceneKey = guide.sceneKey as ShotPackSceneKey;
+  } else {
+    adapterViolations.push({
+      field: 'spatial3DGuide.sceneKey',
+      code: 'invalid_scene_key',
+      message: `spatial3DGuide.sceneKey must be one of: ${Array.from(VALID_SCENE_KEYS).join(', ')}.`,
+    });
+  }
+
+  let validatedRunnerTargets: ShotPackRunnerTarget[] = [...DEFAULT_RUNNER_TARGETS];
+  if (payload.runnerTargets !== undefined) {
+    if (
+      !Array.isArray(payload.runnerTargets) ||
+      payload.runnerTargets.length === 0 ||
+      payload.runnerTargets.some(
+        (t) =>
+          typeof t !== 'string' ||
+          !VALID_RUNNER_TARGETS.has(t as ShotPackRunnerTarget)
+      )
+    ) {
+      adapterViolations.push({
+        field: 'runnerTargets',
+        code: 'invalid_runner_targets',
+        message: `runnerTargets must be a non-empty array containing only: ${Array.from(VALID_RUNNER_TARGETS).join(', ')}.`,
+      });
+    } else {
+      validatedRunnerTargets = payload.runnerTargets as ShotPackRunnerTarget[];
+    }
+  }
+
+  if (adapterViolations.length > 0 || validatedSceneKey === null) {
     return {
       valid: false,
       sourceSchema: 'northbarn.shotpack.v2',
       shotPack: null,
-      violations: fovViolations,
+      violations: adapterViolations,
     };
   }
   const allowSinging = perf.allowSinging === 1 ? 1 : 0;
@@ -710,7 +762,7 @@ export function adaptNorthBarnV2ToV3(
     songLabel: asSafeString(payload.songLabel),
     bpm,
     maxFlashHz: Number(Math.min(MAX_SAFE_FLASH_HZ, bpm / 60).toFixed(2)),
-    runnerTargets: asRunnerTargets(payload.runnerTargets),
+    runnerTargets: validatedRunnerTargets,
     beatNumber: payload.beatNumber as number,
     actLabel: asSafeString(payload.actLabel, 'Act I'),
     sceneTitle: asSafeString(payload.sceneTitle, `Beat ${String(payload.beatNumber)}`),
@@ -733,7 +785,7 @@ export function adaptNorthBarnV2ToV3(
       continuityLock: asSafeString(perf.continuityLock),
     },
     spatial3DGuide: {
-      sceneKey: asSceneKey(guide.sceneKey),
+      sceneKey: validatedSceneKey,
       shotScale: asSafeString(guide.shotScale, 'Medium Wide'),
       cameraMove: asSafeString(guide.cameraMove, 'Dolly Push'),
       focalLengthMm: FOCAL_LENGTH_MM_DEFAULT,
@@ -1282,6 +1334,7 @@ export function sanitizeLegacyShotPackToV3(
       ...payload,
       beatNumber,
       bpm: clampShotPackBpm(asFiniteNumberOrDefault(payload.bpm, Number.NaN)),
+      runnerTargets: asRunnerTargets(payload.runnerTargets),
       timing,
       lockedStyle: {
         ...rawStyle,
@@ -1301,6 +1354,7 @@ export function sanitizeLegacyShotPackToV3(
       },
       spatial3DGuide: {
         ...rawGuide,
+        sceneKey: asSceneKey(rawGuide.sceneKey),
         vaceControlStrength: clampVaceStrength(
           asFiniteNumberOrDefault(rawGuide.vaceControlStrength, Number.NaN)
         ),
