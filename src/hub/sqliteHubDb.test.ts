@@ -15,11 +15,13 @@ import {
   RUNPOD_DEFAULT_DB_PATH,
   RoomExtraValidationError,
   resolveNorthBarnDbPath,
+  serializeAndValidateRoomExtra,
   validateContinuityImageUrl,
   type PersistedStudioId,
   type SqliteHubSnapshot,
   type SqliteHubStatus,
 } from './sqliteHubDb';
+import { isSafeStitchedMasterUrl } from './studioValidators';
 import { resolveVaultImageRootDir } from './projectMediaStore';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1550,6 +1552,202 @@ test('hub write endpoints return compact metadata acknowledgments and GET /api/h
       assert.deepEqual(errBody.allowedValues, ['film', 'game', 'app']);
       assert.equal('rooms' in errBody, false);
     }
+  } finally {
+    if (child) await stopChild(child);
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('isSafeStitchedMasterUrl and serializeAndValidateRoomExtra enforce canonical /api/film/<projectId>/master/master-(16x9|9x16).mp4 URLs', () => {
+  const valid16x9Url = '/api/film/starlight_falls-01/master/master-16x9.mp4';
+  const valid9x16Url = '/api/film/starlight_falls-01/master/master-9x16.mp4';
+
+  assert.equal(isSafeStitchedMasterUrl(valid16x9Url), true);
+  assert.equal(isSafeStitchedMasterUrl(valid9x16Url), true);
+
+  const invalidUrls: unknown[] = [
+    'https://example.invalid/master.mp4',
+    '//example.invalid/master.mp4',
+    'javascript:alert(1)',
+    '/api/film/starlight/master/master-16x9.mp4?download=1',
+    '/api/film/starlight/master/master-16x9.mp4#frag',
+    '/api/film/../master/master-16x9.mp4',
+    '/api/film/starlight/master/../master-16x9.mp4',
+    '/api/film/a/master/master-16x9.mp4',
+    '/api/film/starlight/master/other.mp4',
+    '',
+    null,
+    42,
+  ];
+
+  for (const badUrl of invalidUrls) {
+    assert.equal(
+      isSafeStitchedMasterUrl(badUrl),
+      false,
+      `Expected isSafeStitchedMasterUrl to reject ${JSON.stringify(badUrl)}`
+    );
+  }
+
+  const makeReceipt = (url: unknown, aspect: '16:9' | '9:16' = '16:9') => ({
+    aspect,
+    fileName: aspect === '16:9' ? 'master-16x9.mp4' : 'master-9x16.mp4',
+    url,
+    sizeBytes: 1024,
+    durationSec: 10,
+    colorLook: 'Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)',
+    clipCount: 1,
+    stitchedAtIso: '2026-01-01T00:00:00.000Z',
+  });
+
+  // Valid object and JSON-string roomExtra payloads pass
+  const validPayload = {
+    stitchedMasters: {
+      master16x9: makeReceipt(valid16x9Url, '16:9'),
+      master9x16: makeReceipt(valid9x16Url, '9:16'),
+    },
+  };
+  assert.equal(
+    JSON.parse(serializeAndValidateRoomExtra(validPayload)).stitchedMasters.master16x9.url,
+    valid16x9Url
+  );
+  assert.equal(
+    JSON.parse(serializeAndValidateRoomExtra(JSON.stringify(validPayload))).stitchedMasters.master9x16.url,
+    valid9x16Url
+  );
+  // Null entries are allowed
+  assert.equal(
+    JSON.parse(
+      serializeAndValidateRoomExtra({
+        stitchedMasters: { master16x9: null, master9x16: null },
+      })
+    ).stitchedMasters.master16x9,
+    null
+  );
+
+  // Invalid URLs fail closed with RoomExtraValidationError(400) for both object and JSON-string inputs
+  for (const badUrl of invalidUrls) {
+    for (const slot of ['master16x9', 'master9x16'] as const) {
+      const badObj = {
+        stitchedMasters: {
+          [slot]: makeReceipt(badUrl, slot === 'master16x9' ? '16:9' : '9:16'),
+        },
+      };
+      assert.throws(
+        () => serializeAndValidateRoomExtra(badObj),
+        (err: unknown) =>
+          err instanceof RoomExtraValidationError && err.statusCode === 400,
+        `Expected RoomExtraValidationError(400) for object ${slot} url=${JSON.stringify(badUrl)}`
+      );
+      assert.throws(
+        () => serializeAndValidateRoomExtra(JSON.stringify(badObj)),
+        (err: unknown) =>
+          err instanceof RoomExtraValidationError && err.statusCode === 400,
+        `Expected RoomExtraValidationError(400) for JSON string ${slot} url=${JSON.stringify(badUrl)}`
+      );
+    }
+  }
+});
+
+test('upsertStudioRoom and PUT /api/hub/rooms/film reject unvalidated stitchedMasters URLs with 400 and preserve existing room data', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitched-url-http-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let logs = '';
+  let child: ChildProcessWithoutNullStreams | null = null;
+
+  try {
+    const validMaster16x9 = {
+      aspect: '16:9',
+      fileName: 'master-16x9.mp4',
+      url: '/api/film/starlight_falls/master/master-16x9.mp4',
+      sizeBytes: 2048,
+      durationSec: 12,
+      colorLook: 'Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)',
+      clipCount: 2,
+      stitchedAtIso: '2026-01-01T00:00:00.000Z',
+    };
+
+    const env = buildIsolatedServerEnv(tmpDir, {
+      PORT: String(port),
+      NORTHBARN_DB_PATH: dbFile,
+    });
+    child = spawnTsxServer(env);
+    child.stdout.on('data', (chunk) => {
+      logs += String(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      logs += String(chunk);
+    });
+
+    await waitForServerReady(port, child, () => logs);
+
+    // 1. Persist a valid room with a canonical stitched master URL
+    const goodRes = await fetch(`${baseUrl}/api/hub/rooms/film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studioId: 'film',
+        projectTitle: 'Preserved Film Room',
+        activeStage: 6,
+        roomExtra: {
+          stitchedMasters: {
+            master16x9: validMaster16x9,
+            master9x16: null,
+          },
+        },
+      }),
+    });
+    assert.equal(goodRes.status, 200);
+
+    // 2. Attempt to overwrite with invalid stitched master URLs -> HTTP 400
+    for (const badUrl of [
+      'https://example.invalid/master.mp4',
+      '//example.invalid/master.mp4',
+      'javascript:alert(1)',
+      '/api/film/starlight_falls/master/master-16x9.mp4?v=1',
+      '/api/film/starlight_falls/master/master-16x9.mp4#top',
+      '/api/film/../master/master-16x9.mp4',
+    ]) {
+      const badRes = await fetch(`${baseUrl}/api/hub/rooms/film`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studioId: 'film',
+          projectTitle: 'Should Not Overwrite',
+          activeStage: 6,
+          roomExtra: {
+            stitchedMasters: {
+              master16x9: { ...validMaster16x9, url: badUrl },
+            },
+          },
+        }),
+      });
+      assert.equal(
+        badRes.status,
+        400,
+        `Expected HTTP 400 for invalid stitched master URL: ${badUrl}`
+      );
+    }
+
+    // 3. Confirm existing room data was preserved untouched
+    const stateRes = await fetch(`${baseUrl}/api/hub/state?studioId=film`);
+    assert.equal(stateRes.status, 200);
+    const snap = (await stateRes.json()) as SqliteHubSnapshot;
+    assert.equal(snap.rooms.length, 1);
+    assert.equal(snap.rooms[0]?.projectTitle, 'Preserved Film Room');
+    const savedExtra = JSON.parse(snap.rooms[0]?.roomExtraJson ?? '{}') as {
+      stitchedMasters?: { master16x9?: { url?: string } | null };
+    };
+    assert.equal(
+      savedExtra.stitchedMasters?.master16x9?.url,
+      validMaster16x9.url
+    );
   } finally {
     if (child) await stopChild(child);
     fs.rmSync(tmpDir, {

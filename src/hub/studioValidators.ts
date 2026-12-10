@@ -93,6 +93,19 @@ export const VALID_MASTER_ASPECT_SET: ReadonlySet<string> = new Set(
   VALID_MASTER_ASPECTS
 );
 
+const SAFE_STITCHED_MASTER_URL_RE =
+  /^\/api\/film\/[a-zA-Z0-9_-]{2,80}\/master\/master-(16x9|9x16)\.mp4$/;
+
+/**
+ * Validates that a stitched master receipt URL matches the canonical relative
+ * `/api/film/<safeProjectId>/master/master-(16x9|9x16).mp4` route.
+ * Rejects absolute URLs, protocol-relative URLs, non-http schemes, query
+ * strings, fragments, and path traversal segments.
+ */
+export function isSafeStitchedMasterUrl(url: unknown): url is string {
+  return typeof url === 'string' && SAFE_STITCHED_MASTER_URL_RE.test(url);
+}
+
 // =========================================================================
 // 2. 48 GB CLOUD GPU CANONICAL ALLOWLISTS
 // =========================================================================

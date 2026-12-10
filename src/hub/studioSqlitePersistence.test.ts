@@ -420,3 +420,111 @@ test('loadAllPersistedStudioStateFromSqlite propagates HTTP, network, and malfor
   assert.equal(parseFail.kind, 'parse_error');
   assert.match(parseFail.message, /roomExtraJson/i);
 });
+
+test('loadAllPersistedStudioStateFromSqlite preserves canonical stitched master URLs and coerces invalid URLs to null without failing boot', async (t) => {
+  const originalFetch = globalThis.fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const makeReceipt = (url: string, aspect: '16:9' | '9:16') => ({
+    aspect,
+    fileName: aspect === '16:9' ? 'master-16x9.mp4' : 'master-9x16.mp4',
+    url,
+    sizeBytes: 4096,
+    durationSec: 15,
+    colorLook: 'Mythic Oil Kodak 2383 Chiaroscuro (Ruskin <= 80%)',
+    clipCount: 3,
+    stitchedAtIso: '2026-01-01T00:00:00.000Z',
+  });
+
+  const mockFilmRoom = (stitchedMasters: unknown) => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          status: MOCK_STATUS,
+          rooms: [
+            {
+              studioId: 'film',
+              projectTitle: 'Starlight Hydrated Film',
+              kindTag: 'Film',
+              activeStage: 6,
+              highestApprovedStage: 5,
+              directorMode: 'co_direct',
+              storyOrConceptText: 'Hydration test',
+              lockedStyleId: 'mythic_oil',
+              gameRuleFence: 'standard',
+              appHeadline: '',
+              appPrimaryCta: '',
+              roomExtraJson: JSON.stringify({ stitchedMasters }),
+              updatedAt: new Date().toISOString(),
+            },
+          ],
+          entities: [],
+          memories: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch;
+  };
+
+  // 1. Valid canonical URLs hydrate intact
+  const valid16x9 = makeReceipt(
+    '/api/film/starlight_falls/master/master-16x9.mp4',
+    '16:9'
+  );
+  const valid9x16 = makeReceipt(
+    '/api/film/starlight_falls/master/master-9x16.mp4',
+    '9:16'
+  );
+  mockFilmRoom({ master16x9: valid16x9, master9x16: valid9x16 });
+
+  const validHydrated = await loadAllPersistedStudioStateFromSqlite(
+    createInitialNorthBarnMultiStudioState()
+  );
+  assert.equal(validHydrated.ok, true);
+  assert.equal(
+    validHydrated.hydratedState.studios.film.stitchedMasters?.master16x9?.url,
+    valid16x9.url
+  );
+  assert.equal(
+    validHydrated.hydratedState.studios.film.stitchedMasters?.master9x16?.url,
+    valid9x16.url
+  );
+
+  // 2. Invalid/legacy/corrupted URLs are coerced to null without failing room boot, while valid sibling receipts stay intact
+  const badUrls = [
+    'https://example.invalid/master.mp4',
+    '//example.invalid/master.mp4',
+    'javascript:alert(1)',
+    '/api/film/starlight_falls/master/master-16x9.mp4?download=1',
+    '/api/film/starlight_falls/master/master-16x9.mp4#frag',
+    '/api/film/../master/master-16x9.mp4',
+    '/api/film/starlight_falls/master/../master-16x9.mp4',
+  ];
+
+  for (const badUrl of badUrls) {
+    mockFilmRoom({
+      master16x9: makeReceipt(badUrl, '16:9'),
+      master9x16: valid9x16,
+    });
+
+    const hydrated = await loadAllPersistedStudioStateFromSqlite(
+      createInitialNorthBarnMultiStudioState()
+    );
+    assert.equal(
+      hydrated.ok,
+      true,
+      `Expected room boot to succeed when coercing invalid URL: ${badUrl}`
+    );
+    assert.equal(
+      hydrated.hydratedState.studios.film.stitchedMasters?.master16x9,
+      null,
+      `Expected master16x9 to be coerced to null for invalid URL: ${badUrl}`
+    );
+    assert.equal(
+      hydrated.hydratedState.studios.film.stitchedMasters?.master9x16?.url,
+      valid9x16.url
+    );
+  }
+});
