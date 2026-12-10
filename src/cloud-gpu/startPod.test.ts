@@ -582,3 +582,22 @@ test('start-pod.sh treats HTTP 401 on proxy port as ready and reaches exec npm s
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('start-pod.sh uses strict LF line endings and has no hardcoded AJ83 HF_USER default', () => {
+  const raw = fs.readFileSync(START_POD_PATH, 'utf8');
+  assert.equal(
+    raw.includes('\r'),
+    false,
+    'start-pod.sh must preserve LF (\\n) line endings without CR (\\r)'
+  );
+  assert.doesNotMatch(
+    raw,
+    /AJ83/,
+    'start-pod.sh must not hardcode AJ83 as a fallback HF_USER'
+  );
+  assert.match(
+    raw,
+    /^export HF_USER="\$\{HF_USER:-\}"$/m,
+    'start-pod.sh must default HF_USER to empty string when unset'
+  );
+});

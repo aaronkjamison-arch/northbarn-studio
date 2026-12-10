@@ -3164,5 +3164,427 @@ test('fetchPinnedCloudGpu reuses pooled keep-alive sockets, evicts idle agents, 
   }
 });
 
+test('validateCloudGpuEndpoint reports malformed configuredEnvUrl clearly and wan22_s2v_48gb reports torchCompileApplied: false', () => {
+  const emptyWithBadEnv = validateCloudGpuEndpoint('', '://not-a-valid-url');
+  assert.equal(emptyWithBadEnv.ok, false);
+  assert.match(emptyWithBadEnv.error ?? '', /CLOUD_GPU_COMFY_URL|malformed/i);
+
+  const validWithBadEnv = validateCloudGpuEndpoint(
+    'https://pod123-8188.proxy.runpod.net',
+    '://not-a-valid-url'
+  );
+  assert.equal(validWithBadEnv.ok, true);
+  assert.match(
+    validWithBadEnv.warning ?? '',
+    /CLOUD_GPU_COMFY_URL|malformed/i
+  );
+
+  const s2v = build48GbComfyWorkflow({
+    pipelineId: 'wan22_s2v_48gb',
+    prompt: 'Singer performing under lantern light',
+    enableTorchCompile: true,
+    slug: 'aiyla_s2v_check',
+  });
+  assert.equal(s2v.torchCompileApplied, false);
+  const hasCompileNode = Object.values(s2v.promptGraph).some(
+    (node) => node.class_type === 'TorchCompileModel'
+  );
+  assert.equal(hasCompileNode, false);
+});
+
+test('build48GbPodBootstrapScript fails closed with exit 1 when nvidia-smi is missing, non-numeric, or below 44000 MiB', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Offline bash execution test requires POSIX bash');
+    return;
+  }
+
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-boot-vram-fail-'));
+  try {
+    const scriptPath = path.join(runDir, 'northbarn_48gb_boot.sh');
+    fs.writeFileSync(scriptPath, build48GbPodBootstrapScript(), { mode: 0o755 });
+
+    // 1. Missing nvidia-smi
+    const noSmiBin = path.join(runDir, 'bin-no-smi');
+    fs.mkdirSync(noSmiBin, { recursive: true });
+    for (const tool of ['dirname', 'head', 'tr', 'mkdir', 'cat']) {
+      for (const dir of ['/usr/bin', '/bin']) {
+        const candidate = path.join(dir, tool);
+        if (fs.existsSync(candidate)) {
+          fs.symlinkSync(candidate, path.join(noSmiBin, tool));
+          break;
+        }
+      }
+    }
+    const missingRes = await runProcessToCompletion('/bin/bash', [scriptPath], {
+      PATH: noSmiBin,
+      WORKSPACE_DIR: path.join(runDir, 'ws-missing'),
+      CLOUD_GPU_AUTH_TOKEN: 'test-token-1234',
+    });
+    assert.equal(missingRes.code, 1);
+    assert.match(missingRes.stderr, /nvidia-smi not found/i);
+
+    // 2. Non-numeric VRAM output
+    const nonNumericBin = path.join(runDir, 'bin-non-numeric');
+    fs.mkdirSync(nonNumericBin, { recursive: true });
+    fs.writeFileSync(
+      path.join(nonNumericBin, 'nvidia-smi'),
+      '#!/usr/bin/env bash\necho "N/A"\n',
+      { mode: 0o755 }
+    );
+    const nonNumericRes = await runProcessToCompletion('bash', [scriptPath], {
+      ...process.env,
+      PATH: `${nonNumericBin}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: path.join(runDir, 'ws-nan'),
+      CLOUD_GPU_AUTH_TOKEN: 'test-token-1234',
+    });
+    assert.equal(nonNumericRes.code, 1);
+    assert.match(nonNumericRes.stderr, /numeric GPU VRAM/i);
+
+    // 3. Below 44000 MiB VRAM
+    const lowVramBin = path.join(runDir, 'bin-low-vram');
+    fs.mkdirSync(lowVramBin, { recursive: true });
+    fs.writeFileSync(
+      path.join(lowVramBin, 'nvidia-smi'),
+      '#!/usr/bin/env bash\nif [[ "$*" == *"memory.total"* ]]; then echo "24576"; else echo "RTX 4090"; fi\n',
+      { mode: 0o755 }
+    );
+    const lowVramRes = await runProcessToCompletion('bash', [scriptPath], {
+      ...process.env,
+      PATH: `${lowVramBin}:${process.env.PATH ?? ''}`,
+      WORKSPACE_DIR: path.join(runDir, 'ws-low'),
+      CLOUD_GPU_AUTH_TOKEN: 'test-token-1234',
+    });
+    assert.equal(lowVramRes.code, 1);
+    assert.match(lowVramRes.stderr, /only 24576 MiB/i);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('All five /api/cloud-gpu/* routes return 502 on upstream failures, 400 on malformed inputs, and fail closed on /queue, unknown promptId, and free-vram', async () => {
+  let queueShouldFail = false;
+  let freeStatsMode: 'ok_48gb' | 'http_500' | 'unverified_empty' = 'ok_48gb';
+
+  const { server: mockUpstream, port: upstreamPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      const reqPath = req.url || '/';
+
+      if (reqPath === '/system_stats') {
+        if (freeStatsMode === 'http_500') {
+          res.writeHead(500, { 'Content-Type': 'text/plain' });
+          res.end('stats failure');
+          return;
+        }
+        if (freeStatsMode === 'unverified_empty') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ system: { comfyui_version: '0.3.1' }, devices: [] }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            system: { comfyui_version: '0.3.1' },
+            devices: [
+              {
+                name: 'cuda:0 NVIDIA L40S',
+                vram_total: 48 * 1024 ** 3,
+                vram_free: 44 * 1024 ** 3,
+              },
+            ],
+          })
+        );
+        return;
+      }
+
+      if (reqPath === '/queue') {
+        if (queueShouldFail) {
+          res.writeHead(500, { 'Content-Type': 'text/plain' });
+          res.end('queue exploded');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            queue_running: [[0, 'prompt_running_999']],
+            queue_pending: [[1, 'prompt_pending_999']],
+          })
+        );
+        return;
+      }
+
+      if (reqPath === '/free') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      if (reqPath.startsWith('/history/')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({}));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-failclosed-routes-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: upstreamOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // A) Malformed client inputs strictly return HTTP 400 across all 5 routes
+    for (const [route, body] of [
+      ['/api/cloud-gpu/probe', { endpointUrl: 'http://169.254.169.254/latest' }],
+      ['/api/cloud-gpu/free-vram', { endpointUrl: 'not-a-url' }],
+      ['/api/cloud-gpu/submit', { endpointUrl: upstreamOrigin, pipelineId: 'invalid_pipe' }],
+      ['/api/cloud-gpu/status', { endpointUrl: upstreamOrigin, promptId: 'bad!' }],
+      ['/api/cloud-gpu/download-output', { endpointUrl: upstreamOrigin, filename: '../etc/passwd' }],
+    ] as const) {
+      const r = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(r.status, 400, `Expected HTTP 400 for malformed input on ${route}, got ${r.status}`);
+    }
+
+    // B) /probe reports explicit warning when /queue fails while /system_stats succeeds
+    queueShouldFail = true;
+    const probeWarnRes = await fetch(`${baseUrl}/api/cloud-gpu/probe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpointUrl: upstreamOrigin }),
+    });
+    assert.equal(probeWarnRes.status, 200);
+    const probeWarnJson = (await probeWarnRes.json()) as {
+      telemetry: { connected: boolean };
+      warning?: string;
+    };
+    assert.equal(probeWarnJson.telemetry.connected, true);
+    assert.match(probeWarnJson.warning ?? '', /\/queue returned HTTP 500/);
+
+    // C) /status returns HTTP 502 when /queue fails on history miss
+    const statusQueueFailRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_pending_999',
+      }),
+    });
+    assert.equal(statusQueueFailRes.status, 502);
+    const statusQueueFailJson = (await statusQueueFailRes.json()) as { error?: string };
+    assert.match(statusQueueFailJson.error ?? '', /\/queue returned HTTP 500/);
+
+    // D) /status checks queue_pending and marks unknown promptId as error
+    queueShouldFail = false;
+    const pendingRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_pending_999',
+      }),
+    });
+    assert.equal(pendingRes.status, 200);
+    const pendingJson = (await pendingRes.json()) as { state: string };
+    assert.equal(pendingJson.state, 'queued');
+
+    const unknownRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_dropped_404',
+      }),
+    });
+    assert.equal(unknownRes.status, 200);
+    const unknownJson = (await unknownRes.json()) as { state: string; error?: string };
+    assert.equal(unknownJson.state, 'error');
+    assert.match(unknownJson.error ?? '', /not found in ComfyUI \/history or \/queue/i);
+
+    // E) /free-vram returns ok: false when /system_stats fails or reports connected: false
+    freeStatsMode = 'http_500';
+    const freeFailRes = await fetch(`${baseUrl}/api/cloud-gpu/free-vram`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpointUrl: upstreamOrigin }),
+    });
+    assert.equal(freeFailRes.status, 200);
+    const freeFailJson = (await freeFailRes.json()) as {
+      ok: boolean;
+      telemetry: unknown;
+      warning?: string;
+    };
+    assert.equal(freeFailJson.ok, false);
+    assert.equal(freeFailJson.telemetry, null);
+    assert.match(freeFailJson.warning ?? '', /HTTP 500/);
+
+    freeStatsMode = 'unverified_empty';
+    const freeUnverifiedRes = await fetch(`${baseUrl}/api/cloud-gpu/free-vram`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpointUrl: upstreamOrigin }),
+    });
+    assert.equal(freeUnverifiedRes.status, 200);
+    const freeUnverifiedJson = (await freeUnverifiedRes.json()) as {
+      ok: boolean;
+      telemetry: { connected: boolean } | null;
+      warning?: string;
+    };
+    assert.equal(freeUnverifiedJson.ok, false);
+    assert.equal(freeUnverifiedJson.telemetry?.connected, false);
+    assert.match(freeUnverifiedJson.warning ?? '', /Unverified VRAM/i);
+
+    freeStatsMode = 'ok_48gb';
+    const freeOkRes = await fetch(`${baseUrl}/api/cloud-gpu/free-vram`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpointUrl: upstreamOrigin }),
+    });
+    assert.equal(freeOkRes.status, 200);
+    const freeOkJson = (await freeOkRes.json()) as {
+      ok: boolean;
+      telemetry: { connected: boolean } | null;
+    };
+    assert.equal(freeOkJson.ok, true);
+    assert.equal(freeOkJson.telemetry?.connected, true);
+
+    // F) Shut down upstream pod -> all 5 routes return HTTP 502 (not 400)
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+
+    for (const [route, body] of [
+      ['/api/cloud-gpu/probe', { endpointUrl: upstreamOrigin }],
+      ['/api/cloud-gpu/free-vram', { endpointUrl: upstreamOrigin }],
+      [
+        '/api/cloud-gpu/submit',
+        { endpointUrl: upstreamOrigin, pipelineId: 'wan22_vace_48gb', prompt: 'test' },
+      ],
+      [
+        '/api/cloud-gpu/status',
+        { endpointUrl: upstreamOrigin, promptId: 'prompt_down_123' },
+      ],
+      [
+        '/api/cloud-gpu/download-output',
+        { endpointUrl: upstreamOrigin, filename: 'take_01.mp4' },
+      ],
+    ] as const) {
+      const r = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.ok(
+        r.status === 502 || r.status === 504,
+        `Expected HTTP 502/504 when upstream pod is down on ${route}, got ${r.status}`
+      );
+    }
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('UI fail-closed checks: FilmStudioWorkspace badge/probe and CloudGpuDrawer offline VRAM budget + error handling', async () => {
+  const filmSource = fs.readFileSync(
+    path.join(REPO_ROOT, 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  const drawerSource = fs.readFileSync(
+    path.join(REPO_ROOT, 'src/components/CloudGpuDrawer.tsx'),
+    'utf8'
+  );
+
+  // 1. FilmStudioWorkspace: handleProbe48GbPod checks data.telemetry?.connected
+  const probeStart = filmSource.indexOf('const handleProbe48GbPod = async () => {');
+  assert.ok(probeStart >= 0);
+  const probeEnd = filmSource.indexOf('const handleSubmitSceneTo48GbPod', probeStart);
+  assert.ok(probeEnd > probeStart);
+  const probeBlock = filmSource.slice(probeStart, probeEnd);
+  assert.match(probeBlock, /!data\.telemetry\?\.connected/);
+  assert.match(probeBlock, /Pod VRAM Unverified/);
+  assert.match(probeBlock, /setStage5NoticeIsError\(true\)/);
+
+  // 2. FilmStudioWorkspace: stage5-runpod-badge only renders green for 'connected'
+  const badgeStart = filmSource.indexOf('data-testid="stage5-runpod-badge"');
+  assert.ok(badgeStart >= 0);
+  const badgeBlock = filmSource.slice(badgeStart, badgeStart + 1200);
+  assert.match(badgeBlock, /runpodState === 'connected'\s*\?\s*'[^']*--color-status-ok-bg/);
+  assert.match(
+    badgeBlock,
+    /runpodState === 'unreachable' \|\| runpodState === 'status_error'\s*\?\s*'[^']*--color-accent-amber-bg/
+  );
+  assert.match(badgeBlock, /:\s*'bg-\[var\(--color-surface-container\)\]/);
+  assert.match(badgeBlock, /runpodState === 'checking'/);
+
+  // 3. CloudGpuDrawer: handleQueueOnPod guards res.json() with .catch(() => null)
+  const queueStart = drawerSource.indexOf('const handleQueueOnPod = async () => {');
+  const fetchStart = drawerSource.indexOf('const handleFetchArtifact = async (');
+  const copyStart = drawerSource.indexOf('const handleCopyBootScript = async () => {');
+  assert.ok(queueStart >= 0 && fetchStart > queueStart && copyStart > fetchStart);
+  const queueBlock = drawerSource.slice(queueStart, fetchStart);
+  const fetchBlock = drawerSource.slice(fetchStart, copyStart);
+  assert.match(queueBlock, /res\.json\(\)\.catch\(\(\) => null\)/);
+  assert.match(fetchBlock, /Download failed \(HTTP \$\{res\.status\}\)/);
+  assert.match(fetchBlock, /await res\.text\(\)\.catch\(\(\) => ''\)/);
+  assert.match(fetchBlock, /catch \(err\)/);
+
+  // 4. CloudGpuDrawer SSR when offline renders neutral Static Estimate bar (no green emerald classes)
+  const { CloudGpuDrawer } = await import('../components/CloudGpuDrawer');
+  const html = renderToStaticMarkup(
+    React.createElement(CloudGpuDrawer, {
+      open: true,
+      docked: true,
+      onClose: () => {},
+      workspace: 'world' as const,
+      isDarkTheme: true,
+      defaultPromptSeed: 'Test shot',
+      defaultSlug: 'test_shot',
+      onCaptureViewportPng: () => null,
+      onMountForgedGlb: async () => {},
+    })
+  );
+  const cardIdx = html.indexOf('data-testid="cloud-gpu-vram-budget-card"');
+  assert.ok(cardIdx >= 0, 'Expected 48 GB Memory Budget card in rendered CloudGpuDrawer');
+  const cardSnippet = html.slice(cardIdx, cardIdx + 1400);
+  assert.match(cardSnippet, /48 GB Memory Budget \(Static Estimate\)/);
+  assert.match(cardSnippet, /Connect and probe a 48 GB pod to verify live VRAM\./);
+  assert.doesNotMatch(
+    cardSnippet,
+    /text-emerald|bg-emerald/,
+    'Offline 48 GB Memory Budget card must not use green emerald styling'
+  );
+});
+
+
 
 

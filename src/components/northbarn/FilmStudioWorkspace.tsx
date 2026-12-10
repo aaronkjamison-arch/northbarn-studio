@@ -574,6 +574,7 @@ export function FilmStudioWorkspace({
   });
   const [podProbeBusy, setPodProbeBusy] = useState(false);
   const [podProbeStatus, setPodProbeStatus] = useState<string | null>(null);
+  const [podProbeIsError, setPodProbeIsError] = useState(false);
   const [podSubmittingBeat, setPodSubmittingBeat] = useState<number | null>(
     null
   );
@@ -1630,6 +1631,7 @@ export function FilmStudioWorkspace({
     if (podProbeBusy) return;
     setPodProbeBusy(true);
     setPodProbeStatus(null);
+    setPodProbeIsError(false);
     try {
       const res = await fetch('/api/cloud-gpu/probe', {
         method: 'POST',
@@ -1646,6 +1648,7 @@ export function FilmStudioWorkspace({
           gpuName?: string;
           tierSummary?: string;
         };
+        warning?: string;
         error?: string;
       };
       if (!res.ok) {
@@ -1653,18 +1656,32 @@ export function FilmStudioWorkspace({
           data.error || `Pod probe failed (HTTP ${res.status}).`
         );
       }
+      if (!data.telemetry?.connected) {
+        const unverifiedSummary =
+          data.telemetry?.tierSummary ||
+          'ComfyUI /system_stats did not report a CUDA device with valid total VRAM. Re-probe pod before launching heavy renders.';
+        const warningMsg = `Pod VRAM Unverified: ${unverifiedSummary}`;
+        setPodProbeStatus(warningMsg);
+        setPodProbeIsError(true);
+        setStage5Notice(warningMsg);
+        setStage5NoticeIsError(true);
+        return;
+      }
       const summary =
-        data.telemetry?.tierSummary ||
-        data.telemetry?.gpuName ||
+        data.telemetry.tierSummary ||
+        data.telemetry.gpuName ||
         '48 GB ComfyUI Pod Ready';
+      const warningSuffix = data.warning ? ` · Warning: ${data.warning}` : '';
       setPodProbeStatus(
-        `Connected (${data.normalizedOrigin ?? 'server default'} · ${data.latencyMs ?? 0}ms): ${summary}`
+        `Connected (${data.normalizedOrigin ?? 'server default'} · ${data.latencyMs ?? 0}ms): ${summary}${warningSuffix}`
       );
-      setStage5NoticeIsError(false);
+      setPodProbeIsError(Boolean(data.warning));
+      setStage5NoticeIsError(Boolean(data.warning));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Unable to reach 48 GB Pod (:8188).';
       setPodProbeStatus(`Pod unreachable: ${msg}`);
+      setPodProbeIsError(true);
       setStage5NoticeIsError(true);
     } finally {
       setPodProbeBusy(false);
@@ -4396,18 +4413,22 @@ export function FilmStudioWorkspace({
                 data-testid="stage5-runpod-badge"
                 title={runpodReason || undefined}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                  runpodState === 'unreachable' || runpodState === 'status_error'
-                    ? 'bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]'
-                    : 'bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]'
+                  runpodState === 'connected'
+                    ? 'bg-[var(--color-status-ok-bg)] border border-[var(--color-status-healthy)]/60 text-[var(--color-status-ok-ink)]'
+                    : runpodState === 'unreachable' || runpodState === 'status_error'
+                      ? 'bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]'
+                      : 'bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-[var(--color-text-muted)]'
                 }`}
               >
                 {runpodState === 'connected'
                   ? `RunPod Connected · ${runpodRunningPods} Pod(s) Running`
-                  : runpodState === 'unreachable'
-                    ? 'RunPod Unreachable · Local ShotPack v3 JSON export ready'
-                    : runpodState === 'status_error'
-                      ? 'RunPod status check failed · Local ShotPack v3 JSON export ready'
-                      : 'RunPod Not Configured · Local ShotPack v3 JSON Export Ready'}
+                  : runpodState === 'checking'
+                    ? 'Checking RunPod Status…'
+                    : runpodState === 'unreachable'
+                      ? 'RunPod Unreachable · Local ShotPack v3 JSON export ready'
+                      : runpodState === 'status_error'
+                        ? 'RunPod status check failed · Local ShotPack v3 JSON export ready'
+                        : 'RunPod Not Configured · Local ShotPack v3 JSON Export Ready'}
               </span>
             </div>
             <StatusRegion
@@ -4491,12 +4512,26 @@ export function FilmStudioWorkspace({
                 {podProbeBusy ? 'Checking Pod…' : 'Check Pod (:8188)'}
               </button>
             </div>
-            <StatusRegion variant="status" collapseWhenEmpty>
+            <StatusRegion variant={podProbeIsError ? 'alert' : 'status'} collapseWhenEmpty>
               {(podProbeStatus || podBatchProgress) && (
-                <div className="space-y-1 text-xs text-[var(--color-accent-sky-ink)]">
-                  {podProbeStatus && <p>{podProbeStatus}</p>}
+                <div className="space-y-1.5 text-xs">
+                  {podProbeStatus && (
+                    <p
+                      data-testid="stage5-pod-probe-status"
+                      className={
+                        podProbeIsError
+                          ? 'rounded-lg px-3 py-2 bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]'
+                          : 'text-[var(--color-accent-sky-ink)]'
+                      }
+                    >
+                      {podProbeStatus}
+                    </p>
+                  )}
                   {podBatchProgress && (
-                    <p data-testid="stage5-pod-batch-progress">
+                    <p
+                      data-testid="stage5-pod-batch-progress"
+                      className="text-[var(--color-accent-sky-ink)]"
+                    >
                       {podBatchProgress}
                     </p>
                   )}

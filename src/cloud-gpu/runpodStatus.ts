@@ -313,7 +313,15 @@ export async function buildRunpodStatusReport(
     (p) => p.desiredStatus === 'RUNNING'
   ).length;
   const serverlessEndpointsCount = snapshot.endpoints.length;
-  const hasEndpointId = Boolean(envEndpointId) || serverlessEndpointsCount > 0;
+  const envEndpointVerified =
+    Boolean(envEndpointId) &&
+    snapshot.endpoints.some((ep) => ep.id === envEndpointId);
+  const hasEndpointId = envEndpointVerified || serverlessEndpointsCount > 0;
+  const configured = runningPodsCount > 0 || serverlessEndpointsCount > 0;
+  const staleEnvNote =
+    envEndpointId && !envEndpointVerified
+      ? ' · configured RUNPOD_ENDPOINT_ID not found in live endpoints'
+      : '';
   const balanceLabel =
     snapshot.clientBalance !== null
       ? ` · $${snapshot.clientBalance.toFixed(2)} credit`
@@ -323,8 +331,8 @@ export async function buildRunpodStatusReport(
     state: 'connected',
     reason: `RunPod account reached${
       snapshot.accountVerified ? '' : ' (account id not returned)'
-    }${balanceLabel} · ${snapshot.pods.length} pod(s), ${runningPodsCount} running · ${serverlessEndpointsCount} serverless endpoint(s).`,
-    configured: hasEndpointId || runningPodsCount > 0,
+    }${balanceLabel} · ${snapshot.pods.length} pod(s), ${runningPodsCount} running · ${serverlessEndpointsCount} serverless endpoint(s)${staleEnvNote}.`,
+    configured,
     hasApiKey: true,
     accountVerified: snapshot.accountVerified,
     clientBalance: snapshot.clientBalance,

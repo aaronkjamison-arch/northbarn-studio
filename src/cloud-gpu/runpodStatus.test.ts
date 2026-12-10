@@ -331,3 +331,38 @@ test('parseWorkerHeartbeat keeps real reported values', () => {
   assert.equal(hb.comfyReady, true);
   assert.equal(hb.activeJob, 'job_1');
 });
+
+test('buildRunpodStatusReport treats stale RUNPOD_ENDPOINT_ID with 0 endpoints and 0 running pods as configured: false', async () => {
+  const staleReport = await buildRunpodStatusReport({
+    apiKey: FAKE_KEY,
+    envEndpointId: 'ep-stale-deleted-9999',
+    hasComfyUrl: false,
+    query: async () => emptySnapshot,
+  });
+  assert.equal(staleReport.state, 'connected');
+  assert.equal(staleReport.configured, false);
+  assert.equal(staleReport.hasEndpointId, false);
+  assert.equal(staleReport.serverlessEndpointsCount, 0);
+  assert.equal(staleReport.runningPodsCount, 0);
+  assert.match(staleReport.reason, /RUNPOD_ENDPOINT_ID not found in live endpoints/);
+
+  const liveReport = await buildRunpodStatusReport({
+    apiKey: FAKE_KEY,
+    envEndpointId: 'ep-live-1234',
+    hasComfyUrl: false,
+    query: async () => ({
+      accountVerified: true,
+      clientBalance: 10,
+      pods: [],
+      endpoints: [
+        { id: 'ep-live-1234', name: 'wan-prod', gpuIds: 'L40S', workersMax: 1 },
+      ],
+    }),
+  });
+  assert.equal(liveReport.state, 'connected');
+  assert.equal(liveReport.configured, true);
+  assert.equal(liveReport.hasEndpointId, true);
+  assert.equal(liveReport.serverlessEndpointsCount, 1);
+  assert.doesNotMatch(liveReport.reason, /RUNPOD_ENDPOINT_ID not found/);
+});
+
