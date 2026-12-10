@@ -96,6 +96,7 @@ import {
   type StudioViewportHandle,
 } from './components/StudioViewport';
 import { getWorkspaceCompilationFlags } from './hub/workspaceCompilationGate';
+import { MAX_BEAT_NUMBER } from './hub/studioValidators';
 import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
 import type { HubSectionTab } from './components/StudioHubWorkspace';
 import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
@@ -2097,7 +2098,7 @@ export default function App() {
           data.scenePatch &&
           typeof data.scenePatch.beatNumber === 'number' &&
           data.scenePatch.beatNumber >= 1 &&
-          data.scenePatch.beatNumber <= 12 &&
+          data.scenePatch.beatNumber <= MAX_BEAT_NUMBER &&
           typeof data.scenePatch.directorPrompt === 'string' &&
           data.scenePatch.directorPrompt.trim()
             ? {
@@ -4900,6 +4901,23 @@ export default function App() {
           injectedShotPack={latestShotPack}
           onCaptureViewportPng={handleCaptureViewportPng}
           onMountForgedGlb={handleImportGlbFile}
+        />
+        <CharacterForgeModal
+          open={characterForgeOpen}
+          onClose={() => setCharacterForgeOpen(false)}
+          lockedStyleTitle={
+            nbState.studios.film.stylePacks.find(
+              (p) => p.id === nbState.studios.film.lockedStyleId
+            )?.title
+          }
+          lockedStylePrompt={
+            nbState.studios.film.stylePacks.find(
+              (p) => p.id === nbState.studios.film.lockedStyleId
+            )?.mediumPrompt
+          }
+          defaultTargetMarkId={characterForgeTargetMarkId}
+          onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
+          onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
         />
         <AgentManualModal
           open={agentManualOpen}

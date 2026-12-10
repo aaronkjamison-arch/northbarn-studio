@@ -2429,18 +2429,29 @@ export function createDefaultWhereStarlightFallsScenes(): FilmSceneBlockCard[] {
   });
 }
 
+export interface FilmSceneContinuityOptions {
+  totalScenes?: number;
+  enforceCanonicalStarlightRules?: boolean;
+}
+
 /**
- * Deterministic World Bible & Silent Acting audit for any of the 12 Where Starlight Falls scenes.
+ * Deterministic World Bible & Silent Acting audit for Film scenes.
+ * Enforces canonical 12-beat Where Starlight Falls rules when `totalScenes` is omitted or 12,
+ * and universal continuity + Silent Acting rules for custom-length song timelines.
  */
 export function evaluateFilmSceneContinuity(
   scene: Pick<
     FilmSceneBlockCard,
     'beatNumber' | 'title' | 'startSec' | 'endSec' | 'directorPrompt'
   >,
-  silentActingLocked: boolean
+  silentActingLocked: boolean,
+  options?: FilmSceneContinuityOptions
 ): FilmSceneContinuityAudit {
   const issues: string[] = [];
   const prompt = scene.directorPrompt.trim();
+  const enforceCanonicalStarlightRules =
+    options?.enforceCanonicalStarlightRules ??
+    (options?.totalScenes === undefined || options.totalScenes === 12);
 
   if (scene.endSec <= scene.startSec) {
     issues.push('End time must be greater than Start time.');
@@ -2462,7 +2473,7 @@ export function evaluateFilmSceneContinuity(
     );
   }
 
-  if (scene.beatNumber === 1 || scene.beatNumber === 12) {
+  if (enforceCanonicalStarlightRules && (scene.beatNumber === 1 || scene.beatNumber === 12)) {
     if (
       /\b(standing in (?:the )?water|wading in (?:the )?pond|submerged in water)\b/i.test(
         prompt
@@ -2483,7 +2494,7 @@ export function evaluateFilmSceneContinuity(
     }
   }
 
-  if (scene.beatNumber === 5 || scene.beatNumber === 7) {
+  if (enforceCanonicalStarlightRules && (scene.beatNumber === 5 || scene.beatNumber === 7)) {
     if (
       /\b(armored dragon|dragon in armor|fused wraith[- ]dragon|merged dragon)\b/i.test(
         prompt
@@ -2495,7 +2506,7 @@ export function evaluateFilmSceneContinuity(
     }
   }
 
-  if (scene.beatNumber === 11 || scene.beatNumber === 12) {
+  if (enforceCanonicalStarlightRules && (scene.beatNumber === 11 || scene.beatNumber === 12)) {
     const strippedZeroGhosts = prompt.replace(
       /\b(?:zero|no|without)\s+ghost(?:s|ly)?(?:\s+apparitions)?\b/gi,
       ''
@@ -2524,7 +2535,7 @@ export function evaluateFilmSceneContinuity(
 }
 
 /**
- * Updates one of the 12 paired 3D-to-Painted Film Scene blocks and refreshes its deterministic prompt rule check.
+ * Updates one of the paired 3D-to-Painted Film Scene blocks and refreshes its deterministic prompt rule check.
  */
 export function updateFilmSceneBlock(
   state: NorthBarnMultiStudioState,
@@ -2532,6 +2543,7 @@ export function updateFilmSceneBlock(
   patch: Partial<FilmSceneBlockCard>
 ): NorthBarnMultiStudioState {
   const filmRoom = state.studios.film;
+  const totalScenes = filmRoom.filmScenes.length;
   const nextScenes = filmRoom.filmScenes.map((scene) => {
     if (scene.beatNumber !== beatNumber) return scene;
     const merged: FilmSceneBlockCard = {
@@ -2550,7 +2562,13 @@ export function updateFilmSceneBlock(
     ) {
       const audit = evaluateFilmSceneContinuity(
         merged,
-        filmRoom.teaMix.silentActingLocked
+        filmRoom.teaMix.silentActingLocked,
+        {
+          totalScenes,
+          enforceCanonicalStarlightRules:
+            filmRoom.activeProjectId === 'prj_90f9526b6de8' &&
+            totalScenes === 12,
+        }
       );
       merged.criticScore = audit.score;
       merged.criticStatus = audit.passed ? 'unverified' : 'needs_fix';
