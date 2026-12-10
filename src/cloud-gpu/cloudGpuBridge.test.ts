@@ -9,6 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import v8 from 'node:v8';
 import vm from 'node:vm';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   POD_PINNED_REPOS,
   build48GbComfyWorkflow,
@@ -30,12 +32,26 @@ import {
   readBoundedResponseBody,
 } from './artifactDownload';
 import {
+  CLOUD_GPU_DNS_CACHE_TTL_MS,
   PinnedCloudGpuResponseTooLargeError,
+  clearCloudGpuDnsCache,
   createPinnedLookup,
+  destroyPooledCloudGpuAgents,
+  evictIdlePinnedCloudGpuAgents,
   fetchPinnedCloudGpu,
+  getPinnedCloudGpuAgentPoolSize,
   openPinnedCloudGpuStream,
   resolveSafeCloudGpuOriginWithLookup,
 } from './pinnedCloudGpuClient';
+import {
+  CloudGpuDrawer,
+  applyCloudJobPollFailure,
+  applyCloudJobPollSuccess,
+  areCloudJobArtifactsEqual,
+  createCloudGpuPollLoop,
+  loadCloudGpuConfigOnce,
+  type ActiveCloudJob,
+} from '../components/CloudGpuDrawer';
 
 test('validateCloudGpuEndpoint enforces HTTPS allowlist and blocks private/metadata IPs', () => {
   const runpod = validateCloudGpuEndpoint('https://pod98abc-8188.proxy.runpod.net/system_stats');
@@ -2495,6 +2511,654 @@ test('POST /api/cloud-gpu/download-output streams first bytes immediately, spool
       force: true,
       maxRetries: 5,
       retryDelay: 100,
+    });
+  }
+});
+
+test('CloudGpuDrawer defers /api/cloud-gpu/config and /api/runpod/pods until first open and preserves all RunPod status states', async () => {
+  // 1. Closed drawer renders empty markup and source gates config fetch on hasOpened
+  const closedMarkup = renderToStaticMarkup(
+    React.createElement(CloudGpuDrawer, {
+      open: false,
+      onClose: () => {},
+      isDarkTheme: true,
+      workspace: 'world',
+      defaultPromptSeed: 'Starlight clearing',
+      defaultSlug: 'starlight_clearing',
+      onCaptureViewportPng: () => null,
+      onMountForgedGlb: async () => {},
+    })
+  );
+  assert.equal(closedMarkup, '');
+
+  const drawerSource = fs.readFileSync(
+    path.join(REPO_ROOT, 'src', 'components', 'CloudGpuDrawer.tsx'),
+    'utf8'
+  );
+  assert.match(drawerSource, /const \[hasOpened, setHasOpened\] = useState\(open\);/);
+  assert.match(drawerSource, /if \(!hasOpened\) return;/);
+
+  // 2. First-open config loader fetches /api/cloud-gpu/config once and chains /api/runpod/pods only when configured
+  const fetchedUrls: string[] = [];
+  let refreshedPodsCount = 0;
+  let defaultUrl = '';
+  let hasServerToken = false;
+  let hasHfToken = false;
+  let hasRunpodKey = false;
+  let notConfiguredCount = 0;
+  let configErrorMsg = '';
+
+  const fakeFetchConfigured = (async (input: string | URL | Request) => {
+    fetchedUrls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        defaultEndpointUrl: 'https://pod98abc-8188.proxy.runpod.net',
+        hasServerAuthToken: true,
+        hasHfToken: true,
+        hasRunpodApiKey: true,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  await loadCloudGpuConfigOnce(
+    fakeFetchConfigured,
+    {
+      onServerDefaultUrl: (u) => {
+        defaultUrl = u;
+      },
+      onHasServerAuthToken: (v) => {
+        hasServerToken = v;
+      },
+      onHasHfToken: (v) => {
+        hasHfToken = v;
+      },
+      onHasRunpodApiKey: (v) => {
+        hasRunpodKey = v;
+      },
+      onNotConfigured: () => {
+        notConfiguredCount += 1;
+      },
+      onRefreshRunpodPods: () => {
+        refreshedPodsCount += 1;
+      },
+      onConfigError: (msg) => {
+        configErrorMsg = msg;
+      },
+    },
+    () => false
+  );
+
+  assert.deepEqual(fetchedUrls, ['/api/cloud-gpu/config']);
+  assert.equal(defaultUrl, 'https://pod98abc-8188.proxy.runpod.net');
+  assert.equal(hasServerToken, true);
+  assert.equal(hasHfToken, true);
+  assert.equal(hasRunpodKey, true);
+  assert.equal(refreshedPodsCount, 1);
+  assert.equal(notConfiguredCount, 0);
+  assert.equal(configErrorMsg, '');
+
+  // 3. When hasRunpodApiKey is false, sets not_configured without calling /api/runpod/pods
+  refreshedPodsCount = 0;
+  notConfiguredCount = 0;
+  const fakeFetchUnconfigured = (async () =>
+    new Response(
+      JSON.stringify({
+        defaultEndpointUrl: null,
+        hasServerAuthToken: false,
+        hasHfToken: false,
+        hasRunpodApiKey: false,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )) as typeof fetch;
+
+  await loadCloudGpuConfigOnce(
+    fakeFetchUnconfigured,
+    {
+      onServerDefaultUrl: () => {},
+      onHasServerAuthToken: () => {},
+      onHasHfToken: () => {},
+      onHasRunpodApiKey: (v) => {
+        hasRunpodKey = v;
+      },
+      onNotConfigured: () => {
+        notConfiguredCount += 1;
+      },
+      onRefreshRunpodPods: () => {
+        refreshedPodsCount += 1;
+      },
+      onConfigError: () => {},
+    },
+    () => false
+  );
+  assert.equal(hasRunpodKey, false);
+  assert.equal(refreshedPodsCount, 0);
+  assert.equal(notConfiguredCount, 1);
+
+  // 4. Config route failure surfaces honest config_error message
+  const fakeFetchErr = (async () =>
+    new Response('server down', { status: 503 })) as typeof fetch;
+  await loadCloudGpuConfigOnce(
+    fakeFetchErr,
+    {
+      onServerDefaultUrl: () => {},
+      onHasServerAuthToken: () => {},
+      onHasHfToken: () => {},
+      onHasRunpodApiKey: () => {},
+      onNotConfigured: () => {},
+      onRefreshRunpodPods: () => {},
+      onConfigError: (msg) => {
+        configErrorMsg = msg;
+      },
+    },
+    () => false
+  );
+  assert.match(configErrorMsg, /HTTP 503/);
+});
+
+test('CloudGpuDrawer polling loop polls 3 concurrent pending jobs in parallel without overlapping ticks, skips unchanged state updates, and aborts on stop', async () => {
+  // 1. State-diff skipping & 3-failure pause preservation
+  const baseJobs: ActiveCloudJob[] = [
+    {
+      promptId: 'prompt_job_01',
+      pipelineId: 'wan22_vace_48gb',
+      title: 'Job 1',
+      submittedAt: 1000,
+      state: 'queued',
+      artifacts: [],
+    },
+    {
+      promptId: 'prompt_job_02',
+      pipelineId: 'wan22_vace_48gb',
+      title: 'Job 2',
+      submittedAt: 1001,
+      state: 'running',
+      artifacts: [],
+    },
+    {
+      promptId: 'prompt_job_03',
+      pipelineId: 'trellis2_glb_48gb',
+      title: 'Job 3',
+      submittedAt: 1002,
+      state: 'running',
+      artifacts: [],
+    },
+  ];
+
+  assert.equal(areCloudJobArtifactsEqual([], []), true);
+  // Unchanged payload must return the exact same array reference (skipping React re-renders)
+  const unchangedRef = applyCloudJobPollSuccess(baseJobs, 'prompt_job_01', {
+    state: 'queued',
+    artifacts: [],
+  });
+  assert.equal(unchangedRef, baseJobs);
+
+  // Changed state returns a new array with updated job
+  const updatedJobs = applyCloudJobPollSuccess(baseJobs, 'prompt_job_01', {
+    state: 'done',
+    artifacts: [
+      {
+        filename: 'shot_01.mp4',
+        subfolder: '',
+        folderType: 'output',
+        mediaKind: 'video',
+      },
+    ],
+  });
+  assert.notEqual(updatedJobs, baseJobs);
+  assert.equal(updatedJobs[0].state, 'done');
+  assert.equal(updatedJobs[0].artifacts.length, 1);
+
+  // Repeating the same done payload returns the exact same reference
+  const unchangedDone = applyCloudJobPollSuccess(updatedJobs, 'prompt_job_01', {
+    state: 'done',
+    artifacts: [
+      {
+        filename: 'shot_01.mp4',
+        subfolder: '',
+        folderType: 'output',
+        mediaKind: 'video',
+      },
+    ],
+  });
+  assert.equal(unchangedDone, updatedJobs);
+
+  // 3 consecutive failures pause polling via nextJobPollFailureState
+  let failingJobs = baseJobs;
+  failingJobs = applyCloudJobPollFailure(failingJobs, 'prompt_job_02', 'HTTP 502');
+  assert.equal(failingJobs[1].pollFailureCount, 1);
+  assert.equal(failingJobs[1].pollPaused, false);
+  failingJobs = applyCloudJobPollFailure(failingJobs, 'prompt_job_02', 'HTTP 502');
+  assert.equal(failingJobs[1].pollFailureCount, 2);
+  assert.equal(failingJobs[1].pollPaused, false);
+  failingJobs = applyCloudJobPollFailure(failingJobs, 'prompt_job_02', 'HTTP 502');
+  assert.equal(failingJobs[1].pollFailureCount, 3);
+  assert.equal(failingJobs[1].pollPaused, true);
+  assert.match(failingJobs[1].error ?? '', /Polling paused/i);
+
+  // 2. Overlap-guarded bounded-parallel setTimeout loop with 3 concurrent pending jobs
+  let jobsRef: ActiveCloudJob[] = baseJobs.map((j) => ({ ...j }));
+  let activeRequests = 0;
+  let peakConcurrency = 0;
+  let activeTicks = 0;
+  let maxConcurrentTicks = 0;
+  const completedPerJob = new Map<string, number>();
+  let firstTickStartedAt = 0;
+  let firstTickEndedAt = 0;
+  let secondTickStartedAt = 0;
+  let firstTickRemaining = 3;
+  let resolveTwoTicks!: () => void;
+  const twoTicksDone = new Promise<void>((resolve) => {
+    resolveTwoTicks = resolve;
+  });
+
+  const loop = createCloudGpuPollLoop({
+    intervalMs: 25,
+    maxConcurrency: 4,
+    getPendingJobIds: () =>
+      jobsRef
+        .filter((j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused)
+        .map((j) => j.promptId),
+    pollJob: async (promptId, signal) => {
+      const seenCount = completedPerJob.get(promptId) ?? 0;
+      if (seenCount === 0 && firstTickStartedAt === 0) {
+        firstTickStartedAt = Date.now();
+        activeTicks += 1;
+        maxConcurrentTicks = Math.max(maxConcurrentTicks, activeTicks);
+      } else if (seenCount === 1 && secondTickStartedAt === 0) {
+        secondTickStartedAt = Date.now();
+        activeTicks += 1;
+        maxConcurrentTicks = Math.max(maxConcurrentTicks, activeTicks);
+      }
+
+      activeRequests += 1;
+      peakConcurrency = Math.max(peakConcurrency, activeRequests);
+
+      // Sleep longer than intervalMs (55ms > 25ms) to prove ticks never overlap
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, 55);
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(t);
+            resolve();
+          },
+          { once: true }
+        );
+      });
+
+      activeRequests -= 1;
+      if (signal.aborted) return;
+
+      completedPerJob.set(promptId, seenCount + 1);
+      if (seenCount === 0) {
+        firstTickRemaining -= 1;
+        if (firstTickRemaining === 0) {
+          firstTickEndedAt = Date.now();
+          activeTicks -= 1;
+          // Mark job 1 done after tick 1; loop must keep polling jobs 2 & 3 without resetting
+          jobsRef = applyCloudJobPollSuccess(jobsRef, 'prompt_job_01', {
+            state: 'done',
+            artifacts: [],
+          });
+        }
+      } else if (
+        (completedPerJob.get('prompt_job_02') ?? 0) >= 2 &&
+        (completedPerJob.get('prompt_job_03') ?? 0) >= 2
+      ) {
+        activeTicks -= 1;
+        resolveTwoTicks();
+      }
+    },
+  });
+
+  try {
+    await twoTicksDone;
+    assert.equal(peakConcurrency, 3, 'Expected all 3 pending jobs to poll in parallel');
+    assert.equal(maxConcurrentTicks, 1, 'Expected zero overlapping poll ticks');
+    assert.ok(
+      secondTickStartedAt >= firstTickEndedAt,
+      `Expected tick 2 (${secondTickStartedAt}) to start only after tick 1 ended (${firstTickEndedAt})`
+    );
+    assert.equal(completedPerJob.get('prompt_job_01'), 1);
+    assert.equal(completedPerJob.get('prompt_job_02'), 2);
+    assert.equal(completedPerJob.get('prompt_job_03'), 2);
+  } finally {
+    loop.stop();
+  }
+
+  // 3. Stopping the loop aborts any in-flight poll requests immediately
+  let abortedObserved = false;
+  let resolveStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    resolveStarted = resolve;
+  });
+  const abortLoop = createCloudGpuPollLoop({
+    intervalMs: 10,
+    maxConcurrency: 4,
+    getPendingJobIds: () => ['prompt_abort_test'],
+    pollJob: async (_promptId, signal) => {
+      resolveStarted();
+      await new Promise<void>((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            abortedObserved = true;
+            resolve();
+          },
+          { once: true }
+        );
+      });
+    },
+  });
+  await started;
+  abortLoop.stop();
+  assert.equal(abortedObserved, true, 'Expected stop() to abort in-flight poll AbortSignal');
+});
+
+test('POST /api/cloud-gpu/status skips /queue on history hit and queries /queue only on history miss', async () => {
+  let historyCalls = 0;
+  let queueCalls = 0;
+
+  const { server: mockUpstream, port: upstreamPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      const reqPath = req.url || '/';
+      if (reqPath === '/history/prompt_done_123') {
+        historyCalls += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            prompt_done_123: {
+              status: { status_str: 'success', completed: true },
+              outputs: {
+                '14': {
+                  gifs: [
+                    {
+                      filename: 'starlight_master.mp4',
+                      subfolder: '',
+                      type: 'output',
+                    },
+                  ],
+                },
+              },
+            },
+          })
+        );
+        return;
+      }
+
+      if (reqPath === '/history/prompt_err_123') {
+        historyCalls += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            prompt_err_123: {
+              status: { status_str: 'error', completed: false },
+              outputs: {},
+            },
+          })
+        );
+        return;
+      }
+
+      if (
+        reqPath === '/history/prompt_running_123' ||
+        reqPath === '/history/prompt_queued_123'
+      ) {
+        historyCalls += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({}));
+        return;
+      }
+
+      if (reqPath === '/history/prompt_fail_500') {
+        historyCalls += 1;
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('ComfyUI history error');
+        return;
+      }
+
+      if (reqPath === '/queue') {
+        queueCalls += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            queue_running: [[0, 'prompt_running_123']],
+            queue_pending: [[1, 'prompt_queued_123']],
+          })
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'northbarn-status-cond-queue-')
+  );
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: upstreamOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // 1. Completed job in /history -> skips /queue completely
+    const doneRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_done_123',
+      }),
+    });
+    assert.equal(doneRes.status, 200);
+    const doneJson = (await doneRes.json()) as {
+      promptId: string;
+      state: string;
+      artifacts: Array<{ filename: string }>;
+    };
+    assert.equal(doneJson.state, 'done');
+    assert.equal(doneJson.artifacts.length, 1);
+    assert.equal(doneJson.artifacts[0].filename, 'starlight_master.mp4');
+    assert.equal(queueCalls, 0, 'Completed job poll must skip /queue');
+
+    // 2. Errored job in /history -> skips /queue completely
+    const errRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_err_123',
+      }),
+    });
+    assert.equal(errRes.status, 200);
+    const errJson = (await errRes.json()) as { state: string; error?: string };
+    assert.equal(errJson.state, 'error');
+    assert.ok(errJson.error);
+    assert.equal(queueCalls, 0, 'Errored job poll must skip /queue');
+
+    // 3. History miss + running in /queue -> queries /queue once and returns running
+    const runningRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_running_123',
+      }),
+    });
+    assert.equal(runningRes.status, 200);
+    const runningJson = (await runningRes.json()) as { state: string };
+    assert.equal(runningJson.state, 'running');
+    assert.equal(queueCalls, 1, 'History miss must query /queue once');
+
+    // 4. History miss + pending in /queue -> queries /queue once and returns queued
+    const queuedRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_queued_123',
+      }),
+    });
+    assert.equal(queuedRes.status, 200);
+    const queuedJson = (await queuedRes.json()) as { state: string };
+    assert.equal(queuedJson.state, 'queued');
+    assert.equal(queueCalls, 2);
+
+    // 5. Non-OK /history response returns 502 without querying /queue
+    const failRes = await fetch(`${baseUrl}/api/cloud-gpu/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptId: 'prompt_fail_500',
+      }),
+    });
+    assert.equal(failRes.status, 502);
+    assert.equal(queueCalls, 2, 'Failed /history must not query /queue');
+    assert.equal(historyCalls, 5);
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('fetchPinnedCloudGpu reuses pooled keep-alive sockets, evicts idle agents, and resolveSafeCloudGpuOriginWithLookup caches validated DNS records for 30s', async () => {
+  // 1. Validated 30s DNS cache hit, TTL expiry, and private-IP rejection
+  clearCloudGpuDnsCache();
+  let clockMs = 1_000;
+  let lookupCalls = 0;
+  const countingLookup = async () => {
+    lookupCalls += 1;
+    return [{ address: '1.1.1.1', family: 4 }];
+  };
+
+  for (let i = 0; i < 5; i += 1) {
+    const resolved = await resolveSafeCloudGpuOriginWithLookup(
+      'https://podcache1-8188.proxy.runpod.net/history/abc',
+      undefined,
+      countingLookup,
+      { now: () => clockMs }
+    );
+    assert.deepEqual(resolved.pinnedIp, { address: '1.1.1.1', family: 4 });
+    clockMs += 5_000;
+  }
+  assert.equal(
+    lookupCalls,
+    1,
+    'Expected repeated polls within 30s TTL to reuse cached DNS record'
+  );
+
+  // Advance past 30s TTL -> triggers fresh lookup
+  clockMs = 1_000 + CLOUD_GPU_DNS_CACHE_TTL_MS + 1;
+  await resolveSafeCloudGpuOriginWithLookup(
+    'https://podcache1-8188.proxy.runpod.net/history/abc',
+    undefined,
+    countingLookup,
+    { now: () => clockMs }
+  );
+  assert.equal(lookupCalls, 2, 'Expected DNS cache entry to expire after 30s');
+
+  // Private/reserved IPs are rejected and never cached
+  let privateLookupCalls = 0;
+  const privateLookup = async () => {
+    privateLookupCalls += 1;
+    return [{ address: '10.0.0.8', family: 4 }];
+  };
+  await assert.rejects(
+    resolveSafeCloudGpuOriginWithLookup(
+      'https://podpriv1-8188.proxy.runpod.net',
+      undefined,
+      privateLookup,
+      { now: () => clockMs }
+    ),
+    /blocked private or local network/i
+  );
+  await assert.rejects(
+    resolveSafeCloudGpuOriginWithLookup(
+      'https://podpriv1-8188.proxy.runpod.net',
+      undefined,
+      privateLookup,
+      { now: () => clockMs }
+    ),
+    /blocked private or local network/i
+  );
+  assert.equal(privateLookupCalls, 2, 'Private DNS failures must never be cached');
+
+  // 2. Pooled keep-alive socket reuse across repeated fetchPinnedCloudGpu polls
+  destroyPooledCloudGpuAgents();
+  let tcpConnections = 0;
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ url: req.url, ok: true }));
+  });
+  server.on('connection', () => {
+    tcpConnections += 1;
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+
+  try {
+    const target = {
+      normalizedOrigin: `http://127.0.0.1:${addr.port}`,
+      hostname: '127.0.0.1',
+      pinnedIp: { address: '127.0.0.1', family: 4 as const },
+      isTrustedLoopbackComfy: true,
+    };
+
+    for (let i = 0; i < 5; i += 1) {
+      const res = await fetchPinnedCloudGpu(target, `/history/job_${i}`, {
+        method: 'GET',
+        timeoutMs: 5000,
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json<{ ok: boolean; url: string }>();
+      assert.equal(body.ok, true);
+      assert.equal(body.url, `/history/job_${i}`);
+    }
+
+    assert.equal(
+      tcpConnections,
+      1,
+      `Expected 5 sequential polls to reuse 1 keep-alive TCP socket, got ${tcpConnections}`
+    );
+    assert.equal(getPinnedCloudGpuAgentPoolSize(), 1);
+
+    // Idle eviction destroys unused pooled agents cleanly
+    const evicted = evictIdlePinnedCloudGpuAgents(Date.now() + 120_000);
+    assert.equal(evicted, 1);
+    assert.equal(getPinnedCloudGpuAgentPoolSize(), 0);
+  } finally {
+    destroyPooledCloudGpuAgents();
+    await new Promise<void>((resolve) => {
+      server.closeAllConnections?.();
+      server.close(() => resolve());
     });
   }
 });

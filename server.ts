@@ -22,7 +22,6 @@ import {
   sanitizeEcsGenome,
 } from './src/ecs-engine/ecsWire';
 import { auditEcsWorldPlayability } from './src/ecs-engine/ecsSim';
-import dns from 'node:dns/promises';
 import {
   LIVE_TOOL_SPECS,
   parseAgentToolPlan,
@@ -311,8 +310,7 @@ async function resolveSafeCloudGpuOrigin(
 ): Promise<ResolvedCloudGpuTarget> {
   return resolveSafeCloudGpuOriginWithLookup(
     rawUrl,
-    getConfiguredComfyUrl(),
-    (hostname, options) => dns.lookup(hostname, options)
+    getConfiguredComfyUrl()
   );
 }
 
@@ -1233,18 +1231,15 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
       const target = await resolveSafeCloudGpuOrigin(endpointUrl);
       const origin = target.normalizedOrigin;
-      const [histRes, queueRes] = await Promise.all([
-        fetchPinnedCloudGpu(target, `/history/${encodeURIComponent(promptId)}`, {
+      const histRes = await fetchPinnedCloudGpu(
+        target,
+        `/history/${encodeURIComponent(promptId)}`,
+        {
           method: 'GET',
           headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
           timeoutMs: 8000,
-        }),
-        fetchPinnedCloudGpu(target, '/queue', {
-          method: 'GET',
-          headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
-          timeoutMs: 8000,
-        }).catch(() => null),
-      ]);
+        }
+      );
 
       if (!histRes.ok) {
         res.status(502).json({
@@ -1257,6 +1252,12 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       const entry = histJson[promptId] as Record<string, unknown> | undefined;
 
       if (!entry) {
+        const queueRes = await fetchPinnedCloudGpu(target, '/queue', {
+          method: 'GET',
+          headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
+          timeoutMs: 8000,
+        }).catch(() => null);
+
         let queuePosition = 'queued';
         if (queueRes && queueRes.ok) {
           const q = (await queueRes.json()) as {

@@ -36,14 +36,14 @@ import type { StudioWorkspace } from './TopBar';
 
 export type CloudDrawerTab = 'forge' | 'pod' | 'bootkit';
 
-interface CloudJobArtifact {
+export interface CloudJobArtifact {
   filename: string;
   subfolder: string;
   folderType: 'output' | 'temp';
   mediaKind: 'glb' | 'video' | 'image';
 }
 
-interface ActiveCloudJob {
+export interface ActiveCloudJob {
   promptId: string;
   pipelineId: CloudPipelineId;
   title: string;
@@ -53,6 +53,235 @@ interface ActiveCloudJob {
   artifacts: CloudJobArtifact[];
   pollFailureCount?: number;
   pollPaused?: boolean;
+}
+
+export const CLOUD_GPU_POLL_INTERVAL_MS = 2500;
+export const CLOUD_GPU_MAX_CONCURRENT_POLLS = 4;
+
+export function areCloudJobArtifactsEqual(
+  a: CloudJobArtifact[],
+  b: CloudJobArtifact[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      left.filename !== right.filename ||
+      left.subfolder !== right.subfolder ||
+      left.folderType !== right.folderType ||
+      left.mediaKind !== right.mediaKind
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function applyCloudJobPollSuccess(
+  prev: ActiveCloudJob[],
+  promptId: string,
+  payload: Record<string, unknown>
+): ActiveCloudJob[] {
+  const idx = prev.findIndex((item) => item.promptId === promptId);
+  if (idx === -1) return prev;
+  const item = prev[idx];
+  const nextState =
+    payload.state === 'queued' ||
+    payload.state === 'running' ||
+    payload.state === 'done' ||
+    payload.state === 'error'
+      ? payload.state
+      : item.state;
+  const nextError =
+    typeof payload.error === 'string' ? payload.error : undefined;
+  const nextArtifacts = Array.isArray(payload.artifacts)
+    ? (payload.artifacts as CloudJobArtifact[])
+    : item.artifacts;
+  const nextPollFailureCount = 0;
+  const nextPollPaused = false;
+
+  if (
+    item.state === nextState &&
+    item.error === nextError &&
+    areCloudJobArtifactsEqual(item.artifacts, nextArtifacts) &&
+    (item.pollFailureCount ?? 0) === nextPollFailureCount &&
+    (item.pollPaused ?? false) === nextPollPaused
+  ) {
+    return prev;
+  }
+
+  const next = prev.slice();
+  next[idx] = {
+    ...item,
+    state: nextState,
+    error: nextError,
+    artifacts: nextArtifacts,
+    pollFailureCount: nextPollFailureCount,
+    pollPaused: nextPollPaused,
+  };
+  return next;
+}
+
+export function applyCloudJobPollFailure(
+  prev: ActiveCloudJob[],
+  promptId: string,
+  errDetail: string
+): ActiveCloudJob[] {
+  const idx = prev.findIndex((item) => item.promptId === promptId);
+  if (idx === -1) return prev;
+  const item = prev[idx];
+  const failure = nextJobPollFailureState(item.pollFailureCount ?? 0, errDetail);
+  const nextError = failure.error ?? item.error;
+
+  if (
+    (item.pollFailureCount ?? 0) === failure.pollFailureCount &&
+    (item.pollPaused ?? false) === failure.pollPaused &&
+    item.error === nextError
+  ) {
+    return prev;
+  }
+
+  const next = prev.slice();
+  next[idx] = {
+    ...item,
+    pollFailureCount: failure.pollFailureCount,
+    pollPaused: failure.pollPaused,
+    error: nextError,
+  };
+  return next;
+}
+
+export async function runWithBoundedConcurrency<T>(
+  items: readonly T[],
+  maxConcurrency: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(maxConcurrency, items.length));
+  let cursor = 0;
+  const runners = Array.from({ length: limit }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+}
+
+export interface CloudGpuPollLoopOptions {
+  getPendingJobIds: () => string[];
+  pollJob: (promptId: string, signal: AbortSignal) => Promise<void>;
+  intervalMs?: number;
+  maxConcurrency?: number;
+}
+
+export function createCloudGpuPollLoop({
+  getPendingJobIds,
+  pollJob,
+  intervalMs = CLOUD_GPU_POLL_INTERVAL_MS,
+  maxConcurrency = CLOUD_GPU_MAX_CONCURRENT_POLLS,
+}: CloudGpuPollLoopOptions): { stop: () => void } {
+  let stopped = false;
+  let inFlight = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let activeController: AbortController | null = null;
+
+  const scheduleNext = () => {
+    if (stopped || timerId !== null) return;
+    timerId = setTimeout(() => {
+      timerId = null;
+      void runTick();
+    }, intervalMs);
+  };
+
+  const runTick = async () => {
+    if (stopped || inFlight) return;
+    const pendingIds = getPendingJobIds();
+    if (pendingIds.length === 0) return;
+
+    inFlight = true;
+    const controller = new AbortController();
+    activeController = controller;
+    try {
+      await runWithBoundedConcurrency(pendingIds, maxConcurrency, async (id) => {
+        if (stopped || controller.signal.aborted) return;
+        await pollJob(id, controller.signal);
+      });
+    } finally {
+      if (activeController === controller) {
+        activeController = null;
+      }
+      inFlight = false;
+      if (!stopped && getPendingJobIds().length > 0) {
+        scheduleNext();
+      }
+    }
+  };
+
+  scheduleNext();
+
+  return {
+    stop: () => {
+      stopped = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+    },
+  };
+}
+
+export interface CloudGpuConfigLoadCallbacks {
+  onServerDefaultUrl: (url: string) => void;
+  onHasServerAuthToken: (val: boolean) => void;
+  onHasHfToken: (val: boolean) => void;
+  onHasRunpodApiKey: (val: boolean) => void;
+  onNotConfigured: () => void;
+  onRefreshRunpodPods: () => Promise<void> | void;
+  onConfigError: (message: string) => void;
+}
+
+export async function loadCloudGpuConfigOnce(
+  fetchImpl: typeof fetch,
+  callbacks: CloudGpuConfigLoadCallbacks,
+  isCancelled: () => boolean
+): Promise<void> {
+  try {
+    const r = await fetchImpl('/api/cloud-gpu/config');
+    if (!r.ok) {
+      throw new Error(
+        `Hub server returned HTTP ${r.status} for /api/cloud-gpu/config.`
+      );
+    }
+    const data = await r.json();
+    if (isCancelled() || !data) return;
+    if (typeof data.defaultEndpointUrl === 'string') {
+      callbacks.onServerDefaultUrl(data.defaultEndpointUrl);
+    }
+    callbacks.onHasServerAuthToken(Boolean(data.hasServerAuthToken));
+    callbacks.onHasHfToken(Boolean(data.hasHfToken));
+    const rpReady = Boolean(data.hasRunpodApiKey);
+    callbacks.onHasRunpodApiKey(rpReady);
+    if (rpReady) {
+      void callbacks.onRefreshRunpodPods();
+    } else {
+      callbacks.onNotConfigured();
+    }
+  } catch (err: unknown) {
+    if (isCancelled()) return;
+    callbacks.onConfigError(
+      `Could not load Cloud GPU config: ${
+        err instanceof Error ? err.message : 'network error'
+      }`
+    );
+  }
 }
 
 interface DiscoveredRunpodPod {
@@ -156,6 +385,9 @@ export function CloudGpuDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const [activeJobs, setActiveJobs] = useState<ActiveCloudJob[]>([]);
+  const activeJobsRef = useRef<ActiveCloudJob[]>(activeJobs);
+  activeJobsRef.current = activeJobs;
+  const [hasOpened, setHasOpened] = useState(open);
   const [mountingFile, setMountingFile] = useState<string | null>(null);
   const [copiedBootScript, setCopiedBootScript] = useState(false);
 
@@ -163,6 +395,12 @@ export function CloudGpuDrawer({
   const drawerRef = useRef<HTMLElement | null>(null);
 
   useDialogA11y({ open: open && !docked, onClose, containerRef: drawerRef });
+
+  useEffect(() => {
+    if (open && !hasOpened) {
+      setHasOpened(true);
+    }
+  }, [open, hasOpened]);
 
   useEffect(() => {
     if (injectedShotPack && workspace === 'world') return;
@@ -224,48 +462,42 @@ export function CloudGpuDrawer({
     }
   };
 
-  // Load server-side config metadata once on mount
+  // Defer server-side config & RunPod pod metadata until the drawer is opened for the first time
   useEffect(() => {
+    if (!hasOpened) return;
     let cancelled = false;
-    fetch('/api/cloud-gpu/config')
-      .then(async (r) => {
-        if (!r.ok) {
-          throw new Error(`Hub server returned HTTP ${r.status} for /api/cloud-gpu/config.`);
-        }
-        return r.json();
-      })
-      .then((data) => {
-        if (cancelled || !data) return;
-        if (typeof data.defaultEndpointUrl === 'string') {
-          setServerDefaultUrl(data.defaultEndpointUrl);
-          setEndpointUrl((prev) => prev || data.defaultEndpointUrl);
-        }
-        setHasServerAuthToken(Boolean(data.hasServerAuthToken));
-        setHasHfToken(Boolean(data.hasHfToken));
-        const rpReady = Boolean(data.hasRunpodApiKey);
-        setHasRunpodApiKey(rpReady);
-        if (rpReady) {
-          void refreshRunpodPods();
-        } else {
+    void loadCloudGpuConfigOnce(
+      fetch,
+      {
+        onServerDefaultUrl: (url) => {
+          setServerDefaultUrl(url);
+          setEndpointUrl((prev) => prev || url);
+        },
+        onHasServerAuthToken: setHasServerAuthToken,
+        onHasHfToken: setHasHfToken,
+        onHasRunpodApiKey: setHasRunpodApiKey,
+        onNotConfigured: () => {
           setRunpodState('not_configured');
           setPodsMessage(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setRunpodState('config_error');
-        setPodsMessage(
-          `Could not load Cloud GPU config: ${
-            err instanceof Error ? err.message : 'network error'
-          }`
-        );
-      });
+        },
+        onRefreshRunpodPods: refreshRunpodPods,
+        onConfigError: (message) => {
+          setRunpodState('config_error');
+          setPodsMessage(message);
+        },
+      },
+      () => cancelled
+    );
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasOpened]);
 
-  const pollSingleJobStatus = async (promptId: string, effectiveUrl: string) => {
+  const pollSingleJobStatus = async (
+    promptId: string,
+    effectiveUrl: string,
+    signal?: AbortSignal
+  ) => {
     try {
       const res = await fetch('/api/cloud-gpu/status', {
         method: 'POST',
@@ -274,8 +506,11 @@ export function CloudGpuDrawer({
           endpointUrl: effectiveUrl,
           promptId,
         }),
+        signal,
       });
+      if (signal?.aborted) return;
       const data = await res.json().catch(() => null);
+      if (signal?.aborted) return;
       const validPayload =
         data && typeof data === 'object' && !Array.isArray(data)
           ? (data as Record<string, unknown>)
@@ -288,87 +523,51 @@ export function CloudGpuDrawer({
             ? `HTTP ${res.status}`
             : 'Invalid JSON from /api/cloud-gpu/status');
         setActiveJobs((prev) =>
-          prev.map((item) => {
-            if (item.promptId !== promptId) return item;
-            const failure = nextJobPollFailureState(
-              item.pollFailureCount ?? 0,
-              errDetail
-            );
-            return {
-              ...item,
-              pollFailureCount: failure.pollFailureCount,
-              pollPaused: failure.pollPaused,
-              error: failure.error ?? item.error,
-            };
-          })
+          applyCloudJobPollFailure(prev, promptId, errDetail)
         );
         return;
       }
 
       setActiveJobs((prev) =>
-        prev.map((item) =>
-          item.promptId === promptId
-            ? {
-                ...item,
-                state:
-                  validPayload.state === 'queued' ||
-                  validPayload.state === 'running' ||
-                  validPayload.state === 'done' ||
-                  validPayload.state === 'error'
-                    ? validPayload.state
-                    : item.state,
-                error:
-                  typeof validPayload.error === 'string'
-                    ? validPayload.error
-                    : undefined,
-                artifacts: Array.isArray(validPayload.artifacts)
-                  ? (validPayload.artifacts as CloudJobArtifact[])
-                  : item.artifacts,
-                pollFailureCount: 0,
-                pollPaused: false,
-              }
-            : item
-        )
+        applyCloudJobPollSuccess(prev, promptId, validPayload)
       );
     } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
       const errDetail =
         err instanceof Error && err.message ? err.message : 'network error';
       setActiveJobs((prev) =>
-        prev.map((item) => {
-          if (item.promptId !== promptId) return item;
-          const failure = nextJobPollFailureState(
-            item.pollFailureCount ?? 0,
-            errDetail
-          );
-          return {
-            ...item,
-            pollFailureCount: failure.pollFailureCount,
-            pollPaused: failure.pollPaused,
-            error: failure.error ?? item.error,
-          };
-        })
+        applyCloudJobPollFailure(prev, promptId, errDetail)
       );
     }
   };
 
-  // Poll running jobs every 2.5 seconds while drawer has in-flight ComfyUI prompts
+  const hasPendingJobs = activeJobs.some(
+    (j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused
+  );
+  const effectiveEndpoint = endpointUrl.trim() || serverDefaultUrl || '';
+
+  // Poll pending jobs every 2.5 seconds using an overlap-guarded, bounded-parallel setTimeout loop
   useEffect(() => {
-    const pendingJobs = activeJobs.filter(
-      (j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused
-    );
-    if (pendingJobs.length === 0) return;
+    if (!hasPendingJobs || !effectiveEndpoint) return;
 
-    const effectiveUrl = endpointUrl.trim() || serverDefaultUrl || '';
-    if (!effectiveUrl) return;
+    const loop = createCloudGpuPollLoop({
+      getPendingJobIds: () =>
+        activeJobsRef.current
+          .filter(
+            (j) =>
+              (j.state === 'queued' || j.state === 'running') && !j.pollPaused
+          )
+          .map((j) => j.promptId),
+      pollJob: (promptId, signal) =>
+        pollSingleJobStatus(promptId, effectiveEndpoint, signal),
+    });
 
-    const timer = window.setInterval(async () => {
-      for (const job of pendingJobs) {
-        await pollSingleJobStatus(job.promptId, effectiveUrl);
-      }
-    }, 2500);
-
-    return () => window.clearInterval(timer);
-  }, [activeJobs, endpointUrl, serverDefaultUrl]);
+    return () => {
+      loop.stop();
+    };
+  }, [hasPendingJobs, effectiveEndpoint]);
 
   const estimate = useMemo(
     () => estimate48GbJobRun(selectedCardId, pipelineId),
@@ -377,7 +576,6 @@ export function CloudGpuDrawer({
 
   if (!open) return null;
 
-  const effectiveEndpoint = endpointUrl.trim() || serverDefaultUrl || '';
   const urlValidation = effectiveEndpoint
     ? validateCloudGpuEndpoint(effectiveEndpoint, serverDefaultUrl ?? undefined)
     : null;
