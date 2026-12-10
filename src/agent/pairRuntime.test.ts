@@ -9,25 +9,57 @@ import {
   type TraceTurn,
 } from './pairRuntime';
 
-test('parseAgentToolPlan strips unknown tools, handles markdown fences, and caps at 6 steps', () => {
+test('parseAgentToolPlan handles markdown fences and caps valid plans at 6 steps', () => {
   const raw = '```json\n' + JSON.stringify({
     steps: [
       { tool: 'set_workspace', args: { workspace: 'engine' }, reason: 'Open rink' },
-      { tool: 'drop_database', args: {}, reason: 'Invalid tool should be dropped' },
       { tool: 'capture_sim_burst', args: { seconds: 6 }, reason: 'Record 6s' },
       { tool: 'fork_12_futures', args: {}, reason: 'Fork futures' },
       { tool: 'adopt_best_future', args: {}, reason: 'Adopt winner' },
       { tool: 'train_fair_play_ai', args: { generations: 4 }, reason: 'Train AI' },
-      { tool: 'set_age_tier', args: { tierId: 'u15' }, reason: 'U15' },
+      { tool: 'set_age_tier', args: { tierId: 'u14' }, reason: 'U14' },
       { tool: 'set_cinema_rig', args: { rigMode: 'crane' }, reason: '7th step capped' },
     ],
   }) + '\n```';
 
   const parsed = parseAgentToolPlan(raw);
   assert.equal(parsed.length, 6);
-  assert.equal(parsed.some((s) => (s.tool as string) === 'drop_database'), false);
   assert.equal(parsed[0].tool, 'set_workspace');
   assert.equal(parsed[1].tool, 'capture_sim_burst');
+  assert.equal(parsed[5].tool, 'set_age_tier');
+});
+
+test('parseAgentToolPlan throws DomainValidationError with allowedValues when any step references an unknown tool', async () => {
+  const { DomainValidationError } = await import('../hub/studioValidators');
+
+  assert.throws(
+    () =>
+      parseAgentToolPlan({
+        steps: [
+          { tool: 'set_workspace', args: { workspace: 'engine' }, reason: 'Open rink' },
+          { tool: 'drop_database', args: {}, reason: 'Unauthorized tool' },
+        ],
+      }),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.field === 'steps[1].tool' &&
+      /drop_database/.test(err.message) &&
+      Array.isArray(err.allowedValues) &&
+      err.allowedValues.includes('set_workspace') &&
+      err.allowedValues.includes('build_wan22_shot_pack')
+  );
+
+  assert.throws(
+    () =>
+      parseAgentToolPlan({
+        steps: [{ tool: '', args: {}, reason: 'Empty tool name' }],
+      }),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.field === 'steps[0].tool' &&
+      Array.isArray(err.allowedValues) &&
+      err.allowedValues.length === 14
+  );
 });
 
 test('buildLocalDirectorPlan maps Cinema and HBHL director intents cleanly', () => {

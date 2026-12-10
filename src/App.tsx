@@ -101,7 +101,28 @@ import {
   type StudioViewportHandle,
 } from './components/StudioViewport';
 import { getWorkspaceCompilationFlags } from './hub/workspaceCompilationGate';
-import { MAX_BEAT_NUMBER } from './hub/studioValidators';
+import {
+  DomainValidationError,
+  MAX_BEAT_NUMBER,
+  VALID_AGE_COACHING_TIER_IDS,
+  VALID_AGE_COACHING_TIER_ID_SET,
+  VALID_BEAT_FX_PRESET_IDS,
+  VALID_BEAT_FX_PRESET_ID_SET,
+  VALID_BLOCKING_FORMATION_IDS,
+  VALID_BLOCKING_FORMATION_ID_SET,
+  VALID_CINEMA_RIG_MODES,
+  VALID_CINEMA_RIG_MODE_SET,
+  VALID_ECS_CARTRIDGE_IDS,
+  VALID_HBHL_CLUB_ABBRS,
+  VALID_HBHL_PLAY_IDS,
+  VALID_INDOOR_ROOM_IDS,
+  VALID_INDOOR_ROOM_ID_SET,
+  VALID_STAGE_MODES,
+  VALID_STAGE_MODE_SET,
+  VALID_WORKSPACES,
+  VALID_WORKSPACE_SET,
+  parseAllowlistedEnum,
+} from './hub/studioValidators';
 import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
 import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
 import {
@@ -3720,12 +3741,12 @@ export default function App() {
         try {
           switch (step.tool) {
             case 'set_workspace': {
-              const target =
-                step.args.workspace === 'asset' ||
-                step.args.workspace === 'world' ||
-                step.args.workspace === 'engine'
-                  ? (step.args.workspace as StudioWorkspace)
-                  : 'engine';
+              const target = parseAllowlistedEnum(
+                step.args.workspace,
+                'workspace',
+                VALID_WORKSPACES,
+                VALID_WORKSPACE_SET
+              ) as StudioWorkspace;
               currentWs = target;
               setWorkspace(target);
               setDockCollapsed(false);
@@ -3733,10 +3754,21 @@ export default function App() {
               break;
             }
             case 'load_ecs_cartridge': {
-              const reqId = String(step.args.cartridgeId ?? 'nebula_viper_6dof');
-              const cart =
-                ECS_GAME_CARTRIDGES.find((c) => c.id === reqId) ??
-                ECS_GAME_CARTRIDGES[0];
+              const reqId =
+                typeof step.args.cartridgeId === 'string'
+                  ? step.args.cartridgeId.trim()
+                  : '';
+              const cart = ECS_GAME_CARTRIDGES.find((c) => c.id === reqId);
+              if (!cart) {
+                throw new DomainValidationError(
+                  'cartridgeId',
+                  `Unknown ECS cartridge "${String(step.args.cartridgeId)}". Allowed: ${VALID_ECS_CARTRIDGE_IDS.join(', ')}.`,
+                  {
+                    received: step.args.cartridgeId,
+                    allowedValues: VALID_ECS_CARTRIDGE_IDS,
+                  }
+                );
+              }
               const cloned = structuredClone(cart);
               const audit = auditEcsWorldPlayability(cloned);
               setWorkspace('engine');
@@ -3750,11 +3782,12 @@ export default function App() {
               break;
             }
             case 'set_age_tier': {
-              const rawTier = String(step.args.tierId ?? 'u11');
-              const tierId: AgeCoachingTierId =
-                rawTier === 'u8' || rawTier === 'u11' || rawTier === 'u14' || rawTier === 'u18'
-                  ? rawTier
-                  : 'u11';
+              const tierId = parseAllowlistedEnum(
+                step.args.tierId,
+                'tierId',
+                VALID_AGE_COACHING_TIER_IDS,
+                VALID_AGE_COACHING_TIER_ID_SET
+              ) as AgeCoachingTierId;
               setEngineMode('hbhl');
               handleSelectAgeTier(tierId);
               setWorkspace('engine');
@@ -3764,10 +3797,21 @@ export default function App() {
               break;
             }
             case 'select_hbhl_play': {
-              const reqId = String(step.args.playId ?? '');
-              const play =
-                SIGNATURE_HBHL_PLAYS.find((p) => p.id === reqId) ??
-                SIGNATURE_HBHL_PLAYS[0];
+              const reqId =
+                typeof step.args.playId === 'string'
+                  ? step.args.playId.trim()
+                  : '';
+              const play = SIGNATURE_HBHL_PLAYS.find((p) => p.id === reqId);
+              if (!play) {
+                throw new DomainValidationError(
+                  'playId',
+                  `Unknown HBHL play "${String(step.args.playId)}". Allowed: ${VALID_HBHL_PLAY_IDS.join(', ')}.`,
+                  {
+                    received: step.args.playId,
+                    allowedValues: VALID_HBHL_PLAY_IDS,
+                  }
+                );
+              }
               setEngineMode('hbhl');
               setActivePlay(play);
               setShowPlaybookOverlay(true);
@@ -3781,9 +3825,21 @@ export default function App() {
               break;
             }
             case 'select_hbhl_club': {
-              const abbr = String(step.args.clubAbbr ?? '').toUpperCase();
-              const club =
-                HBHL_CLUBS.find((c) => c.abbr === abbr) ?? HBHL_CLUBS[0];
+              const abbr =
+                typeof step.args.clubAbbr === 'string'
+                  ? step.args.clubAbbr.trim().toUpperCase()
+                  : '';
+              const club = HBHL_CLUBS.find((c) => c.abbr === abbr);
+              if (!club) {
+                throw new DomainValidationError(
+                  'clubAbbr',
+                  `Unknown HBHL club "${String(step.args.clubAbbr)}". Allowed: ${VALID_HBHL_CLUB_ABBRS.join(', ')}.`,
+                  {
+                    received: step.args.clubAbbr,
+                    allowedValues: VALID_HBHL_CLUB_ABBRS,
+                  }
+                );
+              }
               setEngineMode('hbhl');
               handleSelectClub(club);
               resultSummary = `Loaded ${club.name} (${club.abbr})`;
@@ -3810,7 +3866,8 @@ export default function App() {
                 latestForkReportRef.current = null;
                 resultSummary = `${res.meta.frameCount} frames (${res.meta.durationSec.toFixed(1)}s) · Invariants ${res.packet.invariants.status}`;
               } else {
-                resultSummary = 'Arena initializing; switched to Time-Travel lab.';
+                spanStatus = 'skipped';
+                resultSummary = 'Skipped: arena not mounted yet; switched to Time-Travel lab.';
               }
               break;
             }
@@ -3832,7 +3889,8 @@ export default function App() {
                   res.report.branches[0];
                 resultSummary = `12 futures (${res.report.totalSimulatedTicks} ticks in ${res.report.computeMs}ms) · #1 ${top?.label ?? 'Baseline'} (${top?.fitnessScore ?? 0})`;
               } else {
-                resultSummary = 'Fork preview ready once arena mounts.';
+                spanStatus = 'skipped';
+                resultSummary = 'Skipped: arena not mounted yet; fork preview unavailable.';
               }
               break;
             }
@@ -3845,7 +3903,8 @@ export default function App() {
                 handleAdoptForkBranch(best);
                 resultSummary = `Adopted "${best.label}" (Fitness ${best.fitnessScore})`;
               } else {
-                resultSummary = 'No forked future available to adopt yet.';
+                spanStatus = 'skipped';
+                resultSummary = 'Skipped: no forked future available to adopt yet.';
               }
               break;
             }
@@ -3876,25 +3935,28 @@ export default function App() {
               break;
             }
             case 'set_cinema_stage_and_cast': {
-              const mode =
-                step.args.mode === 'outdoor_world'
-                  ? 'outdoor_world'
-                  : 'indoor_room';
-              const rawRoom = String(step.args.roomId ?? 'recording_loft');
-              const roomId: IndoorRoomPresetId =
-                rawRoom === 'recording_loft' ||
-                rawRoom === 'obsidian_soundstage' ||
-                rawRoom === 'cathedral_hall' ||
-                rawRoom === 'barn_workshop'
-                  ? rawRoom
-                  : 'recording_loft';
-              const rawForm = String(step.args.formationId ?? '');
+              const mode = parseAllowlistedEnum(
+                step.args.mode,
+                'mode',
+                VALID_STAGE_MODES,
+                VALID_STAGE_MODE_SET,
+                { defaultValue: 'indoor_room' }
+              );
+              const roomId = parseAllowlistedEnum(
+                step.args.roomId,
+                'roomId',
+                VALID_INDOOR_ROOM_IDS,
+                VALID_INDOOR_ROOM_ID_SET,
+                { defaultValue: 'recording_loft' }
+              ) as IndoorRoomPresetId;
               const formationId: BlockingFormationId | null =
-                rawForm === 'solo_center' ||
-                rawForm === 'duet_conversation' ||
-                rawForm === 'band_triangle' ||
-                rawForm === 'dramatic_diagonal'
-                  ? rawForm
+                step.args.formationId !== undefined
+                  ? (parseAllowlistedEnum(
+                      step.args.formationId,
+                      'formationId',
+                      VALID_BLOCKING_FORMATION_IDS,
+                      VALID_BLOCKING_FORMATION_ID_SET
+                    ) as BlockingFormationId)
                   : null;
 
               setWorkspace('world');
@@ -3931,16 +3993,13 @@ export default function App() {
               break;
             }
             case 'set_cinema_beat_fx': {
-              const rawPreset = String(step.args.preset ?? 'starlight_motes');
-              const preset: BeatFxPresetId =
-                rawPreset === 'off' ||
-                rawPreset === 'rain_streaks' ||
-                rawPreset === 'starlight_motes' ||
-                rawPreset === 'aurora_ribbons' ||
-                rawPreset === 'reflection_ripple' ||
-                rawPreset === 'beat_bloom'
-                  ? rawPreset
-                  : 'starlight_motes';
+              const preset = parseAllowlistedEnum(
+                step.args.preset,
+                'preset',
+                VALID_BEAT_FX_PRESET_IDS,
+                VALID_BEAT_FX_PRESET_ID_SET,
+                { defaultValue: 'starlight_motes' }
+              ) as BeatFxPresetId;
               const bpm = Math.max(
                 60,
                 Math.min(180, Math.round(Number(step.args.bpm) || 124))
@@ -3954,9 +4013,17 @@ export default function App() {
                   )
                 ).toFixed(2)
               );
-              const meta =
-                BEAT_FX_PRESETS.find((f) => f.id === preset) ??
-                BEAT_FX_PRESETS[0];
+              const meta = BEAT_FX_PRESETS.find((f) => f.id === preset);
+              if (!meta) {
+                throw new DomainValidationError(
+                  'preset',
+                  `Unknown Beat-FX preset "${preset}". Allowed: ${VALID_BEAT_FX_PRESET_IDS.join(', ')}.`,
+                  {
+                    received: preset,
+                    allowedValues: VALID_BEAT_FX_PRESET_IDS,
+                  }
+                );
+              }
 
               setWorkspace('world');
               setWorldTab('cinema');
@@ -3975,14 +4042,12 @@ export default function App() {
               break;
             }
             case 'set_cinema_rig': {
-              const rig = step.args.rigMode;
-              const rigMode =
-                rig === 'orbit' ||
-                rig === 'crane' ||
-                rig === 'dolly' ||
-                rig === 'canyon'
-                  ? rig
-                  : 'crane';
+              const rigMode = parseAllowlistedEnum(
+                step.args.rigMode,
+                'rigMode',
+                VALID_CINEMA_RIG_MODES,
+                VALID_CINEMA_RIG_MODE_SET
+              );
               setWorkspace('world');
               setWorldTab('cinema');
               setCinema((prev) => ({ ...prev, rigMode, playing: true }));
@@ -4044,12 +4109,13 @@ export default function App() {
         );
       }
 
+      const hasErrorSpan = completedSpans.some((s) => s.status === 'error');
       setTraceTurns((prev) =>
         prev.map((t) =>
           t.id === turnId
             ? {
                 ...t,
-                status: aborted ? 'aborted' : 'ok',
+                status: aborted ? 'aborted' : hasErrorSpan ? 'error' : 'ok',
                 totalDurationMs: Math.round(performance.now() - turnStart),
               }
             : t

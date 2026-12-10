@@ -345,10 +345,10 @@ export function formatArgsSummary(args: Record<string, unknown>): string {
 }
 
 /**
- * Parses and sanitizes a JSON tool plan returned by `/api/agent-drive`.
+ * Parses and validates a JSON tool plan returned by `/api/agent-drive`.
  * - Throws `DomainValidationError` on malformed JSON, invalid top-level container
- *   shape, or non-object step `args` instead of silently returning `[]`.
- * - Drops unknown tools, clamps step count to 6, and guarantees valid objects.
+ *   shape, unknown tool names outside `VALID_LIVE_TOOLS`, or non-object step `args`.
+ * - Clamps valid step count to 6 and guarantees plain-object arguments.
  */
 export function parseAgentToolPlan(raw: unknown): ToolCallStep[] {
   let candidate: unknown = raw;
@@ -393,6 +393,7 @@ export function parseAgentToolPlan(raw: unknown): ToolCallStep[] {
     );
   }
 
+  const allowedToolNames = LIVE_TOOL_SPECS.map((t) => t.name);
   const steps: ToolCallStep[] = [];
   for (let i = 0; i < list.length; i++) {
     const item = list[i];
@@ -405,7 +406,13 @@ export function parseAgentToolPlan(raw: unknown): ToolCallStep[] {
     }
     const rec = item as Record<string, unknown>;
     const tool = typeof rec.tool === 'string' ? rec.tool.trim() : '';
-    if (!VALID_LIVE_TOOLS.has(tool)) continue;
+    if (!VALID_LIVE_TOOLS.has(tool)) {
+      throw new DomainValidationError(
+        `steps[${i}].tool`,
+        `Step #${i + 1} references unknown tool "${tool || String(rec.tool)}". Allowed tools: ${allowedToolNames.join(', ')}.`,
+        { received: rec.tool, allowedValues: allowedToolNames }
+      );
+    }
     if (
       rec.args !== undefined &&
       (rec.args === null || typeof rec.args !== 'object' || Array.isArray(rec.args))
