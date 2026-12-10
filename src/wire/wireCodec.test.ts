@@ -676,3 +676,124 @@ test('Inline and trailing triple backticks round-trip losslessly and pass valida
   assert.equal(parsedRawSmg.description, 'Inline ```glow``` trailing ```');
   assert.equal(parsedRawSmg.parts.length, 1);
 });
+
+test('sanitizeEcsGenome normalizes hyphenated, punctuation-only, and duplicate IDs while remapping references and passing assertValidEcsWireOutput', () => {
+  const base = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const playerTemplate = base.archetypes[0];
+  const enemyTemplate = base.archetypes[1];
+  const projTemplate = base.archetypes.find((a) => a.team === 'projectile')!;
+  const pickupTemplate = base.archetypes.find((a) => a.team === 'pickup')!;
+
+  const input = {
+    ...base,
+    name: 'Hyphen & Punctuation Remap',
+    archetypes: [
+      { ...playerTemplate, id: 'hero-ship', projectileId: 'plasma-bolt' },
+      { ...projTemplate, id: 'plasma-bolt', projectileId: 'nonexistent-proj' },
+      { ...enemyTemplate, id: '---', name: 'Punctuation Enemy', projectileId: 'none' },
+      { ...enemyTemplate, id: '---', name: 'Duplicate Punctuation Enemy', projectileId: 'none' },
+      { ...pickupTemplate, id: 'shield-cell!', projectileId: 'none' },
+    ],
+    spawners: [
+      { ...base.spawners[0], id: 'sp_hero', archetypeId: 'hero-ship' },
+      { ...base.spawners[1], id: 'sp_punct', archetypeId: '---', count: 4 },
+      { ...base.spawners[1], id: 'sp_missing', archetypeId: 'missing-arch', count: 2 },
+    ],
+    rules: [
+      {
+        id: 'r_drop',
+        enabled: true,
+        trigger: 'ON_DESTROY' as const,
+        subjectTag: '---',
+        targetTag: 'hero-ship',
+        effect: 'SPAWN_BURST' as const,
+        amount: 1,
+        spawnArchetypeId: 'shield-cell!',
+      },
+      {
+        id: 'r_team_tags',
+        enabled: true,
+        trigger: 'ON_COLLIDE' as const,
+        subjectTag: 'player',
+        targetTag: 'enemy',
+        effect: 'SCORE' as const,
+        amount: 50,
+        spawnArchetypeId: 'unknown-spawn',
+      },
+    ],
+  };
+
+  const sanitized = sanitizeEcsGenome(input, input.name);
+
+  // Hyphenated and punctuation-only IDs produce non-empty canonical IDs; duplicates get unique fallback indices
+  assert.deepEqual(
+    sanitized.archetypes.map((a) => a.id),
+    ['heroship', 'plasmabolt', 'arch_3', 'arch_4', 'shieldcell']
+  );
+
+  // projectileId remapped to canonical ID, unresolved falls back to 'none'
+  assert.equal(sanitized.archetypes[0].projectileId, 'plasmabolt');
+  assert.equal(sanitized.archetypes[1].projectileId, 'none');
+
+  // Spawners retain valid references with canonical IDs (first mapping kept for duplicate "---") and drop unknown ones
+  assert.deepEqual(
+    sanitized.spawners.map((s) => ({ id: s.id, archetypeId: s.archetypeId })),
+    [
+      { id: 'sp_hero', archetypeId: 'heroship' },
+      { id: 'sp_punct', archetypeId: 'arch_3' },
+    ]
+  );
+
+  // Rules remap spawnArchetypeId and subjectTag/targetTag matching raw archetype IDs, while preserving team tags
+  assert.equal(sanitized.rules[0].subjectTag, 'arch_3');
+  assert.equal(sanitized.rules[0].targetTag, 'heroship');
+  assert.equal(sanitized.rules[0].spawnArchetypeId, 'shieldcell');
+  assert.equal(sanitized.rules[1].subjectTag, 'player');
+  assert.equal(sanitized.rules[1].targetTag, 'enemy');
+  assert.equal(sanitized.rules[1].spawnArchetypeId, 'none');
+
+  // Encoded Wire must pass strict validator and round-trip cleanly
+  const wire = encodeEcsWire(input);
+  const validated = assertValidEcsWireOutput(wire);
+  assert.equal(validated, wire);
+  const parsed = parseEcsWire(validated, input.name);
+  assert.deepEqual(parsed.archetypes, sanitized.archetypes);
+  assert.deepEqual(parsed.spawners, sanitized.spawners);
+  assert.deepEqual(parsed.rules, sanitized.rules);
+});
+
+test('sanitizeEcsGenome ignores null and primitive elements in world, archetypes, spawners, and rules without throwing', () => {
+  const base = structuredClone(ECS_GAME_CARTRIDGES[0]);
+
+  // Mixed valid + invalid entries
+  const mixedInput = {
+    ...base,
+    world: null,
+    archetypes: [null, 42, 'bad', ['nested'], base.archetypes[0], base.archetypes[1]],
+    spawners: [null, 'oops', base.spawners[0]],
+    rules: [null, 99, base.rules[0]],
+  } as unknown as Parameters<typeof sanitizeEcsGenome>[0];
+
+  const mixedSanitized = sanitizeEcsGenome(mixedInput, 'Mixed Guard Test');
+  assert.equal(mixedSanitized.world.spaceType, base.world.spaceType);
+  assert.equal(mixedSanitized.archetypes.length, 2);
+  assert.equal(mixedSanitized.spawners.length, 1);
+  assert.equal(mixedSanitized.rules.length, 1);
+  const mixedWire = encodeEcsWire(mixedInput as unknown as Parameters<typeof encodeEcsWire>[0]);
+  assert.equal(assertValidEcsWireOutput(mixedWire), mixedWire);
+
+  // All-invalid archetypes and spawners fall back to playable defaults, while explicit empty rules stays empty
+  const allInvalidInput = {
+    name: 'All Invalid Arrays',
+    world: 'not-an-object',
+    archetypes: [null, undefined, 123, 'str'],
+    spawners: [null, false, []],
+    rules: [],
+  } as unknown as Parameters<typeof sanitizeEcsGenome>[0];
+
+  const fallbackSanitized = sanitizeEcsGenome(allInvalidInput, 'All Invalid Arrays');
+  assert.ok(fallbackSanitized.archetypes.some((a) => a.team === 'player'));
+  assert.ok(fallbackSanitized.spawners.length >= 1);
+  assert.equal(fallbackSanitized.rules.length, 0);
+});
+

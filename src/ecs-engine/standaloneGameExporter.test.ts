@@ -1265,4 +1265,79 @@ test('Exported standalone runtime has exact 60-tick parity with stepEcsSim for z
   assert.equal(exported.score, canonical.score);
 });
 
+test('buildStandalonePlayable3DGameHtml safely exports genomes with null/primitive array entries and hyphenated/punctuation IDs', () => {
+  const base = structuredClone(ECS_GAME_CARTRIDGES[0]);
+
+  // 1. Null and primitive entries inside archetypes, spawners, rules, and invalid world must not throw
+  const malformedGenome = {
+    ...base,
+    name: 'Null Guard Export',
+    world: null,
+    archetypes: [null, 'bad-entry', 123],
+    spawners: [null, false],
+    rules: [null, 'bad-rule', base.rules[0]],
+  } as unknown as EcsGameGenome;
+
+  const malformedHtml = buildStandalonePlayable3DGameHtml(malformedGenome);
+  assert.ok(malformedHtml.startsWith('<!doctype html>'));
+  const malformedMatch = malformedHtml.match(/const GENOME = (\{[\s\S]*?\});/);
+  assert.ok(malformedMatch, 'Expected live GENOME JSON payload for malformed input');
+  const parsedMalformed = JSON.parse(malformedMatch[1]) as EcsGameGenome;
+  assert.ok(parsedMalformed.archetypes.some((a) => a.team === 'player'));
+  assert.ok(parsedMalformed.spawners.length >= 1);
+  assert.equal(parsedMalformed.rules.length, 1);
+
+  // 2. Hyphenated and punctuation-only IDs remap cleanly across projectileId, spawners, and rules in exported HTML
+  const playerTemplate = base.archetypes[0];
+  const enemyTemplate = base.archetypes[1];
+  const projTemplate = base.archetypes.find((a) => a.team === 'projectile')!;
+  const pickupTemplate = base.archetypes.find((a) => a.team === 'pickup')!;
+
+  const remappedGenome: EcsGameGenome = {
+    ...base,
+    name: 'Remapped Export',
+    archetypes: [
+      { ...playerTemplate, id: 'hero-ship', projectileId: 'plasma-bolt' },
+      { ...projTemplate, id: 'plasma-bolt' },
+      { ...enemyTemplate, id: '---' },
+      { ...pickupTemplate, id: 'shield-cell' },
+    ],
+    spawners: [
+      { ...base.spawners[0], id: 'sp_hero', archetypeId: 'hero-ship' },
+      { ...base.spawners[1], id: 'sp_enemy', archetypeId: '---', count: 3 },
+    ],
+    rules: [
+      {
+        id: 'r_burst',
+        enabled: true,
+        trigger: 'ON_DESTROY',
+        subjectTag: '---',
+        targetTag: 'hero-ship',
+        effect: 'SPAWN_BURST',
+        amount: 1,
+        spawnArchetypeId: 'shield-cell',
+      },
+    ],
+  };
+
+  const remappedHtml = buildStandalonePlayable3DGameHtml(remappedGenome);
+  const remappedMatch = remappedHtml.match(/const GENOME = (\{[\s\S]*?\});/);
+  assert.ok(remappedMatch, 'Expected live GENOME JSON payload for remapped input');
+  const parsedRemapped = JSON.parse(remappedMatch[1]) as EcsGameGenome;
+
+  assert.deepEqual(
+    parsedRemapped.archetypes.map((a) => a.id),
+    ['heroship', 'plasmabolt', 'arch_3', 'shieldcell']
+  );
+  assert.equal(parsedRemapped.archetypes[0].projectileId, 'plasmabolt');
+  assert.deepEqual(
+    parsedRemapped.spawners.map((s) => s.archetypeId),
+    ['heroship', 'arch_3']
+  );
+  assert.equal(parsedRemapped.rules[0].subjectTag, 'arch_3');
+  assert.equal(parsedRemapped.rules[0].targetTag, 'heroship');
+  assert.equal(parsedRemapped.rules[0].spawnArchetypeId, 'shieldcell');
+});
+
+
 

@@ -1057,12 +1057,22 @@ const VALID_EFFECT: EcsEffectKind[] = [
   'WIN_MATCH',
 ];
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeArchetypeId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24);
+}
+
 export function sanitizeEcsGenome(
   input: Partial<EcsGameGenome> | null | undefined,
   fallbackName = 'Synthesized ECS World'
 ): EcsGameGenome {
   const base = ECS_GAME_CARTRIDGES[0];
-  const w = input?.world ?? base.world;
+  const safeInput = isRecord(input) ? (input as Partial<EcsGameGenome>) : undefined;
+  const w = isRecord(safeInput?.world) ? (safeInput.world as EcsGameGenome['world']) : base.world;
 
   const spaceType = VALID_SPACE.includes(w.spaceType)
     ? w.spaceType
@@ -1078,11 +1088,14 @@ export function sanitizeEcsGenome(
     ? w.winRule
     : base.world.winRule;
 
-  const rawArchs =
-    Array.isArray(input?.archetypes) && input.archetypes.length > 0
-      ? input.archetypes
-      : base.archetypes;
+  const validInputArchs = Array.isArray(safeInput?.archetypes)
+    ? safeInput.archetypes.filter(isRecord)
+    : [];
+  const rawArchs = (
+    validInputArchs.length > 0 ? validInputArchs : base.archetypes
+  ) as EcsArchetype[];
 
+  const rawToCanonicalId = new Map<string, string>();
   const archetypes: EcsArchetype[] = rawArchs.slice(0, 12).map((a, idx) => {
     const team = VALID_TEAM.includes(a.team) ? a.team : 'neutral';
     const silhouette = VALID_SILHOUETTE.includes(a.silhouette)
@@ -1092,11 +1105,13 @@ export function sanitizeEcsGenome(
         : team === 'enemy'
           ? 'drone_orbiter'
           : 'crystal_shard';
+    const rawId = typeof a.id === 'string' ? a.id.trim() : '';
+    const canonicalId = normalizeArchetypeId(rawId) || `arch_${idx + 1}`;
+    if (rawId && !rawToCanonicalId.has(rawId)) {
+      rawToCanonicalId.set(rawId, canonicalId);
+    }
     return {
-      id:
-        typeof a.id === 'string' && a.id.trim()
-          ? a.id.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24)
-          : `arch_${idx + 1}`,
+      id: canonicalId,
       name:
         typeof a.name === 'string' && a.name.trim()
           ? a.name.trim().slice(0, 28)
@@ -1117,7 +1132,7 @@ export function sanitizeEcsGenome(
       weapon: VALID_WEAPON.includes(a.weapon) ? a.weapon : 'none',
       projectileId:
         typeof a.projectileId === 'string' && a.projectileId.trim()
-          ? a.projectileId.trim().slice(0, 24)
+          ? a.projectileId.trim()
           : 'none',
       fireCooldown: clamp(Number(a.fireCooldown ?? 0.25), 0.1, 4.0),
       hp: Math.round(clamp(Number(a.hp ?? 50), 1, 999)),
@@ -1132,28 +1147,44 @@ export function sanitizeEcsGenome(
   }
 
   const archIds = new Set(archetypes.map((a) => a.id));
+  const resolveArchetypeRef = (raw: unknown): string | null => {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === 'none') return null;
+    const mapped = rawToCanonicalId.get(trimmed) ?? normalizeArchetypeId(trimmed);
+    return mapped && archIds.has(mapped) ? mapped : null;
+  };
+
+  for (const arch of archetypes) {
+    arch.projectileId = resolveArchetypeRef(arch.projectileId) ?? 'none';
+  }
+
   const playerArch = archetypes.find((a) => a.team === 'player')!;
 
-  const rawSpawners =
-    Array.isArray(input?.spawners) && input.spawners.length > 0
-      ? input.spawners
-      : base.spawners;
+  const validInputSpawners = Array.isArray(safeInput?.spawners)
+    ? safeInput.spawners.filter(isRecord)
+    : [];
+  const rawSpawners = (
+    validInputSpawners.length > 0 ? validInputSpawners : base.spawners
+  ) as EcsSpawnDirective[];
 
-  const spawners: EcsSpawnDirective[] = rawSpawners
-    .slice(0, 12)
-    .filter((s) => archIds.has(s.archetypeId))
-    .map((s, idx) => ({
+  const spawners: EcsSpawnDirective[] = [];
+  for (const s of rawSpawners.slice(0, 12)) {
+    const resolvedArchId = resolveArchetypeRef(s.archetypeId);
+    if (!resolvedArchId) continue;
+    spawners.push({
       id:
         typeof s.id === 'string' && s.id.trim()
           ? s.id.trim().slice(0, 20)
-          : `sp_${idx + 1}`,
-      archetypeId: s.archetypeId,
+          : `sp_${spawners.length + 1}`,
+      archetypeId: resolvedArchId,
       pattern: VALID_PATTERN.includes(s.pattern) ? s.pattern : 'ring',
       count: Math.round(clamp(Number(s.count ?? 1), 1, 28)),
       spreadRadius: clamp(Number(s.spreadRadius ?? 24), 0, 110),
       baseY: clamp(Number(s.baseY ?? 0), -10, 32),
       respawnSec: clamp(Number(s.respawnSec ?? 0), 0, 30),
-    }));
+    });
+  }
 
   if (!spawners.some((s) => s.archetypeId === playerArch.id)) {
     spawners.unshift({
@@ -1167,7 +1198,16 @@ export function sanitizeEcsGenome(
     });
   }
 
-  const rawRules = Array.isArray(input?.rules) ? input.rules : base.rules;
+  const rawRules = (
+    Array.isArray(safeInput?.rules) ? safeInput.rules.filter(isRecord) : base.rules
+  ) as EcsBehaviorRule[];
+
+  const sanitizeRuleTag = (raw: unknown, fallback: string): string => {
+    if (typeof raw !== 'string') return fallback;
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    return rawToCanonicalId.get(trimmed) ?? trimmed.slice(0, 24);
+  };
 
   const rules: EcsBehaviorRule[] = rawRules.slice(0, 14).map((r, idx) => ({
     id:
@@ -1176,42 +1216,33 @@ export function sanitizeEcsGenome(
         : `r${idx + 1}`,
     enabled: r.enabled !== false,
     trigger: VALID_TRIGGER.includes(r.trigger) ? r.trigger : 'ON_COLLIDE',
-    subjectTag:
-      typeof r.subjectTag === 'string' && r.subjectTag.trim()
-        ? r.subjectTag.trim().slice(0, 24)
-        : 'player',
-    targetTag:
-      typeof r.targetTag === 'string' && r.targetTag.trim()
-        ? r.targetTag.trim().slice(0, 24)
-        : 'enemy',
+    subjectTag: sanitizeRuleTag(r.subjectTag, 'player'),
+    targetTag: sanitizeRuleTag(r.targetTag, 'enemy'),
     effect: VALID_EFFECT.includes(r.effect) ? r.effect : 'SCORE',
     amount: clamp(Number(r.amount ?? 25), 0, 2000),
-    spawnArchetypeId:
-      typeof r.spawnArchetypeId === 'string' && archIds.has(r.spawnArchetypeId)
-        ? r.spawnArchetypeId
-        : 'none',
+    spawnArchetypeId: resolveArchetypeRef(r.spawnArchetypeId) ?? 'none',
   }));
 
   return {
     id:
-      typeof input?.id === 'string' && input.id.trim()
-        ? input.id.trim().slice(0, 36)
+      typeof safeInput?.id === 'string' && safeInput.id.trim()
+        ? safeInput.id.trim().slice(0, 36)
         : `ecs_${spaceType}_${Date.now().toString(36)}`,
     name:
-      typeof input?.name === 'string' && input.name.trim()
-        ? input.name.trim().slice(0, 44)
+      typeof safeInput?.name === 'string' && safeInput.name.trim()
+        ? safeInput.name.trim().slice(0, 44)
         : fallbackName,
     genre:
-      typeof input?.genre === 'string' && input.genre.trim()
-        ? input.genre.trim().slice(0, 34)
+      typeof safeInput?.genre === 'string' && safeInput.genre.trim()
+        ? safeInput.genre.trim().slice(0, 34)
         : 'Universal 3D ECS Game',
     pitch:
-      typeof input?.pitch === 'string' && input.pitch.trim()
-        ? input.pitch.trim().slice(0, 220)
+      typeof safeInput?.pitch === 'string' && safeInput.pitch.trim()
+        ? safeInput.pitch.trim().slice(0, 220)
         : base.pitch,
     controlsHint:
-      typeof input?.controlsHint === 'string' && input.controlsHint.trim()
-        ? input.controlsHint.trim().slice(0, 120)
+      typeof safeInput?.controlsHint === 'string' && safeInput.controlsHint.trim()
+        ? safeInput.controlsHint.trim().slice(0, 120)
         : 'WASD Move · Space Primary Action · Shift Boost/Dash · P Pause',
     world: {
       spaceType,
