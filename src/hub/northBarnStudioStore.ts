@@ -355,6 +355,195 @@ export function reconcileGameStudioRoomState(
   };
 }
 
+export const DEFAULT_APP_ACCENT_HEX = '#F59E0B';
+const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeAccentHex(
+  value: string | null | undefined,
+  fallback: string = DEFAULT_APP_ACCENT_HEX
+): string {
+  const safeFallback = STRICT_HEX_COLOR_RE.test(fallback)
+    ? fallback
+    : DEFAULT_APP_ACCENT_HEX;
+  if (typeof value !== 'string') {
+    return safeFallback;
+  }
+  return STRICT_HEX_COLOR_RE.test(value) ? value : safeFallback;
+}
+
+export type WcagContrastGrade = 'AAA' | 'AA' | 'AA Large' | 'Fail';
+
+export interface WcagContrastCheck {
+  foreground: string;
+  background: string;
+  ratio: number;
+  grade: WcagContrastGrade;
+  passesAa: boolean;
+}
+
+export interface AppThemeContrastAudit {
+  accentHex: string;
+  obsidianDarkText: WcagContrastCheck;
+  sunlightPaperText: WcagContrastCheck;
+  accentCtaButton: WcagContrastCheck;
+  accentOnDark: WcagContrastCheck;
+  accentOnDarkSurface: WcagContrastCheck;
+  accentOnLight: WcagContrastCheck;
+}
+
+/**
+ * Computes WCAG 2.1/2.2 relative luminance for a `#RRGGBB` sRGB color.
+ */
+export function computeRelativeLuminance(hex: string): number {
+  const safe = sanitizeAccentHex(hex);
+  const r = parseInt(safe.slice(1, 3), 16) / 255;
+  const g = parseInt(safe.slice(3, 5), 16) / 255;
+  const b = parseInt(safe.slice(5, 7), 16) / 255;
+  const linearize = (c: number) =>
+    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function computeRawWcagContrastRatio(hexA: string, hexB: string): number {
+  const lumA = computeRelativeLuminance(hexA);
+  const lumB = computeRelativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Computes WCAG 2.1/2.2 contrast ratio `(L1 + 0.05) / (L2 + 0.05)` between two `#RRGGBB` colors,
+ * rounded to 2 decimal places for display.
+ */
+export function computeWcagContrastRatio(hexA: string, hexB: string): number {
+  return Number(computeRawWcagContrastRatio(hexA, hexB).toFixed(2));
+}
+
+export function classifyWcagContrast(ratio: number): WcagContrastGrade {
+  if (ratio >= 7) return 'AAA';
+  if (ratio >= 4.5) return 'AA';
+  if (ratio >= 3) return 'AA Large';
+  return 'Fail';
+}
+
+function buildContrastCheck(
+  foreground: string,
+  background: string
+): WcagContrastCheck {
+  const rawRatio = computeRawWcagContrastRatio(foreground, background);
+  return {
+    foreground,
+    background,
+    ratio: Number(rawRatio.toFixed(2)),
+    grade: classifyWcagContrast(rawRatio),
+    passesAa: rawRatio >= 4.5,
+  };
+}
+
+/**
+ * Computes live WCAG contrast metrics for the App & Web Studio Dual-Theme tokens
+ * and the active `appAccentHex`, evaluating `passesAa` and `grade` against the
+ * unrounded luminance ratio before rounding `.ratio` for display.
+ */
+export function computeAppThemeContrastAudit(
+  appAccentHex?: string | null
+): AppThemeContrastAudit {
+  const accentHex = sanitizeAccentHex(appAccentHex);
+  return {
+    accentHex,
+    obsidianDarkText: buildContrastCheck('#F4F5F7', '#0B0E14'),
+    sunlightPaperText: buildContrastCheck('#111827', '#F4F5F7'),
+    accentCtaButton: buildContrastCheck('#09090B', accentHex),
+    accentOnDark: buildContrastCheck(accentHex, '#0B0E14'),
+    accentOnDarkSurface: buildContrastCheck(accentHex, '#141923'),
+    accentOnLight: buildContrastCheck(accentHex, '#F4F5F7'),
+  };
+}
+
+export interface RequiredContrastFailure {
+  id:
+    | 'obsidian-text'
+    | 'sunlight-text'
+    | 'accent-cta'
+    | 'accent-dark'
+    | 'accent-dark-surface';
+  label: string;
+  check: WcagContrastCheck;
+}
+
+/**
+ * Returns every required WCAG AA (>= 4.5:1) contrast check that currently fails
+ * for the active Dual-Theme contract. `accentOnLight` is audited in Stage 6 as
+ * advisory because Sunlight Paper buttons pair `accentHex` fills with `#09090B`
+ * dark ink (`accentCtaButton`) rather than placing raw accent text on `#F4F5F7`.
+ */
+export function getRequiredContrastFailures(
+  audit: AppThemeContrastAudit
+): RequiredContrastFailure[] {
+  const requiredChecks: RequiredContrastFailure[] = [
+    {
+      id: 'obsidian-text',
+      label: 'Obsidian Dark Text (#F4F5F7 on #0B0E14)',
+      check: audit.obsidianDarkText,
+    },
+    {
+      id: 'sunlight-text',
+      label: 'Sunlight Paper Text (#111827 on #F4F5F7)',
+      check: audit.sunlightPaperText,
+    },
+    {
+      id: 'accent-cta',
+      label: `CTA Button Ink (#09090B on ${audit.accentHex})`,
+      check: audit.accentCtaButton,
+    },
+    {
+      id: 'accent-dark',
+      label: `Accent on Obsidian Dark (${audit.accentHex} on #0B0E14)`,
+      check: audit.accentOnDark,
+    },
+    {
+      id: 'accent-dark-surface',
+      label: `Accent on Dark Card (${audit.accentHex} on #141923)`,
+      check: audit.accentOnDarkSurface,
+    },
+  ];
+  return requiredChecks.filter((entry) => !entry.check.passesAa);
+}
+
+/**
+ * Returns whether App & Web Studio Stage 7 build sign-off is permitted.
+ * Requires zero WCAG AA (< 4.5:1) failures across all required Dual-Theme checks.
+ */
+export function canApproveAppStage7(
+  room: Pick<IsolatedStudioRoomState, 'appAccentHex'>
+): boolean {
+  return (
+    getRequiredContrastFailures(
+      computeAppThemeContrastAudit(room.appAccentHex)
+    ).length === 0
+  );
+}
+
+/**
+ * Revokes App & Web Studio Stage 7 sign-off (`highestApprovedStage: 7 -> 6`)
+ * whenever the current `appAccentHex` fails any required Dual-Theme WCAG AA check,
+ * while keeping Stage 7 unlocked for remediation.
+ */
+export function reconcileAppStudioRoomState(
+  room: IsolatedStudioRoomState
+): IsolatedStudioRoomState {
+  if (room.studioId !== 'app') return room;
+  const maxStages = STUDIO_STAGE_DEFINITIONS.app.length;
+  if (room.highestApprovedStage >= maxStages && !canApproveAppStage7(room)) {
+    return {
+      ...room,
+      highestApprovedStage: maxStages - 1,
+    };
+  }
+  return room;
+}
+
 function resolveHbhlClubFromSelection(selection: string): HbhlClubBlueprint {
   const trimmed = selection.trim();
   const lower = trimmed.toLowerCase();
@@ -1695,6 +1884,7 @@ export function selectStudioProjectPreset(
     appPrimaryCta: preset.appPrimaryCta ?? room.appPrimaryCta,
     appAccentHex: preset.appAccentHex ?? room.appAccentHex,
     appSvgBadgeText: preset.appSvgBadgeText ?? room.appSvgBadgeText,
+    appOfflineReady: studioId === 'app' ? false : room.appOfflineReady,
     songLabel: preset.songLabel ?? room.songLabel,
     bpm: preset.bpm ?? room.bpm,
     historyLog: [historyEntry, ...room.historyLog],
@@ -1702,7 +1892,9 @@ export function selectStudioProjectPreset(
   const nextRoom =
     studioId === 'game'
       ? reconcileGameStudioRoomState(rawNextRoom)
-      : rawNextRoom;
+      : studioId === 'app'
+        ? reconcileAppStudioRoomState(rawNextRoom)
+        : rawNextRoom;
 
   return {
     ...state,
@@ -1743,6 +1935,9 @@ export function approveStudioStage(
     return state;
   }
   if (studioId === 'game' && target === maxStages && !canApproveGameStage6(room)) {
+    return state;
+  }
+  if (studioId === 'app' && target === maxStages && !canApproveAppStage7(room)) {
     return state;
   }
 
@@ -1822,6 +2017,38 @@ export function autoFinishStudioStages(
         ...state.studios,
         game: {
           ...auditedRoom,
+          directorMode: 'one_shot',
+          highestApprovedStage: nextHighest,
+          activeStage: maxStages,
+          historyLog: [historyEntry, ...room.historyLog],
+        },
+      },
+    };
+  }
+
+  if (studioId === 'app') {
+    const sanitized = reconcileAppStudioRoomState(room);
+    const passedStage7Gate = canApproveAppStage7(sanitized);
+    const nextHighest = passedStage7Gate ? maxStages : maxStages - 1;
+    const historyEntry: RevisionHistoryEntry = {
+      id: `hist_auto_${studioId}_${Date.now()}`,
+      studioId,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      fromStage: room.activeStage,
+      toStage: maxStages,
+      summary: passedStage7Gate
+        ? `Auto-Finish completed Stages 1→${maxStages} and verified Dual-Theme WCAG AA contrast.`
+        : `Auto-Finish completed Stages 1→${maxStages - 1}; Stage ${maxStages} sign-off paused because required Dual-Theme WCAG AA contrast checks failed (< 4.5:1).`,
+    };
+    return {
+      ...state,
+      studios: {
+        ...state.studios,
+        app: {
+          ...sanitized,
           directorMode: 'one_shot',
           highestApprovedStage: nextHighest,
           activeStage: maxStages,
@@ -2832,7 +3059,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
       description:
         'Crisp layered SVG brand emblems & Ship-vs-Port dual-clock dial tested on #0B0E14 Dark and #F4F5F7 Sunlight.',
       reasonWhy: 'Maintains >= 7.4:1 contrast ratio across both export themes.',
-      imageUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+      imageUrl: '',
       pinnedToWorldBible: true,
       sourceLabel: 'Vector Vault',
     },
@@ -3084,7 +3311,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         appPrimaryCta: '',
         appAccentHex: '#F59E0B',
         appSvgBadgeText: '',
-        appOfflineReady: true,
+        appOfflineReady: false,
       },
       game: {
         studioId: 'game',
@@ -3173,7 +3400,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
         appPrimaryCta: '',
         appAccentHex: '#38BDF8',
         appSvgBadgeText: '',
-        appOfflineReady: true,
+        appOfflineReady: false,
       },
       app: {
         studioId: 'app',
@@ -3192,7 +3419,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
             title: 'Obsidian Dark + Sunlight Paper',
             subtitle: '#0B0E14 Dark · #F4F5F7 Sunlight · WCAG AAA 14.2:1',
             mediumPrompt: 'Precision dual-theme product design system.',
-            previewUrl: STUDIO_VISUAL_ASSETS.propAmberLantern,
+            previewUrl: '',
           },
         ],
         vaultEntities: appVault,
@@ -3257,7 +3484,7 @@ export function createInitialNorthBarnMultiStudioState(): NorthBarnMultiStudioSt
           appPreset.appPrimaryCta ?? 'Lock Ship Time & Start Offline Buffer',
         appAccentHex: appPreset.appAccentHex ?? '#F59E0B',
         appSvgBadgeText: appPreset.appSvgBadgeText ?? 'PORT COMPANION',
-        appOfflineReady: true,
+        appOfflineReady: false,
       },
     },
   };
