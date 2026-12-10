@@ -119,7 +119,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               onClick={() =>
                 handleCopyText('agents_brief', compiledAgentsMdSummary)
               }
-              className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity whitespace-nowrap studio-focus-ring"
             >
               {copiedId === 'agents_brief'
                 ? 'Copied Role Prompt ✓'
@@ -128,7 +128,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] transition-colors whitespace-nowrap studio-focus-ring"
             >
               Close Manual
             </button>
@@ -156,7 +156,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               <Tab
                 key={t.id}
                 value={t.id}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap studio-focus-ring ${
                   activeTab === t.id
                     ? 'bg-[var(--color-accent-container)] text-[#09090B]'
                     : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
@@ -178,7 +178,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
               id="agent-role-select"
               value={selectedRole}
               onChange={(e) => setSelectedRole(e.target.value as AgentRoleId)}
-              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[36px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
             >
               {AGENT_ROLE_PROFILES.map((role) => (
                 <option key={role.id} value={role.id}>
@@ -231,7 +231,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       key={pb.id}
                       type="button"
                       onClick={() => setSelectedPlaybookId(pb.id)}
-                      className={`w-full text-left rounded-lg p-3 border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                      className={`w-full text-left rounded-lg p-3 border transition-colors studio-focus-ring ${
                         active
                           ? 'bg-[var(--color-surface-high)] border-[var(--color-accent-sky)] text-[var(--color-ink-primary)]'
                           : 'bg-[var(--color-surface-low)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)]'
@@ -367,7 +367,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                       key={cat.id}
                       type="button"
                       onClick={() => setRefCategory(cat.id)}
-                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors studio-focus-ring ${
                         refCategory === cat.id
                           ? 'bg-[var(--color-accent-sky)] text-[var(--color-accent-sky-on-fill)]'
                           : 'bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
@@ -388,7 +388,7 @@ ${activeRole.criticalInvariants.map((inv, idx) => `${idx + 1}. ${inv}`).join('\n
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter tools, /api/* routes, VRAM..."
-                    className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--color-surface-low)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
                   />
                 </div>
               </div>

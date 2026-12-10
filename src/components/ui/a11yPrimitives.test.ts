@@ -461,8 +461,8 @@ test('migrated drawers, modals, and studios emit connected Tabs, ToggleButton, a
   }
   assert.match(
     allStage7Tabs[0],
-    /border-\[#38BDF8\].*focus-visible:outline-\[#F59E0B\]|focus-visible:outline-\[#F59E0B\].*border-\[#38BDF8\]/,
-    'Desktop Dark active tab must expose >=3:1 sky border indicator and #F59E0B focus-visible ring'
+    /border-\[#38BDF8\].*\bstudio-focus-ring\b|\bstudio-focus-ring\b.*border-\[#38BDF8\]/,
+    'Desktop Dark active tab must expose >=3:1 sky border indicator and semantic studio-focus-ring'
   );
   assert.match(
     allStage7Tabs[3],

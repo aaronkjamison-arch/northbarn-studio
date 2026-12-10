@@ -836,7 +836,7 @@ export function UnifiedHubLanding({
                         }
                       }}
                       placeholder="Describe what needs fixing before Stage 6 sign-off..."
-                      className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                      className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                     />
                     <button
                       type="submit"
@@ -1205,7 +1205,7 @@ export function UnifiedHubLanding({
                     onChange={(e) =>
                       setImportTargetStudio(e.target.value as IsolatedStudioId)
                     }
-                    className="min-h-[34px] px-2 rounded bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="min-h-[34px] px-2 rounded bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     <option value="film">Music & Video</option>
                     <option value="game">Game Studio</option>
@@ -1224,7 +1224,7 @@ export function UnifiedHubLanding({
                   value={driveQuery}
                   onChange={(e) => setDriveQuery(e.target.value)}
                   placeholder="Search runway, higgsfield, flow, sister, .glb, .wav..."
-                  className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 />
                 <button
                   type="button"
@@ -1296,7 +1296,7 @@ export function UnifiedHubLanding({
                 value={notesSearch}
                 onChange={(e) => setNotesSearch(e.target.value)}
                 placeholder="Search persistent rules across studios..."
-                className="flex-1 min-w-[220px] min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="flex-1 min-w-[220px] min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
               <select
                 aria-label="Filter rules by studio scope"
@@ -1306,7 +1306,7 @@ export function UnifiedHubLanding({
                     e.target.value as 'all' | JarvisScopeId
                   )
                 }
-                className="min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 <option value="all">All Studios</option>
                 <option value="hub">Studio Hub (Global)</option>
@@ -1338,7 +1338,7 @@ export function UnifiedHubLanding({
                 onChange={(e) =>
                   setNoteKind(e.target.value as 'rule' | 'note')
                 }
-                className="md:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="md:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 <option value="rule">Permanent Rule</option>
                 <option value="note">Studio Note</option>
@@ -1349,7 +1349,7 @@ export function UnifiedHubLanding({
                 onChange={(e) =>
                   setNoteTarget(e.target.value as JarvisScopeId)
                 }
-                className="md:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="md:col-span-2 min-h-[40px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 <option value="film">Music & Video</option>
                 <option value="game">Game Studio</option>
@@ -1362,7 +1362,7 @@ export function UnifiedHubLanding({
                 onChange={(e) => setNoteTitle(e.target.value)}
                 placeholder="Short title (e.g. Ranger Cloak Continuity)"
                 aria-label="Short rule title"
-                className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
               <input
                 type="text"
@@ -1371,7 +1371,7 @@ export function UnifiedHubLanding({
                 onChange={(e) => setNoteText(e.target.value)}
                 placeholder="Rule Jarvis must remember across every stage & session..."
                 aria-label="Permanent rule text"
-                className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="md:col-span-3 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
               <div className="md:col-span-2 flex items-center gap-2">
                 <label className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
@@ -1468,7 +1468,7 @@ export function UnifiedHubLanding({
                   onChange={(e) =>
                     setNewStudio(e.target.value as IsolatedStudioId)
                   }
-                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   <option value="film">Music & Video Studio (7 Stages)</option>
                   <option value="game">Game Studio (6 Stages)</option>
@@ -1487,7 +1487,7 @@ export function UnifiedHubLanding({
                   type="text"
                   value={newKindTag}
                   onChange={(e) => setNewKindTag(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 />
               </div>
               <FormField
@@ -1510,7 +1510,7 @@ export function UnifiedHubLanding({
                       }
                     }}
                     placeholder="e.g. Northern Lights Feature Video or Barn League 26"
-                    className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   />
                 )}
               </FormField>
@@ -1529,7 +1529,7 @@ export function UnifiedHubLanding({
                 value={newConcept}
                 onChange={(e) => setNewConcept(e.target.value)}
                 placeholder="Describe the complete story, game loop, or app architecture you want Jarvis to plan and build stage by stage..."
-                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-border-control p-3 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
             </div>
 
@@ -1584,7 +1584,7 @@ export function UnifiedHubLanding({
                 value={assetQuery}
                 onChange={(e) => setAssetQuery(e.target.value)}
                 placeholder="Search Aiyla, Ranger, Lantern, Arena, Crest SVG..."
-                className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
               {(
                 [
@@ -1694,7 +1694,7 @@ export function UnifiedHubLanding({
                     setMagicTargetStudio(e.target.value as IsolatedStudioId);
                     setMagicConflictAlert(null);
                   }}
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   <option value="film">Music & Video Studio</option>
                   <option value="game">Game Studio</option>
@@ -1718,7 +1718,7 @@ export function UnifiedHubLanding({
                     );
                     setMagicConflictAlert(null);
                   }}
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   <option value="hbhl_sim">HBHL Sim Honest Physics</option>
                   <option value="pure_beef">Pure Beef Arcade Only</option>
@@ -1736,7 +1736,7 @@ export function UnifiedHubLanding({
                   value={magicSearch}
                   onChange={(e) => setMagicSearch(e.target.value)}
                   placeholder="Search Pepper's Ghost, Shepard riser, hit-stop, parallax..."
-                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 />
               </div>
             </div>
@@ -1947,7 +1947,7 @@ export function UnifiedHubLanding({
                       }
                     }}
                     placeholder="Ask Hub Jarvis which studio to open..."
-                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   />
                   {hubJarvisBusy ? (
                     <button

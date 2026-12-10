@@ -773,7 +773,7 @@ test('Stage 2 renders honest No image yet placeholder plus accessible >=44px Pin
   assert.ok(pinnedBtn[0].includes('aria-pressed="true"'));
   assert.ok(pinnedBtn[0].includes('aria-label="Pin Port Clock &amp; North Barn Layered SVG Kit"'));
   assert.ok(pinnedBtn[0].includes('min-h-[44px] min-w-[44px]'));
-  assert.ok(pinnedBtn[0].includes('focus-visible:outline-2'));
+  assert.ok(pinnedBtn[0].includes('studio-focus-ring'));
   assert.ok(pinnedBtn[0].includes('>Pin ✓<'));
 
   // Unpinned card controls
@@ -792,7 +792,7 @@ test('Stage 2 renders honest No image yet placeholder plus accessible >=44px Pin
   assert.ok(removeBtn, 'expected Remove button on vault_nb_crest');
   assert.ok(removeBtn[0].includes('aria-label="Remove Port Clock &amp; North Barn Layered SVG Kit"'));
   assert.ok(removeBtn[0].includes('min-h-[44px] min-w-[44px]'));
-  assert.ok(removeBtn[0].includes('focus-visible:outline-2'));
+  assert.ok(removeBtn[0].includes('studio-focus-ring'));
   assert.ok(removeBtn[0].includes('>Remove<'));
 
   // Verify App.tsx wires App Studio vault handlers to SQLite-backed callbacks

@@ -214,7 +214,7 @@ export function EngineExportModal({
             disabled={!canClose}
             onClick={onClose}
             aria-label="Close export modal"
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 disabled:opacity-50 disabled:cursor-not-allowed text-sm px-3 py-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 disabled:opacity-50 disabled:cursor-not-allowed text-sm px-3 py-2 cursor-pointer studio-focus-ring"
           >
             ✕
           </button>
@@ -235,7 +235,7 @@ export function EngineExportModal({
             disabled={busyHtml}
             aria-busy={busyHtml}
             onClick={handleDownloadStandaloneHtmlGame}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-emerald-500 text-slate-950 text-sm font-bold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-emerald-500 text-slate-950 text-sm font-bold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between gap-2 studio-focus-ring"
           >
             <span>
               {busyHtml
@@ -251,7 +251,7 @@ export function EngineExportModal({
             disabled={busy}
             aria-busy={busy}
             onClick={handleGlb}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-white text-slate-950 text-sm font-semibold hover:bg-slate-200 disabled:opacity-50 cursor-pointer text-left flex items-center justify-between gap-2 studio-focus-ring"
           >
             <span>
               {busy
@@ -266,7 +266,7 @@ export function EngineExportModal({
           <button
             type="button"
             onClick={handleDownloadEcsBlueprint}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-sky-500/20 border border-sky-400/60 text-sky-100 text-sm font-medium hover:bg-sky-500/30 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-sky-500/20 border border-sky-400/60 text-sky-100 text-sm font-medium hover:bg-sky-500/30 cursor-pointer text-left flex items-center justify-between gap-2 studio-focus-ring"
           >
             <span>
               Download Universal ECS-Wire + Godot 4 Graph (.ecs.json)
@@ -279,7 +279,7 @@ export function EngineExportModal({
           <button
             type="button"
             onClick={handleDownloadSpgBlueprint}
-            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 cursor-pointer text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+            className="w-full min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium hover:bg-slate-700 cursor-pointer text-left flex items-center justify-between gap-2 studio-focus-ring"
           >
             <span>Download HBHL / SPG-Wire + Fair-Play Policy (.spg.json)</span>
             <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
@@ -299,7 +299,7 @@ export function EngineExportModal({
               onClick={() =>
                 downloadJsonFile('aaron-plays.json', euhExports.aaronPlaysJson)
               }
-              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors studio-focus-ring"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 aaron-plays.json
@@ -314,7 +314,7 @@ export function EngineExportModal({
               onClick={() =>
                 downloadJsonFile('lab-play.json', euhExports.labPlayJson)
               }
-              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors studio-focus-ring"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 lab-play.json
@@ -329,7 +329,7 @@ export function EngineExportModal({
               onClick={() =>
                 downloadJsonFile('coach-plan.json', euhExports.coachPlanJson)
               }
-              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors studio-focus-ring"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 coach-plan.json
@@ -347,7 +347,7 @@ export function EngineExportModal({
                   euhExports.physicsDialsJson
                 )
               }
-              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700/90 hover:border-emerald-400/70 text-left cursor-pointer transition-colors studio-focus-ring"
             >
               <div className="text-xs font-mono-tabular font-semibold text-white">
                 physics-dials.json

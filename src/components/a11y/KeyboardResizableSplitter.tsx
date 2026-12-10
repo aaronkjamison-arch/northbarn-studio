@@ -125,7 +125,7 @@ export function KeyboardResizableSplitter({
         tabIndex={0}
         onMouseDown={handleMouseDown}
         onKeyDown={handleKeyDown}
-        className="w-11 min-w-[44px] min-h-[44px] -mx-[18px] z-20 h-full cursor-col-resize bg-transparent flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#F59E0B]"
+        className="w-11 min-w-[44px] min-h-[44px] -mx-[18px] z-20 h-full cursor-col-resize bg-transparent flex items-center justify-center studio-focus-ring focus-visible:outline-offset-0"
       >
         <span
           aria-hidden="true"

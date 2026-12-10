@@ -482,7 +482,7 @@ export function JarvisSideSnapDock({
                 <Tab
                   key={t.id}
                   value={t.id}
-                  className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 inline-flex items-center justify-center rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 inline-flex items-center justify-center rounded-lg text-xs font-bold transition-colors whitespace-nowrap relative studio-focus-ring ${
                     selected
                       ? 'bg-[var(--color-surface-high)] text-[var(--color-accent-amber-ink)] border border-[var(--color-accent-container)]/70'
                       : 'text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
@@ -500,7 +500,7 @@ export function JarvisSideSnapDock({
               aria-pressed={floating}
               onClick={onToggleFloating}
               title="Undock panel to move freely across your screen"
-              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap studio-focus-ring"
             >
               {floating ? 'Snap Right' : 'Move'}
             </button>
@@ -508,7 +508,7 @@ export function JarvisSideSnapDock({
               type="button"
               onClick={onClose}
               aria-label="Close Side Snap Dock"
-              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] studio-focus-ring"
             >
               Close
             </button>
@@ -539,7 +539,7 @@ export function JarvisSideSnapDock({
                   type="button"
                   aria-label={btn.aria}
                   onClick={() => handleNudgeFloat(btn.dir)}
-                  className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[var(--color-surface-low)] hover:bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border border-[var(--border-hairline)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[var(--color-surface-low)] hover:bg-[var(--color-surface-high)] text-[var(--color-ink-primary)] border border-[var(--border-hairline)] cursor-pointer studio-focus-ring"
                 >
                   {btn.label}
                 </button>
@@ -571,7 +571,7 @@ export function JarvisSideSnapDock({
                   type="button"
                   disabled={jarvisBusy}
                   onClick={onPopulateCurrentStep}
-                  className="px-2.5 py-1.5 rounded-lg bg-[var(--color-accent-sky-bg)] hover:opacity-90 border border-[var(--color-accent-sky)]/60 text-[11px] font-bold text-[var(--color-accent-sky-ink)] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--color-accent-sky-bg)] hover:opacity-90 border border-[var(--color-accent-sky)]/60 text-[11px] font-bold text-[var(--color-accent-sky-ink)] transition-opacity studio-focus-ring"
                 >
                   Populate Current Step
                 </button>
@@ -579,7 +579,7 @@ export function JarvisSideSnapDock({
               <button
                 type="button"
                 onClick={onAutoFinishAllStages}
-                className="px-2.5 py-1.5 rounded-lg bg-[var(--color-accent-amber-bg)] hover:opacity-90 border border-[var(--color-accent-container)]/60 text-[11px] font-bold text-[var(--color-accent-amber-ink)] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="px-2.5 py-1.5 rounded-lg bg-[var(--color-accent-amber-bg)] hover:opacity-90 border border-[var(--color-accent-container)]/60 text-[11px] font-bold text-[var(--color-accent-amber-ink)] transition-opacity studio-focus-ring"
               >
                 Auto-Finish All Stages →
               </button>
@@ -589,7 +589,7 @@ export function JarvisSideSnapDock({
                   type="button"
                   disabled={jarvisBusy}
                   onClick={() => onSendMessage(chip, [])}
-                  className="text-left px-2.5 py-1.5 rounded-lg bg-[var(--color-surface-container)] hover:bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[11px] text-[var(--color-ink-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="text-left px-2.5 py-1.5 rounded-lg bg-[var(--color-surface-container)] hover:bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-[11px] text-[var(--color-ink-primary)] transition-colors studio-focus-ring"
                 >
                   {chip}
                 </button>
@@ -769,7 +769,7 @@ export function JarvisSideSnapDock({
                   onChange={(e) => setNewRuleTitle(e.target.value)}
                   placeholder="Rule title (e.g. Aiyla Outfit Continuity)"
                   aria-label="Permanent rule title"
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                 />
                 <input
                   type="text"
@@ -777,7 +777,7 @@ export function JarvisSideSnapDock({
                   onChange={(e) => setNewRuleText(e.target.value)}
                   placeholder="What Jarvis must always enforce in this studio..."
                   aria-label="Permanent rule text"
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
                 />
                 <button
                   type="button"
@@ -863,7 +863,7 @@ export function JarvisSideSnapDock({
                       }
                     }}
                     placeholder="Direct Jarvis in plain English or press Ctrl+V to paste Runway/Higgsfield/Flow frames..."
-                    className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] focus:border-[var(--color-accent-sky)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
+                    className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-border-control focus:border-[var(--color-accent-sky)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] p-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] resize-none"
                   />
                 )}
               </FormField>
@@ -981,7 +981,7 @@ export function JarvisSideSnapDock({
                     type="button"
                     onClick={() => onInspectVaultEntity?.(ent)}
                     aria-label={`Inspect ${ent.name}`}
-                    className="h-14 w-14 rounded-lg overflow-hidden border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="h-14 w-14 rounded-lg overflow-hidden border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)] shrink-0 studio-focus-ring"
                   >
                     <VaultImage src={ent.imageUrl} alt={ent.name} compact />
                   </button>
@@ -1139,7 +1139,7 @@ export function JarvisSideSnapDock({
                 value={researchQuery}
                 onChange={(e) => setResearchQuery(e.target.value)}
                 placeholder="e.g. misty shoreline lantern dusk 35mm..."
-                className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)]"
               />
               <p className="text-[11px] text-[var(--color-text-muted)]">
                 Open any curated reference source below, right-click Copy Image, and press Ctrl+V inside Jarvis Chat or Stage 2 Vault.
@@ -1402,7 +1402,7 @@ export function JarvisSideSnapDock({
               <button
                 type="button"
                 onClick={() => setZoomContactSheet(null)}
-                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] studio-focus-ring"
               >
                 Close
               </button>

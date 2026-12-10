@@ -496,7 +496,7 @@ test('Stage 2 renders accessible Pin and Remove vault controls and labeled rigCo
   assert.ok(stage2Html.includes('aria-label="Remove North Barn Timber Arena'));
   assert.ok(stage2Html.includes('min-h-[44px] min-w-[44px]'));
   assert.ok(stage2Html.includes('motion-reduce:transition-none'));
-  assert.ok(stage2Html.includes('focus-visible:outline-2'));
+  assert.ok(stage2Html.includes('studio-focus-ring'));
 });
 
 test('SQLite round-trip persists Game Studio physics, cartridge, armed tricks, and fingerprinted receipt, and hydrates legacy rows cleanly', async (t) => {

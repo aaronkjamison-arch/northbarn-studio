@@ -1321,7 +1321,7 @@ export function TeaRide3DStageCards({
                         `Saved Beat ${scene.beatNumber} ("${scene.title}") with live 3D camera anchors — ${audit.summary}`
                       );
                     }}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold studio-focus-ring"
                   >
                     Save &amp; Snap 3D Scene
                   </button>
@@ -1330,7 +1330,7 @@ export function TeaRide3DStageCards({
                     type="button"
                     disabled={isCriticBusy}
                     onClick={() => void handleRunLiveBlindCritic(scene)}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50 studio-focus-ring"
                   >
                     {isCriticBusy
                       ? 'Auditing...'
@@ -1345,7 +1345,7 @@ export function TeaRide3DStageCards({
                     onClick={() =>
                       void handleDispatchOrExport(scene, 'download_and_runpod')
                     }
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#FEF3C7] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#FEF3C7] disabled:opacity-50 studio-focus-ring"
                   >
                     {isDispatchBusy
                       ? 'Packaging...'
@@ -1360,7 +1360,7 @@ export function TeaRide3DStageCards({
                       onClick={() =>
                         void handleDispatchOrExport(scene, 'drive_queue')
                       }
-                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 studio-focus-ring"
                     >
                       + Drive
                     </button>

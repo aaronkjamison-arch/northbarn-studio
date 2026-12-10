@@ -1009,8 +1009,8 @@ test('EngineExportModal lazy-loads standaloneGameExporter, guards async export e
     assert.match(tag, /min-w-\[44px\]/, `EngineExportModal button #${idx + 1} must have min-w-[44px]`);
     assert.match(
       tag,
-      /focus-visible:outline-\[#F59E0B\]/,
-      `EngineExportModal button #${idx + 1} must have high-contrast focus-visible ring`
+      /\bstudio-focus-ring\b/,
+      `EngineExportModal button #${idx + 1} must have high-contrast semantic focus-visible ring`
     );
   }
 });

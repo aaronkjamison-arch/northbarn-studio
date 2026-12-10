@@ -516,21 +516,21 @@ export function AppWebStudioWorkspace({
                   room.directorMode === 'co_direct' ? 'one_shot' : 'co_direct'
                 )
               }
-              className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] text-xs font-medium text-[var(--color-ink-primary)] studio-focus-ring"
             >
               Mode: {room.directorMode === 'co_direct' ? 'Co-Direct' : 'One-Shot'}
             </button>
             <button
               type="button"
               onClick={() => onOpenSnapTab('jarvis')}
-              className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-container)]/60 text-xs font-semibold text-[var(--color-accent-primary)] studio-focus-ring"
             >
               Plan With App Jarvis
             </button>
             <button
               type="button"
               onClick={onAutoFinishAllStages}
-              className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-ink-primary)] text-[var(--color-surface-canvas)] hover:opacity-90 text-xs font-semibold transition-opacity studio-focus-ring"
             >
               Auto-Finish 1→7
             </button>
@@ -582,7 +582,7 @@ export function AppWebStudioWorkspace({
                 type="text"
                 value={room.appHeadline}
                 onChange={(e) => onUpdateRoom({ appHeadline: e.target.value })}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
               />
             </div>
 
@@ -601,7 +601,7 @@ export function AppWebStudioWorkspace({
                   onChange={(e) =>
                     onUpdateRoom({ appPrimaryCta: e.target.value })
                   }
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
                 />
               </div>
               <div className="space-y-1.5">
@@ -619,7 +619,7 @@ export function AppWebStudioWorkspace({
                       appAccentHex: sanitizeAccentHex(e.target.value),
                     })
                   }
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
                 >
                   <option value="#F59E0B">Warm Lantern Amber (#F59E0B)</option>
                   <option value="#38BDF8">Precision Sky (#38BDF8)</option>
@@ -642,7 +642,7 @@ export function AppWebStudioWorkspace({
                 onChange={(e) =>
                   onUpdateRoom({ storyOrConceptText: e.target.value })
                 }
-                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] p-3 text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="w-full rounded-lg bg-[var(--color-surface-lowest)] border border-border-control p-3 text-xs text-[var(--color-ink-primary)] studio-focus-ring"
               />
             </div>
 
@@ -654,7 +654,7 @@ export function AppWebStudioWorkspace({
                   'Expand our App & Web blueprint into a complete multi-screen architecture showing how navigation menus, forms, and offline persistence connect.'
                 );
               }}
-              className="w-full min-h-[44px] min-w-[44px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] min-w-[44px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
             >
               Ask App Jarvis to Map All Screens &amp; Menus →
             </button>
@@ -761,7 +761,7 @@ export function AppWebStudioWorkspace({
                   key={shape}
                   pressed={svgShape === shape}
                   onClick={() => setSvgShape(shape)}
-                  className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                  className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold uppercase border studio-focus-ring ${
                     svgShape === shape
                       ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                       : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -778,7 +778,7 @@ export function AppWebStudioWorkspace({
                 }
                 aria-label="SVG Vector Emblem Text"
                 placeholder="SVG Emblem Label"
-                className="flex-1 min-w-[160px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="flex-1 min-w-[160px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
               />
             </div>
 
@@ -798,7 +798,7 @@ export function AppWebStudioWorkspace({
               type="button"
               disabled={svgLockBusy}
               onClick={() => void handleLockSvgVector()}
-              className="w-full min-h-[44px] min-w-[44px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="w-full min-h-[44px] min-w-[44px] rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold disabled:opacity-50 studio-focus-ring"
             >
               {svgLockBusy
                 ? 'Rasterizing SVG to PNG…'
@@ -840,7 +840,7 @@ export function AppWebStudioWorkspace({
                         type="button"
                         aria-label={`Inspect ${ent.name}`}
                         onClick={() => onInspectVaultEntity(ent)}
-                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-accent-amber-bg)] border border-[var(--color-accent-container)]/60 hover:border-[var(--color-accent-container)] text-xs font-semibold text-[var(--color-accent-amber-ink)] transition-colors motion-reduce:transition-none studio-focus-ring"
                       >
                         Inspect
                       </button>
@@ -851,7 +851,7 @@ export function AppWebStudioWorkspace({
                         data-testid={`app-vault-pin-${ent.id}`}
                         aria-label={`Pin ${ent.name}`}
                         onClick={() => onTogglePinVaultEntity(ent.id)}
-                        className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                        className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold border transition-colors motion-reduce:transition-none studio-focus-ring ${
                           ent.pinnedToWorldBible
                             ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                             : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] hover:border-[#F59E0B] text-[var(--color-ink-primary)]'
@@ -866,7 +866,7 @@ export function AppWebStudioWorkspace({
                         data-testid={`app-vault-remove-${ent.id}`}
                         aria-label={`Remove ${ent.name}`}
                         onClick={() => onRemoveVaultEntity(ent.id)}
-                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-ink-primary)] hover:text-[var(--color-status-danger-ink)] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                        className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] hover:border-[var(--color-status-danger)] text-xs font-semibold text-[var(--color-ink-primary)] hover:text-[var(--color-status-danger-ink)] transition-colors motion-reduce:transition-none studio-focus-ring"
                       >
                         Remove
                       </button>
@@ -901,7 +901,7 @@ export function AppWebStudioWorkspace({
                   type="button"
                   disabled={vaultImageBusy}
                   onClick={() => vaultFileRef.current?.click()}
-                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50 studio-focus-ring"
                 >
                   {vaultImageBusy ? 'Uploading…' : 'Upload PNG / JPEG / WEBP'}
                 </button>
@@ -909,7 +909,7 @@ export function AppWebStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => setVaultAssetImageUrl('')}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-text-muted)] studio-focus-ring"
                   >
                     Clear Image
                   </button>
@@ -934,7 +934,7 @@ export function AppWebStudioWorkspace({
                   onChange={(e) => setVaultAssetName(e.target.value)}
                   placeholder="New brand screenshot or UI reference..."
                   aria-label="New app vault asset name"
-                  className="flex-1 min-w-[180px] min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="flex-1 min-w-[180px] min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
                 />
                 <button
                   type="button"
@@ -958,7 +958,7 @@ export function AppWebStudioWorkspace({
                     setVaultAssetName('');
                     setVaultAssetImageUrl('');
                   }}
-                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
                 >
                   + Lock App Asset
                 </button>
@@ -1019,7 +1019,7 @@ export function AppWebStudioWorkspace({
                     key={mode}
                     pressed={uiStateMode === mode}
                     onClick={() => setUiStateMode(mode)}
-                    className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold uppercase border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                    className={`min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-bold uppercase border studio-focus-ring ${
                       uiStateMode === mode
                         ? 'bg-[#F59E0B] border-[#F59E0B] text-[#09090B]'
                         : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
@@ -1105,7 +1105,7 @@ export function AppWebStudioWorkspace({
                       if (taskValidation.error) taskValidation.clearError();
                     }}
                     placeholder="Add live record to test prototype state..."
-                    className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   />
                   <button
                     type="submit"
@@ -1264,7 +1264,7 @@ export function AppWebStudioWorkspace({
               <button
                 type="button"
                 onClick={handleDownloadBundle}
-                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-sky-bg)] border border-[var(--color-accent-sky)]/60 text-xs font-bold text-[var(--color-accent-sky-ink)] studio-focus-ring"
               >
                 Export Dual-Theme HTML + SVG Bundle
               </button>
@@ -1281,7 +1281,7 @@ export function AppWebStudioWorkspace({
                   if (hasRequiredContrastFailure) return;
                   onApproveCurrentStage();
                 }}
-                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] disabled:bg-[var(--color-surface-high)] disabled:text-[var(--color-text-muted)] disabled:border disabled:border-[var(--border-hairline)] disabled:cursor-not-allowed text-xs font-extrabold transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] hover:bg-[#FBBF24] disabled:bg-[var(--color-surface-high)] disabled:text-[var(--color-text-muted)] disabled:border disabled:border-[var(--border-hairline)] disabled:cursor-not-allowed text-xs font-extrabold transition-colors motion-reduce:transition-none studio-focus-ring"
               >
                 {hasRequiredContrastFailure
                   ? 'Sign Off App Build (Contrast Failed)'
@@ -1366,7 +1366,7 @@ export function AppWebStudioWorkspace({
                       <Tab
                         key={m.id}
                         value={m.id}
-                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg text-xs font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B] ${
+                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-3 py-2 rounded-lg text-xs font-semibold border transition-colors studio-focus-ring ${
                           previewActiveMenu === m.id
                             ? 'bg-[#1E2636] text-[#F4F5F7] border-[#38BDF8]'
                             : 'bg-[#0B0E14] text-[#9CA3AF] border-[#64748B] hover:text-[#F4F5F7]'
@@ -1406,7 +1406,7 @@ export function AppWebStudioWorkspace({
                           )
                         )
                       }
-                      className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-[#141923] border border-[#64748B] hover:border-[#38BDF8] text-xs text-[#F4F5F7] flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                      className="w-full min-h-[44px] text-left p-2.5 rounded-lg bg-[#141923] border border-[#64748B] hover:border-[#38BDF8] text-xs text-[#F4F5F7] flex items-center justify-between gap-2 studio-focus-ring"
                     >
                       <span className={t.done ? 'line-through text-[#9CA3AF]' : ''}>
                         {t.title}
@@ -1503,7 +1503,7 @@ export function AppWebStudioWorkspace({
                   data-testid="stage7-desktop-cta"
                   onClick={() => handlePreviewCtaClick('desktop_dark')}
                   style={{ backgroundColor: safeAccentHex }}
-                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+                  className="min-h-[44px] min-w-[44px] px-4 rounded-lg text-[#09090B] text-xs font-extrabold studio-focus-ring"
                 >
                   {room.appPrimaryCta}
                 </button>
@@ -1669,7 +1669,7 @@ export function AppWebStudioWorkspace({
       {/* Non-Destructive Bounce-Back (Stages 2..7) */}
       {room.activeStage > 1 && (
         <details className="rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-3.5">
-          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]">
+          <summary className="cursor-pointer text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] min-h-[44px] flex items-center justify-between gap-2 rounded-lg studio-focus-ring">
             <span>
               Send Revision Note to an Earlier App Stage (Preserves All{' '}
               {room.vaultEntities.length} Brand Vectors &amp; Screens)
@@ -1681,7 +1681,7 @@ export function AppWebStudioWorkspace({
               aria-label="Target earlier app stage"
               value={bounceStage}
               onChange={(e) => setBounceStage(Number(e.target.value))}
-              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
             >
               {STUDIO_STAGE_DEFINITIONS.app
                 .filter((s) => s.stage < room.activeStage)
@@ -1697,7 +1697,7 @@ export function AppWebStudioWorkspace({
               onChange={(e) => setBounceNote(e.target.value)}
               placeholder="Describe screen, contrast, or SVG revision..."
               aria-label="App revision note"
-              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-[var(--border-hairline)] text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] studio-focus-ring"
             />
             <button
               type="button"
@@ -1706,7 +1706,7 @@ export function AppWebStudioWorkspace({
                 onBounceBackStage(bounceStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F59E0B]"
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
             >
               Re-Open Stage ↩
             </button>

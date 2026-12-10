@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+const SRC_DIR = path.resolve(process.cwd(), 'src');
 const INDEX_CSS_PATH = path.resolve(process.cwd(), 'src/index.css');
 const APP_TSX_PATH = path.resolve(process.cwd(), 'src/App.tsx');
 const NORTHBARN_COMPONENTS_DIR = path.resolve(process.cwd(), 'src', 'components', 'northbarn');
@@ -13,6 +14,7 @@ const REQUIRED_TOKENS = [
   '--color-icon-subtle',
   '--color-border-control',
   '--color-slider-track',
+  '--color-focus-ring',
 ] as const;
 
 const OBSIDIAN_SURFACE_TOKENS = [
@@ -163,7 +165,9 @@ test('src/index.css defines all semantic contrast tokens in @theme, dark, and li
   assert.equal(darkTokens['--color-surface-high'], '#2A2A2C');
   assert.equal(darkTokens['--color-surface-highest'], '#353437');
   assert.equal(darkTokens['--color-surface-bright'], '#39393B');
+  assert.equal(darkTokens['--color-focus-ring'], '#F59E0B');
   assert.equal(lightTokens['--color-surface-canvas'], '#F4F5F7');
+  assert.equal(lightTokens['--color-focus-ring'], '#B45309');
 });
 
 test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
@@ -262,6 +266,24 @@ test('dark theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', ()
     contrastRatio(darkTokens['--color-ink-primary'], darkTokens['--color-surface-bright']) >= 4.5,
     'Primary ink on --color-surface-bright (#39393B) must pass WCAG AA'
   );
+
+  // Semantic --color-focus-ring must meet >= 3.0:1 across all dark surface tiers (WCAG 2.2 SC 1.4.11 & 2.4.7)
+  const allDarkSurfaceTiers = [
+    darkTokens['--color-surface-lowest'],
+    darkTokens['--color-surface-canvas'],
+    darkTokens['--color-surface-low'],
+    darkTokens['--color-surface-container'],
+    darkTokens['--color-surface-high'],
+    darkTokens['--color-surface-highest'],
+    darkTokens['--color-surface-bright'],
+  ] as const;
+  for (const bg of allDarkSurfaceTiers) {
+    const ratio = contrastRatio(darkTokens['--color-focus-ring'], bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Dark --color-focus-ring (${darkTokens['--color-focus-ring']}) on ${bg} has contrast ${ratio.toFixed(2)}:1, expected >= 3.0:1`
+    );
+  }
 });
 
 test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', () => {
@@ -285,6 +307,7 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
     '--color-icon-subtle',
     '--color-border-control',
     '--color-slider-track',
+    '--color-focus-ring',
   ];
 
   for (const bg of lightSurfaces) {
@@ -326,6 +349,16 @@ test('light theme semantic tokens meet WCAG 2.2 Level AA contrast thresholds', (
       );
     }
   }
+
+  // Also verify --color-focus-ring against --color-surface-bright (#CBD5E1) in light mode
+  const brightLightRatio = contrastRatio(
+    lightTokens['--color-focus-ring'],
+    lightTokens['--color-surface-bright']
+  );
+  assert.ok(
+    brightLightRatio >= 3.0,
+    `Light --color-focus-ring (${lightTokens['--color-focus-ring']}) on --color-surface-bright (${lightTokens['--color-surface-bright']}) has contrast ${brightLightRatio.toFixed(2)}:1, expected >= 3.0:1`
+  );
 });
 
 test('paired sky fill and alpha-composited danger button tokens meet WCAG 2.2 AA in both themes', () => {
@@ -397,13 +430,23 @@ test('.studio-slider binds var(--color-slider-track) across WebKit/Firefox and s
   );
   assert.match(
     cssContent,
-    /input\[type='range'\]\.studio-slider:focus-visible::-webkit-slider-thumb\s*\{[\s\S]*?outline:\s*2px solid/,
-    'WebKit slider thumb must preserve focus-visible outline'
+    /input\[type='range'\]\.studio-slider:focus-visible::-webkit-slider-thumb\s*\{[\s\S]*?outline:\s*2px solid var\(--color-focus-ring\);/,
+    'WebKit slider thumb must use var(--color-focus-ring) on focus-visible'
   );
   assert.match(
     cssContent,
-    /input\[type='range'\]\.studio-slider:focus-visible::-moz-range-thumb\s*\{[\s\S]*?outline:\s*2px solid/,
-    'Firefox slider thumb must preserve focus-visible outline'
+    /input\[type='range'\]\.studio-slider:focus-visible::-moz-range-thumb\s*\{[\s\S]*?outline:\s*2px solid var\(--color-focus-ring\);/,
+    'Firefox slider thumb must use var(--color-focus-ring) on focus-visible'
+  );
+  assert.match(
+    cssContent,
+    /main\[tabindex='-1'\]:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--color-focus-ring\);/,
+    'main[tabindex="-1"]:focus-visible must use var(--color-focus-ring)'
+  );
+  assert.match(
+    cssContent,
+    /\.studio-focus-ring:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--color-focus-ring\);[\s\S]*?outline-offset:\s*2px;/,
+    '.studio-focus-ring:focus-visible must apply 2px solid var(--color-focus-ring) with 2px offset'
   );
 
   const forcedColorsMatch = cssContent.match(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*$/);
@@ -412,6 +455,106 @@ test('.studio-slider binds var(--color-slider-track) across WebKit/Firefox and s
   assert.match(forcedColorsBlock, /\bCanvasText\b/, 'forced-colors block must reference CanvasText');
   assert.match(forcedColorsBlock, /\bButtonBorder\b/, 'forced-colors block must reference ButtonBorder');
   assert.match(forcedColorsBlock, /\bHighlight\b/, 'forced-colors block must reference Highlight');
+  assert.match(
+    forcedColorsBlock,
+    /\.studio-focus-ring:focus-visible[\s\S]*?outline-color:\s*Highlight;/,
+    'forced-colors block must set outline-color: Highlight on .studio-focus-ring:focus-visible'
+  );
+  assert.match(
+    forcedColorsBlock,
+    /\[class\*='border-border-control'\]\s*\{\s*border-color:\s*ButtonBorder;\s*\}/,
+    'forced-colors block must map border-border-control to ButtonBorder'
+  );
+});
+
+function walkSourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkSourceFiles(full, out);
+    } else if (/\.(?:tsx?|css)$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function extractNativeFormOpeningTags(source: string): Array<{ tag: string; line: number; text: string }> {
+  const results: Array<{ tag: string; line: number; text: string }> = [];
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] === '<') {
+      const match = source.slice(i).match(/^<(input|select|textarea)(?=[\s/>])/);
+      if (match) {
+        const start = i;
+        i += match[0].length;
+        let braceDepth = 0;
+        let quote: string | null = null;
+        while (i < source.length) {
+          const ch = source[i];
+          if (quote) {
+            if (ch === '\\' && quote !== '`') {
+              i += 2;
+              continue;
+            }
+            if (ch === quote) quote = null;
+          } else {
+            if (ch === '"' || ch === '\'' || ch === '`') {
+              quote = ch;
+            } else if (ch === '{') {
+              braceDepth += 1;
+            } else if (ch === '}') {
+              braceDepth = Math.max(0, braceDepth - 1);
+            } else if (ch === '>' && braceDepth === 0) {
+              i += 1;
+              break;
+            }
+          }
+          i += 1;
+        }
+        const line = source.slice(0, start).split(/\r?\n/).length;
+        results.push({ tag: match[1], line, text: source.slice(start, i) });
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return results;
+}
+
+test('src/ forbids hardcoded #F59E0B focus outlines and hairline-bordered native form controls', () => {
+  const allFiles = walkSourceFiles(SRC_DIR);
+  const nonTestFiles = allFiles.filter((file) => !file.endsWith('.test.ts') && !file.endsWith('.test.tsx'));
+
+  for (const file of nonTestFiles) {
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    const source = fs.readFileSync(file, 'utf8');
+
+    assert.doesNotMatch(
+      source,
+      /focus-visible:outline-\[#f59e0b\]/i,
+      `${rel} must use .studio-focus-ring instead of hardcoded focus-visible:outline-[#F59E0B]`
+    );
+
+    if (file.endsWith('.css')) {
+      assert.doesNotMatch(
+        source,
+        /outline\s*:[^;]*#f59e0b/i,
+        `${rel} must use var(--color-focus-ring) instead of hardcoded #f59e0b in outline rules`
+      );
+    }
+
+    if (file.endsWith('.tsx')) {
+      const formTags = extractNativeFormOpeningTags(source);
+      for (const control of formTags) {
+        assert.doesNotMatch(
+          control.text,
+          /border-\[var\(--border-hairline\)\]/,
+          `${rel}:${control.line} <${control.tag}> must use border-border-control instead of border-[var(--border-hairline)]`
+        );
+      }
+    }
+  }
 });
 
 test('src/App.tsx binds data-theme from isDarkTheme on root workspace containers', () => {
