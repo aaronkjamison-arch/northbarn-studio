@@ -1149,3 +1149,414 @@ test('SQLite upserts throw DomainValidationError and write zero rows on invalid 
     });
   }
 });
+
+test('loadSnapshot supports optional studioId filtering using studio/scope indexes and throws DomainValidationError on invalid studioId', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-studio-filter-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    store.upsertStudioRoom({ studioId: 'film', projectTitle: 'Film Room' });
+    store.upsertStudioRoom({ studioId: 'game', projectTitle: 'Game Room' });
+    store.upsertStudioRoom({ studioId: 'app', projectTitle: 'App Room' });
+
+    store.upsertContinuityEntitiesBatch([
+      { id: 'ent_film_1', studioId: 'film', name: 'Film Sheet 1' },
+      { id: 'ent_film_2', studioId: 'film', name: 'Film Sheet 2' },
+      { id: 'ent_game_1', studioId: 'game', name: 'Game Sheet 1' },
+      { id: 'ent_app_1', studioId: 'app', name: 'App Sheet 1' },
+    ]);
+
+    store.upsertAgentMemory({
+      id: 'mem_hub_1',
+      targetScope: 'hub',
+      kind: 'rule',
+      role: 'user',
+      title: 'Hub Rule',
+      text: 'Global hub memory.',
+    });
+    store.upsertAgentMemory({
+      id: 'mem_film_1',
+      targetScope: 'film',
+      kind: 'rule',
+      role: 'user',
+      title: 'Film Rule',
+      text: 'Film-only memory.',
+    });
+    store.upsertAgentMemory({
+      id: 'mem_game_1',
+      targetScope: 'game',
+      kind: 'note',
+      role: 'jarvis',
+      title: 'Game Note',
+      text: 'Game-only memory.',
+    });
+    store.upsertAgentMemory({
+      id: 'mem_app_1',
+      targetScope: 'app',
+      kind: 'note',
+      role: 'user',
+      title: 'App Note',
+      text: 'App-only memory.',
+    });
+
+    // Unfiltered loadSnapshot() stays unchanged
+    const full = store.loadSnapshot();
+    assert.equal(full.rooms.length, 3);
+    assert.equal(full.entities.length, 4);
+    assert.equal(full.memories.length, 4);
+    assert.equal(full.status.counts.total, 11);
+
+    // Filtered loadSnapshot('film') returns only film records
+    const filmOnly = store.loadSnapshot('film');
+    assert.deepEqual(
+      filmOnly.rooms.map((r) => r.studioId),
+      ['film']
+    );
+    assert.deepEqual(
+      filmOnly.entities.map((e) => e.id).sort(),
+      ['ent_film_1', 'ent_film_2']
+    );
+    assert.deepEqual(
+      filmOnly.memories.map((m) => m.id),
+      ['mem_film_1']
+    );
+    assert.equal(filmOnly.status.counts.total, 11);
+
+    // Filtered loadSnapshot('game') and loadSnapshot('app')
+    const gameOnly = store.loadSnapshot('game');
+    assert.deepEqual(
+      gameOnly.rooms.map((r) => r.studioId),
+      ['game']
+    );
+    assert.deepEqual(
+      gameOnly.entities.map((e) => e.id),
+      ['ent_game_1']
+    );
+    assert.deepEqual(
+      gameOnly.memories.map((m) => m.id),
+      ['mem_game_1']
+    );
+
+    const appOnly = store.loadSnapshot('app');
+    assert.deepEqual(
+      appOnly.rooms.map((r) => r.studioId),
+      ['app']
+    );
+    assert.deepEqual(
+      appOnly.entities.map((e) => e.id),
+      ['ent_app_1']
+    );
+    assert.deepEqual(
+      appOnly.memories.map((m) => m.id),
+      ['mem_app_1']
+    );
+
+    // Invalid studioId values must throw DomainValidationError (never fall back to unfiltered)
+    for (const invalid of ['', '   ', 'hub', 'invalid_studio', null, 123, ['film']]) {
+      assert.throws(
+        () => store.loadSnapshot(invalid),
+        (err: unknown) =>
+          err instanceof DomainValidationError &&
+          err.statusCode === 400 &&
+          err.field === 'studioId'
+      );
+    }
+  } finally {
+    store.close();
+  }
+
+  // Verify EXPLAIN QUERY PLAN uses existing studio/scope composite indexes without temp B-tree sorts
+  const inspectDb = new DatabaseSync(dbFile);
+  try {
+    const studioEntityPlan = inspectDb
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT * FROM continuity_entities WHERE studio_id = ? ORDER BY updated_at DESC LIMIT 200'
+      )
+      .all('film')
+      .map((row) => String(row.detail ?? ''))
+      .join(' | ');
+
+    assert.match(studioEntityPlan, /idx_continuity_entities_studio/i);
+    assert.doesNotMatch(studioEntityPlan, /USE TEMP B-TREE FOR ORDER BY/i);
+
+    const studioMemoryPlan = inspectDb
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT * FROM agent_memories WHERE target_scope = ? ORDER BY updated_at ASC LIMIT 300'
+      )
+      .all('film')
+      .map((row) => String(row.detail ?? ''))
+      .join(' | ');
+
+    assert.match(studioMemoryPlan, /idx_agent_memories_scope/i);
+    assert.doesNotMatch(studioMemoryPlan, /USE TEMP B-TREE FOR ORDER BY/i);
+  } finally {
+    inspectDb.close();
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('hub write endpoints return compact metadata acknowledgments and GET /api/hub/state enforces optional studioId filtering', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-server-compact-filter-'));
+  const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+  let child: ChildProcessWithoutNullStreams | null = null;
+
+  try {
+    const port = await getFreePort();
+    child = spawnTsxServer(
+      buildIsolatedServerEnv(tmpDir, {
+        NODE_ENV: 'production',
+        HOST: '127.0.0.1',
+        PORT: String(port),
+        NORTHBARN_DB_PATH: dbPath,
+      })
+    );
+    let logs = '';
+    child.stdout.on('data', (chunk) => {
+      logs += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      logs += chunk.toString();
+    });
+
+    await waitForServerReady(port, child, () => logs);
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Large valid payloads to verify compact write response byte reduction
+    const largeRoomExtra = { blob: 'R'.repeat(256 * 1024), marker: 'large_film_room' };
+    const largeInlineImage = `data:image/png;base64,${'A'.repeat(128 * 1024)}`;
+
+    // 1. PUT /api/hub/rooms/:studioId
+    const roomRequestBody = JSON.stringify({
+      projectTitle: 'Compact Film Room',
+      roomExtra: largeRoomExtra,
+    });
+    const roomRes = await fetch(`${baseUrl}/api/hub/rooms/film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: roomRequestBody,
+    });
+    assert.equal(roomRes.status, 200);
+    const roomRaw = await roomRes.text();
+    const roomJson = JSON.parse(roomRaw) as Record<string, unknown>;
+    assert.equal(roomJson.ok, true);
+    assert.equal(roomJson.studioId, 'film');
+    assert.equal(typeof roomJson.updatedAt, 'string');
+    assert.ok(roomJson.status && typeof roomJson.status === 'object');
+    assert.equal('room' in roomJson, false);
+    const roomResponseBytes = Buffer.byteLength(roomRaw, 'utf8');
+    const roomRequestBytes = Buffer.byteLength(roomRequestBody, 'utf8');
+    assert.ok(
+      roomResponseBytes < 2048 && roomResponseBytes * 100 < roomRequestBytes,
+      `Expected compact room response (${roomResponseBytes}B) to be << request payload (${roomRequestBytes}B)`
+    );
+
+    // Seed game room for filtering checks
+    const gameRoomRes = await fetch(`${baseUrl}/api/hub/rooms/game`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectTitle: 'Compact Game Room' }),
+    });
+    assert.equal(gameRoomRes.status, 200);
+
+    // 2. PUT /api/hub/entities/:id
+    const entityRequestBody = JSON.stringify({
+      studioId: 'film',
+      kind: 'prop',
+      name: 'Large Inline Sheet',
+      imageUrl: largeInlineImage,
+    });
+    const entityRes = await fetch(`${baseUrl}/api/hub/entities/ent_compact_film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: entityRequestBody,
+    });
+    assert.equal(entityRes.status, 200);
+    const entityRaw = await entityRes.text();
+    const entityJson = JSON.parse(entityRaw) as Record<string, unknown>;
+    assert.equal(entityJson.ok, true);
+    assert.equal(entityJson.id, 'ent_compact_film');
+    assert.equal(entityJson.studioId, 'film');
+    assert.equal(typeof entityJson.updatedAt, 'string');
+    assert.ok(entityJson.status && typeof entityJson.status === 'object');
+    assert.equal('entity' in entityJson, false);
+    const entityResponseBytes = Buffer.byteLength(entityRaw, 'utf8');
+    const entityRequestBytes = Buffer.byteLength(entityRequestBody, 'utf8');
+    assert.ok(
+      entityResponseBytes < 2048 && entityResponseBytes * 50 < entityRequestBytes,
+      `Expected compact entity response (${entityResponseBytes}B) to be << request payload (${entityRequestBytes}B)`
+    );
+
+    // 3. POST /api/hub/entities/batch
+    const batchRequestBody = JSON.stringify({
+      studioId: 'game',
+      entities: [
+        {
+          id: 'ent_batch_game_1',
+          kind: 'character',
+          name: 'Batch Skater 1',
+          imageUrl: largeInlineImage,
+        },
+        {
+          id: 'ent_batch_game_2',
+          kind: 'prop',
+          name: 'Batch Stick 2',
+          imageUrl: '',
+        },
+      ],
+    });
+    const batchRes = await fetch(`${baseUrl}/api/hub/entities/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: batchRequestBody,
+    });
+    assert.equal(batchRes.status, 200);
+    const batchRaw = await batchRes.text();
+    const batchJson = JSON.parse(batchRaw) as Record<string, unknown>;
+    assert.equal(batchJson.ok, true);
+    assert.deepEqual(batchJson.ids, ['ent_batch_game_1', 'ent_batch_game_2']);
+    assert.equal(batchJson.savedCount, 2);
+    assert.equal(typeof batchJson.updatedAt, 'string');
+    assert.ok(batchJson.status && typeof batchJson.status === 'object');
+    assert.equal('entities' in batchJson, false);
+    const batchResponseBytes = Buffer.byteLength(batchRaw, 'utf8');
+    const batchRequestBytes = Buffer.byteLength(batchRequestBody, 'utf8');
+    assert.ok(
+      batchResponseBytes < 2048 && batchResponseBytes * 50 < batchRequestBytes,
+      `Expected compact batch response (${batchResponseBytes}B) to be << request payload (${batchRequestBytes}B)`
+    );
+
+    // Verify rejected batch still rolls back and returns 400 with entityId
+    const badBatchRes = await fetch(`${baseUrl}/api/hub/entities/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studioId: 'film',
+        entities: [
+          { id: 'ent_rollback_ok', kind: 'prop', name: 'OK', imageUrl: '' },
+          {
+            id: 'ent_rollback_bad',
+            kind: 'prop',
+            name: 'Bad',
+            imageUrl: 'javascript:alert(1)',
+          },
+        ],
+      }),
+    });
+    assert.equal(badBatchRes.status, 400);
+    const badBatchBody = (await badBatchRes.json()) as {
+      error?: string;
+      entityId?: string;
+    };
+    assert.equal(badBatchBody.entityId, 'ent_rollback_bad');
+    assert.match(badBatchBody.error ?? '', /Nothing in this batch was saved/i);
+
+    // 4. PUT /api/hub/memories/:id
+    const memFilmRes = await fetch(`${baseUrl}/api/hub/memories/mem_compact_film`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetScope: 'film',
+        kind: 'rule',
+        role: 'user',
+        title: 'Compact Film Memory',
+        text: 'M'.repeat(8192),
+      }),
+    });
+    assert.equal(memFilmRes.status, 200);
+    const memRaw = await memFilmRes.text();
+    const memJson = JSON.parse(memRaw) as Record<string, unknown>;
+    assert.equal(memJson.ok, true);
+    assert.equal(memJson.id, 'mem_compact_film');
+    assert.equal(memJson.targetScope, 'film');
+    assert.equal(typeof memJson.updatedAt, 'string');
+    assert.ok(memJson.status && typeof memJson.status === 'object');
+    assert.equal('memory' in memJson, false);
+    assert.ok(Buffer.byteLength(memRaw, 'utf8') < 2048);
+
+    const memHubRes = await fetch(`${baseUrl}/api/hub/memories/mem_compact_hub`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetScope: 'hub',
+        kind: 'note',
+        role: 'jarvis',
+        title: 'Hub Note',
+        text: 'Global hub note.',
+      }),
+    });
+    assert.equal(memHubRes.status, 200);
+
+    // 5. GET /api/hub/state?studioId=film filters rooms, entities, and memories
+    const filmStateRes = await fetch(`${baseUrl}/api/hub/state?studioId=film`);
+    assert.equal(filmStateRes.status, 200);
+    const filmSnap = (await filmStateRes.json()) as SqliteHubSnapshot;
+    assert.deepEqual(
+      filmSnap.rooms.map((r) => r.studioId),
+      ['film']
+    );
+    assert.equal(
+      JSON.parse(filmSnap.rooms[0]?.roomExtraJson ?? '{}').marker,
+      'large_film_room'
+    );
+    assert.deepEqual(
+      filmSnap.entities.map((e) => e.id),
+      ['ent_compact_film']
+    );
+    assert.equal(filmSnap.entities[0]?.imageUrl, largeInlineImage);
+    assert.deepEqual(
+      filmSnap.memories.map((m) => m.id),
+      ['mem_compact_film']
+    );
+
+    // Unfiltered GET /api/hub/state remains unchanged and includes all studios + hub memories
+    const fullStateRes = await fetch(`${baseUrl}/api/hub/state`);
+    assert.equal(fullStateRes.status, 200);
+    const fullSnap = (await fullStateRes.json()) as SqliteHubSnapshot;
+    assert.deepEqual(
+      fullSnap.rooms.map((r) => r.studioId).sort(),
+      ['film', 'game']
+    );
+    assert.deepEqual(
+      fullSnap.entities.map((e) => e.id).sort(),
+      ['ent_batch_game_1', 'ent_batch_game_2', 'ent_compact_film']
+    );
+    assert.deepEqual(
+      fullSnap.memories.map((m) => m.id).sort(),
+      ['mem_compact_film', 'mem_compact_hub']
+    );
+
+    // 6. Invalid studioId query parameters must fail closed with HTTP 400
+    for (const query of [
+      'studioId=invalid',
+      'studioId=hub',
+      'studioId=',
+      'studioId=film&studioId=game',
+    ]) {
+      const badStateRes = await fetch(`${baseUrl}/api/hub/state?${query}`);
+      assert.equal(badStateRes.status, 400, `Expected HTTP 400 for ?${query}`);
+      const errBody = (await badStateRes.json()) as {
+        error?: string;
+        field?: string;
+        allowedValues?: string[];
+        rooms?: unknown;
+      };
+      assert.equal(errBody.field, 'studioId');
+      assert.deepEqual(errBody.allowedValues, ['film', 'game', 'app']);
+      assert.equal('rooms' in errBody, false);
+    }
+  } finally {
+    if (child) await stopChild(child);
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
