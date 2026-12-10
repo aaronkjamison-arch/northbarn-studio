@@ -42,7 +42,7 @@ export const ControlVideoPreview: React.FC<ControlVideoPreviewProps> = ({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (isPaused || prefersReducedMotion) {
+    if (isPaused) {
       video.pause();
       return;
     }
@@ -52,7 +52,7 @@ export const ControlVideoPreview: React.FC<ControlVideoPreviewProps> = ({
         setIsPaused(true);
       });
     }
-  }, [isPaused, prefersReducedMotion, src]);
+  }, [isPaused, src]);
 
   const handleTogglePlayback = () => {
     const video = videoRef.current;

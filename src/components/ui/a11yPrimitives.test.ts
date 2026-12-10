@@ -2839,6 +2839,27 @@ test('ControlVideoPreview respects reduced motion, exposes native controls + 44p
     assert.match(src, /<ControlVideoPreview\b/, `${rel} must use ControlVideoPreview`);
     assert.doesNotMatch(src, /<video\b/, `${rel} must not contain raw <video> tags`);
   }
+
+  // Regression check: ControlVideoPreview must allow explicit user play even when prefersReducedMotion is true
+  const controlVideoSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ui/ControlVideoPreview.tsx'),
+    'utf8'
+  );
+  assert.match(
+    controlVideoSrc,
+    /useState<boolean>\(prefersReducedMotion\)/,
+    'ControlVideoPreview must start paused when prefersReducedMotion is true'
+  );
+  assert.doesNotMatch(
+    controlVideoSrc,
+    /if\s*\(\s*isPaused\s*\|\|\s*prefersReducedMotion\s*\)/,
+    'ControlVideoPreview playback effect must not force-pause when user explicitly unpauses under prefersReducedMotion'
+  );
+  assert.match(
+    controlVideoSrc,
+    /useEffect\(\(\)\s*=>\s*\{\s*const video = videoRef\.current;\s*if \(!video\) return;\s*if \(isPaused\)\s*\{\s*video\.pause\(\);\s*return;\s*\}[\s\S]*?\},\s*\[isPaused,\s*src\]\);/,
+    'ControlVideoPreview playback effect must gate only on isPaused with [isPaused, src] deps so manual play works under reduced motion'
+  );
 });
 
 test('Stage Magic sandbox suppresses hit_stop_freeze shake under reduced motion and exposes Pause/Play ToggleButton', () => {
