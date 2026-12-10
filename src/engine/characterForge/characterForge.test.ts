@@ -1690,3 +1690,67 @@ test('includePreview defaults to true and skips 512x512 preview encoding when fa
   assert.equal(builtNoPreview.report.gltfValidation.numErrors, 0);
   assert.equal(builtNoPreview.report.gltfValidation.valid, true);
 });
+
+test('Tiered spatial clustering keeps 256..384 grids and 42k..78k budgets within [40k, 80k], <=10% tracking, facial relief floors, and 0 glTF-Validator errors', async () => {
+  const gridResolutions = [256, 296, 320, 384] as const;
+  const targetBudgets = [42000, 60000, 78000] as const;
+
+  for (const effectiveGridResolution of gridResolutions) {
+    for (const targetTriangles of targetBudgets) {
+      const built = await buildCharacterForgeGlb({
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        effectiveGridResolution,
+        targetTriangles,
+        preferCpuBackend: true,
+        includePreview: false,
+        clips: ['idle'],
+      });
+      const { report } = built;
+      const label = `grid=${effectiveGridResolution}, target=${targetTriangles}`;
+
+      assert.equal(
+        report.effectiveGridResolution,
+        effectiveGridResolution,
+        `${label}: expected effectiveGridResolution=${effectiveGridResolution}, got ${report.effectiveGridResolution}`
+      );
+      assert.ok(
+        report.triangleCount >= 40000 && report.triangleCount <= 80000,
+        `${label}: expected triangleCount in [40000, 80000], got ${report.triangleCount}`
+      );
+      const maxTrackingDelta = targetTriangles * 0.1;
+      assert.ok(
+        Math.abs(report.triangleCount - targetTriangles) <= maxTrackingDelta,
+        `${label}: expected triangleCount (${report.triangleCount}) within 10% of ${targetTriangles} (delta=${Math.abs(report.triangleCount - targetTriangles)})`
+      );
+
+      const face = report.facialReliefMetrics;
+      assert.ok(
+        face.noseTipOverCheekM > 0.012,
+        `${label}: expected noseTipOverCheekM > 0.012, got ${face.noseTipOverCheekM}`
+      );
+      assert.ok(
+        face.eyeSocketDepthM > 0.004,
+        `${label}: expected eyeSocketDepthM > 0.004, got ${face.eyeSocketDepthM}`
+      );
+      assert.ok(
+        face.lipCreaseDepthM > 0.0015,
+        `${label}: expected lipCreaseDepthM > 0.0015, got ${face.lipCreaseDepthM}`
+      );
+      assert.ok(
+        face.earHelixProminenceM > 0.01,
+        `${label}: expected earHelixProminenceM > 0.01, got ${face.earHelixProminenceM}`
+      );
+
+      assert.equal(
+        report.gltfValidation.numErrors,
+        0,
+        `${label}: expected 0 glTF-Validator errors, got ${report.gltfValidation.numErrors}: ${report.gltfValidation.messages.join('; ')}`
+      );
+      assert.equal(
+        report.gltfValidation.valid,
+        true,
+        `${label}: expected valid glTF-Validator result`
+      );
+    }
+  }
+});

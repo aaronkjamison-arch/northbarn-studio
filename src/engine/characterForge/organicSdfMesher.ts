@@ -2271,41 +2271,64 @@ function remeshAndDecimateToBudget(
 
   const currentTris = idx.length / 3;
 
-  // Case A: Raw triangles exceed target budget -> anisotropic curvature-weighted spatial vertex clustering
-  // Only clusters low-curvature gown/torso vertices while keeping face (FaceSkin, EyeBall, Lips), hands, and braids crisp!
-  if (currentTris > Math.min(targetTriangles * 1.12, 80000)) {
-    const excessRatio = currentTris / targetTriangles;
-    // Count protected vs clusterable triangles
+  const stageBudgetCeiling = Math.min(targetTriangles * 1.06, 80000);
+
+  // Case A: Raw triangles exceed target budget -> tiered progressive spatial vertex clustering
+  // Tier 3 (EyeBall, Lips) always locked; Tier 2 (front FaceSkin, ear tips, fingertips) fine-clustered only in Stage 3;
+  // Tier 1 (back cranium, neck, circlet, hair/braids, wrists) medium-clustered in Stage 2+;
+  // Tier 0 (SilkGown, GownGoldTrim, remaining BodySkin) base-clustered in Stage 1+.
+  if (currentTris > stageBudgetCeiling) {
     let clusterableVerts = 0;
     const vCount = pos.length / 3;
-    const isProtected = new Uint8Array(vCount);
+    const vertexTier = new Uint8Array(vCount);
+    const frontFaceZ = 0.03 * heightScale;
+    const earTipX = 0.072 * heightScale;
+    const fingerTipX = 0.44 * heightScale;
+    const wristX = 0.41 * heightScale;
+    const neckY = 1.44 * heightScale;
+
     for (let v = 0; v < vCount; v++) {
       const r = reg[v]!;
       const x = pos[v * 3]!;
       const y = pos[v * 3 + 1]!;
-      // Protect face, eyes, lips, hands (|x| > 0.41*scale), circlet
-      if (
-        r === AnatomicalRegion.FaceSkin ||
-        r === AnatomicalRegion.EyeBall ||
-        r === AnatomicalRegion.Lips ||
-        r === AnatomicalRegion.RoyalCirclet ||
-        (r === AnatomicalRegion.BodySkin && Math.abs(x) > 0.41 * heightScale) ||
-        y > 1.44 * heightScale
+      const z = pos[v * 3 + 2]!;
+      const absX = Math.abs(x);
+
+      if (r === AnatomicalRegion.EyeBall || r === AnatomicalRegion.Lips) {
+        // Tier 3 (always locked): preserves eyeSocketDepthM and lipCreaseDepthM
+        vertexTier[v] = 3;
+      } else if (
+        (r === AnatomicalRegion.FaceSkin &&
+          (z > frontFaceZ || absX > earTipX)) ||
+        (r === AnatomicalRegion.BodySkin && absX > fingerTipX)
       ) {
-        isProtected[v] = 1;
+        // Tier 2 (fine clustering only): front FaceSkin, ear tips, fingertips
+        vertexTier[v] = 2;
+        clusterableVerts++;
+      } else if (
+        r === AnatomicalRegion.FaceSkin ||
+        r === AnatomicalRegion.RoyalCirclet ||
+        r === AnatomicalRegion.BackHair ||
+        r === AnatomicalRegion.LeftBraid ||
+        r === AnatomicalRegion.RightBraid ||
+        (r === AnatomicalRegion.BodySkin && absX > wristX) ||
+        y > neckY
+      ) {
+        // Tier 1 (medium clustering): back cranium, neck, circlet, hair/braids, wrists
+        vertexTier[v] = 1;
+        clusterableVerts++;
       } else {
+        // Tier 0 (base clustering): SilkGown, GownGoldTrim, remaining BodySkin
+        vertexTier[v] = 0;
         clusterableVerts++;
       }
     }
 
     if (clusterableVerts > 1000) {
-      // Binary search optimal quantization cell size hCluster on non-protected regions to land cleanly near targetTriangles
-      let lo = 0.0045;
-      let hi = 0.026;
-      if (excessRatio > 2.2) hi = 0.036;
-
       const runClusterTrial = (
-        cellH: number,
+        tier0CellH: number,
+        tier1CellH: number,
+        tier2CellH: number,
         materialize: boolean
       ): {
         triCount: number;
@@ -2321,13 +2344,20 @@ function remeshAndDecimateToBudget(
         const counts: number[] = [];
         const newRegs: number[] = [];
 
-        const invH = 1 / cellH;
+        const invH0 = tier0CellH > 0 ? 1 / tier0CellH : 0;
+        const invH1 = tier1CellH > 0 ? 1 / tier1CellH : 0;
+        const invH2 = tier2CellH > 0 ? 1 / tier2CellH : 0;
+
         for (let v = 0; v < vCount; v++) {
           const px = pos[v * 3]!;
           const py = pos[v * 3 + 1]!;
           const pz = pos[v * 3 + 2]!;
           const r = reg[v]!;
-          if (isProtected[v]) {
+          const tier = vertexTier[v]!;
+          const invH =
+            tier === 0 ? invH0 : tier === 1 ? invH1 : tier === 2 ? invH2 : 0;
+
+          if (invH === 0) {
             const nid = counts.length;
             remap[v] = nid;
             sumX.push(px);
@@ -2336,10 +2366,11 @@ function remeshAndDecimateToBudget(
             counts.push(1);
             newRegs.push(r);
           } else {
-            const qx = Math.round(px * invH) + 1024;
-            const qy = Math.round(py * invH) + 1024;
-            const qz = Math.round(pz * invH) + 1024;
-            const key = ((r * 2048 + qx) * 2048 + qy) * 2048 + qz;
+            const qx = Math.round(px * invH) + 2048;
+            const qy = Math.round(py * invH) + 2048;
+            const qz = Math.round(pz * invH) + 2048;
+            const key =
+              (((r * 4 + tier) * 4096 + qx) * 4096 + qy) * 4096 + qz;
             let nid = bucketToNewId.get(key);
             if (nid === undefined) {
               nid = counts.length;
@@ -2392,35 +2423,95 @@ function remeshAndDecimateToBudget(
         };
       };
 
-      let bestH = (lo + hi) * 0.5;
-      let bestInEnvelopeH: number | null = null;
-      let bestInEnvelopeDiff = Infinity;
-      for (let iter = 0; iter < 6; iter++) {
-        const mid = (lo + hi) * 0.5;
-        const trial = runClusterTrial(mid, false);
-        bestH = mid;
-        const inEnvelope = trial.triCount >= 40000 && trial.triCount <= 80000;
-        if (inEnvelope) {
-          const diff = Math.abs(trial.triCount - targetTriangles);
-          if (diff < bestInEnvelopeDiff) {
-            bestInEnvelopeDiff = diff;
-            bestInEnvelopeH = mid;
+      const cellSizesForStage = (
+        stage: 1 | 2 | 3,
+        cellH: number
+      ): [number, number, number] => {
+        if (stage === 1) return [cellH, 0, 0];
+        if (stage === 2) return [cellH, cellH * 0.55, 0];
+        return [
+          cellH,
+          cellH * 0.55,
+          Math.min(cellH * 0.25, 0.004 * heightScale),
+        ];
+      };
+
+      const searchStage = (
+        stage: 1 | 2 | 3
+      ): {
+        cellH: number;
+        triCount: number;
+      } => {
+        let lo = 0.0045 * heightScale;
+        let hi = 0.048 * heightScale;
+
+        // Fast-check maximum coarseness before spending binary search iterations
+        const [hiT0, hiT1, hiT2] = cellSizesForStage(stage, hi);
+        const hiTrial = runClusterTrial(hiT0, hiT1, hiT2, false);
+        if (hiTrial.triCount > stageBudgetCeiling) {
+          return { cellH: hi, triCount: hiTrial.triCount };
+        }
+
+        let bestH = hi;
+        let bestTriCount = hiTrial.triCount;
+        let bestInEnvelopeH: number | null =
+          hiTrial.triCount >= 40000 && hiTrial.triCount <= 80000 ? hi : null;
+        let bestInEnvelopeTriCount = hiTrial.triCount;
+        let bestInEnvelopeDiff =
+          bestInEnvelopeH !== null
+            ? Math.abs(hiTrial.triCount - targetTriangles)
+            : Infinity;
+
+        for (let iter = 0; iter < 8; iter++) {
+          const mid = (lo + hi) * 0.5;
+          const [t0, t1, t2] = cellSizesForStage(stage, mid);
+          const trial = runClusterTrial(t0, t1, t2, false);
+          bestH = mid;
+          bestTriCount = trial.triCount;
+          const inEnvelope = trial.triCount >= 40000 && trial.triCount <= 80000;
+          if (inEnvelope) {
+            const diff = Math.abs(trial.triCount - targetTriangles);
+            if (diff < bestInEnvelopeDiff) {
+              bestInEnvelopeDiff = diff;
+              bestInEnvelopeH = mid;
+              bestInEnvelopeTriCount = trial.triCount;
+            }
+          }
+          if (
+            inEnvelope &&
+            Math.abs(trial.triCount - targetTriangles) <= targetTriangles * 0.04
+          ) {
+            break;
+          }
+          if (trial.triCount > targetTriangles || trial.triCount > 80000) {
+            lo = mid;
+          } else {
+            hi = mid;
           }
         }
-        if (
-          inEnvelope &&
-          Math.abs(trial.triCount - targetTriangles) <= targetTriangles * 0.06
-        ) {
-          break;
-        }
-        if (trial.triCount > targetTriangles || trial.triCount > 80000) {
-          lo = mid;
-        } else {
-          hi = mid;
-        }
+
+        return bestInEnvelopeH !== null
+          ? { cellH: bestInEnvelopeH, triCount: bestInEnvelopeTriCount }
+          : { cellH: bestH, triCount: bestTriCount };
+      };
+
+      // Progressive stages: Stage 1 (Tier 0) -> Stage 2 (Tier 0+1) -> Stage 3 (Tier 0+1+2)
+      let chosenStage: 1 | 2 | 3 = 1;
+      let chosen = searchStage(1);
+      if (chosen.triCount > stageBudgetCeiling) {
+        chosenStage = 2;
+        chosen = searchStage(2);
+      }
+      if (chosen.triCount > stageBudgetCeiling) {
+        chosenStage = 3;
+        chosen = searchStage(3);
       }
 
-      const built = runClusterTrial(bestInEnvelopeH ?? bestH, true);
+      const [finalT0, finalT1, finalT2] = cellSizesForStage(
+        chosenStage,
+        chosen.cellH
+      );
+      const built = runClusterTrial(finalT0, finalT1, finalT2, true);
       if (built.outPos && built.outReg && built.outIdx) {
         pos = built.outPos;
         reg = built.outReg;
