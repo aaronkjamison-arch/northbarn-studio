@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Camera, Cloud, Download, Film, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { StatusRegion } from './ui/StatusRegion';
 import type { Wan22ShotPack } from '../world/cinemaStageStudio';
 import type { CompiledWorld } from '../world/terrainSolver';
 import { computeWorldTokenEconomy } from '../world/swgWire';
@@ -407,16 +408,20 @@ export function WorldExportModal({
             <Film className="w-4 h-4 shrink-0" />
           </button>
 
-          {recordNote && (
-            <p className="mt-2 text-xs font-medium text-emerald-700">
-              {recordNote}
-            </p>
-          )}
-          {recordError && (
-            <p className="mt-2 text-xs font-medium text-rose-600" role="alert">
-              {recordError}
-            </p>
-          )}
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {recordNote && (
+              <p className="mt-2 text-xs font-medium text-emerald-700">
+                {recordNote}
+              </p>
+            )}
+          </StatusRegion>
+          <StatusRegion variant="alert" collapseWhenEmpty>
+            {recordError && (
+              <p className="mt-2 text-xs font-medium text-rose-600">
+                {recordError}
+              </p>
+            )}
+          </StatusRegion>
         </div>
 
         {/* 3D World Scene & Heightmap Exports */}

@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import { ToggleButton } from './ui/ToggleButton';
 import { CompactPillButton } from './ui/CompactPillButton';
+import { StatusRegion } from './ui/StatusRegion';
 import {
   Activity,
   AlertCircle,
@@ -57,6 +58,21 @@ interface AiXRayDrawerProps {
   docked?: boolean;
 }
 
+export function formatAiXRayLiveStatus(options: {
+  driving: boolean;
+  activeStepLabel: string | null;
+  paired: boolean;
+  guardCount: number;
+}): string {
+  if (options.driving) {
+    return options.activeStepLabel || 'Driving live tools...';
+  }
+  if (options.paired) {
+    return `5 hard cages active · ${options.guardCount} caught`;
+  }
+  return 'Disconnected (observe only)';
+}
+
 export function AiXRayDrawer({
   open,
   onClose,
@@ -81,6 +97,22 @@ export function AiXRayDrawer({
   const [promptInput, setPromptInput] = useState('');
   const [expandedSpanId, setExpandedSpanId] = useState<string | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
+
+  const computedLiveStatus = formatAiXRayLiveStatus({
+    driving,
+    activeStepLabel,
+    paired,
+    guardCount: guardHistory.length,
+  });
+  const lastAnnouncedStatusRef = useRef<string>(computedLiveStatus);
+  const [liveStatusText, setLiveStatusText] = useState<string>(computedLiveStatus);
+
+  useEffect(() => {
+    if (computedLiveStatus !== lastAnnouncedStatusRef.current) {
+      lastAnnouncedStatusRef.current = computedLiveStatus;
+      setLiveStatusText(computedLiveStatus);
+    }
+  }, [computedLiveStatus]);
 
   useDialogA11y({ open: open && !docked, onClose, containerRef: drawerRef });
 
@@ -162,13 +194,13 @@ export function AiXRayDrawer({
             >
               AI X-Ray · Live Pair &amp; Task Guard
             </h2>
-            <p className={`text-[11px] font-mono-tabular truncate ${mutedText}`}>
-              {driving
-                ? activeStepLabel || 'Driving live tools...'
-                : paired
-                  ? `5 hard cages active · ${guardHistory.length} caught`
-                  : 'Disconnected (observe only)'}
-            </p>
+            <StatusRegion
+              variant="status"
+              as="p"
+              className={`text-[11px] font-mono-tabular truncate ${mutedText}`}
+            >
+              {liveStatusText}
+            </StatusRegion>
           </div>
         </div>
 

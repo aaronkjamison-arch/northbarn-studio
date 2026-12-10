@@ -29,6 +29,7 @@ import {
   type TeaRide3DStageController,
 } from '../../world/teaRide3DStageBaker';
 import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
+import { StatusRegion } from '../ui/StatusRegion';
 
 export interface TeaRide3DStageCardsProps {
   room: IsolatedStudioRoomState;
@@ -1109,18 +1110,20 @@ export function TeaRide3DStageCards({
           />
         </div>
 
-        {statusBanner && (
-          <div
-            role={statusBannerIsError ? 'alert' : 'status'}
-            className={
-              statusBannerIsError
-                ? 'rounded-lg bg-[#2A1215] border border-[#F87171]/60 px-3 py-2 text-xs text-[#FECACA]'
-                : 'rounded-lg bg-[#17171F] border border-[#38BDF8]/50 px-3 py-2 text-xs text-[#E0F2FE]'
-            }
-          >
-            {statusBanner}
-          </div>
-        )}
+        <StatusRegion variant="status" collapseWhenEmpty>
+          {statusBanner && !statusBannerIsError && (
+            <div className="rounded-lg bg-[#17171F] border border-[#38BDF8]/50 px-3 py-2 text-xs text-[#E0F2FE]">
+              {statusBanner}
+            </div>
+          )}
+        </StatusRegion>
+        <StatusRegion variant="alert" collapseWhenEmpty>
+          {statusBanner && statusBannerIsError && (
+            <div className="rounded-lg bg-[#2A1215] border border-[#F87171]/60 px-3 py-2 text-xs text-[#FECACA]">
+              {statusBanner}
+            </div>
+          )}
+        </StatusRegion>
       </div>
 
       {/* 2-COLUMN GRID OF ALL 12 PAIRED 3D-TO-PAINTED SCENE CARDS */}

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  StudioAuthGate,
   parseAuthStatusResponse,
   parseLoginResponse,
 } from './StudioAuthGate';
@@ -105,4 +108,14 @@ test('parseLoginResponse fails closed on HTTP 200 non-JSON or malformed JSON pay
   const malformedResult = await parseLoginResponse(malformed200);
   assert.equal(malformedResult.authenticated, false);
   assert.ok(malformedResult.error?.includes('200'));
+});
+
+test('StudioAuthGate keeps a single outer main landmark with pre-mounted status and alert StatusRegions', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(StudioAuthGate, null, React.createElement('div', null, 'Hub'))
+  );
+  assert.match(html, /<main[^>]*id="studio-main"[^>]*tabindex="-1"/i);
+  assert.match(html, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/);
+  assert.match(html, /Connecting to North Barn Studio Hub/);
+  assert.match(html, /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/);
 });

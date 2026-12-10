@@ -586,11 +586,35 @@ export function FilmStudioWorkspace({
     'Weapon Spark + Downbeat Cut (<= 80% Ruskin)'
   );
   const [newLockScope, setNewLockScope] = useState('Act II Storm Ridge');
+  const lockTriggerValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter an audio stem trigger before adding a beat lock.',
+  });
+  const lockActionValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a visual camera or light action before adding a beat lock.',
+  });
 
   // Stage 2 Reference Sheet Creator & Filter
   const [entityKind, setEntityKind] =
     useState<VaultEntitySheet['kind']>('character');
   const [entityName, setEntityName] = useState('');
+  const entityNameValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a Character, Place, or Prop name before saving or generating a sheet.',
+  });
+  const bounceNoteValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a revision note before re-opening an earlier stage.',
+  });
   const [entityAngle, setEntityAngle] = useState('Front');
   const [entityDesc, setEntityDesc] = useState('');
   const [entityConnection, setEntityConnection] = useState('');
@@ -1138,6 +1162,7 @@ export function FilmStudioWorkspace({
       setEntityPreviewUrl(savedUrl);
       if (!entityName.trim() && file.name) {
         setEntityName(file.name.replace(/\.[^.]+$/, ''));
+        if (entityNameValidation.error) entityNameValidation.clearError();
       }
     } catch (err) {
       setVaultImageError(
@@ -3134,25 +3159,68 @@ export function FilmStudioWorkspace({
                     </div>
                   ))}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={newLockTrigger}
-                    onChange={(e) => setNewLockTrigger(e.target.value)}
-                    aria-label="Audio stem trigger"
-                    className="min-h-[44px] px-2.5 rounded bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
-                  />
-                  <input
-                    type="text"
-                    value={newLockAction}
-                    onChange={(e) => setNewLockAction(e.target.value)}
-                    aria-label="Visual camera or light action"
-                    className="min-h-[44px] px-2.5 rounded bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 items-start">
+                  <FormField
+                    id="film-beat-lock-trigger"
+                    label="Audio Stem Trigger"
+                    required
+                    error={lockTriggerValidation.error}
+                    className="space-y-1"
+                  >
+                    {(controlProps) => (
+                      <input
+                        ref={lockTriggerValidation.inputRef}
+                        {...controlProps}
+                        type="text"
+                        value={newLockTrigger}
+                        onChange={(e) => {
+                          setNewLockTrigger(e.target.value);
+                          if (lockTriggerValidation.error) {
+                            lockTriggerValidation.clearError();
+                          }
+                        }}
+                        className="w-full min-h-[44px] px-2.5 rounded bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+                      />
+                    )}
+                  </FormField>
+                  <FormField
+                    id="film-beat-lock-action"
+                    label="Visual Camera or Light Action"
+                    required
+                    error={lockActionValidation.error}
+                    className="space-y-1"
+                  >
+                    {(controlProps) => (
+                      <input
+                        ref={lockActionValidation.inputRef}
+                        {...controlProps}
+                        type="text"
+                        value={newLockAction}
+                        onChange={(e) => {
+                          setNewLockAction(e.target.value);
+                          if (lockActionValidation.error) {
+                            lockActionValidation.clearError();
+                          }
+                        }}
+                        className="w-full min-h-[44px] px-2.5 rounded bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+                      />
+                    )}
+                  </FormField>
                   <button
                     type="button"
                     onClick={() => {
-                      if (!newLockTrigger.trim() || !newLockAction.trim()) {
+                      const triggerValid =
+                        lockTriggerValidation.validateOnSubmit(newLockTrigger);
+                      if (!triggerValid) {
+                        if (!newLockAction.trim()) {
+                          lockActionValidation.setError(
+                            'Enter a visual camera or light action before adding a beat lock.',
+                            { focus: false }
+                          );
+                        }
+                        return;
+                      }
+                      if (!lockActionValidation.validateOnSubmit(newLockAction)) {
                         return;
                       }
                       const rule: TeaStemLockRule = {
@@ -3167,7 +3235,7 @@ export function FilmStudioWorkspace({
                       onUpdateRoom({ teaLocks: [...room.teaLocks, rule] });
                       setNewLockScope('Act II Storm Ridge');
                     }}
-                    className="min-h-[44px] px-3 rounded bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="sm:mt-5 min-h-[44px] px-3 rounded bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     + Add Beat Lock
                   </button>
@@ -3298,22 +3366,30 @@ export function FilmStudioWorkspace({
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <label
-                  htmlFor="film-ent-name"
-                  className="text-xs font-semibold text-[var(--color-text-muted)]"
-                >
-                  Name
-                </label>
-                <input
-                  id="film-ent-name"
-                  type="text"
-                  value={entityName}
-                  onChange={(e) => setEntityName(e.target.value)}
-                  placeholder="Elven Queen, Mirror Pond, or Winged Silver Crown"
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
-                />
-              </div>
+              <FormField
+                id="film-ent-name"
+                label="Name"
+                required
+                error={entityNameValidation.error}
+                className="space-y-1"
+              >
+                {(controlProps) => (
+                  <input
+                    ref={entityNameValidation.inputRef}
+                    {...controlProps}
+                    type="text"
+                    value={entityName}
+                    onChange={(e) => {
+                      setEntityName(e.target.value);
+                      if (entityNameValidation.error) {
+                        entityNameValidation.clearError();
+                      }
+                    }}
+                    placeholder="Elven Queen, Mirror Pond, or Winged Silver Crown"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+                  />
+                )}
+              </FormField>
 
               <div className="space-y-1.5">
                 <label
@@ -3472,6 +3548,9 @@ export function FilmStudioWorkspace({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!entityNameValidation.validateOnSubmit(entityName)) {
+                      return;
+                    }
                     handleCreateTurnaroundSuite({
                       name: entityName,
                       kind: entityKind,
@@ -3479,11 +3558,9 @@ export function FilmStudioWorkspace({
                       reasonWhy: entityConnection,
                       imageUrl: entityPreviewUrl,
                     });
-                    if (entityName.trim()) {
-                      setEntityName('');
-                      setEntityDesc('');
-                      setEntityConnection('');
-                    }
+                    setEntityName('');
+                    setEntityDesc('');
+                    setEntityConnection('');
                   }}
                   className="w-full min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
@@ -3494,10 +3571,7 @@ export function FilmStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!entityName.trim()) {
-                        setStage2StatusMsg(
-                          'Enter a Name above before saving a Reference Sheet.'
-                        );
+                      if (!entityNameValidation.validateOnSubmit(entityName)) {
                         return;
                       }
                       onAddVaultEntity({
@@ -5227,43 +5301,61 @@ export function FilmStudioWorkspace({
             </span>
             <span className="text-[11px] text-[var(--color-accent-sky-ink)]">Safe Re-Open</span>
           </summary>
-          <div className="pt-3 flex flex-wrap items-center gap-2">
-            <label
-              htmlFor="film-bounce-stage"
-              className="text-xs text-[var(--color-text-muted)]"
+          <div className="pt-3 flex flex-wrap items-start gap-2">
+            <div className="space-y-1">
+              <label
+                htmlFor="film-bounce-stage"
+                className="block text-xs font-semibold text-[var(--color-text-muted)]"
+              >
+                Return to Stage
+              </label>
+              <select
+                id="film-bounce-stage"
+                value={bounceTargetStage}
+                onChange={(e) => setBounceTargetStage(Number(e.target.value))}
+                className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+              >
+                {STUDIO_STAGE_DEFINITIONS.film
+                  .filter((s) => s.stage < room.activeStage)
+                  .map((s) => (
+                    <option key={s.stage} value={s.stage}>
+                      {s.shortLabel}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <FormField
+              id="film-bounce-note"
+              label="Revision Note"
+              required
+              error={bounceNoteValidation.error}
+              className="flex-1 min-w-[220px] space-y-1"
             >
-              Return to:
-            </label>
-            <select
-              id="film-bounce-stage"
-              value={bounceTargetStage}
-              onChange={(e) => setBounceTargetStage(Number(e.target.value))}
-              className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
-            >
-              {STUDIO_STAGE_DEFINITIONS.film
-                .filter((s) => s.stage < room.activeStage)
-                .map((s) => (
-                  <option key={s.stage} value={s.stage}>
-                    {s.shortLabel}
-                  </option>
-                ))}
-            </select>
-            <input
-              type="text"
-              value={bounceNote}
-              onChange={(e) => setBounceNote(e.target.value)}
-              placeholder="What should we adjust in that earlier stage?"
-              aria-label="Revision note for earlier stage"
-              className="flex-1 min-w-[220px] min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
-            />
+              {(controlProps) => (
+                <input
+                  ref={bounceNoteValidation.inputRef}
+                  {...controlProps}
+                  type="text"
+                  value={bounceNote}
+                  onChange={(e) => {
+                    setBounceNote(e.target.value);
+                    if (bounceNoteValidation.error) {
+                      bounceNoteValidation.clearError();
+                    }
+                  }}
+                  placeholder="What should we adjust in that earlier stage?"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-[var(--color-surface-canvas)] border border-border-control text-xs text-[var(--color-ink-primary)] studio-focus-ring"
+                />
+              )}
+            </FormField>
             <button
               type="button"
               onClick={() => {
-                if (!bounceNote.trim()) return;
+                if (!bounceNoteValidation.validateOnSubmit(bounceNote)) return;
                 onBounceBackStage(bounceTargetStage, bounceNote.trim());
                 setBounceNote('');
               }}
-              className="min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+              className="sm:mt-5 min-h-[44px] px-3.5 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
             >
               Re-Open Stage With Note ↩
             </button>

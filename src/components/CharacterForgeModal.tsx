@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, ImagePlus, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { ToggleButton } from './ui/ToggleButton';
+import { FormField, useFieldValidation } from './ui/FormField';
+import { StatusRegion } from './ui/StatusRegion';
 import {
   buildAutoStyleSwitchWorkflow,
   type ZeroApiStyleEngineId,
@@ -130,6 +132,12 @@ export function CharacterForgeModal({
   onTriggerMissingGlbGuard,
 }: CharacterForgeModalProps) {
   const [name, setName] = useState<string>(ELVEN_QUEEN_SAMPLE_SPEC.name);
+  const nameValidation = useFieldValidation<HTMLInputElement>({
+    validate: (value) =>
+      value.trim().length > 0
+        ? null
+        : 'Enter a character name before forging a rigged .GLB.',
+  });
   const [prompt, setPrompt] = useState<string>(ELVEN_QUEEN_SAMPLE_SPEC.prompt);
   const [targetTriangles, setTargetTriangles] = useState<number>(
     ELVEN_QUEEN_SAMPLE_SPEC.targetTriangles ?? 60000
@@ -226,6 +234,7 @@ export function CharacterForgeModal({
 
   const handleLoadElvenQueenPreset = () => {
     setName(ELVEN_QUEEN_SAMPLE_SPEC.name);
+    if (nameValidation.error) nameValidation.clearError();
     setPrompt(ELVEN_QUEEN_SAMPLE_SPEC.prompt);
     setTargetTriangles(ELVEN_QUEEN_SAMPLE_SPEC.targetTriangles ?? 60000);
     setSculpt({
@@ -324,8 +333,7 @@ export function CharacterForgeModal({
   };
 
   const handleBuildCharacter = async (): Promise<CharacterForgeBuildResult | null> => {
-    if (!name.trim()) {
-      setBuildError('Enter a character name before forging a rigged .GLB.');
+    if (!nameValidation.validateOnSubmit(name)) {
       return null;
     }
     setBuilding(true);
@@ -503,21 +511,28 @@ export function CharacterForgeModal({
           {/* Left Column (7 cols): Identity, Sculpt Detail Layer & 1-4 Reference Camera Projection */}
           <div className="lg:col-span-7 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <div className="sm:col-span-6 space-y-1">
-                <label
-                  htmlFor="cf-character-name"
-                  className="block text-xs font-semibold text-slate-300"
-                >
-                  Character Name
-                </label>
-                <input
-                  id="cf-character-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
-                />
-              </div>
+              <FormField
+                id="cf-character-name"
+                label="Character Name"
+                labelClassName="block text-xs font-semibold text-slate-300"
+                required
+                error={nameValidation.error}
+                className="sm:col-span-6 space-y-1"
+              >
+                {(controlProps) => (
+                  <input
+                    ref={nameValidation.inputRef}
+                    {...controlProps}
+                    type="text"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (nameValidation.error) nameValidation.clearError();
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
+                  />
+                )}
+              </FormField>
               <div className="sm:col-span-6 space-y-1">
                 <label
                   htmlFor="cf-triangle-budget"
@@ -1051,20 +1066,21 @@ export function CharacterForgeModal({
                 </span>
               </button>
 
-              {buildError && (
-                <p
-                  role="alert"
-                  className="text-xs font-medium text-red-400 bg-red-950/50 border border-red-800 rounded-lg px-3 py-2"
-                >
-                  {buildError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {buildError && (
+                  <p className="text-xs font-medium text-red-400 bg-red-950/50 border border-red-800 rounded-lg px-3 py-2">
+                    {buildError}
+                  </p>
+                )}
+              </StatusRegion>
 
-              {statusMessage && !buildError && (
-                <p className="text-xs text-emerald-300 leading-relaxed">
-                  {statusMessage}
-                </p>
-              )}
+              <StatusRegion variant="status" collapseWhenEmpty>
+                {statusMessage && !buildError && (
+                  <p className="text-xs text-emerald-300 leading-relaxed">
+                    {statusMessage}
+                  </p>
+                )}
+              </StatusRegion>
 
               {/* Build Telemetry & 2048² UV Albedo Preview */}
               {buildResult && (

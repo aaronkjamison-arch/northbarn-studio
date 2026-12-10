@@ -28,11 +28,12 @@ import {
   type ModalDialogProps,
 } from './ModalDialog';
 import { handleDialogKeyDown } from '../../hooks/useDialogA11y';
-import { AiXRayDrawer } from '../AiXRayDrawer';
-import { CloudGpuDrawer } from '../CloudGpuDrawer';
+import { AiXRayDrawer, formatAiXRayLiveStatus } from '../AiXRayDrawer';
+import { CloudGpuDrawer, detectCloudJobStateTransitions } from '../CloudGpuDrawer';
 import { AgentManualModal } from '../northbarn/AgentManualModal';
 import { TeaRide3DStageCards } from '../northbarn/TeaRide3DStageCards';
 import { CharacterForgeModal } from '../CharacterForgeModal';
+import { WorldExportModal } from '../WorldExportModal';
 import { FilmDirectorPanel } from '../FilmDirectorPanel';
 import { ContinuityVaultInspectorModal } from '../northbarn/ContinuityVaultInspectorModal';
 import { NorthBarnTopBar } from '../northbarn/NorthBarnTopBar';
@@ -1502,9 +1503,11 @@ test('StudioAuthGate and all 7 migrated North Barn components keep live regions 
   const mainTags = authGateSrc.match(/<main\b/g) ?? [];
   assert.equal(
     mainTags.length,
-    3,
-    'StudioAuthGate must wrap checking, unreachable, and login states in <main>'
+    1,
+    'StudioAuthGate must use a single outer <main> shell so status and alert StatusRegions stay pre-mounted across connection transitions'
   );
+  assert.match(authCheckingHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(authCheckingHtml, /role="alert"[^>]*aria-live="assertive"/);
   assert.match(authGateSrc, /<ToggleButton[\s\S]*?pressed=\{showToken\}/);
   assert.match(
     authGateSrc,
@@ -2487,4 +2490,188 @@ test('All nine migrated components adopt ToggleButton, non-color cues, role="gro
   assert.match(engineSrc, /aria-label="Engine camera mode"/);
   assert.match(engineSrc, /aria-label="ECS synthesis mode"/);
   assert.match(engineSrc, /aria-label="Physics synthesis mode"/);
+});
+
+test('FormField and StatusRegion migrations cover SC 3.3.1, SC 3.3.2, and SC 4.1.3 across all 12 target components', () => {
+  // 1. FormField links label, hint, aria-invalid, and aria-describedby to pre-mounted error StatusRegion
+  const fieldErrorHtml = renderToStaticMarkup(
+    React.createElement(FormField, {
+      id: 'test-endpoint',
+      label: 'Endpoint URL',
+      hint: 'Use HTTPS',
+      error: 'Invalid URL',
+      required: true,
+      children: (controlProps) =>
+        React.createElement('input', { type: 'url', ...controlProps }),
+    })
+  );
+  assert.match(fieldErrorHtml, /<label[^>]*for="test-endpoint"[^>]*>Endpoint URL<\/label>/);
+  assert.match(fieldErrorHtml, /aria-required="true"/);
+  assert.match(fieldErrorHtml, /aria-invalid="true"/);
+  assert.match(fieldErrorHtml, /aria-describedby="test-endpoint-hint test-endpoint-error"/);
+  assert.match(fieldErrorHtml, /role="alert"[^>]*aria-live="assertive"[^>]*id="test-endpoint-error"/);
+
+  // 2. CloudGpuDrawer: transition-only job status announcements + pre-mounted live region + FormField URL
+  const prevStates = new Map<string, 'queued' | 'running' | 'done' | 'error'>();
+  const firstTick = detectCloudJobStateTransitions(prevStates, [
+    { promptId: 'job-1', title: 'Wan 2.2 VACE', state: 'queued' },
+  ]);
+  assert.equal(firstTick, 'Wan 2.2 VACE: queued.');
+  const unchangedTick = detectCloudJobStateTransitions(prevStates, [
+    { promptId: 'job-1', title: 'Wan 2.2 VACE', state: 'queued' },
+  ]);
+  assert.equal(unchangedTick, null, 'unchanged poll ticks must not re-announce job state');
+  const runningTick = detectCloudJobStateTransitions(prevStates, [
+    { promptId: 'job-1', title: 'Wan 2.2 VACE', state: 'running' },
+  ]);
+  assert.equal(runningTick, 'Wan 2.2 VACE: running.');
+
+  const cloudHtml = renderToStaticMarkup(
+    React.createElement(CloudGpuDrawer, {
+      open: true,
+      docked: true,
+      onClose: () => {},
+      isDarkTheme: true,
+      workspace: 'world',
+      defaultPromptSeed: 'prompt',
+      defaultSlug: 'slug',
+      onCaptureViewportPng: () => null,
+      onMountForgedGlb: async () => {},
+    })
+  );
+  assert.match(cloudHtml, /data-testid="cloud-gpu-job-status-live"/);
+  assert.match(cloudHtml, /role="status"[^>]*aria-live="polite"[^>]*data-testid="cloud-gpu-job-status-live"/);
+  const cloudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CloudGpuDrawer.tsx'),
+    'utf8'
+  );
+  assert.match(cloudSrc, /<FormField[\s\S]*?id="runpod-endpoint-url"/);
+
+  // 3. AiXRayDrawer: pre-mounted StatusRegion as="p" and pure phase transition formatter
+  assert.equal(
+    formatAiXRayLiveStatus({
+      driving: false,
+      activeStepLabel: null,
+      paired: false,
+      guardCount: 0,
+    }),
+    'Disconnected (observe only)'
+  );
+  assert.equal(
+    formatAiXRayLiveStatus({
+      driving: true,
+      activeStepLabel: 'Staging sculpt',
+      paired: true,
+      guardCount: 1,
+    }),
+    'Staging sculpt'
+  );
+  const xrayHtml = renderToStaticMarkup(
+    React.createElement(AiXRayDrawer, {
+      open: true,
+      docked: true,
+      onClose: () => {},
+      isDarkTheme: true,
+      paired: true,
+      onTogglePaired: () => {},
+      driving: false,
+      activeStepLabel: null,
+      onStopDriving: () => {},
+      onRunDirectorPrompt: () => {},
+      onRunMissionPreset: () => {},
+      onTestCheaterCatch: () => {},
+      guardHistory: [],
+      turns: [],
+      onClearTurns: () => {},
+      contextBreakdown: {
+        maxWindowTokens: 128000,
+        totalTokens: 1000,
+        cachedTokens: 0,
+        utilizationPct: 1,
+        estimatedCostUsd: 0,
+        buckets: [],
+      },
+      toolStats: [],
+      groundTruthSummary: null,
+    })
+  );
+  assert.match(xrayHtml, /<p[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"[^>]*>5 hard cages active/);
+
+  // 4. CharacterForgeModal: FormField for #cf-character-name + pre-mounted alert & status StatusRegions
+  const cfHtml = renderToStaticMarkup(
+    React.createElement(CharacterForgeModal, {
+      open: true,
+      onClose: () => {},
+      onMountForgedGlbToWorldSlot: async () => {},
+    })
+  );
+  assert.match(cfHtml, /<label[^>]*for="cf-character-name"[^>]*>Character Name<\/label>/);
+  assert.match(cfHtml, /id="cf-character-name"[^>]*aria-required="true"/);
+  assert.match(cfHtml, /role="alert"[^>]*aria-live="assertive"[^>]*id="cf-character-name-error"/);
+  const cfAlerts = cfHtml.match(/role="alert"[^>]*aria-live="assertive"/g) ?? [];
+  assert.ok(cfAlerts.length >= 2, 'CharacterForgeModal must pre-mount both field error and buildError alert regions');
+  assert.match(cfHtml, /role="status"[^>]*aria-live="polite"/);
+
+  // 5. WorldExportModal: pre-mounted status & alert StatusRegions
+  const sampleWorld = WORLD_ARCHETYPES[0]!;
+  const sampleCompiled = compileWorldScene(sampleWorld);
+  const exportHtml = renderToStaticMarkup(
+    React.createElement(WorldExportModal, {
+      open: true,
+      onClose: () => {},
+      world: sampleWorld,
+      compiled: sampleCompiled,
+      latestShotPack: null,
+      onCaptureShotPack: () => null,
+      onSendShotPackToCloudGpu: () => {},
+      onExportGLB: async () => {},
+      onRecordVideo: async () => ({ byteLength: 0, durationSec: 4, mimeType: 'video/webm' }),
+    })
+  );
+  assert.match(exportHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(exportHtml, /role="alert"[^>]*aria-live="assertive"/);
+
+  // 6. AgentManualModal: pre-mounted clipboard copy live region + reference filter StatusRegion
+  const manualHtml = renderToStaticMarkup(
+    React.createElement(AgentManualModal, {
+      open: true,
+      sqliteStatus: null,
+      onClose: () => {},
+    })
+  );
+  assert.match(manualHtml, /data-testid="agent-manual-copy-status"/);
+  assert.match(manualHtml, /role="status"[^>]*aria-live="polite"[^>]*data-testid="agent-manual-copy-status"/);
+  const manualSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/AgentManualModal.tsx'),
+    'utf8'
+  );
+  assert.match(manualSrc, /<StatusRegion variant="status" collapseWhenEmpty>/);
+
+  // 7. FilmStudioWorkspace, JarvisSideSnapDock, and App.tsx source guardrails
+  const filmSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(filmSrc, /id="film-beat-lock-trigger"/);
+  assert.match(filmSrc, /id="film-beat-lock-action"/);
+  assert.match(filmSrc, /<FormField[\s\S]*?id="film-ent-name"/);
+  assert.match(filmSrc, /id="film-bounce-note"/);
+  assert.match(filmSrc, /entityNameValidation\.validateOnSubmit\(entityName\)/);
+
+  const jarvisSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/JarvisSideSnapDock.tsx'),
+    'utf8'
+  );
+  assert.match(jarvisSrc, /id="jarvis-new-rule-title"/);
+  assert.match(jarvisSrc, /id="jarvis-new-rule-text"/);
+  assert.match(jarvisSrc, /newRuleTextValidation\.validateOnSubmit\(newRuleText\)/);
+
+  const appSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appSrc,
+    /nbState\.activeRoute !== 'hub' && \(\s*<div[\s\S]*?<StatusRegion variant="alert" collapseWhenEmpty>[\s\S]*?sqliteSaveError[\s\S]*?<StatusRegion[\s\S]*?variant="status"[\s\S]*?collapseWhenEmpty/
+  );
 });
