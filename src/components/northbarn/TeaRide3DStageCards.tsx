@@ -30,6 +30,7 @@ import {
 } from '../../world/teaRide3DStageBaker';
 import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
 import { StatusRegion } from '../ui/StatusRegion';
+import { ControlVideoPreview } from '../ui/ControlVideoPreview';
 
 export interface TeaRide3DStageCardsProps {
   room: IsolatedStudioRoomState;
@@ -1317,16 +1318,13 @@ export function TeaRide3DStageCards({
                 </div>
 
                 {recordedVideo && (
-                  <div className="rounded-lg border border-[#34D399]/40 bg-[#070B10] p-2 flex items-center justify-between gap-3">
-                    <video
+                  <div className="rounded-lg border border-[#34D399]/40 bg-[#070B10] p-2 flex flex-wrap items-center justify-between gap-3">
+                    <ControlVideoPreview
                       src={recordedVideo.objectUrl}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      className="h-14 aspect-video rounded border border-[#252530] object-cover bg-black"
+                      label={`Beat ${scene.beatNumber} control video preview (${recordedVideo.filename})`}
+                      videoClassName="h-16 aspect-video rounded border border-[#252530] object-cover bg-black shrink-0"
                     />
-                    <div className="flex-1 min-w-0">
+                    <div className="flex-1 min-w-[160px]">
                       <div className="text-[10px] font-mono font-bold text-[#D1FAE5] truncate">
                         {recordedVideo.filename}
                       </div>

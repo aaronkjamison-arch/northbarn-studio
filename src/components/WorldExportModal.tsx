@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Camera, Cloud, Download, Film, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { StatusRegion } from './ui/StatusRegion';
+import { ControlVideoPreview } from './ui/ControlVideoPreview';
 import type { Wan22ShotPack } from '../world/cinemaStageStudio';
 import type { CompiledWorld } from '../world/terrainSolver';
 import { computeWorldTokenEconomy } from '../world/swgWire';
@@ -260,19 +261,19 @@ export function WorldExportModal({
 
               {(latestShotPack.controlVideoObjectUrl ||
                 latestShotPack.controlVideoDataUrl) && (
-                <div className="rounded-xl border border-emerald-300 bg-slate-950 p-2.5 flex items-center justify-between gap-3 text-slate-100">
-                  <video
+                <div className="rounded-xl border border-emerald-300 bg-slate-950 p-2.5 flex flex-wrap items-center justify-between gap-3 text-slate-100">
+                  <ControlVideoPreview
                     src={
-                      latestShotPack.controlVideoObjectUrl ??
-                      latestShotPack.controlVideoDataUrl
+                      (latestShotPack.controlVideoObjectUrl ??
+                        latestShotPack.controlVideoDataUrl)!
                     }
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    className="h-16 aspect-video rounded-lg border border-slate-700 object-cover bg-black shrink-0"
+                    label={`Control video preview (${
+                      latestShotPack.controlVideoFilename ??
+                      'depth_normal_control_video.webm'
+                    })`}
+                    videoClassName="h-16 aspect-video rounded-lg border border-slate-700 object-cover bg-black shrink-0"
                   />
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-[160px]">
                     <div className="text-[11px] font-mono-tabular font-semibold text-emerald-300 truncate">
                       control_video:{' '}
                       {latestShotPack.controlVideoFilename ??
@@ -293,7 +294,7 @@ export function WorldExportModal({
                       latestShotPack.controlVideoFilename ??
                       `${slug}_depth_normal_control_video.webm`
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     <Download className="w-3 h-3" />
                     <span>control_video</span>

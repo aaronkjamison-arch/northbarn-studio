@@ -13,6 +13,17 @@ import {
   Tabs,
 } from './Tabs';
 import { ToggleButton } from './ToggleButton';
+import { ControlVideoPreview } from './ControlVideoPreview';
+import {
+  MasterVideoPlayer,
+  buildStarterWebVttTemplate,
+  isSafeCaptionTrackUrl,
+} from './MasterVideoPlayer';
+import {
+  PREFERS_REDUCED_MOTION_QUERY,
+  getPrefersReducedMotionSnapshot,
+  subscribePrefersReducedMotion,
+} from '../../hooks/usePrefersReducedMotion';
 import { CompactPillButton } from './CompactPillButton';
 import { StatusRegion, isStatusRegionContentEmpty } from './StatusRegion';
 import {
@@ -44,7 +55,10 @@ import {
   focusMainLandmark,
   resolveMainLandmarkId,
 } from '../northbarn/StudioPageShell';
-import { UnifiedHubLanding } from '../northbarn/UnifiedHubLanding';
+import {
+  UnifiedHubLanding,
+  computeHitStopShake,
+} from '../northbarn/UnifiedHubLanding';
 import {
   clampFloatPosition,
   nudgeFloatPosition,
@@ -2673,5 +2687,261 @@ test('FormField and StatusRegion migrations cover SC 3.3.1, SC 3.3.2, and SC 4.1
   assert.match(
     appSrc,
     /nbState\.activeRoute !== 'hub' && \(\s*<div[\s\S]*?<StatusRegion variant="alert" collapseWhenEmpty>[\s\S]*?sqliteSaveError[\s\S]*?<StatusRegion[\s\S]*?variant="status"[\s\S]*?collapseWhenEmpty/
+  );
+});
+
+test('usePrefersReducedMotion helpers guard SSR and listen to live matchMedia changes', () => {
+  // SSR guard
+  assert.equal(getPrefersReducedMotionSnapshot(undefined), false);
+  assert.equal(getPrefersReducedMotionSnapshot({}), false);
+
+  // Modern addEventListener / removeEventListener
+  const listeners: Array<(event: MediaQueryListEvent) => void> = [];
+  let queried = '';
+  const modernWin = {
+    matchMedia(query: string) {
+      queried = query;
+      return {
+        matches: true,
+        addEventListener(_type: 'change', fn: (event: MediaQueryListEvent) => void) {
+          listeners.push(fn);
+        },
+        removeEventListener(_type: 'change', fn: (event: MediaQueryListEvent) => void) {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      };
+    },
+  };
+  assert.equal(getPrefersReducedMotionSnapshot(modernWin), true);
+  assert.equal(queried, PREFERS_REDUCED_MOTION_QUERY);
+
+  const observed: boolean[] = [];
+  const unsubscribe = subscribePrefersReducedMotion(
+    (matches) => observed.push(matches),
+    modernWin
+  );
+  assert.equal(listeners.length, 1);
+  listeners[0]!({ matches: false } as MediaQueryListEvent);
+  listeners[0]!({ matches: true } as MediaQueryListEvent);
+  assert.deepEqual(observed, [false, true]);
+  unsubscribe();
+  assert.equal(listeners.length, 0);
+
+  // Legacy addListener / removeListener fallback
+  const legacyListeners: Array<(event: MediaQueryListEvent) => void> = [];
+  const legacyWin = {
+    matchMedia() {
+      return {
+        matches: false,
+        addListener(fn: (event: MediaQueryListEvent) => void) {
+          legacyListeners.push(fn);
+        },
+        removeListener(fn: (event: MediaQueryListEvent) => void) {
+          const idx = legacyListeners.indexOf(fn);
+          if (idx >= 0) legacyListeners.splice(idx, 1);
+        },
+      };
+    },
+  };
+  const legacyObserved: boolean[] = [];
+  const legacyUnsub = subscribePrefersReducedMotion(
+    (matches) => legacyObserved.push(matches),
+    legacyWin
+  );
+  assert.equal(legacyListeners.length, 1);
+  legacyListeners[0]!({ matches: true } as MediaQueryListEvent);
+  assert.deepEqual(legacyObserved, [true]);
+  legacyUnsub();
+  assert.equal(legacyListeners.length, 0);
+});
+
+test('ControlVideoPreview respects reduced motion, exposes native controls + 44px ToggleButton, and replaces raw videos', () => {
+  const normalHtml = renderToStaticMarkup(
+    React.createElement(ControlVideoPreview, {
+      src: 'blob:demo-control',
+      label: 'Beat 1 control video',
+      reducedMotionOverride: false,
+    })
+  );
+  assert.match(normalHtml, /<video[^>]*controls/);
+  assert.match(normalHtml, /<video[^>]*autoPlay/i);
+  assert.match(normalHtml, /aria-pressed="false"/);
+  assert.match(normalHtml, /min-h-\[44px\]/);
+  assert.match(normalHtml, /min-w-\[44px\]/);
+  assert.match(normalHtml, /Pause preview/);
+  assert.doesNotMatch(normalHtml, /\boutline-none\b/);
+
+  const reducedHtml = renderToStaticMarkup(
+    React.createElement(ControlVideoPreview, {
+      src: 'blob:demo-control',
+      label: 'Beat 1 control video',
+      reducedMotionOverride: true,
+    })
+  );
+  assert.match(reducedHtml, /<video[^>]*controls/);
+  assert.doesNotMatch(reducedHtml, /<video[^>]*autoPlay/i);
+  assert.match(reducedHtml, /aria-pressed="true"/);
+  assert.match(reducedHtml, /Play preview/);
+
+  // WorldExportModal with a recorded control video renders ControlVideoPreview (controls + ToggleButton)
+  const sampleWorld = WORLD_ARCHETYPES[0]!;
+  const sampleCompiled = compileWorldScene(sampleWorld);
+  const exportWithVideoHtml = renderToStaticMarkup(
+    React.createElement(WorldExportModal, {
+      open: true,
+      onClose: () => {},
+      world: sampleWorld,
+      compiled: sampleCompiled,
+      latestShotPack: {
+        id: 'pack_starlight_1',
+        createdAtIso: '2026-01-01T00:00:00.000Z',
+        title: 'Starlight Clearing',
+        stageMode: 'indoor_room',
+        venueLabel: 'Recording Loft',
+        rigMode: 'orbit',
+        focalLengthMm: 35,
+        beatFxPreset: 'off',
+        bpm: 96,
+        activeCastCount: 1,
+        recommendedVaceStrength: 0.72,
+        enrichedPrompt: 'test',
+        startFrameDataUrl: 'data:image/png;base64,AA==',
+        midFrameDataUrl: 'data:image/png;base64,AA==',
+        endFrameDataUrl: 'data:image/png;base64,AA==',
+        aovDepthNormalDataUrl: 'data:image/png;base64,AA==',
+        controlVideoDataUrl: 'data:video/webm;base64,AA==',
+        controlVideoFilename: 'starlight_control.webm',
+        controlVideoFrameCount: 96,
+        controlVideoFps: 24,
+        manifestJson: '{}',
+      },
+      onCaptureShotPack: () => null,
+      onSendShotPackToCloudGpu: () => {},
+      onExportGLB: async () => {},
+      onRecordVideo: async () => ({
+        byteLength: 0,
+        durationSec: 4,
+        mimeType: 'video/webm',
+      }),
+    })
+  );
+  assert.match(exportWithVideoHtml, /<video[^>]*controls/);
+  assert.match(exportWithVideoHtml, /aria-pressed="(?:true|false)"/);
+  assert.match(exportWithVideoHtml, /Pause preview|Play preview/);
+
+  // Static guardrails: zero raw <video> elements left in TeaRide3DStageCards & WorldExportModal
+  for (const rel of [
+    'src/components/northbarn/TeaRide3DStageCards.tsx',
+    'src/components/WorldExportModal.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.match(src, /<ControlVideoPreview\b/, `${rel} must use ControlVideoPreview`);
+    assert.doesNotMatch(src, /<video\b/, `${rel} must not contain raw <video> tags`);
+  }
+});
+
+test('Stage Magic sandbox suppresses hit_stop_freeze shake under reduced motion and exposes Pause/Play ToggleButton', () => {
+  assert.equal(computeHitStopShake(false, 1.23, 0.8, false), 0);
+  assert.equal(computeHitStopShake(true, 1.23, 0.8, true), 0);
+  assert.notEqual(computeHitStopShake(true, 1.23, 0.8, false), 0);
+
+  const hubSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/UnifiedHubLanding.tsx'),
+    'utf8'
+  );
+  assert.match(hubSrc, /usePrefersReducedMotion\(\)/);
+  assert.match(hubSrc, /data-testid="stage-magic-pause-toggle"/);
+  assert.match(hubSrc, /Pause animation/);
+  assert.match(hubSrc, /Play animation/);
+  assert.match(hubSrc, /sandboxElapsedRef/);
+  assert.match(hubSrc, /computeHitStopShake\(/);
+});
+
+test('MasterVideoPlayer attaches native WebVTT track only when verified and renders honest No captions uploaded state otherwise', () => {
+  assert.equal(
+    isSafeCaptionTrackUrl('/api/film/prj_demo/master/master-captions.vtt'),
+    true
+  );
+  assert.equal(
+    isSafeCaptionTrackUrl('/api/film/prj_demo/master/master-16x9.vtt?v=2026-01-01T00:00:00Z'),
+    true
+  );
+  assert.equal(isSafeCaptionTrackUrl('https://evil.example/a.vtt'), false);
+  assert.equal(isSafeCaptionTrackUrl('/api/film/../secret/master/master-captions.vtt'), false);
+
+  // Without verified .vtt: omits <track>, shows honest No captions uploaded + upload control
+  const noCaptionsHtml = renderToStaticMarkup(
+    React.createElement(MasterVideoPlayer, {
+      src: '/api/film/prj_demo/master/master-16x9.mp4',
+      label: '16:9 Cinema Master',
+      aspect: '16:9',
+      captionUrl: null,
+      onUploadCaptions: () => {},
+      onDownloadStarterTemplate: () => {},
+    })
+  );
+  assert.match(noCaptionsHtml, /<video[^>]*controls/);
+  assert.doesNotMatch(noCaptionsHtml, /<track\b/);
+  assert.match(noCaptionsHtml, /No captions uploaded/);
+  assert.match(noCaptionsHtml, /Upload \.vtt Captions/);
+  assert.match(noCaptionsHtml, /Starter \.vtt Template/);
+  assert.match(noCaptionsHtml, /<input[^>]*type="file"[^>]*aria-label="Upload WebVTT captions \(\.vtt\) for 16:9 master"/);
+
+  // Unsafe caption URL is ignored (omits <track>)
+  const unsafeCaptionHtml = renderToStaticMarkup(
+    React.createElement(MasterVideoPlayer, {
+      src: '/api/film/prj_demo/master/master-16x9.mp4',
+      label: '16:9 Cinema Master',
+      aspect: '16:9',
+      captionUrl: 'https://evil.example/fake.vtt',
+    })
+  );
+  assert.doesNotMatch(unsafeCaptionHtml, /<track\b/);
+  assert.match(unsafeCaptionHtml, /No captions uploaded/);
+
+  // With verified .vtt: renders native <track kind="captions" ... default/>
+  const withCaptionsHtml = renderToStaticMarkup(
+    React.createElement(MasterVideoPlayer, {
+      src: '/api/film/prj_demo/master/master-16x9.mp4',
+      label: '16:9 Cinema Master',
+      aspect: '16:9',
+      captionUrl: '/api/film/prj_demo/master/master-captions.vtt?v=123',
+      captionFileName: 'master-captions.vtt',
+      onUploadCaptions: () => {},
+    })
+  );
+  assert.match(
+    withCaptionsHtml,
+    /<track[^>]*kind="captions"[^>]*src="\/api\/film\/prj_demo\/master\/master-captions\.vtt\?v=123"[^>]*srclang="en"[^>]*label="English captions"[^>]*default=""/i
+  );
+  assert.match(withCaptionsHtml, /CC Ready/);
+  assert.match(withCaptionsHtml, /Verify dialogue and music cues/);
+
+  // Starter WebVTT template derives from real filmScenes timestamps
+  const template = buildStarterWebVttTemplate([
+    { beatNumber: 1, title: 'Opening Mist', startSec: 0, endSec: 12.5 },
+    { beatNumber: 2, title: 'Lantern Bridge', startSec: 12.5, endSec: 27 },
+  ]);
+  assert.ok(template.startsWith('WEBVTT\n'));
+  assert.ok(template.includes('00:00:00.000 --> 00:00:12.500'));
+  assert.ok(template.includes('00:00:12.500 --> 00:00:27.000'));
+  assert.ok(template.includes('Beat 1: Opening Mist'));
+
+  // FilmStudioWorkspace static guardrail: all 4 stitched players use MasterVideoPlayer
+  const filmSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  const masterPlayerMatches = filmSrc.match(/<MasterVideoPlayer\b/g) ?? [];
+  assert.equal(
+    masterPlayerMatches.length,
+    4,
+    'FilmStudioWorkspace must use MasterVideoPlayer for all 4 stitched MP4 players'
+  );
+  assert.doesNotMatch(
+    filmSrc,
+    /<video\b/,
+    'FilmStudioWorkspace must not contain raw <video> elements'
   );
 });

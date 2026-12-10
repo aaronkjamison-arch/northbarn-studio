@@ -87,9 +87,12 @@ import {
   type StemEnvelopeMap,
 } from './src/hub/aiTimelineEditor';
 import {
+  CAPTION_ALLOWED_CONTENT_TYPES,
   FilmStitchError,
+  MAX_CAPTION_UPLOAD_BYTES,
   inspectStitchedMasters,
-  resolveStitchedMasterFilePath,
+  resolveStitchedMasterOrCaptionFilePath,
+  saveMasterCaptionVtt,
   stitchFilmMasterMp4,
 } from './src/hub/filmMasterStitcher';
 import { randomBytes } from 'node:crypto';
@@ -2843,23 +2846,116 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
     }
   });
 
+  const captionRawParser = express.raw({
+    type: [...CAPTION_ALLOWED_CONTENT_TYPES],
+    limit: MAX_CAPTION_UPLOAD_BYTES,
+  });
+
+  app.post(
+    '/api/film/:projectId/captions',
+    (req, res, next) => {
+      const rawContentType = req.headers['content-type'];
+      const mimeType =
+        typeof rawContentType === 'string'
+          ? rawContentType.split(';')[0]?.trim().toLowerCase() ?? ''
+          : '';
+      if (
+        !CAPTION_ALLOWED_CONTENT_TYPES.includes(
+          mimeType as (typeof CAPTION_ALLOWED_CONTENT_TYPES)[number]
+        )
+      ) {
+        res.status(415).json({
+          error:
+            'Unsupported Media Type. WebVTT caption uploads require Content-Type: text/vtt or text/plain.',
+        });
+        return;
+      }
+      captionRawParser(req, res, (err?: unknown) => {
+        if (err) {
+          const tooLarge =
+            typeof err === 'object' &&
+            err !== null &&
+            (err as { type?: string }).type === 'entity.too.large';
+          res.status(tooLarge ? 413 : 400).json({
+            error: tooLarge
+              ? `Uploaded WebVTT caption file is too large. Max is ${Math.round(MAX_CAPTION_UPLOAD_BYTES / 1024)} KiB.`
+              : 'Could not read the uploaded WebVTT caption body.',
+          });
+          return;
+        }
+        next();
+      });
+    },
+    async (req, res) => {
+      try {
+        if (!Buffer.isBuffer(req.body)) {
+          throw new FilmStitchError(
+            'WebVTT caption upload body is required.',
+            400
+          );
+        }
+        const rawAspect =
+          typeof req.query.aspect === 'string'
+            ? req.query.aspect.trim()
+            : undefined;
+        let aspect: 'shared' | '16:9' | '9:16' | undefined;
+        if (rawAspect === 'shared' || rawAspect === undefined || rawAspect === '') {
+          aspect = 'shared';
+        } else if (rawAspect === '16:9' || rawAspect === '9:16') {
+          aspect = rawAspect;
+        } else {
+          throw new FilmStitchError(
+            'Invalid caption aspect query parameter. Allowed: shared, 16:9, or 9:16.',
+            400
+          );
+        }
+        const rawFileName =
+          typeof req.query.fileName === 'string' && req.query.fileName.trim()
+            ? req.query.fileName.trim()
+            : undefined;
+
+        const caption = await saveMasterCaptionVtt({
+          dbPath: sqliteStore.dbPath,
+          projectId: req.params.projectId,
+          bytes: req.body,
+          fileName: rawFileName,
+          aspect,
+        });
+        const masters = await inspectStitchedMasters({
+          dbPath: sqliteStore.dbPath,
+          projectId: req.params.projectId,
+        });
+        res.json({ ok: true, caption, ...masters });
+      } catch (err: unknown) {
+        const status =
+          err instanceof FilmStitchError || err instanceof MediaValidationError
+            ? err.statusCode
+            : 500;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Failed to save WebVTT caption file.';
+        res.status(status).json({ error: msg });
+      }
+    }
+  );
+
   app.get('/api/film/:projectId/master/:fileName', async (req, res) => {
     try {
-      const resolved = await resolveStitchedMasterFilePath({
+      const resolved = await resolveStitchedMasterOrCaptionFilePath({
         dbPath: sqliteStore.dbPath,
         projectId: req.params.projectId,
         fileName: req.params.fileName,
       });
       if (!resolved) {
         res.status(404).json({
-          error: 'Stitched master video not found on disk.',
+          error: 'Stitched master asset not found on disk.',
         });
         return;
       }
 
       const totalSize = resolved.sizeBytes;
-      res.setHeader('Content-Type', 'video/mp4');
-      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Type', resolved.contentType);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (req.query.download === '1' || req.query.download === 'true') {
         res.setHeader(
@@ -2867,6 +2963,15 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
           `attachment; filename="${resolved.fileName}"`
         );
       }
+
+      if (resolved.kind === 'captions') {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Content-Length', String(totalSize));
+        res.sendFile(resolved.absPath);
+        return;
+      }
+
+      res.setHeader('Accept-Ranges', 'bytes');
 
       const rangeHeader = req.headers.range;
       if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
