@@ -1407,6 +1407,742 @@ export function parseEcsWire(
   return sanitizeEcsGenome(draft, fallbackName);
 }
 
+export const VALID_ECS_SPACE_TYPES: readonly EcsSpaceType[] = VALID_SPACE;
+export const VALID_ECS_CAMERA_RIGS: readonly EcsCameraRig[] = VALID_CAM;
+export const VALID_ECS_WIN_RULES: readonly EcsWinRule[] = VALID_WIN;
+export const VALID_ECS_SILHOUETTES: readonly EcsSilhouetteKind[] = VALID_SILHOUETTE;
+export const VALID_ECS_BODY_KINDS: readonly EcsBodyKind[] = VALID_BODY;
+export const VALID_ECS_CONTROLLERS: readonly EcsControllerKind[] = VALID_CTRL;
+export const VALID_ECS_AI_BRAINS: readonly EcsAiBrainKind[] = VALID_BRAIN;
+export const VALID_ECS_WEAPONS: readonly EcsWeaponKind[] = VALID_WEAPON;
+export const VALID_ECS_TEAM_TAGS: readonly EcsTeamTag[] = VALID_TEAM;
+export const VALID_ECS_SPAWN_PATTERNS: readonly EcsSpawnPattern[] = VALID_PATTERN;
+export const VALID_ECS_TRIGGER_KINDS: readonly EcsTriggerKind[] = VALID_TRIGGER;
+export const VALID_ECS_EFFECT_KINDS: readonly EcsEffectKind[] = VALID_EFFECT;
+
+export interface EcsWireValidationError {
+  line: number;
+  section: string;
+  field: string;
+  message: string;
+  received?: string;
+  allowedValues?: readonly string[];
+}
+
+export type EcsWireStrictParseResult =
+  | { ok: true; genome: EcsGameGenome; errors: [] }
+  | { ok: false; errors: EcsWireValidationError[] };
+
+interface IndexedEcsWireLine {
+  lineNumber: number;
+  text: string;
+}
+
+function splitIndexedEcsWireLines(raw: string): IndexedEcsWireLine[] {
+  const rawLines = raw.split(/\r?\n/);
+  let start = 0;
+  let end = rawLines.length - 1;
+  while (start <= end && rawLines[start].trim().length === 0) start++;
+  while (end >= start && rawLines[end].trim().length === 0) end--;
+  if (start > end) return [];
+
+  if (/^```[a-zA-Z0-9_-]*[ \t]*$/.test(rawLines[start].trim())) {
+    start++;
+  }
+  if (end >= start && /^[ \t]*```[ \t]*$/.test(rawLines[end].trim())) {
+    end--;
+  }
+
+  const out: IndexedEcsWireLine[] = [];
+  for (let i = start; i <= end; i++) {
+    const trimmed = rawLines[i].trim();
+    if (trimmed.length > 0) {
+      out.push({ lineNumber: i + 1, text: trimmed });
+    }
+  }
+  return out;
+}
+
+function parseStrictEcsBoolean(raw: string | undefined): boolean | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim().toLowerCase();
+  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
+  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
+  return null;
+}
+
+function isStrictEcsHexColor(raw: string | undefined): boolean {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim());
+}
+
+/**
+ * Strictly parses ECS-Wire v1 with fail-closed validation and line-level
+ * diagnostics. Never clones `ECS_GAME_CARTRIDGES[0]` on invalid or incomplete input.
+ */
+export function parseEcsWireStrict(
+  rawWire: string,
+  fallbackName = 'Synthesized ECS Game'
+): EcsWireStrictParseResult {
+  const errors: EcsWireValidationError[] = [];
+  if (typeof rawWire !== 'string' || rawWire.trim().length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'ECS-Wire input is empty.',
+    });
+    return { ok: false, errors };
+  }
+
+  const lines = splitIndexedEcsWireLines(rawWire);
+  if (lines.length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'ECS-Wire input contains no record lines.',
+    });
+    return { ok: false, errors };
+  }
+
+  const pushEnumError = <T extends string>(
+    line: number,
+    section: string,
+    field: string,
+    raw: string | undefined,
+    allowed: readonly T[]
+  ): T | null => {
+    const trimmed = (raw ?? '').trim();
+    if ((allowed as readonly string[]).includes(trimmed)) {
+      return trimmed as T;
+    }
+    errors.push({
+      line,
+      section,
+      field,
+      received: trimmed,
+      allowedValues: allowed,
+      message: `invalid value '${trimmed}'. Allowed: ${allowed.join(', ')}.`,
+    });
+    return null;
+  };
+
+  const pushNumberError = (
+    line: number,
+    section: string,
+    field: string,
+    raw: string | undefined,
+    min: number,
+    max: number
+  ): number | null => {
+    const parsed = parseStrictFiniteNumber(raw);
+    if (parsed === null) {
+      errors.push({
+        line,
+        section,
+        field,
+        received: (raw ?? '').trim(),
+        message: `expected finite number in [${min}, ${max}], got '${(raw ?? '').trim()}'.`,
+      });
+      return null;
+    }
+    if (parsed < min || parsed > max) {
+      errors.push({
+        line,
+        section,
+        field,
+        received: String(parsed),
+        message: `value ${parsed} out of range [${min}, ${max}].`,
+      });
+      return null;
+    }
+    return parsed;
+  };
+
+  const pushHexError = (
+    line: number,
+    section: string,
+    field: string,
+    raw: string | undefined
+  ): string | null => {
+    const trimmed = (raw ?? '').trim();
+    if (isStrictEcsHexColor(trimmed)) return trimmed;
+    errors.push({
+      line,
+      section,
+      field,
+      received: trimmed,
+      message: `invalid hex color '${trimmed}'. Expected #RRGGBB.`,
+    });
+    return null;
+  };
+
+  let name = fallbackName.trim().slice(0, 44) || 'Synthesized ECS Game';
+  let genre = 'Universal 3D ECS Game';
+  let pitch = 'Custom universal 3D ECS game world.';
+  let controlsHint = 'WASD Move · Space Primary Action · Shift Boost/Dash · P Pause';
+
+  let world: EcsWorldConfig | null = null;
+  let seenW = false;
+  let seenA = false;
+  let lastALine = 0;
+  let seenS = false;
+  let seenG = false;
+
+  const archetypes: EcsArchetype[] = [];
+  const rawSpawners: { line: number; directive: EcsSpawnDirective }[] = [];
+  const rules: EcsBehaviorRule[] = [];
+  const rawToCanonicalId = new Map<string, string>();
+
+  for (const { lineNumber, text: line } of lines) {
+    if (line.startsWith('#')) {
+      const [rawName, rawGenre, rawPitch, rawControls] = line.slice(1).split('|');
+      if (rawName?.trim()) name = unescapeWireField(rawName.trim()).slice(0, 44);
+      if (rawGenre?.trim()) genre = unescapeWireField(rawGenre.trim()).slice(0, 34);
+      if (rawPitch?.trim()) pitch = unescapeWireField(rawPitch.trim()).slice(0, 220);
+      if (rawControls?.trim()) {
+        controlsHint = unescapeWireField(rawControls.trim()).slice(0, 120);
+      }
+    } else if (line.startsWith('W:')) {
+      seenW = true;
+      const f = line.slice(2).split('|');
+      if (f.length < 8) {
+        errors.push({
+          line: lineNumber,
+          section: 'W',
+          field: 'columns',
+          message: `expected 8 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const spaceType = pushEnumError(lineNumber, 'W', 'spaceType', f[0], VALID_ECS_SPACE_TYPES);
+      const gravity = pushNumberError(lineNumber, 'W', 'gravity', f[1], 0, 26);
+
+      const boundsParts = f[2].split(',');
+      if (boundsParts.length !== 3) {
+        errors.push({
+          line: lineNumber,
+          section: 'W',
+          field: 'bounds',
+          received: f[2],
+          message: `expected 3 comma-separated bounds (boundX,boundY,boundZ), got ${boundsParts.length}.`,
+        });
+      }
+      const boundX =
+        boundsParts.length === 3
+          ? pushNumberError(lineNumber, 'W', 'boundX', boundsParts[0], 18, 120)
+          : null;
+      const boundY =
+        boundsParts.length === 3
+          ? pushNumberError(lineNumber, 'W', 'boundY', boundsParts[1], 12, 70)
+          : null;
+      const boundZ =
+        boundsParts.length === 3
+          ? pushNumberError(lineNumber, 'W', 'boundZ', boundsParts[2], 18, 140)
+          : null;
+
+      const cameraRig = pushEnumError(lineNumber, 'W', 'cameraRig', f[3], VALID_ECS_CAMERA_RIGS);
+      const winRule = pushEnumError(lineNumber, 'W', 'winRule', f[4], VALID_ECS_WIN_RULES);
+      const winTarget = pushNumberError(lineNumber, 'W', 'winTarget', f[5], 1, 5000);
+      const timeLimitSec = pushNumberError(lineNumber, 'W', 'timeLimitSec', f[6], 40, 240);
+
+      const colorParts = f[7].split(',');
+      if (colorParts.length !== 3) {
+        errors.push({
+          line: lineNumber,
+          section: 'W',
+          field: 'colors',
+          received: f[7],
+          message: `expected 3 comma-separated hex colors (sky,ground,accent), got ${colorParts.length}.`,
+        });
+      }
+      const skyColor =
+        colorParts.length === 3
+          ? pushHexError(lineNumber, 'W', 'skyColor', colorParts[0])
+          : null;
+      const groundColor =
+        colorParts.length === 3
+          ? pushHexError(lineNumber, 'W', 'groundColor', colorParts[1])
+          : null;
+      const accentColor =
+        colorParts.length === 3
+          ? pushHexError(lineNumber, 'W', 'accentColor', colorParts[2])
+          : null;
+
+      if (
+        spaceType !== null &&
+        gravity !== null &&
+        boundX !== null &&
+        boundY !== null &&
+        boundZ !== null &&
+        cameraRig !== null &&
+        winRule !== null &&
+        winTarget !== null &&
+        timeLimitSec !== null &&
+        skyColor !== null &&
+        groundColor !== null &&
+        accentColor !== null
+      ) {
+        world = {
+          spaceType,
+          gravity,
+          boundX,
+          boundY,
+          boundZ,
+          cameraRig,
+          winRule,
+          winTarget: Math.round(winTarget),
+          timeLimitSec: Math.round(timeLimitSec),
+          skyColor,
+          groundColor,
+          accentColor,
+        };
+      }
+    } else if (line.startsWith('A:')) {
+      seenA = true;
+      lastALine = lineNumber;
+      const f = line.slice(2).split('|');
+      if (f.length < 11) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'columns',
+          message: `expected 11 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const rawId = unescapeWireField(f[0].trim());
+      const canonicalId = normalizeArchetypeId(rawId);
+      if (!canonicalId) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'id',
+          received: rawId,
+          message: 'archetype id must contain alphanumeric or underscore characters.',
+        });
+      }
+      const archName = unescapeWireField(f[1].trim()).slice(0, 28);
+      if (!archName) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'name',
+          message: 'archetype name must not be empty.',
+        });
+      }
+      const team = pushEnumError(lineNumber, 'A', 'team', f[2], VALID_ECS_TEAM_TAGS);
+      const silhouette = pushEnumError(lineNumber, 'A', 'silhouette', f[3], VALID_ECS_SILHOUETTES);
+      const body = pushEnumError(lineNumber, 'A', 'body', f[4], VALID_ECS_BODY_KINDS);
+
+      const physParts = f[5].split(',');
+      if (physParts.length !== 6) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'physics',
+          received: f[5],
+          message: `expected 6 comma-separated physics fields (radius,height,mass,drag,restitution,useGravity), got ${physParts.length}.`,
+        });
+      }
+      const radius =
+        physParts.length === 6
+          ? pushNumberError(lineNumber, 'A', 'radius', physParts[0], 0.25, 8.0)
+          : null;
+      const height =
+        physParts.length === 6
+          ? pushNumberError(lineNumber, 'A', 'height', physParts[1], 0.25, 8.0)
+          : null;
+      const mass =
+        physParts.length === 6
+          ? pushNumberError(lineNumber, 'A', 'mass', physParts[2], 0.1, 15.0)
+          : null;
+      const drag =
+        physParts.length === 6
+          ? pushNumberError(lineNumber, 'A', 'drag', physParts[3], 0, 8.0)
+          : null;
+      const restitution =
+        physParts.length === 6
+          ? pushNumberError(lineNumber, 'A', 'restitution', physParts[4], 0, 1.2)
+          : null;
+      const useGravity =
+        physParts.length === 6 ? parseStrictEcsBoolean(physParts[5]) : null;
+      if (physParts.length === 6 && useGravity === null) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'useGravity',
+          received: (physParts[5] ?? '').trim(),
+          allowedValues: ['0', '1', 'true', 'false'],
+          message: `invalid boolean '${(physParts[5] ?? '').trim()}'. Allowed: 0, 1, true, false.`,
+        });
+      }
+
+      const ctrlParts = f[6].split(',');
+      if (ctrlParts.length !== 3) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'control',
+          received: f[6],
+          message: `expected 3 comma-separated control fields (controller,speed,jumpOrBoost), got ${ctrlParts.length}.`,
+        });
+      }
+      const controller =
+        ctrlParts.length === 3
+          ? pushEnumError(lineNumber, 'A', 'controller', ctrlParts[0], VALID_ECS_CONTROLLERS)
+          : null;
+      const speed =
+        ctrlParts.length === 3
+          ? pushNumberError(lineNumber, 'A', 'speed', ctrlParts[1], 0, 75)
+          : null;
+      const jumpOrBoost =
+        ctrlParts.length === 3
+          ? pushNumberError(lineNumber, 'A', 'jumpOrBoost', ctrlParts[2], 0, 26)
+          : null;
+
+      const aiBrain = pushEnumError(lineNumber, 'A', 'aiBrain', f[7], VALID_ECS_AI_BRAINS);
+
+      const weaponParts = f[8].split(',');
+      if (weaponParts.length !== 3) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'weapon',
+          received: f[8],
+          message: `expected 3 comma-separated weapon fields (weapon,projectileId,fireCooldown), got ${weaponParts.length}.`,
+        });
+      }
+      const weapon =
+        weaponParts.length === 3
+          ? pushEnumError(lineNumber, 'A', 'weapon', weaponParts[0], VALID_ECS_WEAPONS)
+          : null;
+      const projectileId =
+        weaponParts.length === 3
+          ? unescapeWireField(weaponParts[1].trim()) || 'none'
+          : 'none';
+      const fireCooldown =
+        weaponParts.length === 3
+          ? pushNumberError(lineNumber, 'A', 'fireCooldown', weaponParts[2], 0.1, 4.0)
+          : null;
+
+      const hp = pushNumberError(lineNumber, 'A', 'hp', f[9], 1, 999);
+
+      const colorParts = f[10].split(',');
+      if (colorParts.length !== 2) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'colors',
+          received: f[10],
+          message: `expected 2 comma-separated hex colors (primary,accent), got ${colorParts.length}.`,
+        });
+      }
+      const primaryColor =
+        colorParts.length === 2
+          ? pushHexError(lineNumber, 'A', 'primaryColor', colorParts[0])
+          : null;
+      const accentColor =
+        colorParts.length === 2
+          ? pushHexError(lineNumber, 'A', 'accentColor', colorParts[1])
+          : null;
+
+      if (
+        canonicalId &&
+        archName &&
+        team !== null &&
+        silhouette !== null &&
+        body !== null &&
+        radius !== null &&
+        height !== null &&
+        mass !== null &&
+        drag !== null &&
+        restitution !== null &&
+        useGravity !== null &&
+        controller !== null &&
+        speed !== null &&
+        jumpOrBoost !== null &&
+        aiBrain !== null &&
+        weapon !== null &&
+        fireCooldown !== null &&
+        hp !== null &&
+        primaryColor !== null &&
+        accentColor !== null &&
+        archetypes.length < 12
+      ) {
+        if (!rawToCanonicalId.has(rawId)) {
+          rawToCanonicalId.set(rawId, canonicalId);
+        }
+        archetypes.push({
+          id: canonicalId,
+          name: archName,
+          team,
+          silhouette,
+          body,
+          radius,
+          height,
+          mass,
+          drag,
+          restitution,
+          useGravity,
+          controller,
+          speed,
+          jumpOrBoost,
+          aiBrain,
+          weapon,
+          projectileId,
+          fireCooldown,
+          hp: Math.round(hp),
+          primaryColor,
+          accentColor,
+        });
+      }
+    } else if (line.startsWith('S:')) {
+      seenS = true;
+      const f = line.slice(2).split('|');
+      if (f.length < 7) {
+        errors.push({
+          line: lineNumber,
+          section: 'S',
+          field: 'columns',
+          message: `expected 7 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const id = unescapeWireField(f[0].trim()).slice(0, 20);
+      if (!id) {
+        errors.push({
+          line: lineNumber,
+          section: 'S',
+          field: 'id',
+          message: 'spawner id must not be empty.',
+        });
+      }
+      const archetypeId = unescapeWireField(f[1].trim());
+      if (!archetypeId) {
+        errors.push({
+          line: lineNumber,
+          section: 'S',
+          field: 'archetypeId',
+          message: 'spawner archetypeId must not be empty.',
+        });
+      }
+      const pattern = pushEnumError(lineNumber, 'S', 'pattern', f[2], VALID_ECS_SPAWN_PATTERNS);
+      const count = pushNumberError(lineNumber, 'S', 'count', f[3], 1, 28);
+      const spreadRadius = pushNumberError(lineNumber, 'S', 'spreadRadius', f[4], 0, 110);
+      const baseY = pushNumberError(lineNumber, 'S', 'baseY', f[5], -10, 32);
+      const respawnSec = pushNumberError(lineNumber, 'S', 'respawnSec', f[6], 0, 30);
+
+      if (
+        id &&
+        archetypeId &&
+        pattern !== null &&
+        count !== null &&
+        spreadRadius !== null &&
+        baseY !== null &&
+        respawnSec !== null &&
+        rawSpawners.length < 12
+      ) {
+        rawSpawners.push({
+          line: lineNumber,
+          directive: {
+            id,
+            archetypeId,
+            pattern,
+            count: Math.round(count),
+            spreadRadius,
+            baseY,
+            respawnSec,
+          },
+        });
+      }
+    } else if (line.startsWith('G:')) {
+      seenG = true;
+      const f = line.slice(2).split('|');
+      if (f.length < 7) {
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'columns',
+          message: `expected at least 7 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const id = unescapeWireField(f[0].trim()).slice(0, 16);
+      if (!id) {
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'id',
+          message: 'rule id must not be empty.',
+        });
+      }
+      const trigger = pushEnumError(lineNumber, 'G', 'trigger', f[1], VALID_ECS_TRIGGER_KINDS);
+      const subjectTag = unescapeWireField(f[2].trim()).slice(0, 24);
+      if (!subjectTag) {
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'subjectTag',
+          message: 'rule subjectTag must not be empty.',
+        });
+      }
+      const targetTag = unescapeWireField(f[3].trim()).slice(0, 24);
+      if (!targetTag) {
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'targetTag',
+          message: 'rule targetTag must not be empty.',
+        });
+      }
+      const effect = pushEnumError(lineNumber, 'G', 'effect', f[4], VALID_ECS_EFFECT_KINDS);
+      const amount = pushNumberError(lineNumber, 'G', 'amount', f[5], 0, 2000);
+      const spawnArchetypeId = unescapeWireField(f[6].trim()) || 'none';
+      let enabled = true;
+      if (f[7] !== undefined && f[7].trim().length > 0) {
+        const parsedEnabled = parseStrictEcsBoolean(f[7]);
+        if (parsedEnabled === null) {
+          errors.push({
+            line: lineNumber,
+            section: 'G',
+            field: 'enabled',
+            received: f[7].trim(),
+            allowedValues: ['0', '1', 'true', 'false'],
+            message: `invalid boolean '${f[7].trim()}'. Allowed: 0, 1, true, false.`,
+          });
+        } else {
+          enabled = parsedEnabled;
+        }
+      }
+
+      if (
+        id &&
+        trigger !== null &&
+        subjectTag &&
+        targetTag &&
+        effect !== null &&
+        amount !== null &&
+        rules.length < 14
+      ) {
+        rules.push({
+          id,
+          enabled,
+          trigger,
+          subjectTag,
+          targetTag,
+          effect,
+          amount,
+          spawnArchetypeId,
+        });
+      }
+    } else {
+      errors.push({
+        line: lineNumber,
+        section: 'record',
+        field: 'prefix',
+        received: line.slice(0, 12),
+        allowedValues: ['#', 'W:', 'A:', 'S:', 'G:'],
+        message: `unrecognized ECS-Wire record '${line.slice(0, 16)}'. Expected #, W:, A:, S:, or G:.`,
+      });
+    }
+  }
+
+  if (!seenW) {
+    errors.push({
+      line: 0,
+      section: 'W',
+      field: 'section',
+      message: "missing required 'W:' world configuration section.",
+    });
+  }
+  if (!seenA) {
+    errors.push({
+      line: 0,
+      section: 'A',
+      field: 'section',
+      message: "missing required 'A:' archetype section (must include a 'player' archetype).",
+    });
+  } else if (!archetypes.some((a) => a.team === 'player')) {
+    errors.push({
+      line: lastALine,
+      section: 'A',
+      field: 'team',
+      message: "missing required 'player' archetype.",
+    });
+  }
+  if (!seenS) {
+    errors.push({
+      line: 0,
+      section: 'S',
+      field: 'section',
+      message: "missing required 'S:' spawner section.",
+    });
+  }
+  if (!seenG) {
+    errors.push({
+      line: 0,
+      section: 'G',
+      field: 'section',
+      message: "missing required 'G:' behavior rule section.",
+    });
+  }
+
+  const archIds = new Set(archetypes.map((a) => a.id));
+  const resolveArchId = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === 'none') return null;
+    const mapped = rawToCanonicalId.get(trimmed) ?? normalizeArchetypeId(trimmed);
+    return mapped && archIds.has(mapped) ? mapped : null;
+  };
+
+  const spawners: EcsSpawnDirective[] = [];
+  for (const entry of rawSpawners) {
+    const resolved = resolveArchId(entry.directive.archetypeId);
+    if (!resolved) {
+      errors.push({
+        line: entry.line,
+        section: 'S',
+        field: 'archetypeId',
+        received: entry.directive.archetypeId,
+        allowedValues: archetypes.map((a) => a.id),
+        message: `unknown archetypeId '${entry.directive.archetypeId}'.`,
+      });
+      continue;
+    }
+    spawners.push({ ...entry.directive, archetypeId: resolved });
+  }
+
+  if (errors.length > 0 || !world || archetypes.length === 0 || spawners.length === 0) {
+    return { ok: false, errors };
+  }
+
+  const resolvedArchetypes = archetypes.map((a) => ({
+    ...a,
+    projectileId: resolveArchId(a.projectileId) ?? 'none',
+  }));
+  const resolvedRules = rules.map((r) => ({
+    ...r,
+    subjectTag: rawToCanonicalId.get(r.subjectTag) ?? r.subjectTag,
+    targetTag: rawToCanonicalId.get(r.targetTag) ?? r.targetTag,
+    spawnArchetypeId: resolveArchId(r.spawnArchetypeId) ?? 'none',
+  }));
+
+  const genome: EcsGameGenome = {
+    id: `ecs_${world.spaceType}_${Date.now().toString(36)}`,
+    name,
+    genre,
+    pitch,
+    controlsHint,
+    world,
+    archetypes: resolvedArchetypes,
+    spawners,
+    rules: resolvedRules,
+  };
+
+  return { ok: true, genome, errors: [] };
+}
+
 export function computeEcsTokenEconomy(genome: EcsGameGenome): EcsTokenEconomy {
   const wire = encodeEcsWire(genome);
   const wireChars = wire.length;

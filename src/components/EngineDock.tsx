@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import { ToggleButton } from './ui/ToggleButton';
 import { StatusRegion } from './ui/StatusRegion';
@@ -8,11 +8,12 @@ import {
   ECS_GAME_CARTRIDGES,
   computeEcsTokenEconomy,
   encodeEcsWire,
-  parseEcsWire,
+  parseEcsWireStrict,
   type EcsCameraRig,
   type EcsEffectKind,
   type EcsGameGenome,
   type EcsTriggerKind,
+  type EcsWireValidationError,
 } from '../ecs-engine/ecsWire';
 import type {
   AiTrainingResult,
@@ -24,9 +25,10 @@ import {
   GAME_TEMPLATES,
   computeGameTokenEconomy,
   encodeSpgWire,
-  parseSpgWire,
+  parseSpgWireStrict,
   type ArenaPropKind,
   type PhysicsGameGenome,
+  type SpgWireValidationError,
 } from '../physics-engine/spgWire';
 import {
   AGE_COACHING_TIERS,
@@ -270,6 +272,8 @@ export function EngineDock({
   const [showBusJson, setShowBusJson] = useState(false);
   const [busCopied, setBusCopied] = useState(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
+  const [ecsCompileErrors, setEcsCompileErrors] = useState<EcsWireValidationError[]>([]);
+  const [spgCompileErrors, setSpgCompileErrors] = useState<SpgWireValidationError[]>([]);
 
   const handleVerifiedCopy = async (
     text: string,
@@ -317,10 +321,12 @@ export function EngineDock({
 
   useEffect(() => {
     setWireDraft(encodedWire);
+    setSpgCompileErrors([]);
   }, [encodedWire]);
 
   useEffect(() => {
     setEcsWireDraft(encodedEcs);
+    setEcsCompileErrors([]);
   }, [encodedEcs]);
 
   const handleSpawnProp = (kind: ArenaPropKind) => {
@@ -1008,11 +1014,18 @@ export function EngineDock({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              onReplaceEcsGenome(
-                                parseEcsWire(ecsWireDraft, ecsGenome.name)
-                              )
-                            }
+                            onClick={() => {
+                              const parsed = parseEcsWireStrict(
+                                ecsWireDraft,
+                                ecsGenome.name
+                              );
+                              if (!parsed.ok) {
+                                setEcsCompileErrors(parsed.errors);
+                                return;
+                              }
+                              setEcsCompileErrors([]);
+                              onReplaceEcsGenome(parsed.genome);
+                            }}
                             className="px-3 py-1 rounded-md bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 cursor-pointer"
                           >
                             Compile ECS-Wire
@@ -1024,15 +1037,56 @@ export function EngineDock({
                         onChange={(e) => setEcsWireDraft(e.target.value)}
                         rows={4}
                         aria-label="ECS-Wire source code"
-                        className="w-full rounded-lg bg-slate-950 border border-border-control p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                        aria-invalid={ecsCompileErrors.length > 0}
+                        className={`w-full rounded-lg bg-slate-950 border p-2 font-mono-tabular text-[11px] text-sky-200 ${
+                          ecsCompileErrors.length > 0
+                            ? 'border-rose-500/60 focus:border-rose-400 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-2 focus-visible:outline-rose-400'
+                            : 'border-border-control focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                        }`}
                       />
                     </div>
                   )}
 
                   <StatusRegion
                     variant="alert"
-                    className={!ecsSynthError ? '!m-0' : undefined}
+                    className={
+                      !ecsSynthError && ecsCompileErrors.length === 0
+                        ? '!m-0'
+                        : undefined
+                    }
                   >
+                    {ecsCompileErrors.length > 0 && (
+                      <div
+                        data-testid="ecs-wire-validation-errors"
+                        className="bg-rose-950/40 border border-rose-500/30 rounded-lg p-3 flex flex-col gap-2"
+                      >
+                        <div className="flex items-center gap-2 text-rose-300 text-xs font-semibold">
+                          <AlertTriangle
+                            className="w-4 h-4 text-rose-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            Compile blocked: {ecsCompileErrors.length} validation{' '}
+                            {ecsCompileErrors.length === 1 ? 'error' : 'errors'}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-1.5 text-[11px] font-mono-tabular text-rose-200/90 leading-snug">
+                          {ecsCompileErrors.map((err, idx) => (
+                            <div
+                              key={`${err.line}-${err.section}-${err.field}-${idx}`}
+                              className="bg-rose-950/50 border border-rose-500/20 rounded px-2 py-1.5"
+                            >
+                              {err.line > 0
+                                ? `Line ${err.line} (${err.section}: ${err.field}): ${err.message}`
+                                : `(${err.section}: ${err.field}): ${err.message}`}
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          Active game {ecsGenome.name} was not changed.
+                        </p>
+                      </div>
+                    )}
                     {ecsSynthError && (
                       <p className="text-xs text-rose-400">{ecsSynthError}</p>
                     )}
@@ -1160,9 +1214,18 @@ export function EngineDock({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              onReplaceGenome(parseSpgWire(wireDraft, genome.name))
-                            }
+                            onClick={() => {
+                              const parsed = parseSpgWireStrict(
+                                wireDraft,
+                                genome.name
+                              );
+                              if (!parsed.ok) {
+                                setSpgCompileErrors(parsed.errors);
+                                return;
+                              }
+                              setSpgCompileErrors([]);
+                              onReplaceGenome(parsed.genome);
+                            }}
                             className="px-3 py-1 rounded-md bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 cursor-pointer"
                           >
                             Compile SPG-Wire
@@ -1174,15 +1237,56 @@ export function EngineDock({
                         onChange={(e) => setWireDraft(e.target.value)}
                         rows={3}
                         aria-label="SPG-Wire source code"
-                        className="w-full rounded-lg bg-slate-950 border border-border-control p-2 font-mono-tabular text-[11px] text-sky-200 focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
+                        aria-invalid={spgCompileErrors.length > 0}
+                        className={`w-full rounded-lg bg-slate-950 border p-2 font-mono-tabular text-[11px] text-sky-200 ${
+                          spgCompileErrors.length > 0
+                            ? 'border-rose-500/60 focus:border-rose-400 focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-2 focus-visible:outline-rose-400'
+                            : 'border-border-control focus:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400'
+                        }`}
                       />
                     </div>
                   )}
 
                   <StatusRegion
                     variant="alert"
-                    className={!synthError ? '!m-0' : undefined}
+                    className={
+                      !synthError && spgCompileErrors.length === 0
+                        ? '!m-0'
+                        : undefined
+                    }
                   >
+                    {spgCompileErrors.length > 0 && (
+                      <div
+                        data-testid="spg-wire-validation-errors"
+                        className="bg-rose-950/40 border border-rose-500/30 rounded-lg p-3 flex flex-col gap-2"
+                      >
+                        <div className="flex items-center gap-2 text-rose-300 text-xs font-semibold">
+                          <AlertTriangle
+                            className="w-4 h-4 text-rose-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            Compile blocked: {spgCompileErrors.length} validation{' '}
+                            {spgCompileErrors.length === 1 ? 'error' : 'errors'}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-1.5 text-[11px] font-mono-tabular text-rose-200/90 leading-snug">
+                          {spgCompileErrors.map((err, idx) => (
+                            <div
+                              key={`${err.line}-${err.section}-${err.field}-${idx}`}
+                              className="bg-rose-950/50 border border-rose-500/20 rounded px-2 py-1.5"
+                            >
+                              {err.line > 0
+                                ? `Line ${err.line} (${err.section}: ${err.field}): ${err.message}`
+                                : `(${err.section}: ${err.field}): ${err.message}`}
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          Active game {genome.name} was not changed.
+                        </p>
+                      </div>
+                    )}
                     {synthError && (
                       <p className="text-xs text-rose-400">{synthError}</p>
                     )}

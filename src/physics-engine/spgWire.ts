@@ -962,6 +962,616 @@ export function parseSpgWire(
   return sanitizeGameGenome(base, fallbackName);
 }
 
+export const VALID_ARENA_SHAPES: readonly ArenaShape[] = [
+  'stadium_rink',
+  'walled_court',
+  'floating_platform',
+  'open_circuit',
+] as const;
+
+export const VALID_SURFACE_MATERIALS: readonly SurfaceMaterial[] = [
+  'ice',
+  'turf',
+  'asphalt',
+  'lunar_regolith',
+  'neon_grid',
+] as const;
+
+export const VALID_GAME_RULE_MODES: readonly GameRuleMode[] = [
+  'goals',
+  'knockout',
+  'collect',
+  'checkpoints',
+] as const;
+
+export const VALID_ACTOR_CHASSIS: readonly ActorChassis[] = [
+  'skater',
+  'rover',
+  'hovercraft',
+  'mech_striker',
+] as const;
+
+export const VALID_BALL_KINDS: readonly BallKind[] = [
+  'puck',
+  'ball',
+  'orb',
+  'none',
+] as const;
+
+export const VALID_ARENA_PROP_KINDS: readonly ArenaPropKind[] = [
+  'bumper',
+  'ramp',
+  'crate',
+  'spinner',
+  'boost_pad',
+] as const;
+
+export const VALID_TACTICAL_POLICIES: readonly TacticalPolicyId[] = [
+  'balanced_122',
+  'aggressive_press',
+  'defensive_counter',
+  'chaos_brawl',
+] as const;
+
+export interface SpgWireValidationError {
+  line: number;
+  section: string;
+  field: string;
+  message: string;
+  received?: string;
+  allowedValues?: readonly string[];
+}
+
+export type SpgWireStrictParseResult =
+  | { ok: true; genome: PhysicsGameGenome; errors: [] }
+  | { ok: false; errors: SpgWireValidationError[] };
+
+interface IndexedWireLine {
+  lineNumber: number;
+  text: string;
+}
+
+function splitIndexedWireLines(raw: string): IndexedWireLine[] {
+  const rawLines = raw.split(/\r?\n/);
+  let start = 0;
+  let end = rawLines.length - 1;
+  while (start <= end && rawLines[start].trim().length === 0) start++;
+  while (end >= start && rawLines[end].trim().length === 0) end--;
+  if (start > end) return [];
+
+  if (/^```[a-zA-Z0-9_-]*[ \t]*$/.test(rawLines[start].trim())) {
+    start++;
+  }
+  if (end >= start && /^[ \t]*```[ \t]*$/.test(rawLines[end].trim())) {
+    end--;
+  }
+
+  const out: IndexedWireLine[] = [];
+  for (let i = start; i <= end; i++) {
+    const trimmed = rawLines[i].trim();
+    if (trimmed.length > 0) {
+      out.push({ lineNumber: i + 1, text: trimmed });
+    }
+  }
+  return out;
+}
+
+function parseStrictWireBoolean(raw: string | undefined): boolean | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim().toLowerCase();
+  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
+  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
+  return null;
+}
+
+function isStrictHexColor(raw: string | undefined): boolean {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim());
+}
+
+/**
+ * Strictly parses SPG-Wire v2 with fail-closed validation and line-level
+ * diagnostics. Never clones `GAME_TEMPLATES[0]` on invalid or incomplete input.
+ */
+export function parseSpgWireStrict(
+  rawWire: string,
+  fallbackName = 'Synthesized Physics Game'
+): SpgWireStrictParseResult {
+  const errors: SpgWireValidationError[] = [];
+  if (typeof rawWire !== 'string' || rawWire.trim().length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'SPG-Wire input is empty.',
+    });
+    return { ok: false, errors };
+  }
+
+  const lines = splitIndexedWireLines(rawWire);
+  if (lines.length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'SPG-Wire input contains no record lines.',
+    });
+    return { ok: false, errors };
+  }
+
+  const pushEnumError = <T extends string>(
+    line: number,
+    section: string,
+    field: string,
+    raw: string | undefined,
+    allowed: readonly T[]
+  ): T | null => {
+    const trimmed = (raw ?? '').trim();
+    if ((allowed as readonly string[]).includes(trimmed)) {
+      return trimmed as T;
+    }
+    errors.push({
+      line,
+      section,
+      field,
+      received: trimmed,
+      allowedValues: allowed,
+      message: `invalid value '${trimmed}'. Allowed: ${allowed.join(', ')}.`,
+    });
+    return null;
+  };
+
+  const pushNumberError = (
+    line: number,
+    section: string,
+    field: string,
+    raw: string | undefined,
+    min: number,
+    max: number
+  ): number | null => {
+    const parsed = parseStrictFiniteNumber(raw);
+    if (parsed === null) {
+      errors.push({
+        line,
+        section,
+        field,
+        received: (raw ?? '').trim(),
+        message: `expected finite number in [${min}, ${max}], got '${(raw ?? '').trim()}'.`,
+      });
+      return null;
+    }
+    if (parsed < min || parsed > max) {
+      errors.push({
+        line,
+        section,
+        field,
+        received: String(parsed),
+        message: `value ${parsed} out of range [${min}, ${max}].`,
+      });
+      return null;
+    }
+    return parsed;
+  };
+
+  const pushHexError = (
+    line: number,
+    section: string,
+    field: string,
+    raw: string | undefined
+  ): string | null => {
+    const trimmed = (raw ?? '').trim();
+    if (isStrictHexColor(trimmed)) return trimmed;
+    errors.push({
+      line,
+      section,
+      field,
+      received: trimmed,
+      message: `invalid hex color '${trimmed}'. Expected #RRGGBB.`,
+    });
+    return null;
+  };
+
+  let name = fallbackName.trim().slice(0, 44) || 'Synthesized Physics Game';
+  let genre = 'Physics Game';
+  let pitch = 'Custom physics game arena.';
+
+  let arena: ArenaConfig | null = null;
+  let physics: PhysicsWorldParams | null = null;
+  let actor: ActorPhysicsParams | null = null;
+  let ball: BallPhysicsParams | null = null;
+  let rules: GameRulesConfig | null = null;
+  let homeTeam: TeamPalette | null = null;
+  let awayTeam: TeamPalette | null = null;
+  const props: ArenaPropSpec[] = [];
+  const seenSections = new Set<string>();
+
+  for (const { lineNumber, text: line } of lines) {
+    if (line.startsWith('#')) {
+      const [rawName, rawGenre, rawPitch] = line.slice(1).split('|');
+      if (rawName?.trim()) name = unescapeWireField(rawName.trim()).slice(0, 44);
+      if (rawGenre?.trim()) genre = unescapeWireField(rawGenre.trim()).slice(0, 32);
+      if (rawPitch?.trim()) pitch = unescapeWireField(rawPitch.trim()).slice(0, 220);
+    } else if (line.startsWith('A:')) {
+      seenSections.add('A:');
+      const f = line.slice(2).split('|');
+      if (f.length < 10) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'columns',
+          message: `expected at least 10 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const shape = pushEnumError(lineNumber, 'A', 'shape', f[0], VALID_ARENA_SHAPES);
+      const surface = pushEnumError(lineNumber, 'A', 'surface', f[1], VALID_SURFACE_MATERIALS);
+      const length = pushNumberError(lineNumber, 'A', 'length', f[2], 30, 68);
+      const width = pushNumberError(lineNumber, 'A', 'width', f[3], 20, 44);
+      const cornerRadius = pushNumberError(lineNumber, 'A', 'cornerRadius', f[4], 0, 14.5);
+      const wallHeight = pushNumberError(lineNumber, 'A', 'wallHeight', f[5], 0, 3.2);
+      const goalLineOffset = pushNumberError(lineNumber, 'A', 'goalLineOffset', f[6], 0, 6.5);
+      const goalWidth = pushNumberError(lineNumber, 'A', 'goalWidth', f[7], 0, 8.5);
+      const goalDepth = pushNumberError(lineNumber, 'A', 'goalDepth', f[8], 0, 3.2);
+      const goalHeight = pushNumberError(lineNumber, 'A', 'goalHeight', f[9], 0, 3.8);
+      const skyColor =
+        f[10] !== undefined && f[10].trim().length > 0
+          ? pushHexError(lineNumber, 'A', 'skyColor', f[10])
+          : '#121a28';
+      const accentColor =
+        f[11] !== undefined && f[11].trim().length > 0
+          ? pushHexError(lineNumber, 'A', 'accentColor', f[11])
+          : '#38bdf8';
+
+      if (
+        shape !== null &&
+        surface !== null &&
+        length !== null &&
+        width !== null &&
+        cornerRadius !== null &&
+        wallHeight !== null &&
+        goalLineOffset !== null &&
+        goalWidth !== null &&
+        goalDepth !== null &&
+        goalHeight !== null &&
+        skyColor !== null &&
+        accentColor !== null
+      ) {
+        const maxCorner = Math.min(14.5, Math.min(length, width) * 0.44);
+        arena = {
+          shape,
+          surface,
+          length,
+          width,
+          cornerRadius: clamp(
+            cornerRadius,
+            shape === 'floating_platform' ? Math.min(length, width) * 0.35 : 0,
+            maxCorner
+          ),
+          wallHeight: shape === 'floating_platform' ? 0 : clamp(wallHeight, 0.5, 3.2),
+          goalLineOffset,
+          goalWidth,
+          goalDepth,
+          goalHeight,
+          skyColor,
+          accentColor,
+        };
+      }
+    } else if (line.startsWith('W:')) {
+      seenSections.add('W:');
+      const f = line.slice(2).split('|');
+      if (f.length < 6) {
+        errors.push({
+          line: lineNumber,
+          section: 'W',
+          field: 'columns',
+          message: `expected 6 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const gravity = pushNumberError(lineNumber, 'W', 'gravity', f[0], 1.5, 18);
+      const glideFriction = pushNumberError(lineNumber, 'W', 'glideFriction', f[1], 0.08, 2.4);
+      const lateralGrip = pushNumberError(lineNumber, 'W', 'lateralGrip', f[2], 1.2, 16);
+      const objectDrag = pushNumberError(lineNumber, 'W', 'objectDrag', f[3], 0.04, 1.4);
+      const wallRestitution = pushNumberError(lineNumber, 'W', 'wallRestitution', f[4], 0.3, 0.98);
+      const objectRestitution = pushNumberError(
+        lineNumber,
+        'W',
+        'objectRestitution',
+        f[5],
+        0.1,
+        0.92
+      );
+      if (
+        gravity !== null &&
+        glideFriction !== null &&
+        lateralGrip !== null &&
+        objectDrag !== null &&
+        wallRestitution !== null &&
+        objectRestitution !== null
+      ) {
+        physics = {
+          gravity,
+          glideFriction,
+          lateralGrip,
+          objectDrag,
+          wallRestitution,
+          objectRestitution,
+        };
+      }
+    } else if (line.startsWith('C:')) {
+      seenSections.add('C:');
+      const f = line.slice(2).split('|');
+      if (f.length < 9) {
+        errors.push({
+          line: lineNumber,
+          section: 'C',
+          field: 'columns',
+          message: `expected 9 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const chassis = pushEnumError(lineNumber, 'C', 'chassis', f[0], VALID_ACTOR_CHASSIS);
+      const mass = pushNumberError(lineNumber, 'C', 'mass', f[1], 0.6, 2.8);
+      const maxSpeed = pushNumberError(lineNumber, 'C', 'maxSpeed', f[2], 10, 28);
+      const acceleration = pushNumberError(lineNumber, 'C', 'acceleration', f[3], 16, 62);
+      const boostMultiplier = pushNumberError(lineNumber, 'C', 'boostMultiplier', f[4], 1.15, 1.85);
+      const turnRate = pushNumberError(lineNumber, 'C', 'turnRate', f[5], 4.0, 14);
+      const actionImpulse = pushNumberError(lineNumber, 'C', 'actionImpulse', f[6], 12, 54);
+      const quickImpulse = pushNumberError(lineNumber, 'C', 'quickImpulse', f[7], 8, 34);
+      const ramImpulse = pushNumberError(lineNumber, 'C', 'ramImpulse', f[8], 8, 32);
+      if (
+        chassis !== null &&
+        mass !== null &&
+        maxSpeed !== null &&
+        acceleration !== null &&
+        boostMultiplier !== null &&
+        turnRate !== null &&
+        actionImpulse !== null &&
+        quickImpulse !== null &&
+        ramImpulse !== null
+      ) {
+        actor = {
+          chassis,
+          mass,
+          maxSpeed,
+          acceleration,
+          boostMultiplier,
+          turnRate,
+          actionImpulse,
+          quickImpulse,
+          ramImpulse,
+        };
+      }
+    } else if (line.startsWith('B:')) {
+      seenSections.add('B:');
+      const f = line.slice(2).split('|');
+      if (f.length < 5) {
+        errors.push({
+          line: lineNumber,
+          section: 'B',
+          field: 'columns',
+          message: `expected 5 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const kind = pushEnumError(lineNumber, 'B', 'kind', f[0], VALID_BALL_KINDS);
+      const radius = pushNumberError(lineNumber, 'B', 'radius', f[1], 0.28, 1.45);
+      const mass = pushNumberError(lineNumber, 'B', 'mass', f[2], 0.15, 1.4);
+      const magneticCarry = pushNumberError(lineNumber, 'B', 'magneticCarry', f[3], 0, 0.95);
+      const liftFactor = pushNumberError(lineNumber, 'B', 'liftFactor', f[4], 0, 0.9);
+      if (
+        kind !== null &&
+        radius !== null &&
+        mass !== null &&
+        magneticCarry !== null &&
+        liftFactor !== null
+      ) {
+        ball = { kind, radius, mass, magneticCarry, liftFactor };
+      }
+    } else if (line.startsWith('R:')) {
+      seenSections.add('R:');
+      const f = line.slice(2).split('|');
+      if (f.length < 8) {
+        errors.push({
+          line: lineNumber,
+          section: 'R',
+          field: 'columns',
+          message: `expected 8 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const mode = pushEnumError(lineNumber, 'R', 'mode', f[0], VALID_GAME_RULE_MODES);
+      const teamSize = pushNumberError(lineNumber, 'R', 'teamSize', f[1], 1, 3);
+      const includeKeepers = parseStrictWireBoolean(f[2]);
+      if (includeKeepers === null) {
+        errors.push({
+          line: lineNumber,
+          section: 'R',
+          field: 'includeKeepers',
+          received: (f[2] ?? '').trim(),
+          allowedValues: ['0', '1', 'true', 'false'],
+          message: `invalid boolean '${(f[2] ?? '').trim()}'. Allowed: 0, 1, true, false.`,
+        });
+      }
+      const matchSeconds = pushNumberError(lineNumber, 'R', 'matchSeconds', f[3], 45, 240);
+      const scoreTarget = pushNumberError(lineNumber, 'R', 'scoreTarget', f[4], 0, 20);
+      const aiSkill = pushNumberError(lineNumber, 'R', 'aiSkill', f[5], 0.3, 1.0);
+      const aiAggression = pushNumberError(lineNumber, 'R', 'aiAggression', f[6], 0.2, 1.0);
+      const tactic = pushEnumError(lineNumber, 'R', 'tactic', f[7], VALID_TACTICAL_POLICIES);
+      if (
+        mode !== null &&
+        teamSize !== null &&
+        includeKeepers !== null &&
+        matchSeconds !== null &&
+        scoreTarget !== null &&
+        aiSkill !== null &&
+        aiAggression !== null &&
+        tactic !== null
+      ) {
+        rules = {
+          mode,
+          teamSize: Math.round(teamSize),
+          includeKeepers: mode === 'goals' ? includeKeepers : false,
+          matchSeconds: Math.round(matchSeconds),
+          scoreTarget: Math.round(scoreTarget),
+          aiSkill,
+          aiAggression,
+          tactic,
+        };
+      }
+    } else if (line.startsWith('H:') || line.startsWith('V:')) {
+      const section = line[0];
+      const f = line.slice(2).split('|');
+      if (f.length < 5) {
+        errors.push({
+          line: lineNumber,
+          section,
+          field: 'columns',
+          message: `expected 5 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const abbr = unescapeWireField(f[0].trim()).toUpperCase().slice(0, 3);
+      const teamName = unescapeWireField(f[1].trim()).slice(0, 26);
+      if (!abbr) {
+        errors.push({
+          line: lineNumber,
+          section,
+          field: 'abbr',
+          message: 'team abbreviation must not be empty.',
+        });
+      }
+      if (!teamName) {
+        errors.push({
+          line: lineNumber,
+          section,
+          field: 'name',
+          message: 'team name must not be empty.',
+        });
+      }
+      const primary = pushHexError(lineNumber, section, 'primary', f[2]);
+      const secondary = pushHexError(lineNumber, section, 'secondary', f[3]);
+      const accent = pushHexError(lineNumber, section, 'accent', f[4]);
+      if (abbr && teamName && primary && secondary && accent) {
+        const team: TeamPalette = { name: teamName, abbr, primary, secondary, accent };
+        if (section === 'H') homeTeam = team;
+        else awayTeam = team;
+      }
+    } else if (line.startsWith('P:')) {
+      const f = line.slice(2).split('|');
+      if (f.length < 8) {
+        errors.push({
+          line: lineNumber,
+          section: 'P',
+          field: 'columns',
+          message: `expected 8 pipe-delimited fields, got ${f.length}.`,
+        });
+        continue;
+      }
+      const id = unescapeWireField(f[0].trim()).slice(0, 16);
+      if (!id) {
+        errors.push({
+          line: lineNumber,
+          section: 'P',
+          field: 'id',
+          message: 'prop id must not be empty.',
+        });
+      }
+      const kind = pushEnumError(lineNumber, 'P', 'kind', f[1], VALID_ARENA_PROP_KINDS);
+      const x = pushNumberError(lineNumber, 'P', 'x', f[2], -34, 34);
+      const z = pushNumberError(lineNumber, 'P', 'z', f[3], -22, 22);
+      const maxPropRadius = kind === 'spinner' ? 10 : 4.2;
+      const radius = pushNumberError(lineNumber, 'P', 'radius', f[4], 0.7, maxPropRadius);
+      const height = pushNumberError(lineNumber, 'P', 'height', f[5], 0.1, 3.0);
+      const angle = parseStrictFiniteNumber(f[6]);
+      if (angle === null) {
+        errors.push({
+          line: lineNumber,
+          section: 'P',
+          field: 'angle',
+          received: (f[6] ?? '').trim(),
+          message: `expected finite number for angle, got '${(f[6] ?? '').trim()}'.`,
+        });
+      }
+      const strength = pushNumberError(lineNumber, 'P', 'strength', f[7], 0.2, 24);
+      if (
+        id &&
+        kind !== null &&
+        x !== null &&
+        z !== null &&
+        radius !== null &&
+        height !== null &&
+        angle !== null &&
+        strength !== null &&
+        props.length < 12
+      ) {
+        props.push({ id, kind, x, z, radius, height, angle, strength });
+      }
+    } else {
+      errors.push({
+        line: lineNumber,
+        section: 'record',
+        field: 'prefix',
+        received: line.slice(0, 12),
+        allowedValues: ['#', 'A:', 'W:', 'C:', 'B:', 'R:', 'H:', 'V:', 'P:'],
+        message: `unrecognized SPG-Wire record '${line.slice(0, 16)}'. Expected #, A:, W:, C:, B:, R:, H:, V:, or P:.`,
+      });
+    }
+  }
+
+  for (const required of ['A:', 'W:', 'C:', 'B:', 'R:'] as const) {
+    if (!seenSections.has(required)) {
+      errors.push({
+        line: 0,
+        section: required.slice(0, 1),
+        field: 'section',
+        message: `missing required '${required}' section.`,
+      });
+    }
+  }
+
+  if (errors.length > 0 || !arena || !physics || !actor || !ball || !rules) {
+    return { ok: false, errors };
+  }
+
+  const normalizedProps = props.map((pr) => ({
+    ...pr,
+    x: clamp(pr.x, -arena!.length * 0.42, arena!.length * 0.42),
+    z: clamp(pr.z, -arena!.width * 0.42, arena!.width * 0.42),
+  }));
+
+  const genome: PhysicsGameGenome = {
+    id: `spg_${rules.mode}_${Math.round(arena.length)}`,
+    name,
+    genre,
+    pitch,
+    arena,
+    physics,
+    actor,
+    ball: {
+      ...ball,
+      kind: rules.mode === 'goals' && ball.kind === 'none' ? 'ball' : ball.kind,
+    },
+    rules,
+    props: normalizedProps,
+    homeTeam: homeTeam ?? {
+      name: 'Home Squad',
+      abbr: 'HOM',
+      primary: '#1d4ed8',
+      secondary: '#f8fafc',
+      accent: '#38bdf8',
+    },
+    awayTeam: awayTeam ?? {
+      name: 'Away Squad',
+      abbr: 'AWY',
+      primary: '#b91c1c',
+      secondary: '#fef2f2',
+      accent: '#f59e0b',
+    },
+  };
+
+  return { ok: true, genome, errors: [] };
+}
+
 export function computeGameTokenEconomy(
   genome: PhysicsGameGenome
 ): GameTokenEconomy {

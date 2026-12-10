@@ -315,27 +315,25 @@ export function enforceTaskGuardOnPlan(
       const wsRaw =
         typeof args.workspace === 'string' ? args.workspace.trim() : '';
       if (!VALID_WORKSPACE_SET.has(wsRaw)) {
-        const fallbackWs = contract.targetWorkspace ?? 'engine';
         interventions.push({
           id: nextId(),
           kind: 'hallucinated_tool',
           title: 'Blocked Unapproved Workspace',
           caughtDetail: `Agent passed invalid workspace "${String(args.workspace)}" (allowed: ${VALID_WORKSPACES.join(', ')}).`,
-          correctionApplied: `Normalized workspace to "${fallbackWs}".`,
+          correctionApplied: 'Dropped step instead of substituting a default workspace.',
         });
-        args.workspace = fallbackWs;
-      } else {
-        args.workspace = wsRaw;
-        if (contract.targetWorkspace && args.workspace !== contract.targetWorkspace) {
-          interventions.push({
-            id: nextId(),
-            kind: 'off_task_drift',
-            title: 'Caught Off-Task Drift',
-            caughtDetail: `Task targets ${contract.targetWorkspace === 'world' ? 'Cinema' : contract.targetWorkspace}, but agent drifted to "${String(args.workspace)}".`,
-            correctionApplied: `Redirected workspace straight to ${contract.targetWorkspace === 'world' ? 'Cinema' : contract.targetWorkspace}.`,
-          });
-          args.workspace = contract.targetWorkspace;
-        }
+        continue;
+      }
+      args.workspace = wsRaw;
+      if (contract.targetWorkspace && args.workspace !== contract.targetWorkspace) {
+        interventions.push({
+          id: nextId(),
+          kind: 'off_task_drift',
+          title: 'Caught Off-Task Drift',
+          caughtDetail: `Task targets ${contract.targetWorkspace === 'world' ? 'Cinema' : contract.targetWorkspace}, but agent drifted to "${String(args.workspace)}".`,
+          correctionApplied: `Redirected workspace straight to ${contract.targetWorkspace === 'world' ? 'Cinema' : contract.targetWorkspace}.`,
+        });
+        args.workspace = contract.targetWorkspace;
       }
     }
 
@@ -366,12 +364,11 @@ export function enforceTaskGuardOnPlan(
           kind: 'hallucinated_tool',
           title: 'Blocked Unapproved ECS Cartridge',
           caughtDetail: `Agent passed invalid cartridgeId "${String(args.cartridgeId)}" (allowed: ${VALID_ECS_CARTRIDGE_IDS.join(', ')}).`,
-          correctionApplied: 'Normalized cartridgeId to "nebula_viper_6dof".',
+          correctionApplied: 'Dropped step instead of substituting a default ECS cartridge.',
         });
-        args.cartridgeId = 'nebula_viper_6dof';
-      } else {
-        args.cartridgeId = cartRaw;
+        continue;
       }
+      args.cartridgeId = cartRaw;
     }
 
     if (tool === 'set_age_tier') {
@@ -383,12 +380,11 @@ export function enforceTaskGuardOnPlan(
           kind: 'hallucinated_tool',
           title: 'Blocked Unapproved Age Tier',
           caughtDetail: `Agent passed invalid tierId "${String(args.tierId)}" (allowed: ${VALID_AGE_COACHING_TIER_IDS.join(', ')}).`,
-          correctionApplied: 'Normalized tierId to "u11".',
+          correctionApplied: 'Dropped step instead of substituting a default age tier.',
         });
-        args.tierId = 'u11';
-      } else {
-        args.tierId = tierRaw;
+        continue;
       }
+      args.tierId = tierRaw;
     }
 
     if (tool === 'select_hbhl_play') {
@@ -400,12 +396,11 @@ export function enforceTaskGuardOnPlan(
           kind: 'hallucinated_tool',
           title: 'Blocked Unapproved HBHL Play',
           caughtDetail: `Agent passed invalid playId "${String(args.playId)}" (allowed: ${VALID_HBHL_PLAY_IDS.join(', ')}).`,
-          correctionApplied: 'Normalized playId to "the-office".',
+          correctionApplied: 'Dropped step instead of substituting a default HBHL play.',
         });
-        args.playId = 'the-office';
-      } else {
-        args.playId = playRaw;
+        continue;
       }
+      args.playId = playRaw;
       if (args.mirrorY !== undefined && typeof args.mirrorY !== 'boolean') {
         interventions.push({
           id: nextId(),
@@ -429,12 +424,11 @@ export function enforceTaskGuardOnPlan(
           kind: 'hallucinated_tool',
           title: 'Blocked Unapproved HBHL Club',
           caughtDetail: `Agent passed invalid clubAbbr "${String(args.clubAbbr)}" (allowed: ${VALID_HBHL_CLUB_ABBRS.join(', ')}).`,
-          correctionApplied: 'Normalized clubAbbr to "VAN".',
+          correctionApplied: 'Dropped step instead of substituting a default HBHL club.',
         });
-        args.clubAbbr = 'VAN';
-      } else {
-        args.clubAbbr = clubRaw;
+        continue;
       }
+      args.clubAbbr = clubRaw;
     }
 
     if (tool === 'capture_sim_burst') {
@@ -561,16 +555,33 @@ export function enforceTaskGuardOnPlan(
             kind: 'hallucinated_tool',
             title: 'Blocked Unapproved Stage Slot Role',
             caughtDetail: `Agent passed invalid slotRole "${String(args.slotRole)}" (allowed: ${VALID_STAGE_SLOT_ROLES.join(', ')}).`,
-            correctionApplied: 'Normalized slotRole to "lead".',
+            correctionApplied: 'Dropped step instead of substituting a default slotRole.',
           });
-          args.slotRole = 'lead';
-        } else {
-          args.slotRole = roleRaw;
+          continue;
         }
+        args.slotRole = roleRaw;
       }
     }
 
     if (tool === 'set_cinema_beat_fx') {
+      if (args.preset === undefined) {
+        args.preset = contract.requestedFxPreset ?? 'starlight_motes';
+      } else {
+        const presetStr =
+          typeof args.preset === 'string' ? args.preset.trim() : '';
+        if (!VALID_BEAT_FX_PRESET_ID_SET.has(presetStr)) {
+          interventions.push({
+            id: nextId(),
+            kind: 'hallucinated_tool',
+            title: 'Blocked Unapproved Beat-FX Preset',
+            caughtDetail: `Agent passed invalid preset "${String(args.preset)}" (allowed: ${VALID_BEAT_FX_PRESET_IDS.join(', ')}).`,
+            correctionApplied: 'Dropped step instead of substituting a default Beat-FX preset.',
+          });
+          continue;
+        }
+        args.preset = presetStr;
+      }
+
       const rawIntensity = Number(args.intensity ?? BEAT_FX_INTENSITY_DEFAULT);
       const clampedIntensity = clampRuskinLuminance(rawIntensity);
       if (Number.isFinite(rawIntensity) && rawIntensity > RUSKIN_MAX_LUMINANCE) {
@@ -612,29 +623,10 @@ export function enforceTaskGuardOnPlan(
         });
       }
       args.bpm = clampedBpm;
-
-      if (args.preset === undefined) {
-        args.preset = contract.requestedFxPreset ?? 'starlight_motes';
-      } else {
-        const presetStr =
-          typeof args.preset === 'string' ? args.preset.trim() : '';
-        if (!VALID_BEAT_FX_PRESET_ID_SET.has(presetStr)) {
-          const fallbackPreset = contract.requestedFxPreset ?? 'starlight_motes';
-          interventions.push({
-            id: nextId(),
-            kind: 'hallucinated_tool',
-            title: 'Blocked Unapproved Beat-FX Preset',
-            caughtDetail: `Agent passed invalid preset "${String(args.preset)}" (allowed: ${VALID_BEAT_FX_PRESET_IDS.join(', ')}).`,
-            correctionApplied: `Normalized Beat-FX preset to "${fallbackPreset}".`,
-          });
-          args.preset = fallbackPreset;
-        } else {
-          args.preset = presetStr;
-        }
-      }
     }
 
     if (tool === 'set_cinema_stage_and_cast') {
+      let hasInvalidStageEnum = false;
       if (args.mode === undefined) {
         args.mode = 'indoor_room';
       } else {
@@ -645,9 +637,9 @@ export function enforceTaskGuardOnPlan(
             kind: 'hallucinated_tool',
             title: 'Blocked Unapproved Stage Mode',
             caughtDetail: `Agent passed invalid mode "${String(args.mode)}" (allowed: ${VALID_STAGE_MODES.join(', ')}).`,
-            correctionApplied: 'Normalized stage mode to "indoor_room".',
+            correctionApplied: 'Dropped step instead of substituting a default stage mode.',
           });
-          args.mode = 'indoor_room';
+          hasInvalidStageEnum = true;
         } else {
           args.mode = modeRaw;
         }
@@ -659,15 +651,14 @@ export function enforceTaskGuardOnPlan(
         const roomStr =
           typeof args.roomId === 'string' ? args.roomId.trim() : '';
         if (!VALID_INDOOR_ROOM_ID_SET.has(roomStr)) {
-          const fallbackRoom = contract.requestedRoom ?? 'recording_loft';
           interventions.push({
             id: nextId(),
             kind: 'hallucinated_tool',
             title: 'Blocked Unapproved Indoor Room',
             caughtDetail: `Agent passed invalid roomId "${String(args.roomId)}" (allowed: ${VALID_INDOOR_ROOM_IDS.join(', ')}).`,
-            correctionApplied: `Normalized roomId to "${fallbackRoom}".`,
+            correctionApplied: 'Dropped step instead of substituting a default indoor room.',
           });
-          args.roomId = fallbackRoom;
+          hasInvalidStageEnum = true;
         } else {
           args.roomId = roomStr;
         }
@@ -677,19 +668,21 @@ export function enforceTaskGuardOnPlan(
         const formStr =
           typeof args.formationId === 'string' ? args.formationId.trim() : '';
         if (!VALID_BLOCKING_FORMATION_ID_SET.has(formStr)) {
-          const fallbackFormation =
-            contract.requestedFormation ?? 'band_triangle';
           interventions.push({
             id: nextId(),
             kind: 'hallucinated_tool',
             title: 'Blocked Unapproved Cast Formation',
             caughtDetail: `Agent passed invalid formationId "${String(args.formationId)}" (allowed: ${VALID_BLOCKING_FORMATION_IDS.join(', ')}).`,
-            correctionApplied: `Normalized formationId to "${fallbackFormation}".`,
+            correctionApplied: 'Dropped step instead of substituting a default cast formation.',
           });
-          args.formationId = fallbackFormation;
+          hasInvalidStageEnum = true;
         } else {
           args.formationId = formStr;
         }
+      }
+
+      if (hasInvalidStageEnum) {
+        continue;
       }
     }
 
@@ -702,12 +695,11 @@ export function enforceTaskGuardOnPlan(
           kind: 'hallucinated_tool',
           title: 'Blocked Unapproved Cinema Rig Mode',
           caughtDetail: `Agent passed invalid rigMode "${String(args.rigMode)}" (allowed: ${VALID_CINEMA_RIG_MODES.join(', ')}).`,
-          correctionApplied: 'Normalized rigMode to "crane".',
+          correctionApplied: 'Dropped step instead of substituting a default cinema rigMode.',
         });
-        args.rigMode = 'crane';
-      } else {
-        args.rigMode = rigRaw;
+        continue;
       }
+      args.rigMode = rigRaw;
       if (args.playing !== undefined && typeof args.playing !== 'boolean') {
         interventions.push({
           id: nextId(),

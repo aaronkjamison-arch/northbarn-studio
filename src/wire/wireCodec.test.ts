@@ -24,12 +24,14 @@ import {
   GAME_TEMPLATES,
   encodeSpgWire,
   parseSpgWire,
+  parseSpgWireStrict,
   sanitizeGameGenome,
 } from '../physics-engine/spgWire';
 import {
   ECS_GAME_CARTRIDGES,
   encodeEcsWire,
   parseEcsWire,
+  parseEcsWireStrict,
   sanitizeEcsGenome,
 } from '../ecs-engine/ecsWire';
 import {
@@ -795,5 +797,213 @@ test('sanitizeEcsGenome ignores null and primitive elements in world, archetypes
   assert.ok(fallbackSanitized.archetypes.some((a) => a.team === 'player'));
   assert.ok(fallbackSanitized.spawners.length >= 1);
   assert.equal(fallbackSanitized.rules.length, 0);
+});
+
+test('parseSpgWireStrict round-trips all GAME_TEMPLATES and rejects empty input, missing sections, all 7 invalid enums, and non-finite/out-of-range numbers without cloning Northstar Pro Hockey', () => {
+  // 1. All built-in templates round-trip cleanly through parseSpgWireStrict
+  for (const tmpl of GAME_TEMPLATES) {
+    const wire = encodeSpgWire(tmpl);
+    const res = parseSpgWireStrict(wire, tmpl.name);
+    assert.equal(
+      res.ok,
+      true,
+      `Expected ${tmpl.id} to pass parseSpgWireStrict: ${!res.ok ? JSON.stringify(res.errors) : ''}`
+    );
+    if (res.ok) {
+      assert.equal(res.genome.name, tmpl.name);
+      assert.deepEqual(res.genome.arena, sanitizeGameGenome(tmpl, tmpl.name).arena);
+      assert.deepEqual(res.genome.physics, sanitizeGameGenome(tmpl, tmpl.name).physics);
+      assert.deepEqual(res.genome.actor, sanitizeGameGenome(tmpl, tmpl.name).actor);
+      assert.deepEqual(res.genome.ball, sanitizeGameGenome(tmpl, tmpl.name).ball);
+      assert.deepEqual(res.genome.rules, sanitizeGameGenome(tmpl, tmpl.name).rules);
+      assert.equal(res.genome.props.length, tmpl.props.length);
+    }
+  }
+
+  // 2. Empty and whitespace-only input fails closed
+  for (const empty of ['', '   \n  ', '```spg-wire\n```']) {
+    const res = parseSpgWireStrict(empty);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.errors.length >= 1);
+      assert.equal(res.errors[0].section, 'document');
+    }
+  }
+
+  const validLines = [
+    '#Arena Test|Sports|Strict test',
+    'A:stadium_rink|ice|54|26|6|1.4|4.3|2.65|1.25|1.38|#121a28|#38bdf8',
+    'W:9.81|0.32|7.6|0.22|0.8|0.38',
+    'C:skater|1|15.5|32|1.32|9.4|38|24|16',
+    'B:puck|0.34|0.22|0.86|0.24',
+    'R:goals|3|1|120|5|0.74|0.62|balanced_122',
+    'P:bm1|bumper|0|0|1.5|1.2|0|1.3',
+  ];
+
+  // 3. Missing required sections A:, W:, C:, B:, R:
+  for (const prefix of ['A:', 'W:', 'C:', 'B:', 'R:']) {
+    const truncated = validLines.filter((l) => !l.startsWith(prefix)).join('\n');
+    const res = parseSpgWireStrict(truncated);
+    assert.equal(res.ok, false, `Expected missing ${prefix} to fail`);
+    if (!res.ok) {
+      assert.ok(
+        res.errors.some((e) => e.field === 'section' && e.message.includes(prefix)),
+        `Expected missing section error for ${prefix}, got ${JSON.stringify(res.errors)}`
+      );
+    }
+  }
+
+  // 4. All 7 SPG-Wire enum violations fail with line number and allowedValues
+  const spgEnumMutations: Array<{
+    label: string;
+    lineIdx: number;
+    from: string;
+    to: string;
+    field: string;
+  }> = [
+    { label: 'ArenaShape', lineIdx: 1, from: 'stadium_rink', to: 'hex_dome', field: 'shape' },
+    { label: 'SurfaceMaterial', lineIdx: 1, from: '|ice|', to: '|lava|', field: 'surface' },
+    { label: 'ActorChassis', lineIdx: 3, from: 'skater', to: 'dragon', field: 'chassis' },
+    { label: 'BallKind', lineIdx: 4, from: 'puck', to: 'cube', field: 'kind' },
+    { label: 'GameRuleMode', lineIdx: 5, from: 'goals', to: 'capture_flag', field: 'mode' },
+    { label: 'TacticalPolicyId', lineIdx: 5, from: 'balanced_122', to: 'yolo_rush', field: 'tactic' },
+    { label: 'ArenaPropKind', lineIdx: 6, from: 'bumper', to: 'black_hole', field: 'kind' },
+  ];
+
+  for (const m of spgEnumMutations) {
+    const mutated = [...validLines];
+    mutated[m.lineIdx] = mutated[m.lineIdx].replace(m.from, m.to);
+    const res = parseSpgWireStrict(mutated.join('\n'));
+    assert.equal(res.ok, false, `Expected invalid ${m.label} to fail`);
+    if (!res.ok) {
+      const err = res.errors.find((e) => e.field === m.field);
+      assert.ok(err, `Expected error on field ${m.field}, got ${JSON.stringify(res.errors)}`);
+      assert.equal(err.line, m.lineIdx + 1);
+      assert.ok(Array.isArray(err.allowedValues) && err.allowedValues.length > 0);
+    }
+  }
+
+  // 5. Non-finite and out-of-range numbers fail closed
+  const badNumeric = [...validLines];
+  badNumeric[1] = badNumeric[1].replace('|54|', '|999|');
+  badNumeric[2] = badNumeric[2].replace('9.81', 'NaN');
+  const numRes = parseSpgWireStrict(badNumeric.join('\n'));
+  assert.equal(numRes.ok, false);
+  if (!numRes.ok) {
+    assert.ok(numRes.errors.some((e) => e.line === 2 && e.field === 'length'));
+    assert.ok(numRes.errors.some((e) => e.line === 3 && e.field === 'gravity'));
+  }
+});
+
+test('parseEcsWireStrict round-trips all ECS_GAME_CARTRIDGES and rejects empty input, missing sections/player, all 12 invalid enums, and non-finite/out-of-range numbers without cloning Nebula Viper 6DoF', () => {
+  // 1. All built-in cartridges round-trip cleanly through parseEcsWireStrict
+  for (const cart of ECS_GAME_CARTRIDGES) {
+    const wire = encodeEcsWire(cart);
+    const res = parseEcsWireStrict(wire, cart.name);
+    assert.equal(
+      res.ok,
+      true,
+      `Expected ${cart.id} to pass parseEcsWireStrict: ${!res.ok ? JSON.stringify(res.errors) : ''}`
+    );
+    if (res.ok) {
+      const expected = sanitizeEcsGenome(cart, cart.name);
+      assert.equal(res.genome.name, expected.name);
+      assert.deepEqual(res.genome.world, expected.world);
+      assert.deepEqual(res.genome.archetypes, expected.archetypes);
+      assert.deepEqual(res.genome.spawners, expected.spawners);
+      assert.deepEqual(res.genome.rules, expected.rules);
+    }
+  }
+
+  // 2. Empty / whitespace input fails closed
+  for (const empty of ['', '  \n\t ', '```ecs-wire\n```']) {
+    const res = parseEcsWireStrict(empty);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.errors.length >= 1);
+      assert.equal(res.errors[0].section, 'document');
+    }
+  }
+
+  const validLines = [
+    '#Strict ECS|Space|Testing strict parser|WASD',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe',
+    'A:drone|Drone|enemy|drone_orbiter|dynamic|1.0,1.0,1,0.4,0.3,0|none,10,0|orbiter_kiter|none,none,0.5|40|#f43f5e,#fda4af',
+    'S:s_hero|hero|origin|1|0|0|0',
+    'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
+  ];
+
+  // 3. Missing required sections W:, A:, S:, G:
+  for (const prefix of ['W:', 'A:', 'S:', 'G:']) {
+    const truncated = validLines.filter((l) => !l.startsWith(prefix)).join('\n');
+    const res = parseEcsWireStrict(truncated);
+    assert.equal(res.ok, false, `Expected missing ${prefix} to fail`);
+    if (!res.ok) {
+      assert.ok(
+        res.errors.some((e) => e.field === 'section' && e.message.includes(prefix)),
+        `Expected missing section error for ${prefix}, got ${JSON.stringify(res.errors)}`
+      );
+    }
+  }
+
+  // 4. Missing player archetype fails closed without substituting Nebula Viper 6DoF
+  const noPlayer = validLines.map((l) => l.replace('|player|', '|enemy|')).join('\n');
+  const noPlayerRes = parseEcsWireStrict(noPlayer);
+  assert.equal(noPlayerRes.ok, false);
+  if (!noPlayerRes.ok) {
+    assert.ok(
+      noPlayerRes.errors.some(
+        (e) => e.section === 'A' && e.field === 'team' && /player/i.test(e.message)
+      ),
+      `Expected missing player archetype error, got ${JSON.stringify(noPlayerRes.errors)}`
+    );
+  }
+
+  // 5. All 12 ECS-Wire enum violations fail with accurate line number and allowedValues
+  const ecsEnumMutations: Array<{
+    label: string;
+    lineIdx: number;
+    from: string;
+    to: string;
+    field: string;
+  }> = [
+    { label: 'EcsSpaceType', lineIdx: 1, from: 'void_space', to: 'void_arena', field: 'spaceType' },
+    { label: 'EcsCameraRig', lineIdx: 1, from: 'flight_6dof', to: 'vr_helmet', field: 'cameraRig' },
+    { label: 'EcsWinRule', lineIdx: 1, from: 'score_target', to: 'infinite_loop', field: 'winRule' },
+    { label: 'EcsTeamTag', lineIdx: 3, from: '|enemy|', to: '|boss_mob|', field: 'team' },
+    { label: 'EcsSilhouetteKind', lineIdx: 2, from: 'starfighter', to: 'submarine', field: 'silhouette' },
+    { label: 'EcsBodyKind', lineIdx: 2, from: 'dynamic', to: 'ethereal', field: 'body' },
+    { label: 'EcsControllerKind', lineIdx: 2, from: 'flight_3d', to: 'tank_treads', field: 'controller' },
+    { label: 'EcsAiBrainKind', lineIdx: 3, from: 'orbiter_kiter', to: 'hive_mind', field: 'aiBrain' },
+    { label: 'EcsWeaponKind', lineIdx: 2, from: 'rapid_blaster', to: 'bfg_9000', field: 'weapon' },
+    { label: 'EcsSpawnPattern', lineIdx: 4, from: 'origin', to: 'spiral_galaxy', field: 'pattern' },
+    { label: 'EcsTriggerKind', lineIdx: 5, from: 'ON_DESTROY', to: 'ON_JUMP', field: 'trigger' },
+    { label: 'EcsEffectKind', lineIdx: 5, from: 'SCORE', to: 'TELEPORT', field: 'effect' },
+  ];
+
+  for (const m of ecsEnumMutations) {
+    const mutated = [...validLines];
+    mutated[m.lineIdx] = mutated[m.lineIdx].replace(m.from, m.to);
+    const res = parseEcsWireStrict(mutated.join('\n'));
+    assert.equal(res.ok, false, `Expected invalid ${m.label} to fail`);
+    if (!res.ok) {
+      const err = res.errors.find((e) => e.field === m.field);
+      assert.ok(err, `Expected error on field ${m.field}, got ${JSON.stringify(res.errors)}`);
+      assert.equal(err.line, m.lineIdx + 1);
+      assert.ok(Array.isArray(err.allowedValues) && err.allowedValues.length > 0);
+    }
+  }
+
+  // 6. Non-finite and out-of-range numbers fail closed
+  const badNum = [...validLines];
+  badNum[1] = badNum[1].replace('50,30,50', '50,Infinity,50');
+  badNum[2] = badNum[2].replace('|100|', '|9999|');
+  const badNumRes = parseEcsWireStrict(badNum.join('\n'));
+  assert.equal(badNumRes.ok, false);
+  if (!badNumRes.ok) {
+    assert.ok(badNumRes.errors.some((e) => e.line === 2 && e.field === 'boundY'));
+    assert.ok(badNumRes.errors.some((e) => e.line === 3 && e.field === 'hp'));
+  }
 });
 

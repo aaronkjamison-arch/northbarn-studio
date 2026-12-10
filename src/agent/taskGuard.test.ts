@@ -274,7 +274,7 @@ test('verifyShotPackArtifactReceipt normalizes v3, v2, and loom3d.wan22_shot_pac
   );
 });
 
-test('enforceTaskGuardOnPlan validates all 7 previously unchecked live tools and records GuardInterventions on invalid enums', () => {
+test('enforceTaskGuardOnPlan drops steps with invalid enum arguments and records blocking GuardInterventions while preserving numeric safety clamps', () => {
   const res = enforceTaskGuardOnPlan('Run hockey and ECS checks', [
     { tool: 'load_ecs_cartridge', args: { cartridgeId: 'fake_game' }, reason: 'Invalid cartridge' },
     { tool: 'set_age_tier', args: { tierId: 'u15' }, reason: 'Invalid tier' },
@@ -284,16 +284,23 @@ test('enforceTaskGuardOnPlan validates all 7 previously unchecked live tools and
     { tool: 'train_fair_play_ai', args: { generations: 50 }, reason: 'Too many generations' },
   ]);
 
-  assert.equal(res.steps[0].args.cartridgeId, 'nebula_viper_6dof');
-  assert.equal(res.steps[1].args.tierId, 'u11');
-  assert.equal(res.steps[2].args.playId, 'the-office');
-  assert.equal(res.steps[3].args.clubAbbr, 'VAN');
-  assert.equal(res.steps[4].args.seconds, 10);
-  assert.equal(res.steps[5].args.generations, 6);
+  // Invalid enum steps are dropped — never rewritten to stock defaults
+  assert.equal(res.steps.some((s) => s.tool === 'load_ecs_cartridge'), false);
+  assert.equal(res.steps.some((s) => s.tool === 'set_age_tier'), false);
+  assert.equal(res.steps.some((s) => s.tool === 'select_hbhl_play'), false);
+  assert.equal(res.steps.some((s) => s.tool === 'select_hbhl_club'), false);
+
+  // Numeric clamps are preserved on valid tools
+  assert.equal(res.steps.length, 2);
+  assert.equal(res.steps[0].tool, 'capture_sim_burst');
+  assert.equal(res.steps[0].args.seconds, 10);
+  assert.equal(res.steps[1].tool, 'train_fair_play_ai');
+  assert.equal(res.steps[1].args.generations, 6);
   assert.equal(res.interventions.length, 6);
 
-  // Cinema enum interventions: rigMode, preset, mode, roomId, formationId, workspace
-  const cinemaRes = enforceTaskGuardOnPlan('Stage indoor cinema scene', [
+  // Cinema enum interventions: workspace, mode, roomId, formationId, preset, rigMode, slotRole
+  // Use a neutral prompt so no auto-corrective Cinema deliverables are appended.
+  const cinemaRes = enforceTaskGuardOnPlan('Run studio tool validation checks', [
     { tool: 'set_workspace', args: { workspace: 'terminal' }, reason: 'Bad workspace' },
     {
       tool: 'set_cinema_stage_and_cast',
@@ -317,14 +324,8 @@ test('enforceTaskGuardOnPlan validates all 7 previously unchecked live tools and
     },
   ]);
 
-  assert.equal(cinemaRes.steps[0].args.workspace, 'world');
-  assert.equal(cinemaRes.steps[1].args.mode, 'indoor_room');
-  assert.equal(cinemaRes.steps[1].args.roomId, 'recording_loft');
-  assert.equal(cinemaRes.steps[1].args.formationId, 'band_triangle');
-  assert.equal(cinemaRes.steps[2].args.preset, 'starlight_motes');
-  assert.equal(cinemaRes.steps[3].args.rigMode, 'crane');
-  assert.equal(cinemaRes.steps[3].args.playing, true);
-  assert.equal(cinemaRes.steps[4].args.slotRole, 'lead');
+  // All 5 invalid-enum steps must be dropped (zero fallback defaults executed)
+  assert.equal(cinemaRes.steps.length, 0);
 
   const titles = cinemaRes.interventions.map((i) => i.title);
   assert.ok(titles.includes('Blocked Unapproved Workspace'));
