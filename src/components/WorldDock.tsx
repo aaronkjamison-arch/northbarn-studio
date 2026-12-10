@@ -53,10 +53,7 @@ import type {
 import { evolveWorldVariants, type WorldVariant } from '../world/worldLatent';
 import { LatentWorldPad } from './LatentWorldPad';
 import { FilmDirectorPanel } from './FilmDirectorPanel';
-import type {
-  EvaluatedFilmFrame,
-  FilmDirectorProject,
-} from '../world/filmDirectorStudio';
+import type { FilmDirectorProject } from '../world/filmDirectorStudio';
 import type { BlockingPassMode } from './WorldViewport';
 import type { WorldDockTab } from './WorldTopBar';
 
@@ -105,9 +102,7 @@ interface WorldDockProps {
   onSendWorldToGameEngine: () => void;
   filmProject: FilmDirectorProject;
   onChangeFilmProject: (next: FilmDirectorProject) => void;
-  liveFilmFrame: EvaluatedFilmFrame;
   filmPlaying: boolean;
-  filmPlayheadSec: number;
   onToggleFilmPlay: () => void;
   onSeekFilmPlayhead: (sec: number) => void;
   onBakeSceneToRealismOverlay: (sceneId: string) => Promise<void>;
@@ -172,9 +167,7 @@ export function WorldDock({
   onSendWorldToGameEngine,
   filmProject,
   onChangeFilmProject,
-  liveFilmFrame,
   filmPlaying,
-  filmPlayheadSec,
   onToggleFilmPlay,
   onSeekFilmPlayhead,
   onBakeSceneToRealismOverlay,
@@ -385,9 +378,7 @@ export function WorldDock({
           <FilmDirectorPanel
             project={filmProject}
             onChangeProject={onChangeFilmProject}
-            liveFrame={liveFilmFrame}
             playing={filmPlaying}
-            playheadSec={filmPlayheadSec}
             onTogglePlay={onToggleFilmPlay}
             onSeekPlayhead={onSeekFilmPlayhead}
             stageMarks={stageConfig.marks}

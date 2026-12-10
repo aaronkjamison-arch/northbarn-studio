@@ -196,8 +196,14 @@ import {
 import {
   createDefaultMusicVideoFilmProject,
   evaluateFilmProjectAtTime,
+  getTotalFilmDurationSec,
   type FilmDirectorProject,
 } from './world/filmDirectorStudio';
+import {
+  getCinemaPlayheadSec,
+  setCinemaPlayheadSec,
+  useCinemaPlayheadSec,
+} from './world/cinemaPlayheadStore';
 import {
   DEFAULT_ANTI_CHEAT_RULES,
   DEFAULT_TRAINED_POLICY,
@@ -242,6 +248,7 @@ import { computeWorldTokenEconomy } from './world/swgWire';
 import {
   coEvolveWorldGeology,
   compileWorldScene,
+  type CompiledWorld,
   type WorldCoEvolutionResult,
 } from './world/terrainSolver';
 import { WORLD_ARCHETYPES } from './world/worldArchetypes';
@@ -265,6 +272,36 @@ import {
   type WorldGenome,
 } from './world/worldGenome';
 import { sampleLatentWorld } from './world/worldLatent';
+
+function CinemaDirectorHudSummary({
+  filmProject,
+  compiledWorld,
+  world,
+}: {
+  filmProject: FilmDirectorProject;
+  compiledWorld: CompiledWorld;
+  world: WorldGenome;
+}) {
+  const playheadSec = useCinemaPlayheadSec();
+  const liveFilmFrame = useMemo(
+    () =>
+      evaluateFilmProjectAtTime(
+        filmProject,
+        playheadSec,
+        compiledWorld.grid,
+        world
+      ),
+    [filmProject, playheadSec, compiledWorld.grid, world]
+  );
+
+  return (
+    <>
+      Cut {liveFilmFrame.sceneIndex + 1}/{liveFilmFrame.sceneCount} ·{' '}
+      {liveFilmFrame.scene.title} · {liveFilmFrame.focalLengthMm}mm ·{' '}
+      {filmProject.bpm} BPM · VACE {liveFilmFrame.recommendedVaceStrength.toFixed(2)}
+    </>
+  );
+}
 
 export default function App() {
   const assetViewportRef = useRef<StudioViewportHandle | null>(null);
@@ -477,7 +514,6 @@ export default function App() {
     return createDefaultMusicVideoFilmProject();
   });
   const [filmPlaying, setFilmPlaying] = useState(false);
-  const [filmPlayheadSec, setFilmPlayheadSec] = useState(0);
   const [recordingControlVideo, setRecordingControlVideo] = useState(false);
   const [controlVideoPct, setControlVideoPct] = useState(0);
   const [cinemaStage, setCinemaStage] = useState<CinemaStageConfig>(() =>
@@ -659,18 +695,12 @@ export default function App() {
     [world, compiledWorld]
   );
 
-  const liveFilmFrame = useMemo(
-    () =>
-      compiledWorld
-        ? evaluateFilmProjectAtTime(
-            filmProject,
-            filmPlayheadSec,
-            compiledWorld.grid,
-            world
-          )
-        : null,
-    [filmProject, filmPlayheadSec, compiledWorld, world]
-  );
+  useEffect(() => {
+    const totalDur = getTotalFilmDurationSec(filmProject);
+    if (getCinemaPlayheadSec() > totalDur) {
+      setCinemaPlayheadSec(totalDur);
+    }
+  }, [filmProject]);
 
   useEffect(() => {
     try {
@@ -4005,9 +4035,17 @@ export default function App() {
       return `${label} — studio hero 3D asset, physically based materials, crisp edge bevels, subtle rim lighting`;
     }
     if (workspace === 'world') {
-      const overlayPrompt = liveFilmFrame?.scene.realismOverlayPrompt.trim();
-      if (worldTab === 'director' && overlayPrompt) {
-        return overlayPrompt;
+      if (worldTab === 'director' && compiledWorld) {
+        const frame = evaluateFilmProjectAtTime(
+          filmProject,
+          getCinemaPlayheadSec(),
+          compiledWorld.grid,
+          world
+        );
+        const overlayPrompt = frame.scene.realismOverlayPrompt.trim();
+        if (overlayPrompt) {
+          return overlayPrompt;
+        }
       }
       return `${world.name} — ${world.description}`;
     }
@@ -4017,7 +4055,10 @@ export default function App() {
   }, [
     workspace,
     worldTab,
-    liveFilmFrame?.scene.realismOverlayPrompt,
+    cloudGpuOpen,
+    filmProject,
+    compiledWorld,
+    world,
     importedGlb,
     genome.name,
     world.name,
@@ -5107,9 +5148,7 @@ export default function App() {
             rendererBackend={rendererBackend}
             filmDirectorActive={worldTab === 'director'}
             filmProject={filmProject}
-            filmPlayheadSec={filmPlayheadSec}
             filmPlaying={filmPlaying}
-            onFilmPlayheadChange={setFilmPlayheadSec}
             onBackendStatusChange={({ activeBackend, probe }) => {
               setActiveRendererBackend(activeBackend);
               setWebGpuReport(probe);
@@ -5193,12 +5232,12 @@ export default function App() {
                   isDarkSky ? 'text-slate-200' : 'text-slate-700'
                 }`}
               >
-                {worldTab === 'director' && liveFilmFrame ? (
-                  <>
-                    Cut {liveFilmFrame.sceneIndex + 1}/{liveFilmFrame.sceneCount} ·{' '}
-                    {liveFilmFrame.scene.title} · {liveFilmFrame.focalLengthMm}mm ·{' '}
-                    {filmProject.bpm} BPM · VACE {liveFilmFrame.recommendedVaceStrength.toFixed(2)}
-                  </>
+                {worldTab === 'director' && compiledWorld ? (
+                  <CinemaDirectorHudSummary
+                    filmProject={filmProject}
+                    compiledWorld={compiledWorld}
+                    world={world}
+                  />
                 ) : cinemaStage.mode === 'indoor_room' ? (
                   <>
                     Blender-Free Stage · {activeCastCount} floor-plan marks ·{' '}
@@ -5423,7 +5462,7 @@ export default function App() {
             handleOpenCharacterForgeForSlot('mark_lead')
           }
         />
-      ) : workspace === 'world' && compiledWorld && liveFilmFrame ? (
+      ) : workspace === 'world' && compiledWorld ? (
         <WorldDock
           activeTab={worldTab}
           onSelectTab={handleSelectWorldTab}
@@ -5482,13 +5521,11 @@ export default function App() {
           onSendWorldToGameEngine={handleSendWorldToGameEngine}
           filmProject={filmProject}
           onChangeFilmProject={setFilmProject}
-          liveFilmFrame={liveFilmFrame}
           filmPlaying={filmPlaying}
-          filmPlayheadSec={filmPlayheadSec}
           onToggleFilmPlay={() => setFilmPlaying((prev) => !prev)}
           onSeekFilmPlayhead={(sec) => {
             setFilmPlaying(false);
-            setFilmPlayheadSec(sec);
+            setCinemaPlayheadSec(sec);
           }}
           onBakeSceneToRealismOverlay={handleBakeSceneToRealismOverlay}
           onExportDirectedMovie={handleExportDirectedMovie}

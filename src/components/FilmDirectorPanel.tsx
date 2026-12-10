@@ -30,9 +30,9 @@ import {
   createDefaultMusicVideoFilmProject,
   createDialogueSceneFilmProject,
   duplicateFilmScene,
+  evaluateFilmProjectAtTime,
   getSceneStartOffsetSec,
   getTotalFilmDurationSec,
-  type EvaluatedFilmFrame,
   type FilmActorDirection,
   type FilmCameraPresetId,
   type FilmCharacterAction,
@@ -42,14 +42,16 @@ import {
   type FilmMelodyContour,
   type FilmVocalMode,
 } from '../world/filmDirectorStudio';
+import {
+  useCinemaActiveSceneIndex,
+  useCinemaPlayheadSec,
+} from '../world/cinemaPlayheadStore';
 import type { BlockingPassMode } from './WorldViewport';
 
 interface FilmDirectorPanelProps {
   project: FilmDirectorProject;
   onChangeProject: (next: FilmDirectorProject) => void;
-  liveFrame: EvaluatedFilmFrame;
   playing: boolean;
-  playheadSec: number;
   onTogglePlay: () => void;
   onSeekPlayhead: (sec: number) => void;
   stageMarks: StageCastMark[];
@@ -124,12 +126,155 @@ const MELODY_CONTOURS: { id: FilmMelodyContour; label: string }[] = [
   { id: 'natural_speech', label: 'Natural Speech' },
 ];
 
+function FilmTimelineScrubber({
+  project,
+  totalSec,
+  onSeekPlayhead,
+}: {
+  project: FilmDirectorProject;
+  totalSec: number;
+  onSeekPlayhead: (sec: number) => void;
+}) {
+  const playheadSec = useCinemaPlayheadSec();
+  const activeSceneIndex = useCinemaActiveSceneIndex(project);
+  const sceneCount = Math.max(1, project.scenes.length);
+
+  return (
+    <div className="flex-1 flex flex-col gap-0.5 min-w-0">
+      <div className="flex items-center justify-between text-[10px] font-mono-tabular">
+        <span className="text-sky-400 font-semibold truncate">
+          Cut {activeSceneIndex + 1}/{sceneCount}
+        </span>
+        <span>
+          {playheadSec.toFixed(1)}s / {totalSec.toFixed(1)}s
+        </span>
+      </div>
+      <input
+        type="range"
+        aria-label="Master film timeline scrubber"
+        min={0}
+        max={totalSec}
+        step={0.05}
+        value={Math.min(totalSec, playheadSec)}
+        onChange={(e) => onSeekPlayhead(parseFloat(e.target.value))}
+        className="w-full accent-sky-400 cursor-pointer"
+      />
+    </div>
+  );
+}
+
+function SceneSequencerGrid({
+  project,
+  activeSceneId,
+  isDarkSky,
+  subtleSurface,
+  onSelectScene,
+}: {
+  project: FilmDirectorProject;
+  activeSceneId: string;
+  isDarkSky: boolean;
+  subtleSurface: string;
+  onSelectScene: (sceneId: string) => void;
+}) {
+  const activeSceneIndex = useCinemaActiveSceneIndex(project);
+
+  return (
+    <div className="grid grid-cols-2 gap-1.5">
+      {project.scenes.map((sc, idx) => {
+        const isSelected = sc.id === activeSceneId;
+        const isLivePlaying = activeSceneIndex === idx;
+        return (
+          <button
+            key={sc.id}
+            type="button"
+            onClick={() => onSelectScene(sc.id)}
+            className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+              isSelected
+                ? isDarkSky
+                  ? 'bg-slate-100 text-slate-950 border-slate-100'
+                  : 'bg-slate-900 text-white border-slate-900'
+                : isLivePlaying
+                  ? 'border-sky-400/80 bg-sky-500/10'
+                  : subtleSurface
+            }`}
+          >
+            <div className="flex items-center justify-between text-[10px] font-mono-tabular opacity-80">
+              <span>CUT {idx + 1}</span>
+              <span>
+                {sc.durationSec.toFixed(1)}s · {sc.camera.focalLengthMm}mm
+              </span>
+            </div>
+            <div className="text-[11px] font-semibold truncate mt-0.5">
+              {sc.title.replace(/^Scene \d+\s*·\s*|^Shot \d+\s*·\s*/i, '')}
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function LiveActorPlayheadOverlay({
+  project,
+  activeScene,
+  halfWidthM,
+  halfDepthM,
+}: {
+  project: FilmDirectorProject;
+  activeScene: FilmDirectorScene;
+  halfWidthM: number;
+  halfDepthM: number;
+}) {
+  const playheadSec = useCinemaPlayheadSec();
+  const liveFrame = evaluateFilmProjectAtTime(project, playheadSec);
+  if (liveFrame.scene.id !== activeScene.id) {
+    return null;
+  }
+
+  return (
+    <g>
+      {activeScene.actors.map((act) => {
+        if (!act.enabled) return null;
+        const liveAct = liveFrame.actors[act.markId];
+        const sx = 12 + ((act.startX / halfWidthM + 1) * 0.5) * 132;
+        const sz = 12 + ((act.startZ / halfDepthM + 1) * 0.5) * 78;
+        const lx = liveAct
+          ? 12 + ((liveAct.x / halfWidthM + 1) * 0.5) * 132
+          : sx;
+        const lz = liveAct
+          ? 12 + ((liveAct.z / halfDepthM + 1) * 0.5) * 78
+          : sz;
+        return (
+          <circle
+            key={act.markId}
+            cx={lx}
+            cy={lz}
+            r="6.8"
+            fill="none"
+            stroke="#ffffff"
+            strokeWidth="1.1"
+          />
+        );
+      })}
+    </g>
+  );
+}
+
+function FilmVaceLockBadge({ project }: { project: FilmDirectorProject }) {
+  const playheadSec = useCinemaPlayheadSec();
+  const liveFrame = evaluateFilmProjectAtTime(project, playheadSec);
+
+  return (
+    <span className="text-[10px] font-mono-tabular text-emerald-400">
+      VACE Lock {liveFrame.recommendedVaceStrength.toFixed(2)}
+    </span>
+  );
+}
+
 export function FilmDirectorPanel({
   project,
   onChangeProject,
-  liveFrame,
   playing,
-  playheadSec,
   onTogglePlay,
   onSeekPlayhead,
   stageMarks,
@@ -288,26 +433,11 @@ export function FilmDirectorPanel({
             <span>{playing ? 'Pause' : 'Play Film'}</span>
           </button>
 
-          <div className="flex-1 flex flex-col gap-0.5 min-w-0">
-            <div className="flex items-center justify-between text-[10px] font-mono-tabular">
-              <span className="text-sky-400 font-semibold truncate">
-                Cut {liveFrame.sceneIndex + 1}/{liveFrame.sceneCount}
-              </span>
-              <span>
-                {playheadSec.toFixed(1)}s / {totalSec.toFixed(1)}s
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Master film timeline scrubber"
-              min={0}
-              max={totalSec}
-              step={0.05}
-              value={Math.min(totalSec, playheadSec)}
-              onChange={(e) => onSeekPlayhead(parseFloat(e.target.value))}
-              className="w-full accent-sky-400 cursor-pointer"
-            />
-          </div>
+          <FilmTimelineScrubber
+            project={project}
+            totalSec={totalSec}
+            onSeekPlayhead={onSeekPlayhead}
+          />
 
           <IconButton
             onClick={() =>
@@ -395,38 +525,13 @@ export function FilmDirectorPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
-          {project.scenes.map((sc, idx) => {
-            const isSelected = sc.id === activeScene.id;
-            const isLivePlaying = liveFrame.scene.id === sc.id;
-            return (
-              <button
-                key={sc.id}
-                type="button"
-                onClick={() => handleSelectScene(sc.id)}
-                className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                  isSelected
-                    ? isDarkSky
-                      ? 'bg-slate-100 text-slate-950 border-slate-100'
-                      : 'bg-slate-900 text-white border-slate-900'
-                    : isLivePlaying
-                      ? 'border-sky-400/80 bg-sky-500/10'
-                      : subtleSurface
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] font-mono-tabular opacity-80">
-                  <span>CUT {idx + 1}</span>
-                  <span>
-                    {sc.durationSec.toFixed(1)}s · {sc.camera.focalLengthMm}mm
-                  </span>
-                </div>
-                <div className="text-[11px] font-semibold truncate mt-0.5">
-                  {sc.title.replace(/^Scene \d+\s*·\s*|^Shot \d+\s*·\s*/i, '')}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        <SceneSequencerGrid
+          project={project}
+          activeSceneId={activeScene.id}
+          isDarkSky={isDarkSky}
+          subtleSurface={subtleSurface}
+          onSelectScene={handleSelectScene}
+        />
 
         {/* Scene Title, Set Venue, Duration & BPM */}
         <div className="grid grid-cols-2 gap-2 pt-1">
@@ -652,13 +757,6 @@ export function FilmDirectorPanel({
                     const sz = 12 + ((act.startZ / halfDepthM + 1) * 0.5) * 78;
                     const ex = 12 + ((act.endX / halfWidthM + 1) * 0.5) * 132;
                     const ez = 12 + ((act.endZ / halfDepthM + 1) * 0.5) * 78;
-                    const liveAct = liveFrame.actors[act.markId];
-                    const lx = liveAct
-                      ? 12 + ((liveAct.x / halfWidthM + 1) * 0.5) * 132
-                      : sx;
-                    const lz = liveAct
-                      ? 12 + ((liveAct.z / halfDepthM + 1) * 0.5) * 78
-                      : sz;
                     const isSel = act.markId === selectedActorDir.markId;
 
                     return (
@@ -699,20 +797,16 @@ export function FilmDirectorPanel({
                             strokeWidth="1.5"
                           />
                         )}
-                        {/* Live Playhead Position */}
-                        {liveFrame.scene.id === activeScene.id && act.enabled && (
-                          <circle
-                            cx={lx}
-                            cy={lz}
-                            r="6.8"
-                            fill="none"
-                            stroke="#ffffff"
-                            strokeWidth="1.1"
-                          />
-                        )}
                       </g>
                     );
                   })}
+                  {/* Live Playhead Position */}
+                  <LiveActorPlayheadOverlay
+                    project={project}
+                    activeScene={activeScene}
+                    halfWidthM={halfWidthM}
+                    halfDepthM={halfDepthM}
+                  />
                 </svg>
               </Accessible2DPad>
             </div>
@@ -970,9 +1064,7 @@ export function FilmDirectorPanel({
             <Camera className="w-3.5 h-3.5 text-sky-400" />
             Camera Movement & Lens
           </span>
-          <span className="text-[10px] font-mono-tabular text-emerald-400">
-            VACE Lock {liveFrame.recommendedVaceStrength.toFixed(2)}
-          </span>
+          <FilmVaceLockBadge project={project} />
         </div>
 
         <div className="grid grid-cols-2 gap-2">
