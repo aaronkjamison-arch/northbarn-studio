@@ -427,7 +427,7 @@ export function NorthBarnTopBar({
         <button
           type="button"
           onClick={onOpenHistoryModal}
-          className={`min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] text-xs font-medium transition-colors hidden 2xl:inline-flex items-center ${FOCUS_RING}`}
+          className={`min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-low)] border border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] text-xs font-medium transition-colors inline-flex whitespace-nowrap items-center ${FOCUS_RING}`}
         >
           History
         </button>
