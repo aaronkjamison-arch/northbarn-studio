@@ -43,6 +43,7 @@ const ANCHOR_IMAGE_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/_-]+={0,2}$/;
 const CONTROL_VIDEO_DATA_URL_RE =
   /^data:video\/(?:webm|mp4)(?:;[a-zA-Z0-9.=_-]+)*;base64,[A-Za-z0-9+/_-]+={0,2}$/;
+const CAMERA_RESOLUTION_RE = /^[1-9]\d*x[1-9]\d*$/;
 
 export interface NormalizedShotPackTiming {
   startSec: number;
@@ -300,6 +301,89 @@ export function normalizeShotPackTiming(
     fps: SHOT_PACK_FPS,
     frameCount,
   };
+}
+
+/**
+ * Validates `dualMasterCameras` structure and subfields (`masterA_16x9.resolution`,
+ * `masterA_16x9.fovDeg`, `masterB_9x16.resolution`, `masterB_9x16.fovDeg`,
+ * `masterB_9x16.mobileSafeBox`) across V2 and V3 shot-pack validators.
+ */
+export function validateDualMasterCameras(
+  dualMasterCameras: unknown,
+  violations: ShotPackValidationIssue[]
+): void {
+  if (
+    !isPlainRecord(dualMasterCameras) ||
+    !isPlainRecord(dualMasterCameras.masterA_16x9) ||
+    !isPlainRecord(dualMasterCameras.masterB_9x16)
+  ) {
+    violations.push({
+      field: 'dualMasterCameras',
+      code: 'missing_dual_master_cameras',
+      message:
+        'dualMasterCameras object with masterA_16x9 and masterB_9x16 is required.',
+    });
+    return;
+  }
+
+  const masterA = dualMasterCameras.masterA_16x9;
+  if (
+    typeof masterA.resolution !== 'string' ||
+    !CAMERA_RESOLUTION_RE.test(masterA.resolution)
+  ) {
+    violations.push({
+      field: 'dualMasterCameras.masterA_16x9.resolution',
+      code: 'invalid_dual_master_camera',
+      message:
+        'dualMasterCameras.masterA_16x9.resolution must be a valid WxH resolution string (e.g. "3840x2160").',
+    });
+  }
+  if (
+    typeof masterA.fovDeg !== 'number' ||
+    !Number.isFinite(masterA.fovDeg) ||
+    masterA.fovDeg <= 0 ||
+    masterA.fovDeg >= 180
+  ) {
+    violations.push({
+      field: 'dualMasterCameras.masterA_16x9.fovDeg',
+      code: 'invalid_dual_master_camera',
+      message:
+        'dualMasterCameras.masterA_16x9.fovDeg must be a finite number in (0, 180).',
+    });
+  }
+
+  const masterB = dualMasterCameras.masterB_9x16;
+  if (
+    typeof masterB.resolution !== 'string' ||
+    !CAMERA_RESOLUTION_RE.test(masterB.resolution)
+  ) {
+    violations.push({
+      field: 'dualMasterCameras.masterB_9x16.resolution',
+      code: 'invalid_dual_master_camera',
+      message:
+        'dualMasterCameras.masterB_9x16.resolution must be a valid WxH resolution string (e.g. "1080x1920").',
+    });
+  }
+  if (
+    typeof masterB.fovDeg !== 'number' ||
+    !Number.isFinite(masterB.fovDeg) ||
+    masterB.fovDeg <= 0 ||
+    masterB.fovDeg >= 180
+  ) {
+    violations.push({
+      field: 'dualMasterCameras.masterB_9x16.fovDeg',
+      code: 'invalid_dual_master_camera',
+      message:
+        'dualMasterCameras.masterB_9x16.fovDeg must be a finite number in (0, 180).',
+    });
+  }
+  if (typeof masterB.mobileSafeBox !== 'boolean') {
+    violations.push({
+      field: 'dualMasterCameras.masterB_9x16.mobileSafeBox',
+      code: 'invalid_dual_master_camera',
+      message: 'dualMasterCameras.masterB_9x16.mobileSafeBox must be a boolean.',
+    });
+  }
 }
 
 /**
@@ -568,6 +652,8 @@ export function validateNorthBarnShotPackV2(
       }
     }
   }
+
+  validateDualMasterCameras(payload.dualMasterCameras, violations);
 
   validatePinnedWorldBibleRefs(payload.pinnedWorldBibleRefs, violations);
 

@@ -17,6 +17,8 @@ import {
   FOCAL_LENGTH_MM_DEFAULT,
   FOCAL_LENGTH_MM_MAX,
   FOCAL_LENGTH_MM_MIN,
+  MAX_PINNED_REF_FIELD_LENGTH,
+  MAX_PINNED_WORLD_BIBLE_REFS,
   MAX_SAFE_FLASH_HZ,
   MAX_SHOT_PACK_FRAMES,
   MAX_SHOT_PACK_TIMING_SEC,
@@ -34,6 +36,7 @@ import {
   clampVaceStrength,
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
+  validateDualMasterCameras,
   validateNorthBarnShotPackV2,
   validatePinnedWorldBibleRefs,
   validateShotPackAnchors,
@@ -186,11 +189,12 @@ const VALID_SUPPORTED_SCHEMAS = new Set<SupportedShotPackSchema>([
   'nbs.runpod-cloud48.v2',
 ]);
 
-const MAX_SHOT_PACK_PROMPT_LENGTH = 8000;
-const MAX_SHOT_PACK_TITLE_LENGTH = 240;
-const MAX_SHOT_PACK_ID_LENGTH = 160;
-const MAX_SHOT_PACK_ISO_LENGTH = 64;
-const MAX_RUNNER_TARGETS = 16;
+export const MAX_SHOT_PACK_PROMPT_LENGTH = 8000;
+export const MAX_SHOT_PACK_TITLE_LENGTH = 240;
+export const MAX_SHOT_PACK_ID_LENGTH = 160;
+export const MAX_SHOT_PACK_ISO_LENGTH = 64;
+export const MAX_RUNNER_TARGETS = 16;
+const MAX_NORMALIZE_RECURSION_DEPTH = 1;
 
 export const DEFAULT_RUNNER_TARGETS: readonly ShotPackRunnerTarget[] = [
   'runpod_pod_comfyui',
@@ -219,6 +223,11 @@ function asSafeString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
 
+function truncateString(value: unknown, maxLength: number, fallback = ''): string {
+  const str = typeof value === 'string' ? value : fallback;
+  return str.length > maxLength ? str.slice(0, maxLength) : str;
+}
+
 export function parseFocalLengthMmFromText(value: unknown): number | null {
   if (typeof value !== 'string') return null;
   const match = value.match(/(\d+(?:\.\d+)?)\s*mm\b/i);
@@ -235,10 +244,12 @@ function asSceneKey(value: unknown): ShotPackSceneKey {
 
 function asRunnerTargets(value: unknown): ShotPackRunnerTarget[] {
   if (!Array.isArray(value)) return [...DEFAULT_RUNNER_TARGETS];
-  const filtered = value.filter(
-    (t): t is ShotPackRunnerTarget =>
-      typeof t === 'string' && VALID_RUNNER_TARGETS.has(t as ShotPackRunnerTarget)
-  );
+  const filtered = value
+    .filter(
+      (t): t is ShotPackRunnerTarget =>
+        typeof t === 'string' && VALID_RUNNER_TARGETS.has(t as ShotPackRunnerTarget)
+    )
+    .slice(0, MAX_RUNNER_TARGETS);
   return filtered.length > 0 ? filtered : [...DEFAULT_RUNNER_TARGETS];
 }
 
@@ -665,18 +676,7 @@ export function validateNorthBarnShotPackV3(
     }
   }
 
-  if (
-    !isPlainRecord(payload.dualMasterCameras) ||
-    !isPlainRecord(payload.dualMasterCameras.masterA_16x9) ||
-    !isPlainRecord(payload.dualMasterCameras.masterB_9x16)
-  ) {
-    violations.push({
-      field: 'dualMasterCameras',
-      code: 'missing_dual_master_cameras',
-      message:
-        'dualMasterCameras object with masterA_16x9 and masterB_9x16 is required.',
-    });
-  }
+  validateDualMasterCameras(payload.dualMasterCameras, violations);
 
   validatePinnedWorldBibleRefs(payload.pinnedWorldBibleRefs, violations);
 
@@ -750,6 +750,27 @@ export function validateNorthBarnShotPackV3(
     valid: violations.length === 0,
     schemaVersion: schemaVersion === SHOT_PACK_V3_SCHEMA ? SHOT_PACK_V3_SCHEMA : 'unknown',
     violations,
+  };
+}
+
+function finalizeAdaptedShotPackV3(
+  sourceSchema: SupportedShotPackSchema,
+  shotPack: NorthBarnShotPackV3
+): ShotPackNormalizationResult {
+  const v3Check = validateNorthBarnShotPackV3(shotPack);
+  if (!v3Check.valid) {
+    return {
+      valid: false,
+      sourceSchema,
+      shotPack: null,
+      violations: v3Check.violations,
+    };
+  }
+  return {
+    valid: true,
+    sourceSchema,
+    shotPack,
+    violations: [],
   };
 }
 
@@ -979,12 +1000,7 @@ export function adaptNorthBarnV2ToV3(
     exportedAtIso: asSafeString(payload.exportedAtIso, new Date().toISOString()),
   };
 
-  return {
-    valid: true,
-    sourceSchema: 'northbarn.shotpack.v2',
-    shotPack,
-    violations: [],
-  };
+  return finalizeAdaptedShotPackV3('northbarn.shotpack.v2', shotPack);
 }
 
 /**
@@ -1024,13 +1040,28 @@ export function adaptWan22ShotPackV2ToV3(
       controlVideo.frameCount !== null &&
       (typeof controlVideo.frameCount !== 'number' ||
         !Number.isFinite(controlVideo.frameCount) ||
+        !Number.isInteger(controlVideo.frameCount) ||
         controlVideo.frameCount <= 0 ||
         controlVideo.frameCount > MAX_SHOT_PACK_FRAMES)
     ) {
       violations.push({
         field: 'vaceControlInputs.control_video.frameCount',
         code: 'invalid_control_video_frames',
-        message: `control_video.frameCount must be a positive finite number <= ${MAX_SHOT_PACK_FRAMES}.`,
+        message: `control_video.frameCount must be a positive integer <= ${MAX_SHOT_PACK_FRAMES}.`,
+      });
+    }
+    if (
+      controlVideo.byteLength !== undefined &&
+      controlVideo.byteLength !== null &&
+      (typeof controlVideo.byteLength !== 'number' ||
+        !Number.isFinite(controlVideo.byteLength) ||
+        !Number.isInteger(controlVideo.byteLength) ||
+        controlVideo.byteLength < 0)
+    ) {
+      violations.push({
+        field: 'vaceControlInputs.control_video.byteLength',
+        code: 'invalid_control_video_byte_length',
+        message: 'control_video.byteLength must be a non-negative integer.',
       });
     }
   }
@@ -1131,12 +1162,7 @@ export function adaptWan22ShotPackV2ToV3(
     exportedAtIso: asSafeString(payload.createdAtIso, new Date().toISOString()),
   };
 
-  return {
-    valid: true,
-    sourceSchema: 'loom3d.wan22_shot_pack.v2',
-    shotPack,
-    violations: [],
-  };
+  return finalizeAdaptedShotPackV3('loom3d.wan22_shot_pack.v2', shotPack);
 }
 
 /**
@@ -1145,6 +1171,13 @@ export function adaptWan22ShotPackV2ToV3(
  */
 export function adaptRunPodCloud48V2ToV3(
   payload: Record<string, unknown>
+): ShotPackNormalizationResult {
+  return adaptRunPodCloud48V2ToV3WithDepth(payload, 0);
+}
+
+function adaptRunPodCloud48V2ToV3WithDepth(
+  payload: Record<string, unknown>,
+  depth: number
 ): ShotPackNormalizationResult {
   const violations: ShotPackValidationIssue[] = [];
 
@@ -1261,17 +1294,40 @@ export function adaptRunPodCloud48V2ToV3(
       }
     }
     if (parsedEmbedded !== null) {
-      const embeddedNorm = normalizeShotPackToV3(parsedEmbedded);
-      if (!embeddedNorm.valid || !embeddedNorm.shotPack) {
-        for (const v of embeddedNorm.violations) {
-          violations.push({
-            field: `shotPackManifest.${v.field}`,
-            code: v.code,
-            message: v.message,
-          });
-        }
+      if (
+        parsedEmbedded === payload ||
+        (isPlainRecord(parsedEmbedded) &&
+          parsedEmbedded.schema === 'nbs.runpod-cloud48.v2')
+      ) {
+        violations.push({
+          field: 'shotPackManifest',
+          code: 'nested_cloud48_not_allowed',
+          message:
+            'Embedded shotPack / shotPackManifest cannot be a nested or circular nbs.runpod-cloud48.v2 payload.',
+        });
+      } else if (depth >= MAX_NORMALIZE_RECURSION_DEPTH) {
+        violations.push({
+          field: 'shotPackManifest',
+          code: 'max_recursion_depth_exceeded',
+          message:
+            'Embedded shotPack / shotPackManifest exceeded maximum recursion depth.',
+        });
       } else {
-        embeddedV3 = embeddedNorm.shotPack;
+        const embeddedNorm = normalizeShotPackToV3WithDepth(
+          parsedEmbedded,
+          depth + 1
+        );
+        if (!embeddedNorm.valid || !embeddedNorm.shotPack) {
+          for (const v of embeddedNorm.violations) {
+            violations.push({
+              field: `shotPackManifest.${v.field}`,
+              code: v.code,
+              message: v.message,
+            });
+          }
+        } else {
+          embeddedV3 = embeddedNorm.shotPack;
+        }
       }
     }
   }
@@ -1369,12 +1425,7 @@ export function adaptRunPodCloud48V2ToV3(
     exportedAtIso: asSafeString(payload.createdAt, new Date().toISOString()),
   };
 
-  return {
-    valid: true,
-    sourceSchema: 'nbs.runpod-cloud48.v2',
-    shotPack,
-    violations: [],
-  };
+  return finalizeAdaptedShotPackV3('nbs.runpod-cloud48.v2', shotPack);
 }
 
 /**
@@ -1486,6 +1537,28 @@ function reconstructCanonicalShotPackV3(
 export function normalizeShotPackToV3(
   payload: unknown
 ): ShotPackNormalizationResult {
+  return normalizeShotPackToV3WithDepth(payload, 0);
+}
+
+function normalizeShotPackToV3WithDepth(
+  payload: unknown,
+  depth: number
+): ShotPackNormalizationResult {
+  if (depth > MAX_NORMALIZE_RECURSION_DEPTH) {
+    return {
+      valid: false,
+      sourceSchema: 'unknown',
+      shotPack: null,
+      violations: [
+        {
+          field: 'shotPack',
+          code: 'max_recursion_depth_exceeded',
+          message: 'Shot pack normalization exceeded maximum recursion depth.',
+        },
+      ],
+    };
+  }
+
   if (!isPlainRecord(payload)) {
     return {
       valid: false,
@@ -1528,7 +1601,7 @@ export function normalizeShotPackToV3(
   }
 
   if (payload.schema === 'nbs.runpod-cloud48.v2') {
-    return adaptRunPodCloud48V2ToV3(payload);
+    return adaptRunPodCloud48V2ToV3WithDepth(payload, depth);
   }
 
   return {
@@ -1594,18 +1667,103 @@ export function sanitizeLegacyShotPackToV3(
         ? Math.round(payload.beatNumber)
         : 1;
 
+    const rawDualCameraViolations: ShotPackValidationIssue[] = [];
+    validateDualMasterCameras(payload.dualMasterCameras, rawDualCameraViolations);
+    const safeDualMasterCameras =
+      rawDualCameraViolations.length === 0
+        ? payload.dualMasterCameras
+        : {
+            masterA_16x9: { ...DEFAULT_DUAL_MASTER_CAMERAS.masterA_16x9 },
+            masterB_9x16: { ...DEFAULT_DUAL_MASTER_CAMERAS.masterB_9x16 },
+          };
+
+    const rawAnchors = isPlainRecord(payload.vace3DAnchors)
+      ? payload.vace3DAnchors
+      : null;
+    const sanitizedAnchors = rawAnchors
+      ? {
+          ...rawAnchors,
+          control_video_duration_sec:
+            typeof rawAnchors.control_video_duration_sec === 'number' &&
+            Number.isFinite(rawAnchors.control_video_duration_sec) &&
+            rawAnchors.control_video_duration_sec > 0
+              ? Math.min(
+                  MAX_SHOT_PACK_TIMING_SEC,
+                  rawAnchors.control_video_duration_sec
+                )
+              : null,
+          control_video_frames:
+            typeof rawAnchors.control_video_frames === 'number' &&
+            Number.isFinite(rawAnchors.control_video_frames) &&
+            rawAnchors.control_video_frames > 0
+              ? Math.min(
+                  MAX_SHOT_PACK_FRAMES,
+                  Math.max(1, Math.round(rawAnchors.control_video_frames))
+                )
+              : null,
+          control_video_byte_length:
+            typeof rawAnchors.control_video_byte_length === 'number' &&
+            Number.isFinite(rawAnchors.control_video_byte_length) &&
+            rawAnchors.control_video_byte_length >= 0
+              ? Math.round(rawAnchors.control_video_byte_length)
+              : null,
+        }
+      : payload.vace3DAnchors;
+
+    const rawStyleId =
+      typeof rawStyle.id === 'string' ? rawStyle.id.trim() : '';
+    const safeStyleId =
+      rawStyleId.length > 0
+        ? rawStyleId.slice(0, MAX_SHOT_PACK_ID_LENGTH)
+        : 'style_mythic_oil_chiaroscuro';
+
+    const sanitizedPinnedRefs = Array.isArray(payload.pinnedWorldBibleRefs)
+      ? payload.pinnedWorldBibleRefs
+          .filter((item): item is Record<string, unknown> => isPlainRecord(item))
+          .slice(0, MAX_PINNED_WORLD_BIBLE_REFS)
+          .map((item) => ({
+            id: truncateString(item.id, MAX_PINNED_REF_FIELD_LENGTH),
+            kind: truncateString(item.kind, MAX_PINNED_REF_FIELD_LENGTH),
+            name: truncateString(item.name, MAX_PINNED_REF_FIELD_LENGTH),
+            angleLabel: truncateString(item.angleLabel, MAX_PINNED_REF_FIELD_LENGTH),
+            continuityNotes: truncateString(
+              item.continuityNotes,
+              MAX_PINNED_REF_FIELD_LENGTH
+            ),
+          }))
+      : [];
+
     return adaptNorthBarnV2ToV3({
       ...payload,
+      projectId: truncateString(payload.projectId, MAX_SHOT_PACK_ID_LENGTH),
+      projectTitle: truncateString(payload.projectTitle, MAX_SHOT_PACK_TITLE_LENGTH),
+      songLabel: truncateString(payload.songLabel, MAX_SHOT_PACK_TITLE_LENGTH),
+      actLabel: truncateString(payload.actLabel, MAX_SHOT_PACK_ID_LENGTH, 'Act I'),
+      sceneTitle: truncateString(
+        payload.sceneTitle,
+        MAX_SHOT_PACK_TITLE_LENGTH,
+        `Beat ${beatNumber}`
+      ),
+      directorPrompt: truncateString(
+        payload.directorPrompt,
+        MAX_SHOT_PACK_PROMPT_LENGTH
+      ),
+      exportedAtIso: truncateString(
+        payload.exportedAtIso,
+        MAX_SHOT_PACK_ISO_LENGTH,
+        new Date().toISOString()
+      ),
       beatNumber,
       bpm: clampShotPackBpm(asFiniteNumberOrDefault(payload.bpm, Number.NaN)),
       runnerTargets: asRunnerTargets(payload.runnerTargets),
       timing,
       lockedStyle: {
         ...rawStyle,
-        id:
-          typeof rawStyle.id === 'string' && rawStyle.id.trim().length > 0
-            ? rawStyle.id
-            : 'style_mythic_oil_chiaroscuro',
+        id: safeStyleId,
+        mediumPrompt: truncateString(
+          rawStyle.mediumPrompt,
+          MAX_SHOT_PACK_PROMPT_LENGTH
+        ),
         ruskinLuminanceCap: clampRuskinLuminance(
           asFiniteNumberOrDefault(rawStyle.ruskinLuminanceCap, Number.NaN),
           RUSKIN_MAX_LUMINANCE
@@ -1640,15 +1798,16 @@ export function sanitizeLegacyShotPackToV3(
           yawDeg: asFiniteNumberOrDefault(rawEndCam.yawDeg, 8),
         },
       },
-      pinnedWorldBibleRefs: Array.isArray(payload.pinnedWorldBibleRefs)
-        ? payload.pinnedWorldBibleRefs
-        : [],
+      dualMasterCameras: safeDualMasterCameras,
+      vace3DAnchors: sanitizedAnchors,
+      pinnedWorldBibleRefs: sanitizedPinnedRefs,
     });
   }
 
   if (payload.schema === 'loom3d.wan22_shot_pack.v2') {
     const rawCamera = isPlainRecord(payload.camera) ? payload.camera : {};
     const rawBeatFx = isPlainRecord(payload.beatFx) ? payload.beatFx : {};
+    const rawVenue = isPlainRecord(payload.venue) ? payload.venue : {};
     const rawVaceInputs = isPlainRecord(payload.vaceControlInputs)
       ? payload.vaceControlInputs
       : {};
@@ -1666,6 +1825,21 @@ export function sanitizeLegacyShotPackToV3(
 
     return adaptWan22ShotPackV2ToV3({
       ...payload,
+      id: truncateString(payload.id, MAX_SHOT_PACK_ID_LENGTH, 'loom3d_cinema_stage'),
+      venue: {
+        ...rawVenue,
+        venueLabel: truncateString(
+          rawVenue.venueLabel,
+          MAX_SHOT_PACK_TITLE_LENGTH,
+          'Loom 3D Cinema Stage'
+        ),
+      },
+      prompt: truncateString(payload.prompt, MAX_SHOT_PACK_PROMPT_LENGTH),
+      createdAtIso: truncateString(
+        payload.createdAtIso,
+        MAX_SHOT_PACK_ISO_LENGTH,
+        new Date().toISOString()
+      ),
       camera: {
         ...rawCamera,
         focalLengthMm: clampFocalLengthMm(
@@ -1697,14 +1871,23 @@ export function sanitizeLegacyShotPackToV3(
                 typeof rawCv.durationSec === 'number' &&
                 Number.isFinite(rawCv.durationSec) &&
                 rawCv.durationSec > 0
-                  ? rawCv.durationSec
+                  ? Math.min(MAX_SHOT_PACK_TIMING_SEC, rawCv.durationSec)
                   : 1,
               frameCount:
                 typeof rawCv.frameCount === 'number' &&
                 Number.isFinite(rawCv.frameCount) &&
                 rawCv.frameCount > 0
-                  ? Math.max(1, Math.round(rawCv.frameCount))
+                  ? Math.min(
+                      MAX_SHOT_PACK_FRAMES,
+                      Math.max(1, Math.round(rawCv.frameCount))
+                    )
                   : SHOT_PACK_FPS,
+              byteLength:
+                typeof rawCv.byteLength === 'number' &&
+                Number.isFinite(rawCv.byteLength) &&
+                rawCv.byteLength >= 0
+                  ? Math.round(rawCv.byteLength)
+                  : null,
             }
           : null,
       },
@@ -1726,9 +1909,33 @@ export function sanitizeLegacyShotPackToV3(
     const sanitizedEmbedded = sanitizeEmbeddedCloud48ShotPack(payload);
     return adaptRunPodCloud48V2ToV3({
       ...payload,
+      projectId: truncateString(
+        payload.projectId,
+        MAX_SHOT_PACK_ID_LENGTH,
+        sanitizedEmbedded?.projectId ?? ''
+      ),
+      projectTitle: truncateString(
+        payload.projectTitle,
+        MAX_SHOT_PACK_TITLE_LENGTH,
+        sanitizedEmbedded?.projectTitle ?? ''
+      ),
+      createdAt: truncateString(
+        payload.createdAt,
+        MAX_SHOT_PACK_ISO_LENGTH,
+        new Date().toISOString()
+      ),
       beat: {
         ...rawBeat,
         beatNumber,
+        sectionLabel: truncateString(
+          rawBeat.sectionLabel,
+          MAX_SHOT_PACK_ID_LENGTH,
+          sanitizedEmbedded?.actLabel ?? 'Act I'
+        ),
+        plainAction: truncateString(
+          rawBeat.plainAction,
+          MAX_SHOT_PACK_PROMPT_LENGTH
+        ),
         inSec: timing.startSec,
         outSec: timing.endSec,
         vaceStrength: clampVaceStrength(
