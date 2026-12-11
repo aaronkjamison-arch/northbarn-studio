@@ -44,6 +44,27 @@ const PASS_OPTIONS: { id: BlockingPassMode; label: string }[] = [
 
 const DURATION_OPTIONS = [4, 6, 8];
 
+export async function executeWorldGlbExport(
+  onExportGLB: WorldExportModalProps['onExportGLB'],
+  filename: string
+): Promise<{ statusMessage: string | null; errorMessage: string | null }> {
+  try {
+    await onExportGLB(filename);
+    return {
+      statusMessage: `Exported ${filename}`,
+      errorMessage: null,
+    };
+  } catch (err: unknown) {
+    return {
+      statusMessage: null,
+      errorMessage:
+        err instanceof Error && err.message
+          ? err.message
+          : 'GLB export failed. Ensure the 3D cinema viewport is ready.',
+    };
+  }
+}
+
 export function WorldExportModal({
   open,
   onClose,
@@ -65,6 +86,8 @@ export function WorldExportModal({
   const [durationSec, setDurationSec] = useState<number>(4);
   const [recordNote, setRecordNote] = useState<string | null>(null);
   const [recordError, setRecordError] = useState<string | null>(null);
+  const [glbStatus, setGlbStatus] = useState<string | null>(null);
+  const [glbError, setGlbError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useDialogA11y({
@@ -86,8 +109,12 @@ export function WorldExportModal({
 
   const handleGLB = async () => {
     setBusy(true);
+    setGlbStatus(null);
+    setGlbError(null);
     try {
-      await onExportGLB(`${slug}.glb`);
+      const result = await executeWorldGlbExport(onExportGLB, `${slug}.glb`);
+      setGlbStatus(result.statusMessage);
+      setGlbError(result.errorMessage);
     } finally {
       setBusy(false);
     }
@@ -427,22 +454,38 @@ export function WorldExportModal({
 
         {/* 3D World Scene & Heightmap Exports */}
         <div className="mt-4 pt-4 border-t border-slate-200 flex flex-col gap-2">
-          <button
-            type="button"
-            disabled={busy || recording}
-            onClick={handleGLB}
-            className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60 transition-colors cursor-pointer text-left"
-          >
-            <div>
-              <div className="text-sm font-medium">
-                {busy ? 'Packaging GLB Stage...' : 'Complete 3D Stage & Cast (.GLB)'}
+          <div>
+            <button
+              type="button"
+              disabled={busy || recording}
+              onClick={handleGLB}
+              className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60 transition-colors cursor-pointer text-left"
+            >
+              <div>
+                <div className="text-sm font-medium">
+                  {busy ? 'Packaging GLB Stage...' : 'Complete 3D Stage & Cast (.GLB)'}
+                </div>
+                <div className="text-xs text-slate-300">
+                  Godot 4, Unreal &amp; Unity (indoor room or terrain, landmarks &amp; cast)
+                </div>
               </div>
-              <div className="text-xs text-slate-300">
-                Godot 4, Unreal &amp; Unity (indoor room or terrain, landmarks &amp; cast)
-              </div>
-            </div>
-            <Download className="w-4 h-4 shrink-0" />
-          </button>
+              <Download className="w-4 h-4 shrink-0" />
+            </button>
+            <StatusRegion variant="status" collapseWhenEmpty>
+              {glbStatus && (
+                <p className="mt-2 text-xs font-medium text-emerald-700 font-mono-tabular">
+                  {glbStatus}
+                </p>
+              )}
+            </StatusRegion>
+            <StatusRegion variant="alert" collapseWhenEmpty>
+              {glbError && (
+                <p className="mt-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                  {glbError}
+                </p>
+              )}
+            </StatusRegion>
+          </div>
 
           <div className="grid grid-cols-2 gap-2">
             <button

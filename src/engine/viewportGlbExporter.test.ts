@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import * as THREE from 'three';
 import * as gltfValidator from 'gltf-validator';
 import {
@@ -7,6 +11,28 @@ import {
   exportViewportGroupsToGlbBuffer,
   normalizeGlbFilename,
 } from './viewportGlbExporter';
+import { SEED_ARCHETYPES } from './archetypes';
+import { compileSemanticGenome } from './meshCompiler';
+import { DEFAULT_LATENT_MODULATORS } from './semanticGenome';
+import { WORLD_ARCHETYPES } from '../world/worldArchetypes';
+import { compileWorldScene } from '../world/terrainSolver';
+import { ECS_GAME_CARTRIDGES } from '../ecs-engine/ecsWire';
+import { GAME_TEMPLATES } from '../physics-engine/spgWire';
+import { DEFAULT_TRAINED_POLICY } from '../physics-engine/aiTrainer';
+import { HBHL_CLUBS, SIGNATURE_HBHL_PLAYS } from '../physics-engine/hbhlData';
+import {
+  ExportModal,
+  executeAssetAnimatedGlbExport,
+  executeAssetGlbExport,
+} from '../components/ExportModal';
+import {
+  WorldExportModal,
+  executeWorldGlbExport,
+} from '../components/WorldExportModal';
+import {
+  EngineExportModal,
+  executeEngineGlbExport,
+} from '../components/EngineExportModal';
 
 class NodeFileReaderShim {
   result: ArrayBuffer | null = null;
@@ -362,4 +388,216 @@ test('exportViewportGroupsToGlbBuffer sanitizes MeshNormalMaterial and MeshDepth
   stdMat.dispose();
   depthMat.dispose();
   sharedNormalMat.dispose();
+});
+
+test('ExportModal GLB helpers capture thrown errors and treat undefined animated export as an error without false success', async () => {
+  const staticSuccess = await executeAssetGlbExport(async () => {}, 'hero.glb');
+  assert.equal(staticSuccess.statusMessage, 'Exported hero.glb');
+  assert.equal(staticSuccess.errorMessage, null);
+
+  const staticFailure = await executeAssetGlbExport(async () => {
+    throw new Error('Asset 3D viewport is not ready.');
+  }, 'hero.glb');
+  assert.equal(staticFailure.statusMessage, null);
+  assert.equal(staticFailure.errorMessage, 'Asset 3D viewport is not ready.');
+
+  const staticFallback = await executeAssetGlbExport(async () => {
+    throw 'non-error failure';
+  }, 'hero.glb');
+  assert.equal(staticFallback.statusMessage, null);
+  assert.equal(staticFallback.errorMessage, 'GLB export failed. Try OBJ or STL.');
+
+  const animatedUndefined = await executeAssetAnimatedGlbExport(
+    async () => undefined,
+    'hero-rigged.glb'
+  );
+  assert.equal(animatedUndefined.statusMessage, null);
+  assert.ok(
+    animatedUndefined.errorMessage &&
+      animatedUndefined.errorMessage.includes('Animated GLB export'),
+    'undefined animated GLB result must produce an error message'
+  );
+  assert.doesNotMatch(
+    animatedUndefined.errorMessage ?? '',
+    /^Exported /i,
+    'undefined animated GLB result must never show a false success message'
+  );
+
+  const animatedFailure = await executeAssetAnimatedGlbExport(async () => {
+    throw new Error('Asset 3D viewport scene is not initialized.');
+  }, 'hero-rigged.glb');
+  assert.equal(animatedFailure.statusMessage, null);
+  assert.equal(
+    animatedFailure.errorMessage,
+    'Asset 3D viewport scene is not initialized.'
+  );
+
+  const animatedSuccess = await executeAssetAnimatedGlbExport(
+    async () => ({ boneCount: 79, clipCount: 6, byteLength: 4096 }),
+    'hero-rigged.glb'
+  );
+  assert.equal(
+    animatedSuccess.statusMessage,
+    'Exported hero-rigged.glb (79 bones · 6 baked loops · 4 KB)'
+  );
+  assert.equal(animatedSuccess.errorMessage, null);
+});
+
+test('WorldExportModal and EngineExportModal GLB helpers catch rejections without unhandled promises', async () => {
+  const worldSuccess = await executeWorldGlbExport(async () => {}, 'cinema_stage.glb');
+  assert.equal(worldSuccess.statusMessage, 'Exported cinema_stage.glb');
+  assert.equal(worldSuccess.errorMessage, null);
+
+  const worldFailure = await executeWorldGlbExport(async () => {
+    throw new Error('Cinema viewport is not ready.');
+  }, 'cinema_stage.glb');
+  assert.equal(worldFailure.statusMessage, null);
+  assert.equal(worldFailure.errorMessage, 'Cinema viewport is not ready.');
+
+  const engineSuccess = await executeEngineGlbExport(async () => {}, 'arena_world.glb');
+  assert.equal(engineSuccess.statusMessage, 'Exported arena_world.glb');
+  assert.equal(engineSuccess.errorMessage, null);
+
+  const ecsFailure = await executeEngineGlbExport(async () => {
+    throw new Error('ECS 3D viewport is not ready.');
+  }, 'arena_world.glb');
+  assert.equal(ecsFailure.statusMessage, null);
+  assert.equal(ecsFailure.errorMessage, 'ECS 3D viewport is not ready.');
+
+  const physicsFailure = await executeEngineGlbExport(async () => {
+    throw new Error('Physics arena 3D viewport scene is not initialized.');
+  }, 'arena_world.glb');
+  assert.equal(physicsFailure.statusMessage, null);
+  assert.equal(
+    physicsFailure.errorMessage,
+    'Physics arena 3D viewport scene is not initialized.'
+  );
+});
+
+test('ExportModal, WorldExportModal, and EngineExportModal pre-mount role="status" and role="alert" StatusRegions', () => {
+  const sampleGenome = SEED_ARCHETYPES[0]!;
+  const sampleAssembly = compileSemanticGenome(
+    sampleGenome,
+    DEFAULT_LATENT_MODULATORS,
+    'hybrid'
+  );
+  const assetModalHtml = renderToStaticMarkup(
+    React.createElement(ExportModal, {
+      open: true,
+      onClose: () => {},
+      genome: sampleGenome,
+      assembly: sampleAssembly,
+      onExportGLB: async () => {},
+      onExportAnimatedGLB: async () => undefined,
+    })
+  );
+  assert.match(assetModalHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(assetModalHtml, /role="alert"[^>]*aria-live="assertive"/);
+
+  const sampleWorld = WORLD_ARCHETYPES[0]!;
+  const sampleCompiledWorld = compileWorldScene(sampleWorld);
+  const worldModalHtml = renderToStaticMarkup(
+    React.createElement(WorldExportModal, {
+      open: true,
+      onClose: () => {},
+      world: sampleWorld,
+      compiled: sampleCompiledWorld,
+      latestShotPack: null,
+      onCaptureShotPack: () => null,
+      onSendShotPackToCloudGpu: () => {},
+      onExportGLB: async () => {},
+      onRecordVideo: async () => ({
+        byteLength: 0,
+        durationSec: 4,
+        mimeType: 'video/webm',
+      }),
+    })
+  );
+  const worldStatusRegions =
+    worldModalHtml.match(/role="status"[^>]*aria-live="polite"/g) ?? [];
+  const worldAlertRegions =
+    worldModalHtml.match(/role="alert"[^>]*aria-live="assertive"/g) ?? [];
+  assert.ok(
+    worldStatusRegions.length >= 2,
+    'WorldExportModal must pre-mount status live regions for WebM and GLB exports'
+  );
+  assert.ok(
+    worldAlertRegions.length >= 2,
+    'WorldExportModal must pre-mount alert live regions for WebM and GLB exports'
+  );
+
+  const engineModalHtml = renderToStaticMarkup(
+    React.createElement(EngineExportModal, {
+      open: true,
+      onClose: () => {},
+      engineMode: 'ecs',
+      ecsGenome: ECS_GAME_CARTRIDGES[0]!,
+      ecsAudit: null,
+      genome: GAME_TEMPLATES[0]!,
+      activePolicy: DEFAULT_TRAINED_POLICY,
+      activeClub: HBHL_CLUBS[0]!,
+      activePlay: SIGNATURE_HBHL_PLAYS[0]!,
+      ageTierId: 'u14',
+      onExportGLB: async () => {},
+    })
+  );
+  assert.match(engineModalHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(engineModalHtml, /role="alert"[^>]*aria-live="assertive"/);
+});
+
+test('App.tsx and all four 3D viewports guard GLB export calls with explicit Error throws instead of silent no-ops', () => {
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.doesNotMatch(
+    appSrc,
+    /(?:assetViewportRef|worldViewportRef|ecsViewportRef|engineViewportRef)\.current\?\.(?:exportGLB|exportAnimatedGLB)\(/,
+    'App.tsx must not silently swallow null viewport refs with optional chaining on GLB callbacks'
+  );
+  assert.match(
+    appSrc,
+    /if \(!assetViewportRef\.current\) \{\r?\n\s*throw new Error\(/,
+    'App.tsx must throw when assetViewportRef.current is null'
+  );
+  assert.match(
+    appSrc,
+    /if \(!worldViewportRef\.current\) \{\r?\n\s*throw new Error\(/,
+    'App.tsx must throw when worldViewportRef.current is null'
+  );
+  assert.match(
+    appSrc,
+    /if \(!ecsViewportRef\.current\) \{\r?\n\s*throw new Error\(/,
+    'App.tsx must throw when ecsViewportRef.current is null'
+  );
+  assert.match(
+    appSrc,
+    /if \(!engineViewportRef\.current\) \{\r?\n\s*throw new Error\(/,
+    'App.tsx must throw when engineViewportRef.current is null'
+  );
+
+  const viewportChecks: Array<[string, RegExp]> = [
+    [
+      'src/components/StudioViewport.tsx',
+      /async exportGLB\(filename: string\) \{\r?\n\s*const ctx = sceneCtxRef\.current;\r?\n\s*if \(!ctx\) \{\r?\n\s*throw new Error\(/,
+    ],
+    [
+      'src/components/WorldViewport.tsx',
+      /async exportGLB\(filename: string\) \{\r?\n\s*const ctx = ctxRef\.current;\r?\n\s*if \(!ctx\) \{\r?\n\s*throw new Error\(/,
+    ],
+    [
+      'src/components/EcsGraphViewport.tsx',
+      /exportGLB: async \(filename: string\) => \{\r?\n\s*const root = sceneExportGroupRef\.current;\r?\n\s*if \(!root\) \{\r?\n\s*throw new Error\(/,
+    ],
+    [
+      'src/components/PhysicsEngineViewport.tsx',
+      /exportGLB: async \(filename: string\) => \{\r?\n\s*if \(!exportSceneRef\.current\) \{\r?\n\s*throw new Error\(/,
+    ],
+  ];
+
+  for (const [relPath, pattern] of viewportChecks) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.match(
+      src,
+      pattern,
+      `${relPath} exportGLB must throw an Error when the 3D scene root is not initialized`
+    );
+  }
 });

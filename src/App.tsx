@@ -5831,11 +5831,17 @@ export default function App() {
           genome={genome}
           assembly={assembly}
           onExportGLB={async (filename) => {
-            await assetViewportRef.current?.exportGLB(filename);
+            if (!assetViewportRef.current) {
+              throw new Error('Asset 3D viewport is not ready.');
+            }
+            await assetViewportRef.current.exportGLB(filename);
           }}
-          onExportAnimatedGLB={async (filename) =>
-            assetViewportRef.current?.exportAnimatedGLB(filename)
-          }
+          onExportAnimatedGLB={async (filename) => {
+            if (!assetViewportRef.current) {
+              throw new Error('Asset 3D viewport is not ready.');
+            }
+            return assetViewportRef.current.exportAnimatedGLB(filename);
+          }}
         />
       )}
 
@@ -5849,7 +5855,10 @@ export default function App() {
           onCaptureShotPack={handleCaptureWan22ShotPack}
           onSendShotPackToCloudGpu={(pack) => handleSendShotPackToCloudGpu(pack)}
           onExportGLB={async (filename) => {
-            await worldViewportRef.current?.exportGLB(filename);
+            if (!worldViewportRef.current) {
+              throw new Error('Cinema viewport is not ready.');
+            }
+            await worldViewportRef.current.exportGLB(filename);
           }}
           onRecordVideo={async (options) => {
             if (!worldViewportRef.current) {
@@ -5873,9 +5882,15 @@ export default function App() {
         ageTierId={ageTierId}
         onExportGLB={async (filename) => {
           if (engineMode === 'ecs') {
-            await ecsViewportRef.current?.exportGLB(filename);
+            if (!ecsViewportRef.current) {
+              throw new Error('ECS 3D viewport is not ready.');
+            }
+            await ecsViewportRef.current.exportGLB(filename);
           } else {
-            await engineViewportRef.current?.exportGLB(filename);
+            if (!engineViewportRef.current) {
+              throw new Error('Physics arena 3D viewport is not ready.');
+            }
+            await engineViewportRef.current.exportGLB(filename);
           }
         }}
       />
