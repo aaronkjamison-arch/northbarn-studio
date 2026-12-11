@@ -1533,10 +1533,10 @@ export default function App() {
   const scheduleSaveRoomBlueprint = useCallback(
     (room: IsolatedStudioRoomState) => {
       blueprintSaveSchedulerRef.current.clear(room.studioId);
+      setUnsavedRooms((prev) =>
+        prev[room.studioId] ? prev : { ...prev, [room.studioId]: true }
+      );
       if (!guardSqliteWrite()) {
-        setUnsavedRooms((prev) =>
-          prev[room.studioId] ? prev : { ...prev, [room.studioId]: true }
-        );
         return;
       }
       blueprintSaveSchedulerRef.current.schedule(
@@ -5018,6 +5018,11 @@ export default function App() {
                     entityId: entity.id,
                   })
                 }
+                sqlitePersistenceStatus={sqlitePersistenceStatus}
+                isRoomUnsaved={unsavedRooms.app}
+                sqliteSaveError={sqliteSaveError}
+                sqliteReadOnlyMode={sqliteReadOnlyMode}
+                onRetrySqlitePersistence={handleRetrySqlitePersistence}
               />
             )}
 
