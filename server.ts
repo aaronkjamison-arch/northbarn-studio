@@ -38,6 +38,13 @@ import {
 } from './src/cloud-gpu/cloudGpuBridge';
 import { MAX_CLOUD_GPU_ARTIFACT_BYTES } from './src/cloud-gpu/artifactDownload';
 import {
+  CloudGpuMediaUploadError,
+  buildCollisionSafeControlVideoFilename,
+  isSafeComfyUploadedFilename,
+  parseControlVideoDataUrl,
+  uploadMediaToComfyConcurrently,
+} from './src/cloud-gpu/cloudGpuMediaUpload';
+import {
   PinnedCloudGpuResponseTooLargeError,
   fetchPinnedCloudGpu,
   openPinnedCloudGpuStream,
@@ -393,6 +400,10 @@ function sendCloudGpuRouteError(
   }
   if (err instanceof CloudGpuInputError) {
     res.status(400).json({ error: err.message });
+    return;
+  }
+  if (err instanceof CloudGpuMediaUploadError) {
+    res.status(err.statusCode).json({ error: err.message });
     return;
   }
   if (err instanceof PinnedCloudGpuResponseTooLargeError) {
@@ -1135,8 +1146,39 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         frameDataUrl,
         controlVideoDataUrl,
         controlVideoFilename,
+        uploadedImageName: rawUploadedImageName,
+        uploadedControlVideoName: rawUploadedControlVideoName,
         shotPack,
       } = req.body ?? {};
+
+      let preUploadedImageName: string | undefined;
+      if (rawUploadedImageName !== undefined) {
+        if (!isSafeComfyUploadedFilename(rawUploadedImageName)) {
+          res.status(400).json({
+            error:
+              'uploadedImageName must match /^[a-zA-Z0-9._-]{1,140}$/ with no ".." or ".".',
+            field: 'uploadedImageName',
+          });
+          return;
+        }
+        preUploadedImageName = rawUploadedImageName;
+      }
+
+      let preUploadedControlVideoName: string | undefined;
+      if (rawUploadedControlVideoName !== undefined) {
+        if (
+          !isSafeComfyUploadedFilename(rawUploadedControlVideoName) ||
+          !isSafeControlVideoFilename(rawUploadedControlVideoName)
+        ) {
+          res.status(400).json({
+            error:
+              'uploadedControlVideoName must match /^[a-zA-Z0-9._-]{1,140}$/ and be a flat safe basename with no "..", "/", or "\\".',
+            field: 'uploadedControlVideoName',
+          });
+          return;
+        }
+        preUploadedControlVideoName = rawUploadedControlVideoName;
+      }
 
       let canonicalShotPack: NorthBarnShotPackV3 | null = null;
       if (shotPack !== undefined && shotPack !== null) {
@@ -1194,69 +1236,27 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
 
       let decodedFramePng: Buffer | null = null;
       const shotPackStartImage = canonicalShotPack?.vace3DAnchors.start_image;
-      if (frameDataUrl !== undefined) {
-        decodedFramePng = parsePngDataUrl(frameDataUrl, 'frameDataUrl');
-      } else if (
-        shotPackStartImage !== undefined &&
-        shotPackStartImage !== null
-      ) {
-        decodedFramePng = parsePngDataUrl(
-          shotPackStartImage,
-          'shotPack.vace3DAnchors.start_image'
-        );
+      if (!preUploadedImageName) {
+        if (frameDataUrl !== undefined) {
+          decodedFramePng = parsePngDataUrl(frameDataUrl, 'frameDataUrl');
+        } else if (
+          shotPackStartImage !== undefined &&
+          shotPackStartImage !== null
+        ) {
+          decodedFramePng = parsePngDataUrl(
+            shotPackStartImage,
+            'shotPack.vace3DAnchors.start_image'
+          );
+        }
       }
 
       const requiresGuideFrame = effectivePipelineId !== 'seedvr2_4k_48gb';
-      if (requiresGuideFrame && !decodedFramePng) {
+      if (requiresGuideFrame && !decodedFramePng && !preUploadedImageName) {
         res.status(400).json({
-          error: `Pipeline "${effectivePipelineId}" requires a guide frame PNG via frameDataUrl or shotPack.vace3DAnchors.start_image.`,
+          error: `Pipeline "${effectivePipelineId}" requires a guide frame PNG via frameDataUrl, uploadedImageName, or shotPack.vace3DAnchors.start_image.`,
           field: 'frameDataUrl',
         });
         return;
-      }
-
-      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
-      const origin = target.normalizedOrigin;
-      let uploadedImageName: string | undefined;
-      let uploadedControlVideoName: string | undefined;
-
-      if (decodedFramePng) {
-        const safeName = `loom3d_guide_${Date.now()}.png`;
-        const form = new FormData();
-        form.append(
-          'image',
-          new Blob([new Uint8Array(decodedFramePng)], { type: 'image/png' }),
-          safeName
-        );
-        form.append('overwrite', 'true');
-
-        const upRes = await fetchPinnedCloudGpu(target, '/upload/image', {
-          method: 'POST',
-          headers: buildCloudGpuHeaders(origin),
-          body: form,
-          timeoutMs: 15000,
-        });
-        if (!upRes.ok) {
-          res.status(502).json({
-            error: `ComfyUI /upload/image returned HTTP ${upRes.status}.`,
-          });
-          return;
-        }
-        const upJson = (await upRes.json().catch(() => null)) as {
-          name?: unknown;
-        } | null;
-        if (
-          typeof upJson?.name !== 'string' ||
-          !/^[a-zA-Z0-9._-]{1,140}$/.test(upJson.name) ||
-          upJson.name.includes('..') ||
-          upJson.name === '.'
-        ) {
-          res.status(502).json({
-            error: 'ComfyUI /upload/image returned a missing or invalid filename.',
-          });
-          return;
-        }
-        uploadedImageName = upJson.name;
       }
 
       if (
@@ -1278,58 +1278,44 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           ? controlVideoDataUrl
           : canonicalShotPack?.vace3DAnchors.control_video_webm ?? undefined;
 
-      if (typeof effectiveControlVideoDataUrl === 'string') {
-        const videoMatch = effectiveControlVideoDataUrl.match(
-          /^data:(video\/(?:webm|mp4))(?:;[a-zA-Z0-9.=_-]+)*;base64,(.+)$/
-        );
-        if (!videoMatch) {
-          res.status(400).json({
-            error:
-              'controlVideoDataUrl must be a base64-encoded video/webm or video/mp4 data URL.',
-          });
-          return;
-        }
-        const mimeType = videoMatch[1];
-        const ext = mimeType === 'video/mp4' ? 'mp4' : 'webm';
-        const videoBuf = Buffer.from(videoMatch[2], 'base64');
-        if (videoBuf.byteLength === 0 || videoBuf.byteLength > 25 * 1024 * 1024) {
-          res.status(400).json({
-            error: 'Control video must be non-empty and <= 25 MB.',
-          });
-          return;
-        }
-        const rawFilename =
-          (typeof controlVideoFilename === 'string' && controlVideoFilename.trim()) ||
-          canonicalShotPack?.vace3DAnchors.control_video_filename ||
-          `loom3d_control_${Date.now()}.${ext}`;
-        const safeVideoName = isSafeControlVideoFilename(rawFilename)
-          ? rawFilename
-          : `loom3d_control_${Date.now()}.${ext}`;
-        const videoForm = new FormData();
-        videoForm.append(
-          'image',
-          new Blob([videoBuf], { type: mimeType }),
-          safeVideoName
-        );
-        videoForm.append('overwrite', 'true');
+      const decodedControlVideo =
+        !preUploadedControlVideoName && effectiveControlVideoDataUrl !== undefined
+          ? parseControlVideoDataUrl(
+              effectiveControlVideoDataUrl,
+              'controlVideoDataUrl'
+            )
+          : null;
 
-        const upVideoRes = await fetchPinnedCloudGpu(target, '/upload/image', {
-          method: 'POST',
-          headers: buildCloudGpuHeaders(origin),
-          body: videoForm,
-          timeoutMs: 25000,
-        });
-        if (!upVideoRes.ok) {
-          res.status(502).json({
-            error: `ComfyUI control video upload returned HTTP ${upVideoRes.status}.`,
-          });
-          return;
-        }
-        const upVideoJson = (await upVideoRes.json()) as { name?: string };
-        uploadedControlVideoName = isSafeControlVideoFilename(upVideoJson.name)
-          ? upVideoJson.name
-          : safeVideoName;
-      }
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
+
+      const safeVideoName = decodedControlVideo
+        ? buildCollisionSafeControlVideoFilename(
+            (typeof controlVideoFilename === 'string' &&
+              controlVideoFilename.trim()) ||
+              canonicalShotPack?.vace3DAnchors.control_video_filename,
+            decodedControlVideo.ext
+          )
+        : null;
+
+      const uploadedMedia = await uploadMediaToComfyConcurrently({
+        target,
+        headers: buildCloudGpuHeaders(origin),
+        pngBuffer: preUploadedImageName ? null : decodedFramePng,
+        controlVideo:
+          !preUploadedControlVideoName && decodedControlVideo && safeVideoName
+            ? {
+                buffer: decodedControlVideo.buffer,
+                mimeType: decodedControlVideo.mimeType,
+                filename: safeVideoName,
+              }
+            : null,
+      });
+
+      const uploadedImageName =
+        preUploadedImageName ?? uploadedMedia.uploadedImageName;
+      const uploadedControlVideoName =
+        preUploadedControlVideoName ?? uploadedMedia.uploadedControlVideoName;
 
       const baseSeed = Math.floor(100000 + Math.random() * 899999);
 
@@ -1463,6 +1449,79 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         res,
         err,
         'Failed to queue job on 48 GB Cloud GPU.'
+      );
+    }
+  });
+
+  app.post('/api/cloud-gpu/prepare-media', async (req, res) => {
+    try {
+      const {
+        endpointUrl,
+        frameDataUrl,
+        controlVideoDataUrl,
+        controlVideoFilename,
+      } = req.body ?? {};
+
+      // Fail-closed validation of all media inputs BEFORE any DNS/network call.
+      const decodedFramePng =
+        frameDataUrl !== undefined
+          ? parsePngDataUrl(frameDataUrl, 'frameDataUrl')
+          : null;
+
+      if (
+        controlVideoFilename !== undefined &&
+        controlVideoFilename !== null &&
+        controlVideoFilename !== '' &&
+        !isSafeControlVideoFilename(controlVideoFilename)
+      ) {
+        res.status(400).json({
+          error:
+            'controlVideoFilename must be a flat safe basename matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$ with no "..", "/", or "\\".',
+          field: 'controlVideoFilename',
+        });
+        return;
+      }
+
+      const decodedControlVideo =
+        controlVideoDataUrl !== undefined
+          ? parseControlVideoDataUrl(controlVideoDataUrl, 'controlVideoDataUrl')
+          : null;
+
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
+
+      const safeVideoName = decodedControlVideo
+        ? buildCollisionSafeControlVideoFilename(
+            typeof controlVideoFilename === 'string'
+              ? controlVideoFilename.trim()
+              : undefined,
+            decodedControlVideo.ext
+          )
+        : null;
+
+      const uploaded = await uploadMediaToComfyConcurrently({
+        target,
+        headers: buildCloudGpuHeaders(origin),
+        pngBuffer: decodedFramePng,
+        controlVideo:
+          decodedControlVideo && safeVideoName
+            ? {
+                buffer: decodedControlVideo.buffer,
+                mimeType: decodedControlVideo.mimeType,
+                filename: safeVideoName,
+              }
+            : null,
+      });
+
+      res.json({
+        normalizedOrigin: origin,
+        ...uploaded,
+      });
+    } catch (err: unknown) {
+      sendCloudGpuRouteError(
+        res,
+        err,
+        'Failed to upload media to 48 GB Cloud GPU.'
       );
     }
   });
