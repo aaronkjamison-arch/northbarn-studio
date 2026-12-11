@@ -3731,6 +3731,306 @@ test('build48GbComfyWorkflow and compileShotPackTo48GbWorkflows throw DomainVali
   }
 });
 
+test('POST /api/cloud-gpu/submit handles null start_image for all 12 default scenes, rejects invalid anchors and pre-upload s2v conflicts with zero ComfyUI calls, and FilmStudioWorkspace dispatches normalized.shotPack.pipelineId', async () => {
+  const {
+    buildRunPodAntigravityShotPack,
+    createInitialNorthBarnMultiStudioState,
+  } = await import('../hub/northBarnStudioStore');
+  const { normalizeShotPackToV3 } = await import('../hub/shotPackV3');
+
+  const state = createInitialNorthBarnMultiStudioState();
+  const filmRoom = state.studios.film;
+  assert.equal(filmRoom.filmScenes.length, 12);
+
+  // 1. compileShotPackTo48GbWorkflows throws DomainValidationError on invalid shot packs and VRAM floor violations
+  const beat1V2 = buildRunPodAntigravityShotPack(filmRoom, filmRoom.filmScenes[0]);
+  const beat1V3 = normalizeShotPackToV3(beat1V2).shotPack!;
+  assert.equal(beat1V3.vace3DAnchors.start_image, null);
+
+  assert.throws(
+    () => compileShotPackTo48GbWorkflows({ schemaVersion: 'northbarn.shotpack.v3' }),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.statusCode === 400 &&
+      err.field === 'shotPack'
+  );
+  assert.throws(
+    () => compileShotPackTo48GbWorkflows(beat1V3, { vramTotalMiB: 24000 }),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.statusCode === 400 &&
+      err.field === 'vramTotalMiB'
+  );
+
+  // 2. FilmStudioWorkspace.handleSubmitSceneTo48GbPod dispatches normalized.shotPack.pipelineId (e.g. wan22_s2v_48gb when silentActingLocked: false)
+  const singingRoom = {
+    ...filmRoom,
+    teaMix: {
+      ...filmRoom.teaMix,
+      silentActingLocked: false,
+    },
+  };
+  const singingV2 = buildRunPodAntigravityShotPack(singingRoom, singingRoom.filmScenes[0]);
+  const singingNorm = normalizeShotPackToV3(singingV2);
+  assert.equal(singingNorm.valid, true, JSON.stringify(singingNorm.violations));
+  assert.equal(singingNorm.shotPack?.pipelineId, 'wan22_s2v_48gb');
+  assert.equal(singingNorm.shotPack?.vace3DAnchors.start_image, null);
+
+  const filmWorkspacePath = path.join(
+    REPO_ROOT,
+    'src/components/northbarn/FilmStudioWorkspace.tsx'
+  );
+  const filmWorkspaceSource = fs.readFileSync(filmWorkspacePath, 'utf8');
+  const submitFnStart = filmWorkspaceSource.indexOf(
+    'const handleSubmitSceneTo48GbPod = async ('
+  );
+  assert.ok(submitFnStart >= 0, 'Expected handleSubmitSceneTo48GbPod in FilmStudioWorkspace.tsx');
+  const submitFnSnippet = filmWorkspaceSource.slice(submitFnStart, submitFnStart + 2200);
+  assert.match(
+    submitFnSnippet,
+    /pipelineId:\s*normalized\.shotPack\.pipelineId/,
+    'handleSubmitSceneTo48GbPod must send normalized.shotPack.pipelineId'
+  );
+  assert.doesNotMatch(
+    submitFnSnippet,
+    /pipelineId:\s*['"]wan22_vace_48gb['"]/,
+    'handleSubmitSceneTo48GbPod must not hardcode wan22_vace_48gb'
+  );
+
+  // 3. End-to-end server verification with a mock ComfyUI server recording every upstream request
+  const recordedRequests: Array<{ method: string; url: string; body: string }> = [];
+  let promptCounter = 0;
+  const { server: mockComfy, port: comfyPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        recordedRequests.push({
+          method: req.method ?? 'GET',
+          url: req.url ?? '/',
+          body,
+        });
+        if (req.url === '/prompt') {
+          promptCounter += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              prompt_id: `mock_prompt_${promptCounter}`,
+              number: promptCounter,
+            })
+          );
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ name: 'unexpected_upload.png' }));
+      });
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-submit-validation-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const comfyOrigin = `http://127.0.0.1:${comfyPort}`;
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: comfyOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+    const validOnePxPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    // 3a. Pre-upload pipelineId override conflict (s2v_silent_acting_conflict) -> HTTP 400 with violations & ZERO upstream requests
+    recordedRequests.length = 0;
+    const conflictRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: 'wan22_s2v_48gb',
+        frameDataUrl: validOnePxPng,
+        shotPack: beat1V3,
+      }),
+    });
+    assert.equal(conflictRes.status, 400);
+    const conflictJson = (await conflictRes.json()) as {
+      error?: string;
+      violations?: Array<{ field: string; code: string; message: string }>;
+    };
+    assert.ok(typeof conflictJson.error === 'string' && conflictJson.error.length > 0);
+    assert.ok(
+      Array.isArray(conflictJson.violations) &&
+        conflictJson.violations.some((v) => v.code === 's2v_silent_acting_conflict'),
+      `Expected s2v_silent_acting_conflict violation, got: ${JSON.stringify(conflictJson)}`
+    );
+    assert.equal(
+      recordedRequests.length,
+      0,
+      'Pre-upload pipelineId conflict must trigger zero upstream ComfyUI requests'
+    );
+
+    // 3b. Non-null invalid frameDataUrl and non-null invalid start_image -> HTTP 400 & ZERO upstream requests
+    for (const invalidCase of [
+      {
+        label: 'empty frameDataUrl',
+        payload: {
+          endpointUrl: comfyOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          frameDataUrl: '',
+          shotPack: beat1V3,
+        },
+      },
+      {
+        label: 'non-PNG frameDataUrl',
+        payload: {
+          endpointUrl: comfyOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          frameDataUrl: 'not-a-png-data-url',
+          shotPack: beat1V3,
+        },
+      },
+      {
+        label: 'empty string start_image',
+        payload: {
+          endpointUrl: comfyOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          shotPack: {
+            ...beat1V3,
+            vace3DAnchors: { ...beat1V3.vace3DAnchors, start_image: '' },
+          },
+        },
+      },
+      {
+        label: 'non-PNG start_image',
+        payload: {
+          endpointUrl: comfyOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          shotPack: {
+            ...beat1V3,
+            vace3DAnchors: { ...beat1V3.vace3DAnchors, start_image: 'not-a-png' },
+          },
+        },
+      },
+      {
+        label: 'malformed base64 PNG start_image',
+        payload: {
+          endpointUrl: comfyOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          shotPack: {
+            ...beat1V3,
+            vace3DAnchors: {
+              ...beat1V3.vace3DAnchors,
+              start_image: 'data:image/png;base64,!!!not-valid-base64!!!',
+            },
+          },
+        },
+      },
+    ]) {
+      recordedRequests.length = 0;
+      const badRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(invalidCase.payload),
+      });
+      assert.equal(
+        badRes.status,
+        400,
+        `Expected HTTP 400 for ${invalidCase.label}, got ${badRes.status}`
+      );
+      assert.equal(
+        recordedRequests.length,
+        0,
+        `Expected zero upstream ComfyUI requests for ${invalidCase.label}`
+      );
+    }
+
+    // 3c. All 12 default uncaptured scenes (start_image: null) queue cleanly without calling /upload/image and pass loom3d_stage_capture.png
+    for (const scene of filmRoom.filmScenes) {
+      recordedRequests.length = 0;
+      const v2 = buildRunPodAntigravityShotPack(filmRoom, scene);
+      const norm = normalizeShotPackToV3(v2);
+      assert.equal(norm.valid, true, `Beat ${scene.beatNumber} should normalize cleanly`);
+      assert.equal(norm.shotPack?.vace3DAnchors.start_image, null);
+
+      const submitRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: comfyOrigin,
+          pipelineId: norm.shotPack!.pipelineId,
+          shotPack: norm.shotPack,
+        }),
+      });
+      assert.equal(
+        submitRes.status,
+        200,
+        `Expected Beat ${scene.beatNumber} uncaptured submit to return HTTP 200`
+      );
+      const submitJson = (await submitRes.json()) as {
+        promptId?: string;
+        uploadedImageName?: string;
+      };
+      assert.ok(submitJson.promptId);
+      assert.equal(submitJson.uploadedImageName, 'loom3d_stage_capture.png');
+      assert.equal(
+        recordedRequests.some((r) => r.url === '/upload/image'),
+        false,
+        `Beat ${scene.beatNumber} must not call /upload/image when start_image is null`
+      );
+      const promptCalls = recordedRequests.filter((r) => r.url === '/prompt');
+      assert.ok(promptCalls.length >= 1);
+      const firstPromptPayload = JSON.parse(promptCalls[0].body) as {
+        prompt: Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+      };
+      const loadImageNode = Object.values(firstPromptPayload.prompt).find(
+        (n) => n.class_type === 'LoadImage'
+      );
+      assert.equal(loadImageNode?.inputs?.image, 'loom3d_stage_capture.png');
+    }
+
+    // 3d. Singing-enabled uncaptured scene (silentActingLocked: false -> wan22_s2v_48gb) queues cleanly with wan22_s2v_48gb
+    recordedRequests.length = 0;
+    const s2vRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: singingNorm.shotPack!.pipelineId,
+        shotPack: singingNorm.shotPack,
+      }),
+    });
+    assert.equal(s2vRes.status, 200);
+    const s2vJson = (await s2vRes.json()) as {
+      promptId?: string;
+      uploadedImageName?: string;
+    };
+    assert.ok(s2vJson.promptId);
+    assert.equal(s2vJson.uploadedImageName, 'loom3d_stage_capture.png');
+    assert.equal(
+      recordedRequests.some((r) => r.url === '/upload/image'),
+      false
+    );
+    const s2vPromptCalls = recordedRequests.filter((r) => r.url === '/prompt');
+    assert.ok(s2vPromptCalls.length >= 1);
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockComfy.closeAllConnections?.();
+      mockComfy.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 
 
 

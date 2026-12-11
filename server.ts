@@ -1113,6 +1113,26 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         rawEffectivePipelineId,
         'pipelineId'
       );
+      if (
+        canonicalShotPack &&
+        (effectivePipelineId === 'wan22_vace_48gb' ||
+          effectivePipelineId === 'wan22_s2v_48gb')
+      ) {
+        const mergedNorm = normalizeShotPackToV3({
+          ...canonicalShotPack,
+          pipelineId: effectivePipelineId,
+        });
+        if (!mergedNorm.valid || !mergedNorm.shotPack) {
+          res.status(400).json({
+            error: `Invalid shotPack payload (${mergedNorm.sourceSchema}): ${mergedNorm.violations
+              .map((v) => `${v.field}: ${v.message}`)
+              .join('; ')}`,
+            violations: mergedNorm.violations,
+          });
+          return;
+        }
+        canonicalShotPack = mergedNorm.shotPack;
+      }
       const validVacePresetId: VaceMotionPresetId = parseVaceMotionPresetId(
         vacePresetId,
         'vacePresetId',
@@ -1126,11 +1146,15 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       });
 
       let decodedFramePng: Buffer | null = null;
+      const shotPackStartImage = canonicalShotPack?.vace3DAnchors.start_image;
       if (frameDataUrl !== undefined) {
         decodedFramePng = parsePngDataUrl(frameDataUrl, 'frameDataUrl');
-      } else if (canonicalShotPack?.vace3DAnchors.start_image !== undefined) {
+      } else if (
+        shotPackStartImage !== undefined &&
+        shotPackStartImage !== null
+      ) {
         decodedFramePng = parsePngDataUrl(
-          canonicalShotPack.vace3DAnchors.start_image,
+          shotPackStartImage,
           'shotPack.vace3DAnchors.start_image'
         );
       }
@@ -1247,20 +1271,14 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         (effectivePipelineId === 'wan22_vace_48gb' ||
           effectivePipelineId === 'wan22_s2v_48gb')
       ) {
-        const plan = compileShotPackTo48GbWorkflows(
-          {
-            ...canonicalShotPack,
-            pipelineId: effectivePipelineId,
-          },
-          {
-            inputImageName: uploadedImageName,
-            controlVideoName: uploadedControlVideoName,
-            vacePresetId: validVacePresetId,
-            enableTorchCompile: Boolean(enableTorchCompile),
-            slug: typeof slug === 'string' ? slug : undefined,
-            seed: baseSeed,
-          }
-        );
+        const plan = compileShotPackTo48GbWorkflows(canonicalShotPack, {
+          inputImageName: uploadedImageName,
+          controlVideoName: uploadedControlVideoName,
+          vacePresetId: validVacePresetId,
+          enableTorchCompile: Boolean(enableTorchCompile),
+          slug: typeof slug === 'string' ? slug : undefined,
+          seed: baseSeed,
+        });
 
         const promptIds: string[] = [];
         let firstQueueNumber = 0;
