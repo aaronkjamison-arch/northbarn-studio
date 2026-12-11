@@ -1419,7 +1419,9 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         disposeObjectTree(castGroup);
         disposeObjectTree(fxGroup);
         disposeObjectTree(diagGroup);
-        void Promise.resolve(renderer.dispose()).catch(() => {});
+        void Promise.resolve(renderer.dispose()).catch(() => {
+          // intentional: best-effort renderer cleanup on viewport unmount
+        });
         if (renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
         }

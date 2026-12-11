@@ -55,7 +55,9 @@ export async function readBoundedResponseBody(
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         controller.abort();
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch(() => {
+          // intentional: stream reader may already be closed or aborted during size-limit cancel
+        });
         return {
           ok: false,
           reason: 'size_limit_exceeded',

@@ -1259,7 +1259,7 @@ async function tryEvaluateBricksWebGpu(
     try {
       device?.destroy();
     } catch {
-      // ignore
+      // intentional: best-effort WebGPU device destroy during fallback cleanup
     }
     const reason =
       err instanceof Error && err.message.trim().length > 0

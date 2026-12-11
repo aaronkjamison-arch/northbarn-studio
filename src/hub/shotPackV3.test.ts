@@ -134,7 +134,7 @@ async function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
       try {
         child.kill('SIGKILL');
       } catch {
-        // ignore
+        // intentional: test child process may have already exited before SIGKILL
       }
       resolve();
     }, 5000);
