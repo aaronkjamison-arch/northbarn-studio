@@ -85,24 +85,33 @@ function matchesSupportedArchetype(normalizedText: string): boolean {
 const INCOMPATIBLE_ARCHETYPE_PATTERN =
   /\b(mech|mecha|robot|robots|robotic|android|cyborg|automaton|droid|drone|cyberpunk|sci fi|scifi|futuristic|spaceship|starship|starfighter|aircraft|vehicle|car|truck|tank|motorcycle|hovercraft|spacesuit|astronaut|exosuit|exo suit|power armor|space marine|dragon|wyvern|griffin|phoenix|wolf|dog|cat|horse|bear|lion|tiger|shark|eagle|bird|snake|serpent|spider|insect|fish|whale|dino|dinosaur|monster|beast|creature|alien|demon|devil|gargoyle|golem|zombie|skeleton|ghoul|orc|goblin|troll|ogre|dwarf|dwarven|minotaur|centaur|werewolf|hockey|goalie|skater|football|basketball|baseball|soccer|boxer|athlete|soldier|marine|trooper|commando|sniper|pilot|firefighter|police|cop|detective|cowboy|pirate|viking|samurai|ninja|knight|paladin|barbarian|gladiator|blacksmith|lumberjack|fisherman|chef|doctor|surgeon|skateboarder|guitarist|drummer|rockstar|rapper|business|businessman|tuxedo|suit|jeans|hoodie|jacket|sneakers|tactical|helmet|armor|armour|armored|armoured|plate mail|chainmail|shield|rifle|gun|blaster|weapon|beard|bearded|mustache|moustache|building|castle|house|barn|stadium|arena|chair|table|tree)\b/i;
 
-const NUMERIC_SPEC_FIELDS = [
-  'targetTriangles',
-  'effectiveGridResolution',
-  'textureSize',
-] as const;
+const NUMERIC_SPEC_BOUNDS = {
+  targetTriangles: [40000, 80000],
+  effectiveGridResolution: [256, 384],
+  textureSize: [2048, 4096],
+} as const;
 
-const NUMERIC_SCULPT_FIELDS = [
-  'heightM',
-  'earPointiness',
-  'eyeDepth',
-  'noseProminence',
-  'lipFullness',
-  'fingerArticulation',
-  'gownLength',
-  'gownFlare',
-  'gownFoldDepth',
-  'braidLengthM',
-  'backHairLengthM',
+const NUMERIC_SCULPT_BOUNDS = {
+  heightM: [1.4268, 2.175],
+  earPointiness: [0, 1],
+  eyeDepth: [0, 1],
+  noseProminence: [0, 1],
+  lipFullness: [0, 1],
+  fingerArticulation: [0, 1],
+  gownLength: [0, 1],
+  gownFlare: [0, 1],
+  gownFoldDepth: [0, 1],
+  braidLengthM: [0.3, 0.85],
+  backHairLengthM: [0.35, 1.0],
+} as const;
+
+const CAMERA_NUMERIC_FIELDS = [
+  'yawDeg',
+  'pitchDeg',
+  'fovDeg',
+  'offsetX',
+  'offsetY',
+  'scale',
 ] as const;
 
 const HEX_SCULPT_FIELDS = [
@@ -125,6 +134,26 @@ function assertFiniteNumericField(
   }
 }
 
+function assertBoundedNumericField(
+  label: string,
+  fieldName: string,
+  value: unknown,
+  min: number,
+  max: number
+): void {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(
+      `Invalid Character Forge spec ("${label}"): "${fieldName}" must be a finite number (received ${String(value)}).`
+    );
+  }
+  if (value < min || value > max) {
+    throw new Error(
+      `Invalid Character Forge spec ("${label}"): "${fieldName}" must be within [${min}, ${max}] (received ${value}).`
+    );
+  }
+}
+
 function normalizeSpecText(text: string): string {
   return text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -138,9 +167,18 @@ function normalizeSpecText(text: string): string {
 export function validateCharacterForgeSpec(
   inputSpec?: Partial<CharacterForgeSpec>
 ): CharacterForgeSpec {
-  if (inputSpec === undefined) {
+  if (
+    inputSpec === undefined ||
+    inputSpec === null ||
+    typeof inputSpec !== 'object' ||
+    Array.isArray(inputSpec)
+  ) {
+    const reason =
+      inputSpec === undefined
+        ? 'a spec is required; pass ELVEN_QUEEN_SAMPLE_SPEC explicitly for the sample character.'
+        : 'a spec object is required; pass ELVEN_QUEEN_SAMPLE_SPEC explicitly for the sample character.';
     throw new Error(
-      `Unsupported Character Forge spec ("(missing spec)"): a spec is required; pass ELVEN_QUEEN_SAMPLE_SPEC explicitly for the sample character. ${UNSUPPORTED_SPEC_GUIDANCE}`
+      `Unsupported Character Forge spec ("(missing spec)"): ${reason} ${UNSUPPORTED_SPEC_GUIDANCE}`
     );
   }
 
@@ -174,15 +212,23 @@ export function validateCharacterForgeSpec(
     }
   }
 
-  for (const field of NUMERIC_SPEC_FIELDS) {
-    assertFiniteNumericField(label, field, inputSpec[field]);
+  for (const [field, [min, max]] of Object.entries(NUMERIC_SPEC_BOUNDS) as Array<
+    [keyof typeof NUMERIC_SPEC_BOUNDS, readonly [number, number]]
+  >) {
+    assertBoundedNumericField(label, field, inputSpec[field], min, max);
   }
   if (inputSpec.sculpt) {
-    for (const field of NUMERIC_SCULPT_FIELDS) {
-      assertFiniteNumericField(
+    for (const [field, [min, max]] of Object.entries(
+      NUMERIC_SCULPT_BOUNDS
+    ) as Array<
+      [keyof typeof NUMERIC_SCULPT_BOUNDS, readonly [number, number]]
+    >) {
+      assertBoundedNumericField(
         label,
         `sculpt.${field}`,
-        inputSpec.sculpt[field]
+        inputSpec.sculpt[field],
+        min,
+        max
       );
     }
     for (const field of HEX_SCULPT_FIELDS) {
@@ -196,6 +242,35 @@ export function validateCharacterForgeSpec(
             `Invalid Character Forge spec ("${label}"): "sculpt.${field}" ${detail}`
           );
         }
+      }
+    }
+  }
+  if (inputSpec.referenceImages !== undefined) {
+    if (!Array.isArray(inputSpec.referenceImages)) {
+      throw new Error(
+        `Invalid Character Forge spec ("${label}"): "referenceImages" must be an array.`
+      );
+    }
+    for (let i = 0; i < inputSpec.referenceImages.length; i++) {
+      const refImg = inputSpec.referenceImages[i];
+      if (!refImg || typeof refImg !== 'object' || refImg.camera === undefined) {
+        continue;
+      }
+      if (
+        refImg.camera === null ||
+        typeof refImg.camera !== 'object' ||
+        Array.isArray(refImg.camera)
+      ) {
+        throw new Error(
+          `Invalid Character Forge spec ("${label}"): "referenceImages[${i}].camera" must be an object.`
+        );
+      }
+      for (const field of CAMERA_NUMERIC_FIELDS) {
+        assertFiniteNumericField(
+          label,
+          `referenceImages[${i}].camera.${field}`,
+          refImg.camera[field]
+        );
       }
     }
   }

@@ -921,22 +921,38 @@ test('Direct mesher and baker calls preserve quality floors on non-finite and ou
   assert.equal(clampedSmallBake.width, 512);
   assert.equal(clampedSmallBake.height, 512);
 
-  // End-to-end build with finite out-of-band targetTriangles & effectiveGridResolution
-  const clampedBuild = await buildCharacterForgeGlb({
-    ...ELVEN_QUEEN_SAMPLE_SPEC,
-    targetTriangles: 110000,
-    effectiveGridResolution: 64,
-    preferCpuBackend: true,
-  });
-  assert.equal(clampedBuild.report.effectiveGridResolution, 256);
-  assert.ok(clampedBuild.report.activeSparseBricks > 0);
-  assert.ok(
-    clampedBuild.report.triangleCount >= 40000 &&
-      clampedBuild.report.triangleCount <= 80000,
-    `Expected clamped triangleCount in [40000, 80000], got ${clampedBuild.report.triangleCount}`
+  // End-to-end build with finite out-of-band targetTriangles & effectiveGridResolution fails closed
+  await assert.rejects(
+    () =>
+      buildCharacterForgeGlb({
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        targetTriangles: 110000,
+        effectiveGridResolution: 64,
+        preferCpuBackend: true,
+      }),
+    /Invalid Character Forge spec.*targetTriangles/i,
+    'Expected buildCharacterForgeGlb to fail closed on out-of-band targetTriangles'
   );
-  assert.equal(clampedBuild.report.gltfValidation.numErrors, 0);
-  assert.equal(clampedBuild.report.gltfValidation.valid, true);
+  await assert.rejects(
+    () =>
+      buildCharacterForgeGlb({
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        effectiveGridResolution: 64,
+        preferCpuBackend: true,
+      }),
+    /Invalid Character Forge spec.*effectiveGridResolution/i,
+    'Expected buildCharacterForgeGlb to fail closed on sub-floor effectiveGridResolution'
+  );
+  await assert.rejects(
+    () =>
+      buildCharacterForgeGlb({
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        textureSize: 512,
+        preferCpuBackend: true,
+      }),
+    /Invalid Character Forge spec.*textureSize/i,
+    'Expected buildCharacterForgeGlb to fail closed on sub-floor textureSize'
+  );
 });
 
 test('buildHumanoidClipsWithClothAndHair deduplicates requestedClips and falls back to 6 distinct clips when fewer than 5 unique valid clips are supplied', async () => {
@@ -2306,6 +2322,301 @@ test('bakeCharacterAlbedo2048 matches direct projectSurfacePointToReferenceView 
     assert.equal(built.report.gltfValidation.valid, true);
     assert.equal(built.report.gltfValidation.numErrors, 0);
   }
+});
+
+test('validateCharacterForgeSpec rejects null, non-object, and array specs without throwing TypeError', () => {
+  const invalidSpecs: unknown[] = [null, 42, 'Elven Queen', true, []];
+  for (const badSpec of invalidSpecs) {
+    assert.throws(
+      () =>
+        validateCharacterForgeSpec(
+          badSpec as unknown as Parameters<typeof validateCharacterForgeSpec>[0]
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(
+          !(err instanceof TypeError),
+          `Expected domain Error instead of TypeError for ${String(badSpec)}`
+        );
+        assert.match(err.message, /Unsupported Character Forge spec/i);
+        return true;
+      },
+      `Expected validateCharacterForgeSpec(${JSON.stringify(badSpec)}) to fail closed`
+    );
+  }
+});
+
+test('validateCharacterForgeSpec enforces canonical range bounds on quality and sculpt fields', () => {
+  const topLevelCases: Array<{
+    field: 'textureSize' | 'effectiveGridResolution' | 'targetTriangles';
+    invalid: number[];
+    valid: number[];
+  }> = [
+    {
+      field: 'textureSize',
+      invalid: [-512, 0, 512, 2047, 4097],
+      valid: [2048, 4096],
+    },
+    {
+      field: 'effectiveGridResolution',
+      invalid: [-64, 0, 64, 255, 385],
+      valid: [256, 384],
+    },
+    {
+      field: 'targetTriangles',
+      invalid: [-1000, 0, 39999, 80001, 110000],
+      valid: [40000, 42000, 78000, 80000],
+    },
+  ];
+
+  for (const { field, invalid, valid } of topLevelCases) {
+    for (const badVal of invalid) {
+      assert.throws(
+        () =>
+          validateCharacterForgeSpec({
+            ...ELVEN_QUEEN_SAMPLE_SPEC,
+            [field]: badVal,
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.match(err.message, /Invalid Character Forge spec/i);
+          assert.ok(
+            err.message.includes(field),
+            `Expected error to mention "${field}", got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected ${field}=${badVal} to be rejected`
+      );
+    }
+    for (const okVal of valid) {
+      const validated = validateCharacterForgeSpec({
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        [field]: okVal,
+      });
+      assert.equal(validated[field], okVal);
+    }
+  }
+
+  const sculptBounds: Array<{
+    field:
+      | 'heightM'
+      | 'earPointiness'
+      | 'eyeDepth'
+      | 'noseProminence'
+      | 'lipFullness'
+      | 'fingerArticulation'
+      | 'gownLength'
+      | 'gownFlare'
+      | 'gownFoldDepth'
+      | 'braidLengthM'
+      | 'backHairLengthM';
+    min: number;
+    max: number;
+  }> = [
+    { field: 'heightM', min: 1.4268, max: 2.175 },
+    { field: 'earPointiness', min: 0, max: 1 },
+    { field: 'eyeDepth', min: 0, max: 1 },
+    { field: 'noseProminence', min: 0, max: 1 },
+    { field: 'lipFullness', min: 0, max: 1 },
+    { field: 'fingerArticulation', min: 0, max: 1 },
+    { field: 'gownLength', min: 0, max: 1 },
+    { field: 'gownFlare', min: 0, max: 1 },
+    { field: 'gownFoldDepth', min: 0, max: 1 },
+    { field: 'braidLengthM', min: 0.3, max: 0.85 },
+    { field: 'backHairLengthM', min: 0.35, max: 1.0 },
+  ];
+
+  for (const { field, min, max } of sculptBounds) {
+    for (const badVal of [min - 0.01, max + 0.01, -1]) {
+      assert.throws(
+        () =>
+          validateCharacterForgeSpec({
+            ...ELVEN_QUEEN_SAMPLE_SPEC,
+            sculpt: {
+              ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
+              [field]: badVal,
+            },
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.match(err.message, /Invalid Character Forge spec/i);
+          assert.ok(
+            err.message.includes(`sculpt.${field}`),
+            `Expected error to mention "sculpt.${field}", got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected sculpt.${field}=${badVal} to be rejected`
+      );
+    }
+
+    const atMin = validateCharacterForgeSpec({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      sculpt: {
+        ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
+        [field]: min,
+      },
+    });
+    assert.equal(atMin.sculpt?.[field], min);
+
+    const atMax = validateCharacterForgeSpec({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      sculpt: {
+        ...ELVEN_QUEEN_SAMPLE_SPEC.sculpt,
+        [field]: max,
+      },
+    });
+    assert.equal(atMax.sculpt?.[field], max);
+  }
+});
+
+test('validateCharacterForgeSpec and resolveReferenceCamera reject non-finite camera overrides and clamp pitchDeg', () => {
+  const cameraFields = [
+    'yawDeg',
+    'pitchDeg',
+    'fovDeg',
+    'offsetX',
+    'offsetY',
+    'scale',
+  ] as const;
+
+  for (const field of cameraFields) {
+    for (const badVal of [NaN, Infinity, -Infinity]) {
+      assert.throws(
+        () =>
+          validateCharacterForgeSpec({
+            ...ELVEN_QUEEN_SAMPLE_SPEC,
+            referenceImages: [
+              {
+                slot: 'front',
+                camera: { [field]: badVal },
+              },
+            ],
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(
+            err.message.includes(`referenceImages[0].camera.${field}`),
+            `Expected error to mention referenceImages[0].camera.${field}, got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected validateCharacterForgeSpec to reject camera.${field}=${String(badVal)}`
+      );
+
+      assert.throws(
+        () => resolveReferenceCamera('front', { [field]: badVal }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(
+            err.message.includes(field),
+            `Expected resolveReferenceCamera error to mention "${field}", got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected resolveReferenceCamera to reject ${field}=${String(badVal)}`
+      );
+    }
+  }
+
+  const clampedHighPitch = resolveReferenceCamera('front', { pitchDeg: 135 });
+  assert.equal(clampedHighPitch.pitchDeg, 89);
+
+  const clampedLowPitch = resolveReferenceCamera('front', { pitchDeg: -135 });
+  assert.equal(clampedLowPitch.pitchDeg, -89);
+
+  const validCamera = resolveReferenceCamera('three_quarter', {
+    yawDeg: 45,
+    pitchDeg: -12,
+    fovDeg: 32,
+    offsetX: 0.1,
+    offsetY: -0.05,
+    scale: 1.2,
+  });
+  assert.deepEqual(validCamera, {
+    yawDeg: 45,
+    pitchDeg: -12,
+    fovDeg: 32,
+    offsetX: 0.1,
+    offsetY: -0.05,
+    scale: 1.2,
+  });
+});
+
+test('bakeCharacterAlbedo2048 reports projectedViews only for views with > 0 blended texels without poisoning valid views', async () => {
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const forged = await forgeHighResOrganicCharacterMesh({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    preferCpuBackend: true,
+  });
+  const mesh = unwrapCharacterMeshUvs(forged, params.heightM);
+
+  const transparentRef = new Uint8Array(16 * 16 * 4); // alpha = 0 everywhere
+  const opaqueMagenta = new Uint8Array(16 * 16 * 4);
+  for (let i = 0; i < opaqueMagenta.length; i += 4) {
+    opaqueMagenta[i] = 220;
+    opaqueMagenta[i + 1] = 40;
+    opaqueMagenta[i + 2] = 180;
+    opaqueMagenta[i + 3] = 255;
+  }
+
+  // Only a transparent reference -> 0 blended texels -> projectedViews must be []
+  const emptyBake = await bakeCharacterAlbedo2048({
+    mesh,
+    params,
+    textureSize: 512,
+    includePreview: false,
+    referenceImages: [
+      {
+        slot: 'front',
+        width: 16,
+        height: 16,
+        rgbaPixels: transparentRef,
+      },
+    ],
+  });
+  assert.deepEqual(emptyBake.projectedViews, []);
+
+  // Valid opaque 'front' + transparent 'back' -> only 'front' reported, RGB matches 'front'-only bake
+  const frontOnlyBake = await bakeCharacterAlbedo2048({
+    mesh,
+    params,
+    textureSize: 512,
+    includePreview: false,
+    referenceImages: [
+      {
+        slot: 'front',
+        width: 16,
+        height: 16,
+        rgbaPixels: opaqueMagenta,
+      },
+    ],
+  });
+  assert.deepEqual(frontOnlyBake.projectedViews, ['front']);
+
+  const mixedBake = await bakeCharacterAlbedo2048({
+    mesh,
+    params,
+    textureSize: 512,
+    includePreview: false,
+    referenceImages: [
+      {
+        slot: 'front',
+        width: 16,
+        height: 16,
+        rgbaPixels: opaqueMagenta,
+      },
+      {
+        slot: 'back',
+        width: 16,
+        height: 16,
+        rgbaPixels: transparentRef,
+      },
+    ],
+  });
+  assert.deepEqual(mixedBake.projectedViews, ['front']);
+  assert.deepEqual(mixedBake.rgbaPixels, frontOnlyBake.rgbaPixels);
 });
 
 
