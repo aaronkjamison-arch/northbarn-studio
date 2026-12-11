@@ -48,7 +48,10 @@ import {
 import {
   buildIndoorStageRoom,
   buildStageCastMarks3D,
+  computeStageCastStructuralSignature,
   createStageFloorTexture,
+  sanitizeStageConfigForGlbSlots,
+  syncStageCastMarksPose3D,
   updateStageCastActorsFrame,
   type StageMarkActorHandle,
 } from '../world/indoorStage3D';
@@ -369,10 +372,13 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
     >({});
     const [manualGlbError, setManualGlbError] = useState<string | null>(null);
 
-    const effectiveMarkGlbSlots = {
-      ...localMarkGlbSlots,
-      ...(markGlbSlots ?? {}),
-    };
+    const effectiveMarkGlbSlots = useMemo(
+      () => ({
+        ...localMarkGlbSlots,
+        ...(markGlbSlots ?? {}),
+      }),
+      [localMarkGlbSlots, markGlbSlots]
+    );
 
     const missingGlbMarks = stageConfig.marks.filter(
       (m) =>
@@ -467,6 +473,62 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
     const onSelectLandmarkRef = useRef(onSelectLandmark);
     onSelectLandmarkRef.current = onSelectLandmark;
 
+    const effectiveStageModeRef = useRef(effectiveStageMode);
+    effectiveStageModeRef.current = effectiveStageMode;
+    const effectiveRoomIdRef = useRef(effectiveRoomId);
+    effectiveRoomIdRef.current = effectiveRoomId;
+    const effectiveBeatFxRef = useRef(effectiveBeatFx);
+    effectiveBeatFxRef.current = effectiveBeatFx;
+    const customActorGenomeRef = useRef(customActorGenome);
+    customActorGenomeRef.current = customActorGenome;
+    const importedGlbRef = useRef(importedGlb);
+    importedGlbRef.current = importedGlb;
+    const requireCharacterGlbRef = useRef(requireCharacterGlb);
+    requireCharacterGlbRef.current = requireCharacterGlb;
+
+    const castStructuralSignature = useMemo(
+      () =>
+        computeStageCastStructuralSignature({
+          marks: stageConfig.marks,
+          customActorGenome: requireCharacterGlb ? null : customActorGenome,
+          importedGlb,
+          markGlbSlots: effectiveMarkGlbSlots,
+          isSoftwareGl: isSoftwareRendererState,
+          requireCharacterGlb,
+        }),
+      [
+        stageConfig.marks,
+        customActorGenome,
+        importedGlb,
+        effectiveMarkGlbSlots,
+        isSoftwareRendererState,
+        requireCharacterGlb,
+      ]
+    );
+
+    const castPoseSignature = useMemo(() => {
+      const markPoseKey = stageConfig.marks
+        .map((m) => {
+          const hasSlot = Boolean(effectiveMarkGlbSlots[m.id]);
+          return `${m.id}:${m.enabled ? 1 : 0}:${m.x}:${m.z}:${m.yawDeg}:${m.motionMode}:${
+            typeof m.customGlbClipIndex === 'number'
+              ? m.customGlbClipIndex
+              : 'auto'
+          }:${hasSlot ? 1 : 0}`;
+        })
+        .join(',');
+      return `${stageConfig.selectedMarkId}::${effectiveStageMode}::${effectiveRoomId}::${
+        requireCharacterGlb ? 1 : 0
+      }::${markPoseKey}`;
+    }, [
+      stageConfig.marks,
+      stageConfig.selectedMarkId,
+      effectiveStageMode,
+      effectiveRoomId,
+      effectiveMarkGlbSlots,
+      requireCharacterGlb,
+    ]);
+
     const ctxRef = useRef<{
       scene: THREE.Scene;
       camera: THREE.PerspectiveCamera;
@@ -498,6 +560,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       lastHudSyncMs: number;
       worldTimeSec: number;
       lastStageKey: string;
+      lastCastStructuralSig: string;
       // Playtest FPS state
       playerPos: THREE.Vector3;
       playerYaw: number;
@@ -1215,6 +1278,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         lastHudSyncMs: 0,
         worldTimeSec: 0,
         lastStageKey: '',
+        lastCastStructuralSig: '',
         playerPos: new THREE.Vector3(sx, sy + 1.85, sz),
         playerYaw: compiledRef.current.spawnYaw,
         playerPitch: 0.04,
@@ -1474,54 +1538,94 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       requireCharacterGlb,
     ]);
 
-    // Sync Multi-Character (x, z) Floor-Plan Cast Marks (strictly suppressing any missing custom_glb slots so zero placeholder/archetype ever renders)
+    // 1. Structural Cast Identity Build: disposes and rebuilds meshes ONLY when structural inputs or backend change
     useEffect(() => {
       const ctx = ctxRef.current;
       if (!ctx) return;
 
-      const mergedSlots = {
-        ...localMarkGlbSlots,
-        ...(markGlbSlots ?? {}),
-      };
+      const mergedSlots = markGlbSlotsRef.current;
+      const reqGlb = requireCharacterGlbRef.current;
+      const currentStage = stageRef.current;
+      const effectiveGenome = reqGlb ? null : customActorGenomeRef.current;
 
-      const sanitizedStageConfig: CinemaStageConfig = {
-        ...stageConfig,
-        mode: effectiveStageMode,
-        roomId: effectiveRoomId,
-        marks: stageConfig.marks.map((m) => {
-          const requiresSlotGlb =
-            m.actorSource === 'custom_glb' || requireCharacterGlb;
-          if (m.enabled && requiresSlotGlb && !mergedSlots[m.id]) {
-            return { ...m, enabled: false };
-          }
-          return m;
-        }),
-      };
+      const structuralSig = computeStageCastStructuralSignature({
+        marks: currentStage.marks,
+        customActorGenome: effectiveGenome,
+        importedGlb: importedGlbRef.current,
+        markGlbSlots: mergedSlots,
+        isSoftwareGl: ctx.isSoftwareGl,
+        requireCharacterGlb: reqGlb,
+      });
+
+      if (
+        ctx.lastCastStructuralSig === structuralSig &&
+        ctx.castGroup.children.length > 0
+      ) {
+        return;
+      }
+      ctx.lastCastStructuralSig = structuralSig;
+
+      const sanitizedStageConfig = sanitizeStageConfigForGlbSlots(
+        {
+          ...currentStage,
+          mode: effectiveStageModeRef.current,
+          roomId: effectiveRoomIdRef.current,
+        },
+        mergedSlots,
+        reqGlb
+      );
 
       disposeObjectTree(ctx.castGroup);
       const { group, handles } = buildStageCastMarks3D(
         sanitizedStageConfig,
-        compiled.grid,
-        world.terrain.waterLevel,
+        compiledRef.current.grid,
+        worldRef.current.terrain.waterLevel,
         ctx.isSoftwareGl,
-        requireCharacterGlb ? null : customActorGenome,
-        importedGlb,
+        effectiveGenome,
+        importedGlbRef.current,
         mergedSlots,
-        Boolean(filmProject)
+        true
       );
+      ctx.castGroup.add(group);
+      ctx.castMarkHandles = handles;
+      ctx.requestRender();
+    }, [activeBackendState, castStructuralSignature]);
+
+    // 2. Lightweight In-Place Pose, Visibility, Selection Ring & GLB Clip Sync (never touches castGroup on beatFx-only edits)
+    useEffect(() => {
+      const ctx = ctxRef.current;
+      if (!ctx || ctx.castMarkHandles.length === 0) return;
+
+      const sanitizedStageConfig = sanitizeStageConfigForGlbSlots(
+        {
+          ...stageRef.current,
+          mode: effectiveStageMode,
+          roomId: effectiveRoomId,
+        },
+        markGlbSlotsRef.current,
+        requireCharacterGlb
+      );
+
+      syncStageCastMarksPose3D(
+        ctx.castMarkHandles,
+        sanitizedStageConfig,
+        compiled.grid,
+        world.terrain.waterLevel
+      );
+
       const initialDirFrame =
         filmDirectorActive && filmProject
           ? evaluateFilmProjectAtTime(
               filmProject,
               getCinemaPlayheadSec(),
               compiled.grid,
-              world
+              worldRef.current
             )
           : null;
       updateStageCastActorsFrame(
-        handles,
+        ctx.castMarkHandles,
         ctx.worldTimeSec,
-        effectiveBeatFx.bpm,
+        effectiveBeatFxRef.current.bpm,
         initialDirFrame ? initialDirFrame.actors : null,
         (x, z) =>
           resolveMarkFloorY(
@@ -1532,22 +1636,15 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
             world.terrain.waterLevel
           )
       );
-      ctx.castGroup.add(group);
-      ctx.castMarkHandles = handles;
       ctx.requestRender();
     }, [
       activeBackendState,
-      stageConfig,
-      effectiveStageMode,
-      effectiveRoomId,
-      Boolean(filmProject),
+      castStructuralSignature,
+      castPoseSignature,
       compiled.grid,
       world.terrain.waterLevel,
-      customActorGenome,
-      importedGlb,
-      markGlbSlots,
-      localMarkGlbSlots,
-      requireCharacterGlb,
+      filmDirectorActive,
+      filmProject,
     ]);
 
     // Sync Live 60fps Beat-Reactive GLSL Shader / Particle FX Rig

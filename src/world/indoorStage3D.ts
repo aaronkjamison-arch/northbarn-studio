@@ -49,16 +49,83 @@ export interface StageMarkActorHandle {
   rootGroup: THREE.Group;
   actorPivot: THREE.Group;
   basePivotY: number;
+  ringMat?: THREE.MeshBasicMaterial;
   vocalRingMesh?: THREE.Mesh;
   humanoidRig?: DiscoveredHumanoidRig;
   mixer?: THREE.AnimationMixer | null;
   clipDuration?: number;
+  glbClips?: THREE.AnimationClip[];
+  activeClip?: THREE.AnimationClip | null;
   parts: Array<{
     pivotGroup: THREE.Group;
     rootPos: [number, number, number];
     meta: PartKineticMeta;
   }>;
   assemblyCenterZ: number;
+}
+
+export interface StageCastStructuralSignatureInput {
+  marks: StageCastMark[];
+  customActorGenome?: SemanticGenome | null;
+  importedGlb?: ImportedGlbAsset | null;
+  markGlbSlots?: Record<string, ImportedGlbAsset>;
+  isSoftwareGl: boolean;
+  requireCharacterGlb?: boolean;
+}
+
+/**
+ * Deterministic structural cast identity signature.
+ * Hashes ONLY inputs that require tearing down and rebuilding Three.js cast geometry/materials.
+ * Explicitly excludes transient state (`beatNumber`, `sceneKey`, `selectedMarkId`, `beatFx`,
+ * `enabled`, `x`, `z`, `yawDeg`, `motionMode`, `mode`, `roomId`, `grid`, `waterLevel`).
+ */
+export function computeStageCastStructuralSignature(
+  input: StageCastStructuralSignatureInput
+): string {
+  const glbKeys = Object.keys(input.markGlbSlots ?? {})
+    .sort()
+    .map((k) => `${k}:${input.markGlbSlots?.[k]?.filename ?? ''}`)
+    .join('|');
+  const markKeys = input.marks
+    .map(
+      (m) =>
+        `${m.id}|${m.actorSource}|${m.scale}|${m.badgeColorHex}|${
+          typeof m.customGlbClipIndex === 'number'
+            ? m.customGlbClipIndex
+            : 'auto'
+        }`
+    )
+    .join(',');
+  return [
+    input.isSoftwareGl ? 'sw1' : 'sw0',
+    input.requireCharacterGlb ? 'req1' : 'req0',
+    input.customActorGenome?.id ?? 'seed',
+    input.importedGlb?.filename ?? 'none',
+    glbKeys,
+    markKeys,
+  ].join('::');
+}
+
+/**
+ * Strictly suppresses marks that require a dedicated rigged `.GLB` slot when none is assigned,
+ * ensuring placeholder archetypes never become visible during either initial build or pose sync.
+ */
+export function sanitizeStageConfigForGlbSlots(
+  stage: CinemaStageConfig,
+  markGlbSlots?: Record<string, ImportedGlbAsset>,
+  requireCharacterGlb = false
+): CinemaStageConfig {
+  return {
+    ...stage,
+    marks: stage.marks.map((m) => {
+      const requiresSlotGlb =
+        m.actorSource === 'custom_glb' || requireCharacterGlb;
+      if (m.enabled && requiresSlotGlb && !markGlbSlots?.[m.id]) {
+        return { ...m, enabled: false };
+      }
+      return m;
+    }),
+  };
 }
 
 const _deltaQuat = new THREE.Quaternion();
@@ -536,16 +603,18 @@ export function buildStageCastMarks3D(
 
       let mixer: THREE.AnimationMixer | null = null;
       let clipDuration = 0;
-      const chosenClip = selectAnimationClipForMark(
-        activeGlbForMark.animations,
-        mark
-      );
-      if (chosenClip && chosenClip.duration > 0) {
+      let activeClip: THREE.AnimationClip | null = null;
+      const glbClips = activeGlbForMark.animations ?? [];
+      const chosenClip = selectAnimationClipForMark(glbClips, mark);
+      if (glbClips.some((c) => c.duration > 0)) {
         mixer = new THREE.AnimationMixer(glbClone);
-        const action = mixer.clipAction(chosenClip);
-        action.play();
-        clipDuration = chosenClip.duration;
-        mixer.setTime(0);
+        if (chosenClip && chosenClip.duration > 0) {
+          const action = mixer.clipAction(chosenClip);
+          action.play();
+          clipDuration = chosenClip.duration;
+          activeClip = chosenClip;
+          mixer.setTime(0);
+        }
       }
 
       group.add(rootGroup);
@@ -554,10 +623,13 @@ export function buildStageCastMarks3D(
         rootGroup,
         actorPivot,
         basePivotY: 0,
+        ringMat,
         vocalRingMesh,
         humanoidRig,
         mixer,
         clipDuration,
+        glbClips,
+        activeClip,
         parts: [],
         assemblyCenterZ: 0,
       });
@@ -644,6 +716,7 @@ export function buildStageCastMarks3D(
       rootGroup,
       actorPivot,
       basePivotY: groundLift,
+      ringMat,
       vocalRingMesh,
       parts,
       assemblyCenterZ: assembly.bounds.center[2],
@@ -651,6 +724,76 @@ export function buildStageCastMarks3D(
   }
 
   return { group, handles };
+}
+
+/**
+ * Updates existing cast mark handles in place without allocating geometry or materials.
+ * Syncs mark metadata, visibility, floor height, position, yaw, selection ring opacity,
+ * and rigged GLB animation clip selection when `motionMode` changes with `customGlbClipIndex` unset.
+ */
+export function syncStageCastMarksPose3D(
+  handles: StageMarkActorHandle[],
+  stage: CinemaStageConfig,
+  grid: HeightfieldGrid,
+  waterLevel: number
+): void {
+  for (let i = 0; i < handles.length; i++) {
+    const handle = handles[i]!;
+    let nextMark: StageCastMark | undefined;
+    for (let j = 0; j < stage.marks.length; j++) {
+      const candidate = stage.marks[j]!;
+      if (candidate.id === handle.mark.id) {
+        nextMark = candidate;
+        break;
+      }
+    }
+    if (!nextMark) {
+      handle.rootGroup.visible = false;
+      continue;
+    }
+
+    handle.mark = nextMark;
+    handle.rootGroup.visible = nextMark.enabled;
+
+    const floorY = resolveMarkFloorY(
+      stage,
+      nextMark.x,
+      nextMark.z,
+      grid,
+      waterLevel
+    );
+    handle.rootGroup.position.set(nextMark.x, floorY, nextMark.z);
+    handle.rootGroup.rotation.y = (nextMark.yawDeg * Math.PI) / 180;
+
+    if (handle.ringMat) {
+      handle.ringMat.opacity =
+        stage.selectedMarkId === nextMark.id ? 0.92 : 0.58;
+    }
+
+    if (
+      handle.mixer &&
+      handle.glbClips &&
+      handle.glbClips.length > 0 &&
+      nextMark.customGlbClipIndex === undefined
+    ) {
+      const nextClip = selectAnimationClipForMark(handle.glbClips, nextMark);
+      if (nextClip !== handle.activeClip) {
+        if (handle.activeClip) {
+          handle.mixer.clipAction(handle.activeClip).stop();
+        }
+        handle.activeClip = nextClip;
+        if (nextClip && nextClip.duration > 0) {
+          const nextAction = handle.mixer.clipAction(nextClip);
+          nextAction.reset();
+          nextAction.play();
+          handle.clipDuration = nextClip.duration;
+          handle.mixer.setTime(0);
+        } else {
+          handle.clipDuration = 0;
+        }
+      }
+    }
+  }
 }
 
 function applyAdditiveBoneEuler(
