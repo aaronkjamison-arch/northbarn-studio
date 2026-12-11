@@ -2061,7 +2061,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
             if (err instanceof PinnedCloudGpuResponseTooLargeError) {
               await fs.promises
                 .rm(tempFilePath, { force: true, maxRetries: 5, retryDelay: 100 })
-                .catch(() => {});
+                .catch(() => {
+                  // intentional: best-effort cleanup of temp artifact file after 413 abort
+                });
               if (!res.headersSent) {
                 res.status(413).json({
                   error: 'Output artifact exceeds 120 MB proxy limit.',
@@ -2106,7 +2108,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         } finally {
           await fs.promises
             .rm(tempFilePath, { force: true, maxRetries: 5, retryDelay: 100 })
-            .catch(() => {});
+            .catch(() => {
+              // intentional: best-effort cleanup of temp artifact file in finally
+            });
         }
       } finally {
         req.off('aborted', onClientAbort);

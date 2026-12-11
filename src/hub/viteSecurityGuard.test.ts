@@ -16,6 +16,11 @@ import {
   isProductionStartupRequested,
   resolveFrontendServingMode,
 } from './viteSecurityGuard';
+import {
+  checkNoEmptyCatchInSource,
+  scanRepositoryNoEmptyCatch,
+  verifyEslintNoEmptyConfig,
+} from '../../scripts/checkNoEmptyCatch';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -565,3 +570,64 @@ test('server.ts guarded Vite dev middleware enforces 401 on /api/* when auth is 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('no-empty-catch guardrail rejects empty catch blocks, bare ignore comments, and empty promise catches', () => {
+  const badSamples: Array<{ code: string; expectedRule: string }> = [
+    {
+      code: 'try { doWork(); } catch {}',
+      expectedRule: 'no-empty',
+    },
+    {
+      code: 'try { doWork(); } catch (err) {}',
+      expectedRule: 'no-empty',
+    },
+    {
+      code: 'try { doWork(); } catch {\n  // ignore\n}',
+      expectedRule: 'no-empty-catch-comment',
+    },
+    {
+      code: 'Promise.resolve().catch(() => {});',
+      expectedRule: 'no-empty-promise-catch',
+    },
+    {
+      code: 'Promise.resolve().catch(function () {});',
+      expectedRule: 'no-empty-promise-catch',
+    },
+  ];
+
+  for (const sample of badSamples) {
+    const violations = checkNoEmptyCatchInSource('fixture.ts', sample.code);
+    assert.equal(
+      violations.length,
+      1,
+      `Expected exactly 1 violation for sample: ${sample.code}`
+    );
+    assert.equal(violations[0].rule, sample.expectedRule);
+  }
+
+  const goodSource = [
+    'try { doWork(); } catch (err) { console.error(err); }',
+    'try { localStorage.setItem("k", "v"); } catch {',
+    '  // intentional: localStorage unavailable in private browsing',
+    '}',
+    'Promise.resolve().catch(() => {',
+    '  // intentional: best-effort cleanup',
+    '});',
+  ].join('\n');
+  assert.deepEqual(checkNoEmptyCatchInSource('good.ts', goodSource), []);
+});
+
+test('no-empty-catch guardrail confirms eslint.config.mjs and full repository pass with 0 violations', async () => {
+  const configResult = await verifyEslintNoEmptyConfig(REPO_ROOT);
+  assert.equal(configResult.ok, true, configResult.error);
+
+  const repoViolations = scanRepositoryNoEmptyCatch(REPO_ROOT);
+  assert.deepEqual(
+    repoViolations,
+    [],
+    `Expected 0 empty catch violations across repository, found:\n${repoViolations
+      .map((v) => `${v.file}:${v.line}:${v.column} [${v.rule}] ${v.message}`)
+      .join('\n')}`
+  );
+});
+

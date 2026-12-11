@@ -951,7 +951,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             try {
               renderer.domElement.releasePointerCapture(activePointerId);
             } catch {
-              // Ignore
+              // intentional: pointer capture may already be released or synthetic
             }
             activePointerId = null;
           }
@@ -1105,7 +1105,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         floorMat.dispose();
         contactGeo.dispose();
         contactMat.dispose();
-        void Promise.resolve(renderer.dispose()).catch(() => {});
+        void Promise.resolve(renderer.dispose()).catch(() => {
+          // intentional: best-effort renderer cleanup on viewport unmount
+        });
         if (renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
         }

@@ -24,7 +24,9 @@ export class EcsAudioEngine {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => {
+        // intentional: browser autoplay policy may block AudioContext.resume() before user gesture
+      });
     }
   }
 

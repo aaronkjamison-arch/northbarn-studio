@@ -2492,7 +2492,9 @@ test('POST /api/cloud-gpu/download-output streams first bytes immediately, spool
     const firstSlice = await abortReader.read();
     assert.equal(firstSlice.done, false);
     controller.abort();
-    await abortReader.cancel().catch(() => {});
+    await abortReader.cancel().catch(() => {
+      // intentional: test teardown cancel on already-aborted reader
+    });
 
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(

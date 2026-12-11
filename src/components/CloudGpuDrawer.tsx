@@ -744,7 +744,7 @@ function CloudGpuDrawerImpl({
     try {
       localStorage.setItem(CARD_STORAGE_KEY, id);
     } catch {
-      // ignore
+      // intentional: localStorage unavailable or quota-restricted in private browsing
     }
   };
 
@@ -760,7 +760,7 @@ function CloudGpuDrawerImpl({
     try {
       localStorage.setItem(ENDPOINT_STORAGE_KEY, trimmed);
     } catch {
-      // ignore
+      // intentional: localStorage unavailable or quota-restricted in private browsing
     }
   };
 
