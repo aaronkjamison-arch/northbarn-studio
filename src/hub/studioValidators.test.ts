@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -550,32 +549,7 @@ test('server.ts fails closed (400/422) on invalid mode, activeWorkspace, frameDa
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-failclosed-http-'));
   const dbPath = path.join(tmpDir, 'northbarn-hub.db');
 
-  // Local mock Ollama server so /api/jarvis/plan-video can be tested deterministically
-  let mockOllamaReplyObj: Record<string, unknown> = {};
-  const mockOllama = http.createServer((req, res) => {
-    if (req.url === '/api/chat' && req.method === 'POST') {
-      req.resume();
-      req.on('end', () => {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            message: { content: JSON.stringify(mockOllamaReplyObj) },
-            prompt_eval_count: 10,
-            eval_count: 10,
-          })
-        );
-      });
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-  await new Promise<void>((resolve) => mockOllama.listen(0, '127.0.0.1', resolve));
-  const mockOllamaAddr = mockOllama.address();
-  assert.ok(mockOllamaAddr && typeof mockOllamaAddr !== 'string');
-  const mockOllamaUrl = `http://127.0.0.1:${mockOllamaAddr.port}`;
-
-  // Mock agy CLI executable controlled via JSON file so /api/jarvis/studio-chat can be tested end-to-end
+  // Mock agy CLI executable controlled via JSON file so /api/jarvis/plan-video and /api/jarvis/studio-chat can be tested end-to-end
   const agyResponseFile = path.join(tmpDir, 'agy-response.json');
   const mockAgyBin = path.join(tmpDir, 'mock-agy.mjs');
   fs.writeFileSync(
@@ -609,7 +583,6 @@ process.stdout.write(JSON.stringify({
     buildIsolatedServerEnv(tmpDir, {
       PORT: String(port),
       NORTHBARN_DB_PATH: dbPath,
-      OLLAMA_BASE_URL: mockOllamaUrl,
       AGY_BIN: mockAgyBin,
     })
   );
@@ -762,7 +735,7 @@ process.stdout.write(JSON.stringify({
     assert.equal(((await badStageMem.json()) as { field?: string }).field, 'stageContext');
 
     // 7. POST /api/jarvis/plan-video fails closed with HTTP 422 on invalid model thought/beat enums
-    mockOllamaReplyObj = {
+    const badThoughtPlanPayload = {
       jarvisReply: 'Here is a plan.',
       projectTitle: 'Test',
       emotionalNorthStar: 'Stillness',
@@ -799,6 +772,7 @@ process.stdout.write(JSON.stringify({
         },
       ],
     };
+    fs.writeFileSync(agyResponseFile, JSON.stringify(badThoughtPlanPayload), 'utf8');
     const badThoughtPlan = await fetch(`${baseUrl}/api/jarvis/plan-video`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -807,24 +781,28 @@ process.stdout.write(JSON.stringify({
     assert.equal(badThoughtPlan.status, 422);
     assert.equal(((await badThoughtPlan.json()) as { field?: string }).field, 'thoughts[0].kind');
 
-    mockOllamaReplyObj = {
-      ...mockOllamaReplyObj,
-      thoughts: [
-        {
-          id: 't1',
-          kind: 'first_trope_throwaway',
-          label: 'Cut Cliche',
-          thought: 'Cut neon rain cliche',
-          decision: 'cut',
-        },
-      ],
-      beats: [
-        {
-          ...(mockOllamaReplyObj.beats as Array<Record<string, unknown>>)[0],
-          roomId: 'hallucinated_room',
-        },
-      ],
-    };
+    fs.writeFileSync(
+      agyResponseFile,
+      JSON.stringify({
+        ...badThoughtPlanPayload,
+        thoughts: [
+          {
+            id: 't1',
+            kind: 'first_trope_throwaway',
+            label: 'Cut Cliche',
+            thought: 'Cut neon rain cliche',
+            decision: 'cut',
+          },
+        ],
+        beats: [
+          {
+            ...badThoughtPlanPayload.beats[0],
+            roomId: 'hallucinated_room',
+          },
+        ],
+      }),
+      'utf8'
+    );
     const badBeatPlan = await fetch(`${baseUrl}/api/jarvis/plan-video`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -926,7 +904,6 @@ process.stdout.write(JSON.stringify({
     assert.equal(((await badMemoryKindRes.json()) as { field?: string }).field, 'memoryKind');
   } finally {
     await stopChild(child);
-    await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
@@ -1127,30 +1104,6 @@ test('server.ts Jarvis routes fail closed (400/422) on malformed plan-video nume
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-jarvis-failclosed-'));
   const dbPath = path.join(tmpDir, 'northbarn-hub.db');
 
-  let mockOllamaReplyObj: Record<string, unknown> = {};
-  const mockOllama = http.createServer((req, res) => {
-    if (req.url === '/api/chat' && req.method === 'POST') {
-      req.resume();
-      req.on('end', () => {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            message: { content: JSON.stringify(mockOllamaReplyObj) },
-            prompt_eval_count: 10,
-            eval_count: 10,
-          })
-        );
-      });
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-  await new Promise<void>((resolve) => mockOllama.listen(0, '127.0.0.1', resolve));
-  const mockOllamaAddr = mockOllama.address();
-  assert.ok(mockOllamaAddr && typeof mockOllamaAddr !== 'string');
-  const mockOllamaUrl = `http://127.0.0.1:${mockOllamaAddr.port}`;
-
   const agyResponseFile = path.join(tmpDir, 'agy-response.json');
   const agyInvocationsFile = path.join(tmpDir, 'agy-invocations.txt');
   const mockAgyBin = path.join(tmpDir, 'mock-agy.mjs');
@@ -1186,7 +1139,6 @@ process.stdout.write(JSON.stringify({
     buildIsolatedServerEnv(tmpDir, {
       PORT: String(port),
       NORTHBARN_DB_PATH: dbPath,
-      OLLAMA_BASE_URL: mockOllamaUrl,
       AGY_BIN: mockAgyBin,
     })
   );
@@ -1239,7 +1191,7 @@ process.stdout.write(JSON.stringify({
       beats: [validBeat],
     };
 
-    mockOllamaReplyObj = validPlanBase;
+    fs.writeFileSync(agyResponseFile, JSON.stringify(validPlanBase), 'utf8');
     const validPlanRes = await fetch(`${baseUrl}/api/jarvis/plan-video`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1299,7 +1251,7 @@ process.stdout.write(JSON.stringify({
       },
     ];
     for (const tc of invalidPlanCases) {
-      mockOllamaReplyObj = tc.payload;
+      fs.writeFileSync(agyResponseFile, JSON.stringify(tc.payload), 'utf8');
       const res = await fetch(`${baseUrl}/api/jarvis/plan-video`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1317,12 +1269,16 @@ process.stdout.write(JSON.stringify({
     }
 
     // 3. POST /api/jarvis/critic-scene accepts valid rubric and returns 422 on missing/corrupted fields
-    mockOllamaReplyObj = {
-      continuityPass: true,
-      rubricLevel: 3,
-      confidence: 0.92,
-      fixCoachSentence: '',
-    };
+    fs.writeFileSync(
+      agyResponseFile,
+      JSON.stringify({
+        continuityPass: true,
+        rubricLevel: 3,
+        confidence: 0.92,
+        fixCoachSentence: '',
+      }),
+      'utf8'
+    );
     const okCriticRes = await fetch(`${baseUrl}/api/jarvis/critic-scene`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1378,7 +1334,7 @@ process.stdout.write(JSON.stringify({
       },
     ];
     for (const tc of invalidCriticCases) {
-      mockOllamaReplyObj = tc.payload;
+      fs.writeFileSync(agyResponseFile, JSON.stringify(tc.payload), 'utf8');
       const res = await fetch(`${baseUrl}/api/jarvis/critic-scene`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1400,6 +1356,9 @@ process.stdout.write(JSON.stringify({
     }
 
     // 4. POST /api/jarvis/studio-chat rejects invalid attachments with HTTP 400 BEFORE invoking agy
+    if (fs.existsSync(agyInvocationsFile)) {
+      fs.unlinkSync(agyInvocationsFile);
+    }
     const sampleB64 = 'A'.repeat(24);
     const invalidAttachmentCases: Array<{
       attachments: unknown;
@@ -1535,7 +1494,6 @@ process.stdout.write(JSON.stringify({
     }
   } finally {
     await stopChild(child);
-    await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

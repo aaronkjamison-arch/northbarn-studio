@@ -23,12 +23,11 @@ See **[`AGENTS.md`](./AGENTS.md)** for the extensive AI Agent Operational How-To
 2. **Choose a 48 GB GPU Pod:** Select **NVIDIA A40 (48 GB)**, **L40S (48 GB)**, or **RTX 6000 Ada (48 GB)** on a PyTorch template.
 3. **Expose HTTP Ports:** Add `3000` (North Barn Studio Hub) and `8188` (Headless ComfyUI) under **Expose HTTP Ports**.
 4. **Configure Environment Variables:** Copy `.env.example` keys as Pod Environment Variables:
-   - `OLLAMA_BASE_URL` (defaults to `http://127.0.0.1:11434`, loopback enforced unless `OLLAMA_ALLOW_REMOTE=1`)
-   - `OLLAMA_TEXT_MODEL` (defaults to `qwen3:14b`) & `OLLAMA_VISION_MODEL` (defaults to `qwen3-vl:8b`)
-   - `OLLAMA_KEEP_ALIVE` (defaults to `5m`, VRAM auto-unload when idle)
+   - `AGY_BIN` (optional path to signed-in Antigravity CLI `agy` / `agy.exe`, which powers 100% of `/api/jarvis/*`, `/api/agent-drive`, `/api/synthesize*`, and `GET /api/ai/status` with `0 MB` local GPU VRAM)
    - `NORTHBARN_DB_PATH` (optional; defaults automatically to `/workspace/data/northbarn-hub.db` on RunPod)
    - `RUNPOD_API_KEY` (optional, enables live pod discovery & serverless dispatch)
    - `HF_TOKEN` (optional, for gated Hugging Face downloads)
+   - `OLLAMA_BASE_URL` / `OLLAMA_KEEP_ALIVE` (strictly optional — Ollama is fenced to optional lightweight context search and `/api/ai/unload` VRAM cleanup only; it is NEVER wired to Jarvis, planning, critic, driver, or 3D/game synthesis routes)
    *(On RunPod pods, `server.ts` automatically detects `RUNPOD_POD_ID` and links port `3000` to `https://<pod-id>-8188.proxy.runpod.net` unless `CLOUD_GPU_COMFY_URL` overrides it.)*
 5. **Pod Start Command (1-line pull & boot):**
    ```bash
@@ -41,7 +40,7 @@ See **[`AGENTS.md`](./AGENTS.md)** for the extensive AI Agent Operational How-To
 ## Run Locally (Windows / macOS / Linux)
 **Prerequisites:** Node.js `>= 22` (for built-in `node:sqlite`)
 
-1. Copy `.env.example` to `.env.local` and verify your local Ollama models (`qwen3:14b` and `qwen3-vl:8b`).
+1. Copy `.env.example` to `.env.local` and verify your signed-in Antigravity CLI (`agy models` / `agy.exe models`). **100% of Jarvis (`/api/jarvis/*`), Pair-Driver (`/api/agent-drive`), 3D/Game Synthesis (`/api/synthesize*`), and `GET /api/ai/status` run exclusively through Antigravity CLI (`0 MB` local GPU VRAM)** — local Ollama is strictly optional for lightweight context search / `/api/ai/unload` VRAM cleanup only and is never used for Jarvis or synthesis.
 2. Install dependencies:
    ```bash
    npm install

@@ -80,6 +80,15 @@ import {
 import {
   DomainValidationError,
   MAX_BEAT_NUMBER,
+  VALID_BEAT_FX_PRESET_IDS,
+  VALID_BLOCKING_FORMATION_IDS,
+  VALID_CINEMA_RIG_MODES,
+  VALID_FOCAL_LENGTH_MM,
+  VALID_INDOOR_ROOM_IDS,
+  VALID_STAGE_MODES,
+  VALID_STORY_THOUGHT_DECISIONS,
+  VALID_STORY_THOUGHT_KINDS,
+  VALID_TOOL_MIX_PILL_IDS,
   parseActiveStage,
   parseBeatFxPresetId,
   parseBeatNumber,
@@ -136,9 +145,6 @@ import {
   assertValidSmgWireOutput,
   assertValidSpgWireOutput,
   assertValidSwgWireOutput,
-  getOllamaStatus,
-  runLocalOllamaChat,
-  runLocalOllamaJson,
   unloadOllamaModels,
 } from './src/hub/localAiRouter';
 import {
@@ -156,7 +162,9 @@ import {
 } from './src/hub/projectMediaStore';
 import {
   AgyCliError,
+  getAgyCliStatus,
   runAgyJsonTurn,
+  runAgyTextTurn,
   type AgyImageAttachmentInput,
 } from './src/hub/agyCliRouter';
 import {
@@ -190,6 +198,10 @@ const getDiskGitSha = createDiskGitShaResolver({
   cwd: __dirname,
   ttlMs: 5000,
 });
+
+function resolveDefaultAgyTurnModel(): string {
+  return process.env.AGY_MODEL?.trim() || 'gemini-4-carbon-high';
+}
 
 function sendAiRouteError(
   res: express.Response,
@@ -565,12 +577,8 @@ async function startServer() {
 
   app.get('/api/ai/status', async (_req, res) => {
     try {
-      const status = await getOllamaStatus();
-      const ready =
-        status.reachable &&
-        status.textModelInstalled &&
-        status.visionModelInstalled;
-      res.status(ready ? 200 : 503).json(status);
+      const status = await getAgyCliStatus();
+      res.status(status.reachable ? 200 : 503).json({ engine: 'agy', ...status });
     } catch (err: unknown) {
       sendAiRouteError(res, 'GET /api/ai/status', err);
     }
@@ -614,7 +622,7 @@ async function startServer() {
       }
 
       let userText: string;
-      let imagesBase64: string[] | undefined;
+      let images: AgyImageAttachmentInput[] | undefined;
 
       if (hasImage) {
         const guidance = trimmedPrompt
@@ -625,7 +633,9 @@ async function startServer() {
             ? `\n\nEvolve from this existing SMG-Wire:\n${encodeSmgWire(sanitizeGenome(currentGenome))}`
             : '';
         userText = `Trace this reference sketch/photo directly into a complete, multi-part, structurally grounded 3D sculpture in SMG-Wire (using topo=C negative carve parts for any hollow visors, eye sockets, arches, vents, or cockpits). ${guidance}${mutateContext}\nOutput ONLY valid SMG-Wire lines.`;
-        imagesBase64 = [referenceImage.data];
+        images = [
+          { mimeType: referenceImage.mimeType, base64Data: referenceImage.data },
+        ];
       } else {
         userText =
           validMode === 'mutate' && currentGenome
@@ -637,11 +647,11 @@ ${encodeSmgWire(sanitizeGenome(currentGenome))}`
             : `Synthesize a breathtaking, experimental, structurally coherent 3D sculpture in SMG-Wire for: "${trimmedPrompt}". Use topo=C negative carve parts where hollow cutouts (visors, vents, arches, cockpits, eye sockets) enrich the silhouette. Output ONLY valid SMG-Wire lines.`;
       }
 
-      const aiRes = await runLocalOllamaChat({
+      const aiRes = await runAgyTextTurn({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction: SMG_WIRE_SYSTEM_INSTRUCTION,
         userText,
-        imagesBase64,
-        temperature: 0.25,
+        images,
       });
 
       const validWire = assertValidSmgWireOutput(aiRes.text);
@@ -693,10 +703,10 @@ Current SWG-Wire:
 ${encodeSwgWire(sanitizeWorldGenome(currentWorld))}`
           : `Synthesize an atmospheric, playable, film-ready 3D world in SWG-Wire for: "${trimmedPrompt}". Output ONLY valid SWG-Wire lines.`;
 
-      const aiRes = await runLocalOllamaChat({
+      const aiRes = await runAgyTextTurn({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction: SWG_WIRE_SYSTEM_INSTRUCTION,
         userText: userContent,
-        temperature: 0.25,
       });
 
       const validWire = assertValidSwgWireOutput(aiRes.text);
@@ -745,10 +755,10 @@ Current SPG-Wire:
 ${encodeSpgWire(sanitizeGameGenome(currentGame))}`
           : `Synthesize a thrilling, well-balanced, playable 3D physics game in SPG-Wire v2 for: "${trimmedPrompt}". Output ONLY valid SPG-Wire v2 lines.`;
 
-      const aiRes = await runLocalOllamaChat({
+      const aiRes = await runAgyTextTurn({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction: SPG_WIRE_SYSTEM_INSTRUCTION,
         userText: userContent,
-        temperature: 0.25,
       });
 
       const validWire = assertValidSpgWireOutput(aiRes.text);
@@ -798,10 +808,10 @@ ${encodeEcsWire(sanitizeEcsGenome(currentEcs))}`
           : `Synthesize a complete, playable, multi-archetype 3D video game & WHEN -> DO behavior rule graph in ECS-Wire v1 for: "${trimmedPrompt}".
 Choose the best matching spaceType, cameraRig, player controller, >=2 distinct enemy AI brains (or platforming hazards + summit goal), and coherent scoring/win rules. Output ONLY valid ECS-Wire v1 lines.`;
 
-      const aiRes = await runLocalOllamaChat({
+      const aiRes = await runAgyTextTurn({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction: ECS_WIRE_SYSTEM_INSTRUCTION,
         userText: userContent,
-        temperature: 0.25,
       });
 
       const validWire = assertValidEcsWireOutput(aiRes.text);
@@ -894,7 +904,10 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
             items: {
               type: 'object',
               properties: {
-                tool: { type: 'string' },
+                tool: {
+                  type: 'string',
+                  enum: LIVE_TOOL_SPECS.map((t) => t.name),
+                },
                 args: { type: 'object' },
                 reason: { type: 'string' },
               },
@@ -905,16 +918,17 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         required: ['steps'],
       };
 
-      const aiRes = await runLocalOllamaJson<{ steps?: unknown[] }>({
+      const aiRes = await runAgyJsonTurn<{ steps?: unknown[] }>({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction,
         userText: `Active workspace: ${validWorkspace}\nDirector command: "${trimmedPrompt}"${groundTruthStr}\nReturn ONLY the JSON tool plan.`,
         jsonSchema: agentDriveSchema,
-        temperature: 0.1,
       });
 
+      const rawPlanText = aiRes.rawText || JSON.stringify(aiRes.data);
       let steps;
       try {
-        steps = parseAgentToolPlan(aiRes.rawText);
+        steps = parseAgentToolPlan(rawPlanText);
       } catch (parseErr: unknown) {
         if (parseErr instanceof DomainValidationError) {
           res.status(422).json({
@@ -928,20 +942,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       if (steps.length === 0) {
         res.status(422).json({
           error:
-            'Local Ollama emitted 0 valid studio tool calls for that prompt. Stopped without fallback.',
+            'Antigravity CLI emitted 0 valid studio tool calls for that prompt. Stopped without fallback.',
         });
         return;
       }
 
       res.json({
         steps,
-        rawText: aiRes.rawText,
-        source: 'ollama',
+        rawText: rawPlanText,
+        source: 'agy',
         model: aiRes.model,
         latencyMs: aiRes.latencyMs,
         promptTokens: aiRes.promptTokens,
         outputTokens: aiRes.outputTokens,
-        cachedTokens: 0,
+        cachedTokens: aiRes.cachedTokens,
       });
     } catch (err: unknown) {
       sendAiRouteError(res, 'POST /api/agent-drive', err);
@@ -2167,10 +2181,13 @@ CRITICAL OPERATING RULES:
               type: 'object',
               properties: {
                 id: { type: 'string' },
-                kind: { type: 'string' },
+                kind: { type: 'string', enum: [...VALID_STORY_THOUGHT_KINDS] },
                 label: { type: 'string' },
                 thought: { type: 'string' },
-                decision: { type: 'string' },
+                decision: {
+                  type: 'string',
+                  enum: [...VALID_STORY_THOUGHT_DECISIONS],
+                },
               },
               required: ['id', 'kind', 'label', 'thought', 'decision'],
             },
@@ -2187,18 +2204,27 @@ CRITICAL OPERATING RULES:
                 outSec: { type: 'number' },
                 lyricOrCue: { type: 'string' },
                 plainAction: { type: 'string' },
-                stageMode: { type: 'string' },
-                roomId: { type: 'string' },
-                formationId: { type: 'string' },
-                rigMode: { type: 'string' },
-                focalLengthMm: { type: 'integer' },
-                fxPreset: { type: 'string' },
+                stageMode: { type: 'string', enum: [...VALID_STAGE_MODES] },
+                roomId: { type: 'string', enum: [...VALID_INDOOR_ROOM_IDS] },
+                formationId: {
+                  type: 'string',
+                  enum: [...VALID_BLOCKING_FORMATION_IDS],
+                },
+                rigMode: { type: 'string', enum: [...VALID_CINEMA_RIG_MODES] },
+                focalLengthMm: {
+                  type: 'integer',
+                  enum: [...VALID_FOCAL_LENGTH_MM],
+                },
+                fxPreset: {
+                  type: 'string',
+                  enum: [...VALID_BEAT_FX_PRESET_IDS],
+                },
                 bpm: { type: 'integer' },
                 fxIntensity: { type: 'number' },
                 vaceStrength: { type: 'number' },
                 toolMix: {
                   type: 'array',
-                  items: { type: 'string' },
+                  items: { type: 'string', enum: [...VALID_TOOL_MIX_PILL_IDS] },
                 },
                 continuityLockNote: { type: 'string' },
               },
@@ -2235,7 +2261,7 @@ CRITICAL OPERATING RULES:
         ],
       };
 
-      const aiRes = await runLocalOllamaJson<{
+      const aiRes = await runAgyJsonTurn<{
         jarvisReply?: string;
         projectTitle?: string;
         emotionalNorthStar?: string;
@@ -2243,6 +2269,7 @@ CRITICAL OPERATING RULES:
         thoughts?: Array<Record<string, unknown>>;
         beats?: Array<Record<string, unknown>>;
       }>({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction,
         userText: `Project: ${String(projectTitle).slice(0, 100)}
 Connected Google Drive files: ${safeDriveSummary || 'None linked yet'}
@@ -2254,7 +2281,6 @@ Aaron says: "${trimmedMessage}"
 
 Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so Aaron can review or click "Stage Beat on 3D Set" immediately.`,
         jsonSchema: planVideoSchema,
-        temperature: 0.25,
       });
 
       const parsed = aiRes.data;
@@ -2468,7 +2494,7 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
       };
 
       const aiRes = await runAgyJsonTurn<Record<string, unknown>>({
-        model: 'gemini-4-carbon-high',
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction,
         studioSnapshot: {
           activeStudioScope: cleanScope,
@@ -2660,12 +2686,13 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
         ],
       };
 
-      const aiRes = await runLocalOllamaJson<{
+      const aiRes = await runAgyJsonTurn<{
         continuityPass?: boolean;
         rubricLevel?: number;
         confidence?: number;
         fixCoachSentence?: string;
       }>({
+        model: resolveDefaultAgyTurnModel(),
         systemInstruction: `You are the Blind Continuity Critic for "Where Starlight Falls".
 Audit the scene strictly against these invariants:
 - Silent Acting ON (when silentActingLocked=true): closed lips, zero singing or lip-sync.
@@ -2680,7 +2707,6 @@ ${rubricCriteria.join('\n')}
 Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English words (empty string "" if continuityPass=true).`,
         userText: `Where Starlight Falls World Bible Scene Audit:\n${JSON.stringify(scenePayload)}`,
         jsonSchema: criticSchema,
-        temperature: 0.1,
       });
 
       let validatedCritic: ReturnType<typeof parseJarvisCriticSceneOutput>;
