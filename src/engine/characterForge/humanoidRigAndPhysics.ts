@@ -328,25 +328,32 @@ export function buildHumanoidRigDefinition(
   };
 }
 
-function pointToSegmentDistSq(
+function pointToBoneSegmentDistSq(
   px: number,
   py: number,
   pz: number,
-  ax: number,
-  ay: number,
-  az: number,
-  bx: number,
-  by: number,
-  bz: number
+  bIdx: number,
+  segAx: Float64Array,
+  segAy: Float64Array,
+  segAz: Float64Array,
+  segVx: Float64Array,
+  segVy: Float64Array,
+  segVz: Float64Array,
+  segLenSq: Float64Array
 ): number {
-  const vx = bx - ax;
-  const vy = by - ay;
-  const vz = bz - az;
-  const lenSq = vx * vx + vy * vy + vz * vz;
-  const t =
-    lenSq > 1e-10
-      ? clamp(((px - ax) * vx + (py - ay) * vy + (pz - az) * vz) / lenSq, 0, 1)
-      : 0;
+  const ax = segAx[bIdx]!;
+  const ay = segAy[bIdx]!;
+  const az = segAz[bIdx]!;
+  const vx = segVx[bIdx]!;
+  const vy = segVy[bIdx]!;
+  const vz = segVz[bIdx]!;
+  const lenSq = segLenSq[bIdx]!;
+  let t = 0;
+  if (lenSq > 1e-10) {
+    t = ((px - ax) * vx + (py - ay) * vy + (pz - az) * vz) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+  }
   const dx = px - (ax + vx * t);
   const dy = py - (ay + vy * t);
   const dz = pz - (az + vz * t);
@@ -376,30 +383,155 @@ export function computeHumanoidSkinWeights(
   const { positions, regions, indices } = mesh;
   const vCount = positions.length / 3;
   const s = rig.heightScale;
+  const bones = rig.bones;
+  const boneCount = bones.length;
 
-  // Group bones by category for fast anatomical partitioning
+  // Hoist all bone index lookups once before the vertex loop
+  const hipsIdx = rig.boneIndexByName.get('Hips') ?? 0;
+  const spineIdx = rig.boneIndexByName.get('Spine') ?? 1;
+  const spine2Idx = rig.boneIndexByName.get('Spine2') ?? 3;
+  const neckIdx = rig.boneIndexByName.get('Neck') ?? 4;
   const headIdx = rig.boneIndexByName.get('Head') ?? 5;
   const jawIdx = rig.boneIndexByName.get('Jaw') ?? 6;
   const leftEyeIdx = rig.boneIndexByName.get('LeftEye') ?? 7;
   const rightEyeIdx = rig.boneIndexByName.get('RightEye') ?? 8;
-  const hipsIdx = rig.boneIndexByName.get('Hips') ?? 0;
+  const leftHandIdx = rig.boneIndexByName.get('LeftHand') ?? 16;
+  const rightHandIdx = rig.boneIndexByName.get('RightHand') ?? 16;
 
-  const coreBones = rig.bones.filter((b) => b.category === 'core');
-  const faceBrowBones = rig.bones.filter(
-    (b) => b.category === 'face' && b.name.includes('Eyebrow')
+  // Precompute flat bone segment tables (start position, segment vector, squared length)
+  const segAx = new Float64Array(boneCount);
+  const segAy = new Float64Array(boneCount);
+  const segAz = new Float64Array(boneCount);
+  const segVx = new Float64Array(boneCount);
+  const segVy = new Float64Array(boneCount);
+  const segVz = new Float64Array(boneCount);
+  const segLenSq = new Float64Array(boneCount);
+
+  const coreList: number[] = [];
+  const faceBrowList: number[] = [];
+  const leftArmList: number[] = [];
+  const rightArmList: number[] = [];
+  const leftLegList: number[] = [];
+  const rightLegList: number[] = [];
+  const leftBraidList: number[] = headIdx < boneCount ? [headIdx] : [];
+  const rightBraidList: number[] = headIdx < boneCount ? [headIdx] : [];
+  const gownList: number[] = [];
+  const leftFingerLists: number[][] = Array.from({ length: 5 }, () =>
+    leftHandIdx < boneCount ? [leftHandIdx] : []
   );
-  const leftArmBones = rig.bones.filter((b) => b.category === 'arm_l');
-  const rightArmBones = rig.bones.filter((b) => b.category === 'arm_r');
-  const leftFingerBones = rig.bones.filter((b) => b.category === 'finger_l');
-  const rightFingerBones = rig.bones.filter((b) => b.category === 'finger_r');
-  const leftLegBones = rig.bones.filter((b) => b.category === 'leg_l');
-  const rightLegBones = rig.bones.filter((b) => b.category === 'leg_r');
-  const leftBraidBones = rig.bones.filter((b) => b.category === 'braid_l');
-  const rightBraidBones = rig.bones.filter((b) => b.category === 'braid_r');
-  const gownBones = rig.bones.filter((b) => b.category === 'gown');
+  const rightFingerLists: number[][] = Array.from({ length: 5 }, () =>
+    rightHandIdx < boneCount ? [rightHandIdx] : []
+  );
 
-  // Initial sparse candidate map per vertex
-  const rawMaps: Array<Map<number, number>> = new Array(vCount);
+  for (let i = 0; i < boneCount; i++) {
+    const b = bones[i]!;
+    const ax = b.worldPos[0];
+    const ay = b.worldPos[1];
+    const az = b.worldPos[2];
+    const vx = b.segmentEnd[0] - ax;
+    const vy = b.segmentEnd[1] - ay;
+    const vz = b.segmentEnd[2] - az;
+    segAx[i] = ax;
+    segAy[i] = ay;
+    segAz[i] = az;
+    segVx[i] = vx;
+    segVy[i] = vy;
+    segVz[i] = vz;
+    segLenSq[i] = vx * vx + vy * vy + vz * vz;
+
+    const bIdx = b.index;
+    switch (b.category) {
+      case 'core':
+        coreList.push(bIdx);
+        break;
+      case 'face':
+        if (b.name.includes('Eyebrow')) faceBrowList.push(bIdx);
+        break;
+      case 'arm_l':
+        leftArmList.push(bIdx);
+        break;
+      case 'arm_r':
+        rightArmList.push(bIdx);
+        break;
+      case 'leg_l':
+        leftLegList.push(bIdx);
+        break;
+      case 'leg_r':
+        rightLegList.push(bIdx);
+        break;
+      case 'braid_l':
+        leftBraidList.push(bIdx);
+        break;
+      case 'braid_r':
+        rightBraidList.push(bIdx);
+        break;
+      case 'gown':
+        gownList.push(bIdx);
+        break;
+      case 'finger_l':
+        if (b.fingerDigit !== undefined && b.fingerDigit >= 0 && b.fingerDigit <= 4) {
+          leftFingerLists[b.fingerDigit]!.push(bIdx);
+        }
+        break;
+      case 'finger_r':
+        if (b.fingerDigit !== undefined && b.fingerDigit >= 0 && b.fingerDigit <= 4) {
+          rightFingerLists[b.fingerDigit]!.push(bIdx);
+        }
+        break;
+    }
+  }
+
+  // Static Uint16Array candidate index lists per category and per finger digit (0..4)
+  const coreIndices = Uint16Array.from(coreList);
+  const faceBrowIndices = Uint16Array.from(faceBrowList);
+  const leftArmIndices = Uint16Array.from(leftArmList);
+  const rightArmIndices = Uint16Array.from(rightArmList);
+  const leftLegIndices = Uint16Array.from(leftLegList);
+  const rightLegIndices = Uint16Array.from(rightLegList);
+  const leftBraidCandidates = Uint16Array.from(leftBraidList);
+  const rightBraidCandidates = Uint16Array.from(rightBraidList);
+  const gownIndices = Uint16Array.from(gownList);
+  const leftFingerCandidatesByDigit: Uint16Array[] = leftFingerLists.map((l) =>
+    Uint16Array.from(l)
+  );
+  const rightFingerCandidatesByDigit: Uint16Array[] = rightFingerLists.map((l) =>
+    Uint16Array.from(l)
+  );
+
+  // Precomputed squared falloff sigmas
+  const braidSigmaSq = (0.022 * s) ** 2;
+  const browRadius = 0.024 * s;
+  const browSigmaSq = browRadius * browRadius;
+  const gownSigmaSq = (0.065 * s) ** 2;
+  const fingerSigmaSq = (0.012 * s) ** 2;
+  const armSigmaSq = (0.032 * s) ** 2;
+  const bodySigmaSq = (0.045 * s) ** 2;
+
+  // Reusable per-vertex scratch accumulator and touched-bone list
+  const scratchLen = Math.max(
+    boneCount,
+    hipsIdx + 1,
+    spineIdx + 1,
+    spine2Idx + 1,
+    neckIdx + 1,
+    headIdx + 1,
+    jawIdx + 1,
+    leftEyeIdx + 1,
+    rightEyeIdx + 1,
+    leftHandIdx + 1,
+    rightHandIdx + 1
+  );
+  const accum = new Float64Array(scratchLen);
+  const touched = new Uint16Array(scratchLen);
+  let touchedCount = 0;
+
+  // Flat CSR buffers for Pass 1 normalized raw weights (auto-growing if needed)
+  const rawOffsets = new Uint32Array(vCount + 1);
+  let rawCapacity = Math.max(16, vCount * 14);
+  let rawBones = new Uint16Array(rawCapacity);
+  let rawWeights = new Float64Array(rawCapacity);
+  let rawLen = 0;
+
   const partGroup = new Uint8Array(vCount); // Prevents heat diffusion across disconnected anatomical parts
 
   for (let v = 0; v < vCount; v++) {
@@ -411,93 +543,91 @@ export function computeHumanoidSkinWeights(
     const sz = pz / s;
     const reg = regions[v]! as AnatomicalRegionId;
 
-    const wMap = new Map<number, number>();
-    const addWeight = (bIdx: number, w: number) => {
-      if (w <= 1e-6) return;
-      wMap.set(bIdx, (wMap.get(bIdx) ?? 0) + w);
-    };
-
     if (reg === AnatomicalRegion.EyeBall) {
       partGroup[v] = 1;
-      addWeight(sx >= 0 ? leftEyeIdx : rightEyeIdx, 1.0);
+      const eyeIdx = sx >= 0 ? leftEyeIdx : rightEyeIdx;
+      if (accum[eyeIdx] === 0) touched[touchedCount++] = eyeIdx;
+      accum[eyeIdx]! += 1.0;
     } else if (reg === AnatomicalRegion.RoyalCirclet || reg === AnatomicalRegion.BackHair) {
       partGroup[v] = 2;
       if (sy > 1.45) {
-        addWeight(headIdx, 1.0);
+        if (accum[headIdx] === 0) touched[touchedCount++] = headIdx;
+        accum[headIdx]! += 1.0;
       } else {
         // Long back hair blends smoothly from Head to Neck/Spine2 so head turns don't shear hair
         const t = clamp((1.45 - sy) / 0.35, 0, 1);
-        addWeight(headIdx, 1 - t * 0.65);
-        addWeight(rig.boneIndexByName.get('Spine2') ?? 3, t * 0.65);
+        const wHead = 1 - t * 0.65;
+        if (wHead > 1e-6) {
+          if (accum[headIdx] === 0) touched[touchedCount++] = headIdx;
+          accum[headIdx]! += wHead;
+        }
+        const wSpine2 = t * 0.65;
+        if (wSpine2 > 1e-6) {
+          if (accum[spine2Idx] === 0) touched[touchedCount++] = spine2Idx;
+          accum[spine2Idx]! += wSpine2;
+        }
       }
     } else if (reg === AnatomicalRegion.LeftBraid) {
       partGroup[v] = 3;
-      const candidates = [rig.bones[headIdx]!, ...leftBraidBones];
-      for (const b of candidates) {
-        const dSq = pointToSegmentDistSq(
-          px,
-          py,
-          pz,
-          b.worldPos[0],
-          b.worldPos[1],
-          b.worldPos[2],
-          b.segmentEnd[0],
-          b.segmentEnd[1],
-          b.segmentEnd[2]
+      for (let i = 0; i < leftBraidCandidates.length; i++) {
+        const bIdx = leftBraidCandidates[i]!;
+        const dSq = pointToBoneSegmentDistSq(
+          px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
         );
-        const kernel = 1 / Math.pow(dSq + (0.022 * s) ** 2, 1.85);
-        addWeight(b.index, kernel);
+        const kernel = 1 / Math.pow(dSq + braidSigmaSq, 1.85);
+        if (kernel > 1e-6) {
+          if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+          accum[bIdx]! += kernel;
+        }
       }
     } else if (reg === AnatomicalRegion.RightBraid) {
       partGroup[v] = 4;
-      const candidates = [rig.bones[headIdx]!, ...rightBraidBones];
-      for (const b of candidates) {
-        const dSq = pointToSegmentDistSq(
-          px,
-          py,
-          pz,
-          b.worldPos[0],
-          b.worldPos[1],
-          b.worldPos[2],
-          b.segmentEnd[0],
-          b.segmentEnd[1],
-          b.segmentEnd[2]
+      for (let i = 0; i < rightBraidCandidates.length; i++) {
+        const bIdx = rightBraidCandidates[i]!;
+        const dSq = pointToBoneSegmentDistSq(
+          px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
         );
-        const kernel = 1 / Math.pow(dSq + (0.022 * s) ** 2, 1.85);
-        addWeight(b.index, kernel);
+        const kernel = 1 / Math.pow(dSq + braidSigmaSq, 1.85);
+        if (kernel > 1e-6) {
+          if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+          accum[bIdx]! += kernel;
+        }
       }
     } else if (reg === AnatomicalRegion.FaceSkin || reg === AnatomicalRegion.Lips) {
       partGroup[v] = 5;
-      addWeight(headIdx, 1.0);
+      if (accum[headIdx] === 0) touched[touchedCount++] = headIdx;
+      accum[headIdx]! += 1.0;
       // Lower lip, chin & jawline bind partially to Jaw bone
       if (sy < 1.546 && sz > 0.015) {
         const jawFactor = clamp((1.546 - sy) / 0.032, 0, 0.82);
-        wMap.set(headIdx, 1 - jawFactor);
-        addWeight(jawIdx, jawFactor);
+        accum[headIdx] = 1 - jawFactor;
+        if (jawFactor > 1e-6) {
+          if (accum[jawIdx] === 0) touched[touchedCount++] = jawIdx;
+          accum[jawIdx]! += jawFactor;
+        }
       } else if (sy > 1.612 && sy < 1.638 && sz > 0.055) {
         // Supraorbital brow ridge binds subtly to Eyebrow bones
-        for (const bb of faceBrowBones) {
-          const dSq = pointToSegmentDistSq(
-            px,
-            py,
-            pz,
-            bb.worldPos[0],
-            bb.worldPos[1],
-            bb.worldPos[2],
-            bb.segmentEnd[0],
-            bb.segmentEnd[1],
-            bb.segmentEnd[2]
+        for (let i = 0; i < faceBrowIndices.length; i++) {
+          const bIdx = faceBrowIndices[i]!;
+          const dSq = pointToBoneSegmentDistSq(
+            px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
           );
-          if (dSq < (0.024 * s) ** 2) {
-            addWeight(bb.index, 0.48 * (1 - Math.sqrt(dSq) / (0.024 * s)));
+          if (dSq < browSigmaSq) {
+            const w = 0.48 * (1 - Math.sqrt(dSq) / browRadius);
+            if (w > 1e-6) {
+              if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+              accum[bIdx]! += w;
+            }
           }
         }
       } else if (sy < 1.52) {
         // Neck collar blend
-        const neckIdx = rig.boneIndexByName.get('Neck') ?? 4;
         const neckT = clamp((1.52 - sy) / 0.08, 0, 0.75);
-        wMap.set(headIdx, 1 - neckT);
-        addWeight(neckIdx, neckT);
+        accum[headIdx] = 1 - neckT;
+        if (neckT > 1e-6) {
+          if (accum[neckIdx] === 0) touched[touchedCount++] = neckIdx;
+          accum[neckIdx]! += neckT;
+        }
       }
     } else if (
       (reg === AnatomicalRegion.SilkGown || reg === AnatomicalRegion.GownGoldTrim) &&
@@ -508,152 +638,351 @@ export function computeHumanoidSkinWeights(
       partGroup[v] = 6;
       const skirtT = clamp((1.04 - sy) / 0.22, 0, 1);
       if (skirtT < 0.99) {
-        addWeight(hipsIdx, (1 - skirtT) * 2.2);
-        addWeight(rig.boneIndexByName.get('Spine') ?? 1, (1 - skirtT) * 0.8);
+        const wHips = (1 - skirtT) * 2.2;
+        if (wHips > 1e-6) {
+          if (accum[hipsIdx] === 0) touched[touchedCount++] = hipsIdx;
+          accum[hipsIdx]! += wHips;
+        }
+        const wSpine = (1 - skirtT) * 0.8;
+        if (wSpine > 1e-6) {
+          if (accum[spineIdx] === 0) touched[touchedCount++] = spineIdx;
+          accum[spineIdx]! += wSpine;
+        }
       }
-      for (const gb of gownBones) {
-        const dSq = pointToSegmentDistSq(
-          px,
-          py,
-          pz,
-          gb.worldPos[0],
-          gb.worldPos[1],
-          gb.worldPos[2],
-          gb.segmentEnd[0],
-          gb.segmentEnd[1],
-          gb.segmentEnd[2]
+      for (let i = 0; i < gownIndices.length; i++) {
+        const bIdx = gownIndices[i]!;
+        const dSq = pointToBoneSegmentDistSq(
+          px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
         );
-        const kernel = skirtT / Math.pow(dSq + (0.065 * s) ** 2, 1.75);
-        addWeight(gb.index, kernel);
+        const kernel = skirtT / Math.pow(dSq + gownSigmaSq, 1.75);
+        if (kernel > 1e-6) {
+          if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+          accum[bIdx]! += kernel;
+        }
       }
     } else if (Math.abs(sx) > 0.472 && sy > 0.82 && sy < 1.06) {
       // Articulated 5-Finger Hand digits (strict digit isolation so fingers never cross-bind!)
       partGroup[v] = sx > 0 ? 7 : 8;
       const digit = classifyFingerDigit(sz);
-      const handIdx =
-        rig.boneIndexByName.get(sx > 0 ? 'LeftHand' : 'RightHand') ?? 16;
-      const fPool = (sx > 0 ? leftFingerBones : rightFingerBones).filter(
-        (b) => b.fingerDigit === digit
-      );
-      const candidates = [rig.bones[handIdx]!, ...fPool];
-      for (const b of candidates) {
-        const dSq = pointToSegmentDistSq(
-          px,
-          py,
-          pz,
-          b.worldPos[0],
-          b.worldPos[1],
-          b.worldPos[2],
-          b.segmentEnd[0],
-          b.segmentEnd[1],
-          b.segmentEnd[2]
+      const candidates = (sx > 0
+        ? leftFingerCandidatesByDigit
+        : rightFingerCandidatesByDigit)[digit]!;
+      for (let i = 0; i < candidates.length; i++) {
+        const bIdx = candidates[i]!;
+        const dSq = pointToBoneSegmentDistSq(
+          px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
         );
-        const kernel = 1 / Math.pow(dSq + (0.012 * s) ** 2, 2.0);
-        addWeight(b.index, kernel);
+        const kernel = 1 / Math.pow(dSq + fingerSigmaSq, 2.0);
+        if (kernel > 1e-6) {
+          if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+          accum[bIdx]! += kernel;
+        }
       }
     } else {
       // General Body / Torso / Upper Gown Bodice & Sleeves / Forearms / Legs & Slippers
       partGroup[v] = 9;
-      const candidates: HumanoidBoneDef[] = [...coreBones];
-      if (sx >= -0.02 && sy > 0.84) candidates.push(...leftArmBones);
-      if (sx <= 0.02 && sy > 0.84) candidates.push(...rightArmBones);
-      if (sx >= -0.01 && sy < 0.96) candidates.push(...leftLegBones);
-      if (sx <= 0.01 && sy < 0.96) candidates.push(...rightLegBones);
-
-      for (const b of candidates) {
-        const dSq = pointToSegmentDistSq(
-          px,
-          py,
-          pz,
-          b.worldPos[0],
-          b.worldPos[1],
-          b.worldPos[2],
-          b.segmentEnd[0],
-          b.segmentEnd[1],
-          b.segmentEnd[2]
+      for (let i = 0; i < coreIndices.length; i++) {
+        const bIdx = coreIndices[i]!;
+        const dSq = pointToBoneSegmentDistSq(
+          px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
         );
-        const sigma = b.category.startsWith('arm') ? 0.032 * s : 0.045 * s;
-        const kernel = 1 / Math.pow(dSq + sigma * sigma, 1.9);
-        addWeight(b.index, kernel);
+        const kernel = 1 / Math.pow(dSq + bodySigmaSq, 1.9);
+        if (kernel > 1e-6) {
+          if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+          accum[bIdx]! += kernel;
+        }
+      }
+      if (sx >= -0.02 && sy > 0.84) {
+        for (let i = 0; i < leftArmIndices.length; i++) {
+          const bIdx = leftArmIndices[i]!;
+          const dSq = pointToBoneSegmentDistSq(
+            px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
+          );
+          const kernel = 1 / Math.pow(dSq + armSigmaSq, 1.9);
+          if (kernel > 1e-6) {
+            if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+            accum[bIdx]! += kernel;
+          }
+        }
+      }
+      if (sx <= 0.02 && sy > 0.84) {
+        for (let i = 0; i < rightArmIndices.length; i++) {
+          const bIdx = rightArmIndices[i]!;
+          const dSq = pointToBoneSegmentDistSq(
+            px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
+          );
+          const kernel = 1 / Math.pow(dSq + armSigmaSq, 1.9);
+          if (kernel > 1e-6) {
+            if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+            accum[bIdx]! += kernel;
+          }
+        }
+      }
+      if (sx >= -0.01 && sy < 0.96) {
+        for (let i = 0; i < leftLegIndices.length; i++) {
+          const bIdx = leftLegIndices[i]!;
+          const dSq = pointToBoneSegmentDistSq(
+            px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
+          );
+          const kernel = 1 / Math.pow(dSq + bodySigmaSq, 1.9);
+          if (kernel > 1e-6) {
+            if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+            accum[bIdx]! += kernel;
+          }
+        }
+      }
+      if (sx <= 0.01 && sy < 0.96) {
+        for (let i = 0; i < rightLegIndices.length; i++) {
+          const bIdx = rightLegIndices[i]!;
+          const dSq = pointToBoneSegmentDistSq(
+            px, py, pz, bIdx, segAx, segAy, segAz, segVx, segVy, segVz, segLenSq
+          );
+          const kernel = 1 / Math.pow(dSq + bodySigmaSq, 1.9);
+          if (kernel > 1e-6) {
+            if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+            accum[bIdx]! += kernel;
+          }
+        }
       }
     }
 
-    // Normalize vertex map before heat-diffusion pass
+    // Normalize touched weights, reset touched slots to zero, and append to flat CSR buffers
+    rawOffsets[v] = rawLen;
     let sum = 0;
-    for (const val of wMap.values()) sum += val;
-    if (sum > 0) {
-      for (const [k, val] of wMap.entries()) {
-        wMap.set(k, val / sum);
+    for (let i = 0; i < touchedCount; i++) {
+      sum += accum[touched[i]!]!;
+    }
+
+    const validSum = sum > 0 && Number.isFinite(sum);
+    const needed = validSum ? touchedCount : 1;
+    if (rawLen + needed > rawCapacity) {
+      let nextCap = rawCapacity * 2;
+      while (nextCap < rawLen + needed) nextCap *= 2;
+      const nextBones = new Uint16Array(nextCap);
+      nextBones.set(rawBones.subarray(0, rawLen));
+      const nextWeights = new Float64Array(nextCap);
+      nextWeights.set(rawWeights.subarray(0, rawLen));
+      rawBones = nextBones;
+      rawWeights = nextWeights;
+      rawCapacity = nextCap;
+    }
+
+    if (validSum) {
+      for (let i = 0; i < touchedCount; i++) {
+        const bIdx = touched[i]!;
+        rawBones[rawLen] = bIdx;
+        rawWeights[rawLen] = accum[bIdx]! / sum;
+        rawLen++;
+        accum[bIdx] = 0;
       }
     } else {
-      wMap.set(hipsIdx, 1);
+      for (let i = 0; i < touchedCount; i++) {
+        accum[touched[i]!] = 0;
+      }
+      rawBones[rawLen] = hipsIdx;
+      rawWeights[rawLen] = 1;
+      rawLen++;
     }
-    rawMaps[v] = wMap;
+    touchedCount = 0;
   }
+  rawOffsets[vCount] = rawLen;
 
-  // Heat-diffusion Laplacian smoothing pass along mesh edges within matching partGroups
-  const neighbors: Array<number[]> = Array.from({ length: vCount }, () => []);
-  for (let t = 0; t < indices.length; t += 3) {
+  // Two-pass CSR adjacency graph for matching-partGroup half-edges
+  const adjCounts = new Uint32Array(vCount);
+  const indexCount = indices.length - (indices.length % 3);
+  for (let t = 0; t < indexCount; t += 3) {
     const a = indices[t]!;
     const b = indices[t + 1]!;
     const c = indices[t + 2]!;
-    if (partGroup[a] === partGroup[b]) {
-      neighbors[a]!.push(b);
-      neighbors[b]!.push(a);
+    const pa = partGroup[a];
+    const pb = partGroup[b];
+    const pc = partGroup[c];
+    if (pa === pb) {
+      adjCounts[a] = adjCounts[a]! + 1;
+      adjCounts[b] = adjCounts[b]! + 1;
     }
-    if (partGroup[b] === partGroup[c]) {
-      neighbors[b]!.push(c);
-      neighbors[c]!.push(b);
+    if (pb === pc) {
+      adjCounts[b] = adjCounts[b]! + 1;
+      adjCounts[c] = adjCounts[c]! + 1;
     }
-    if (partGroup[c] === partGroup[a]) {
-      neighbors[c]!.push(a);
-      neighbors[a]!.push(c);
+    if (pc === pa) {
+      adjCounts[c] = adjCounts[c]! + 1;
+      adjCounts[a] = adjCounts[a]! + 1;
     }
   }
 
-  const smoothedMaps: Array<Map<number, number>> = new Array(vCount);
+  const adjOffsets = new Uint32Array(vCount + 1);
+  let totalHalfEdges = 0;
   for (let v = 0; v < vCount; v++) {
-    const nbs = neighbors[v]!;
-    if (nbs.length === 0 || partGroup[v] === 1) {
-      smoothedMaps[v] = rawMaps[v]!;
-      continue;
+    adjOffsets[v] = totalHalfEdges;
+    totalHalfEdges += adjCounts[v]!;
+  }
+  adjOffsets[vCount] = totalHalfEdges;
+
+  const adjNeighbors = new Uint32Array(totalHalfEdges);
+  const writeCursor = adjCounts;
+  for (let v = 0; v < vCount; v++) {
+    writeCursor[v] = adjOffsets[v]!;
+  }
+  for (let t = 0; t < indexCount; t += 3) {
+    const a = indices[t]!;
+    const b = indices[t + 1]!;
+    const c = indices[t + 2]!;
+    const pa = partGroup[a];
+    const pb = partGroup[b];
+    const pc = partGroup[c];
+    if (pa === pb) {
+      const wa = writeCursor[a]!;
+      adjNeighbors[wa] = b;
+      writeCursor[a] = wa + 1;
+      const wb = writeCursor[b]!;
+      adjNeighbors[wb] = a;
+      writeCursor[b] = wb + 1;
     }
-    const blended = new Map<number, number>();
-    for (const [bIdx, w] of rawMaps[v]!.entries()) {
-      blended.set(bIdx, w * 0.65);
+    if (pb === pc) {
+      const wb = writeCursor[b]!;
+      adjNeighbors[wb] = c;
+      writeCursor[b] = wb + 1;
+      const wc = writeCursor[c]!;
+      adjNeighbors[wc] = b;
+      writeCursor[c] = wc + 1;
     }
-    const nbFactor = 0.35 / nbs.length;
-    for (const nb of nbs) {
-      for (const [bIdx, w] of rawMaps[nb]!.entries()) {
-        blended.set(bIdx, (blended.get(bIdx) ?? 0) + w * nbFactor);
-      }
+    if (pc === pa) {
+      const wc = writeCursor[c]!;
+      adjNeighbors[wc] = a;
+      writeCursor[c] = wc + 1;
+      const wa = writeCursor[a]!;
+      adjNeighbors[wa] = c;
+      writeCursor[a] = wa + 1;
     }
-    smoothedMaps[v] = blended;
   }
 
-  // Pack top-4 influences into JOINTS_0 and WEIGHTS_0 with exact Float32 unit normalization
+  // Fused heat-diffusion smoothing + top-4 packing into JOINTS_0 and WEIGHTS_0
   const joints0 = new Uint16Array(vCount * 4);
   const weights0 = new Float32Array(vCount * 4);
 
   for (let v = 0; v < vCount; v++) {
-    const entries = Array.from(smoothedMaps[v]!.entries())
-      .filter(([, w]) => w > 1e-4 && Number.isFinite(w))
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 4);
+    const nbStart = adjOffsets[v]!;
+    const nbEnd = adjOffsets[v + 1]!;
+    const deg = nbEnd - nbStart;
+    const rawStart = rawOffsets[v]!;
+    const rawEnd = rawOffsets[v + 1]!;
 
-    if (entries.length === 0) {
-      joints0[v * 4] = hipsIdx;
-      weights0[v * 4] = 1;
+    let j0 = 0;
+    let j1 = 0;
+    let j2 = 0;
+    let j3 = 0;
+    let w0 = 0;
+    let w1 = 0;
+    let w2 = 0;
+    let w3 = 0;
+    let count = 0;
+
+    if (deg === 0 || partGroup[v] === 1) {
+      // Bypass smoothing for EyeBall (partGroup === 1) and zero-neighbor vertices
+      for (let p = rawStart; p < rawEnd; p++) {
+        const w = rawWeights[p]!;
+        if (w > 1e-4 && Number.isFinite(w)) {
+          const bIdx = rawBones[p]!;
+          if (w > w0 || (w === w0 && bIdx < j0)) {
+            w3 = w2; j3 = j2;
+            w2 = w1; j2 = j1;
+            w1 = w0; j1 = j0;
+            w0 = w;  j0 = bIdx;
+            if (count < 4) count++;
+          } else if (w > w1 || (w === w1 && bIdx < j1)) {
+            w3 = w2; j3 = j2;
+            w2 = w1; j2 = j1;
+            w1 = w;  j1 = bIdx;
+            if (count < 4) count++;
+          } else if (w > w2 || (w === w2 && bIdx < j2)) {
+            w3 = w2; j3 = j2;
+            w2 = w;  j2 = bIdx;
+            if (count < 4) count++;
+          } else if (w > w3 || (w === w3 && bIdx < j3)) {
+            w3 = w;  j3 = bIdx;
+            if (count < 4) count++;
+          }
+        }
+      }
+    } else {
+      // Accumulate 0.65 self weight + (0.35 / deg) neighbor weights into scratch buffer
+      for (let p = rawStart; p < rawEnd; p++) {
+        const bIdx = rawBones[p]!;
+        const w = rawWeights[p]! * 0.65;
+        if (w !== 0) {
+          if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+          accum[bIdx]! += w;
+        }
+      }
+      const nbFactor = 0.35 / deg;
+      for (let e = nbStart; e < nbEnd; e++) {
+        const nb = adjNeighbors[e]!;
+        const nbRawStart = rawOffsets[nb]!;
+        const nbRawEnd = rawOffsets[nb + 1]!;
+        for (let p = nbRawStart; p < nbRawEnd; p++) {
+          const bIdx = rawBones[p]!;
+          const w = rawWeights[p]! * nbFactor;
+          if (w !== 0) {
+            if (accum[bIdx] === 0) touched[touchedCount++] = bIdx;
+            accum[bIdx]! += w;
+          }
+        }
+      }
+
+      // Select top 4 weights > 1e-4 with deterministic bone-index tie-breaking while zeroing scratch
+      for (let i = 0; i < touchedCount; i++) {
+        const bIdx = touched[i]!;
+        const w = accum[bIdx]!;
+        accum[bIdx] = 0;
+        if (w > 1e-4 && Number.isFinite(w)) {
+          if (w > w0 || (w === w0 && bIdx < j0)) {
+            w3 = w2; j3 = j2;
+            w2 = w1; j2 = j1;
+            w1 = w0; j1 = j0;
+            w0 = w;  j0 = bIdx;
+            if (count < 4) count++;
+          } else if (w > w1 || (w === w1 && bIdx < j1)) {
+            w3 = w2; j3 = j2;
+            w2 = w1; j2 = j1;
+            w1 = w;  j1 = bIdx;
+            if (count < 4) count++;
+          } else if (w > w2 || (w === w2 && bIdx < j2)) {
+            w3 = w2; j3 = j2;
+            w2 = w;  j2 = bIdx;
+            if (count < 4) count++;
+          } else if (w > w3 || (w === w3 && bIdx < j3)) {
+            w3 = w;  j3 = bIdx;
+            if (count < 4) count++;
+          }
+        }
+      }
+      touchedCount = 0;
+    }
+
+    const base = v * 4;
+    if (count === 0) {
+      joints0[base] = hipsIdx;
+      weights0[base] = 1;
       continue;
     }
 
-    let sum = 0;
-    for (const [, w] of entries) sum += w;
-    const base = v * 4;
-
-    for (let k = 0; k < entries.length; k++) {
-      joints0[base + k] = entries[k]![0];
-      weights0[base + k] = entries[k]![1] / sum;
+    const sum = w0 + w1 + w2 + w3;
+    if (count >= 1) {
+      joints0[base] = j0;
+      weights0[base] = w0 / sum;
+    }
+    if (count >= 2) {
+      joints0[base + 1] = j1;
+      weights0[base + 1] = w1 / sum;
+    }
+    if (count >= 3) {
+      joints0[base + 2] = j2;
+      weights0[base + 2] = w2 / sum;
+    }
+    if (count >= 4) {
+      joints0[base + 3] = j3;
+      weights0[base + 3] = w3 / sum;
     }
 
     // Re-adjust dominant weight in Float32 so w0 + w1 + w2 + w3 === 1.0000000
