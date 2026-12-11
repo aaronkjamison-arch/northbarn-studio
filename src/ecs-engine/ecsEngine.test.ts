@@ -8,6 +8,8 @@ import {
   ECS_GAME_CARTRIDGES,
   encodeEcsWire,
   parseEcsWire,
+  parseEcsWireStrict,
+  sanitizeEcsGenome,
 } from './ecsWire';
 import {
   auditEcsWorldPlayability,
@@ -529,4 +531,414 @@ test('Zero-speed patrol_sweeper AI actor zeroes velocity and has zero position d
   assert.equal(sweeper.vz, 0);
   assert.equal(sweeper.x, startX);
   assert.equal(sweeper.z, startZ);
+});
+
+test('survive_timer awards victory at elapsed >= winTarget and at timeRemaining <= 0', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  genome.world.winRule = 'survive_timer';
+  genome.world.winTarget = 10;
+  genome.world.timeLimitSec = 60;
+  genome.rules = [];
+
+  const sim = createEcsSimState(genome, 'playing');
+  const player = getPlayerEntity(sim)!;
+  sim.entities = [player];
+
+  // Step 9.5s (190 * 0.05s) -> still playing
+  for (let i = 0; i < 190; i++) {
+    stepEcsSim(sim, 0.05, IDLE_ECS_INPUT);
+  }
+  assert.equal(sim.phase, 'playing');
+  assert.ok(sim.elapsed < 10);
+
+  // Step remaining 0.5s -> reaches elapsed >= 10 while timeRemaining ~ 50 -> victory
+  for (let i = 0; i < 10; i++) {
+    stepEcsSim(sim, 0.05, IDLE_ECS_INPUT);
+  }
+  assert.equal(sim.phase, 'gameover');
+  assert.equal(sim.outcome, 'victory');
+  assert.ok(sim.timeRemaining > 45);
+
+  // Also verify timeRemaining <= 0 still awards victory even when elapsed < winTarget
+  const sim2 = createEcsSimState(structuredClone(genome), 'playing');
+  const player2 = getPlayerEntity(sim2)!;
+  sim2.entities = [player2];
+  sim2.timeRemaining = 0.02;
+  stepEcsSim(sim2, 0.05, IDLE_ECS_INPUT);
+  assert.equal(sim2.phase, 'gameover');
+  assert.equal(sim2.outcome, 'victory');
+});
+
+test('reach_goal awards victory on player/goal overlap without WIN_MATCH and preserves explicit WIN_MATCH bonus score', () => {
+  // 1. Built-in reach_goal fallback with zero rules
+  const fallbackGenome = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  fallbackGenome.world.winRule = 'reach_goal';
+  fallbackGenome.rules = [];
+
+  const simFallback = createEcsSimState(fallbackGenome, 'playing');
+  const player1 = getPlayerEntity(simFallback)!;
+  const goal1 = simFallback.entities.find((e) => e.team === 'goal')!;
+  assert.ok(player1 && goal1);
+  simFallback.entities = [player1, goal1];
+  player1.x = goal1.x;
+  player1.y = goal1.y;
+  player1.z = goal1.z;
+  player1.vx = 0;
+  player1.vy = 0;
+  player1.vz = 0;
+
+  stepEcsSim(simFallback, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(simFallback.phase, 'gameover');
+  assert.equal(simFallback.outcome, 'victory');
+
+  // 2. Explicit ON_COLLIDE WIN_MATCH rule still runs first for custom bonus score
+  const bonusGenome = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  bonusGenome.world.winRule = 'reach_goal';
+  bonusGenome.rules = [
+    {
+      id: 'r_goal_bonus',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'player',
+      targetTag: 'goal',
+      effect: 'WIN_MATCH',
+      amount: 750,
+      spawnArchetypeId: 'none',
+    },
+  ];
+  const simBonus = createEcsSimState(bonusGenome, 'playing');
+  const player2 = getPlayerEntity(simBonus)!;
+  const goal2 = simBonus.entities.find((e) => e.team === 'goal')!;
+  simBonus.entities = [player2, goal2];
+  player2.x = goal2.x;
+  player2.y = goal2.y;
+  player2.z = goal2.z;
+  player2.vx = 0;
+  player2.vy = 0;
+  player2.vz = 0;
+
+  stepEcsSim(simBonus, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(simBonus.phase, 'gameover');
+  assert.equal(simBonus.outcome, 'victory');
+  assert.equal(simBonus.score, 750);
+  assert.equal(simBonus.ruleFireCounts['r_goal_bonus'], 1);
+});
+
+test('ON_COLLIDE DAMAGE resolves victims and consumes projectiles/hazards symmetrically in reversed tag orders', () => {
+  // 1. Reversed enemy -> projectile damages enemy and consumes projectile
+  const projGenome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  projGenome.rules = [
+    {
+      id: 'r_rev_proj',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'enemy',
+      targetTag: 'projectile',
+      effect: 'DAMAGE',
+      amount: 25,
+      spawnArchetypeId: 'none',
+    },
+  ];
+  const simProj = createEcsSimState(projGenome, 'playing');
+  const playerA = getPlayerEntity(simProj)!;
+  const enemy = simProj.entities.find((e) => e.team === 'enemy')!;
+  const projArch = projGenome.archetypes.find((a) => a.team === 'projectile')!;
+  assert.ok(playerA && enemy && projArch);
+  enemy.hp = 60;
+  enemy.maxHp = 60;
+  enemy.x = 12;
+  enemy.y = 4;
+  enemy.z = 0;
+  enemy.vx = 0;
+  enemy.vy = 0;
+  enemy.vz = 0;
+  const bolt = {
+    ...enemy,
+    uid: 9991,
+    archetypeId: projArch.id,
+    team: 'projectile' as const,
+    x: 12,
+    y: 4,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    hp: 10,
+    maxHp: 10,
+    ttl: 2.0,
+    koTimer: 0,
+    invulnTimer: 0,
+  };
+  simProj.entities = [playerA, enemy, bolt];
+
+  stepEcsSim(simProj, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(enemy.hp, 35, 'enemy -> projectile DAMAGE must damage enemy');
+  assert.equal(bolt.hp, 0, 'enemy -> projectile DAMAGE must consume projectile');
+  assert.ok(!simProj.entities.includes(bolt), 'consumed projectile must be compacted out');
+
+  // 2. Reversed hazard -> player damages player and consumes hazard
+  const hazGenome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  hazGenome.rules = [
+    {
+      id: 'r_rev_haz',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'hazard',
+      targetTag: 'player',
+      effect: 'DAMAGE',
+      amount: 20,
+      spawnArchetypeId: 'none',
+    },
+  ];
+  const simHaz = createEcsSimState(hazGenome, 'playing');
+  const playerB = getPlayerEntity(simHaz)!;
+  playerB.hp = 100;
+  playerB.maxHp = 100;
+  playerB.invulnTimer = 0;
+  playerB.x = 0;
+  playerB.y = 4;
+  playerB.z = 0;
+  playerB.vx = 0;
+  playerB.vy = 0;
+  playerB.vz = 0;
+  const hazard = {
+    ...playerB,
+    uid: 9992,
+    archetypeId: projArch.id,
+    team: 'hazard' as const,
+    x: 0,
+    y: 4,
+    z: 0,
+    hp: 10,
+    maxHp: 10,
+    ttl: 2.0,
+    koTimer: 0,
+    invulnTimer: 0,
+  };
+  simHaz.entities = [playerB, hazard];
+
+  stepEcsSim(simHaz, 1 / 60, IDLE_ECS_INPUT);
+  assert.equal(playerB.hp, 80, 'hazard -> player DAMAGE must damage player');
+  assert.equal(hazard.hp, 0, 'hazard -> player DAMAGE must consume hazard');
+  assert.ok(!simHaz.entities.includes(hazard), 'consumed hazard must be compacted out');
+});
+
+test('ON_DESTROY fires for pickup, ally, goal, and hazard without incrementing hostilesCleared, while TTL expiry does not fire ON_DESTROY', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const pickupArch = genome.archetypes.find((a) => a.team === 'pickup')!;
+  const projArch = genome.archetypes.find((a) => a.team === 'projectile')!;
+  genome.archetypes.push(
+    { ...pickupArch, id: 'escort_ally', name: 'Escort Ally', team: 'ally' },
+    { ...pickupArch, id: 'warp_beacon', name: 'Warp Beacon', team: 'goal' },
+    { ...projArch, id: 'mine_hazard', name: 'Mine Hazard', team: 'hazard' }
+  );
+  genome.rules = [
+    {
+      id: 'r_pickup_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'pickup',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 10,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_ally_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'ally',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 20,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_goal_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'goal',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 30,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_hazard_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'hazard',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 40,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_proj_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'projectile',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 500,
+      spawnArchetypeId: 'none',
+    },
+  ];
+
+  const sim = createEcsSimState(genome, 'playing');
+  const player = getPlayerEntity(sim)!;
+  const baseEntity = {
+    ...player,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    koTimer: 0,
+    invulnTimer: 0,
+    ttl: -1,
+  };
+  const deadPickup = { ...baseEntity, uid: 5001, archetypeId: pickupArch.id, team: 'pickup' as const, x: 20, hp: 0 };
+  const deadAlly = { ...baseEntity, uid: 5002, archetypeId: 'escort_ally', team: 'ally' as const, x: 25, hp: 0 };
+  const deadGoal = { ...baseEntity, uid: 5003, archetypeId: 'warp_beacon', team: 'goal' as const, x: 30, hp: 0 };
+  const deadHazard = { ...baseEntity, uid: 5004, archetypeId: 'mine_hazard', team: 'hazard' as const, x: 35, hp: 0 };
+  const expiringBolt = {
+    ...baseEntity,
+    uid: 5005,
+    archetypeId: projArch.id,
+    team: 'projectile' as const,
+    x: -20,
+    hp: 10,
+    ttl: 0.01,
+  };
+  const expiringHazard = {
+    ...baseEntity,
+    uid: 5006,
+    archetypeId: 'mine_hazard',
+    team: 'hazard' as const,
+    x: -25,
+    hp: 10,
+    ttl: 0.01,
+  };
+  sim.entities = [player, deadPickup, deadAlly, deadGoal, deadHazard, expiringBolt, expiringHazard];
+
+  stepEcsSim(sim, 0.05, IDLE_ECS_INPUT);
+
+  assert.equal(sim.ruleFireCounts['r_pickup_destroy'], 1);
+  assert.equal(sim.ruleFireCounts['r_ally_destroy'], 1);
+  assert.equal(sim.ruleFireCounts['r_goal_destroy'], 1);
+  assert.equal(sim.ruleFireCounts['r_hazard_destroy'], 1, 'Defeated hazard should fire ON_DESTROY once, TTL-expired hazard must not');
+  assert.equal(sim.ruleFireCounts['r_proj_destroy'], 0, 'TTL-expired projectile must not fire ON_DESTROY');
+  assert.equal(sim.hostilesCleared, 0, 'Non-enemy defeats must not increment hostilesCleared');
+  assert.equal(sim.entities.length, 1, 'All defeated and TTL-expired non-enemy entities must be removed');
+});
+
+test('sanitizeEcsGenome deduplicates colliding archetype IDs, protects fallback player, validateEcsWire rejects duplicates, and createEcsSimState protects player archetypeMap entry', () => {
+  const base = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const playerArch = structuredClone(base.archetypes.find((a) => a.team === 'player')!);
+  const enemyArch = structuredClone(base.archetypes.find((a) => a.team === 'enemy')!);
+
+  // 1. hero-1 (player) vs hero1 (enemy)
+  const collidingInput = {
+    ...base,
+    archetypes: [
+      { ...playerArch, id: 'hero-1' },
+      { ...enemyArch, id: 'hero1' },
+    ],
+    spawners: [
+      { ...base.spawners[0], id: 'sp_p', archetypeId: 'hero-1', count: 1 },
+      { ...base.spawners[1], id: 'sp_e', archetypeId: 'hero1', count: 2 },
+    ],
+    rules: [
+      {
+        id: 'r_hit',
+        enabled: true,
+        trigger: 'ON_COLLIDE' as const,
+        subjectTag: 'hero-1',
+        targetTag: 'hero1',
+        effect: 'DAMAGE' as const,
+        amount: 10,
+        spawnArchetypeId: 'none',
+      },
+    ],
+  };
+
+  const sanitized = sanitizeEcsGenome(collidingInput);
+  assert.deepEqual(
+    sanitized.archetypes.map((a) => a.id),
+    ['hero1', 'hero1_2']
+  );
+  assert.equal(sanitized.spawners[0].archetypeId, 'hero1');
+  assert.equal(sanitized.spawners[1].archetypeId, 'hero1_2');
+  assert.equal(sanitized.rules[0].subjectTag, 'hero1');
+  assert.equal(sanitized.rules[0].targetTag, 'hero1_2');
+
+  const sim = createEcsSimState(sanitized, 'playing');
+  assert.ok(getPlayerEntity(sim), 'Player must spawn when hero-1 and hero1 are deduplicated');
+  assert.equal(sim.entities.filter((e) => e.team === 'enemy').length, 2);
+
+  // 2. 24-character collision stays within 24 characters
+  const longBase = 'abcdefghijklmnopqrstuvwx'; // 24 chars
+  const longSanitized = sanitizeEcsGenome({
+    ...base,
+    archetypes: [
+      { ...playerArch, id: `${longBase}-` },
+      { ...enemyArch, id: longBase },
+    ],
+  });
+  assert.equal(longSanitized.archetypes[0].id.length, 24);
+  assert.equal(longSanitized.archetypes[1].id.length, 24);
+  assert.notEqual(longSanitized.archetypes[0].id, longSanitized.archetypes[1].id);
+  assert.ok(longSanitized.archetypes[1].id.endsWith('_2'));
+
+  // 3. Fallback player archetype does not collide with an enemy already using base player's ID
+  const fallbackCollision = sanitizeEcsGenome({
+    ...base,
+    archetypes: [{ ...enemyArch, id: base.archetypes[0].id, team: 'enemy' }],
+    spawners: [{ ...base.spawners[1], id: 'sp_e', archetypeId: base.archetypes[0].id, count: 1 }],
+  });
+  const ids = fallbackCollision.archetypes.map((a) => a.id);
+  assert.equal(new Set(ids).size, ids.length, 'Fallback player ID must not collide with enemy ID');
+  const fallbackSim = createEcsSimState(fallbackCollision, 'playing');
+  assert.ok(getPlayerEntity(fallbackSim), 'Fallback player must spawn cleanly');
+
+  // 4. parseEcsWireStrict reports an error when two A: lines normalize to the same canonical ID
+  const validWire = encodeEcsWire(base);
+  const lines = validWire.split('\n');
+  let replacedFirst = false;
+  let replacedSecond = false;
+  const dupWire = lines
+    .map((line) => {
+      if (line.startsWith('A:') && !replacedFirst) {
+        replacedFirst = true;
+        const parts = line.slice(2).split('|');
+        parts[0] = 'hero-1';
+        return `A:${parts.join('|')}`;
+      }
+      if (line.startsWith('A:') && !replacedSecond) {
+        replacedSecond = true;
+        const parts = line.slice(2).split('|');
+        parts[0] = 'hero1';
+        return `A:${parts.join('|')}`;
+      }
+      return line;
+    })
+    .join('\n');
+  const validation = parseEcsWireStrict(dupWire);
+  assert.equal(validation.ok, false);
+  assert.ok(
+    validation.errors.some((e) => e.section === 'A' && e.field === 'id' && /duplicate/i.test(e.message)),
+    `Expected duplicate archetype id validation error, got: ${JSON.stringify(validation.errors)}`
+  );
+
+  // 5. createEcsSimState guards archetypeMap so a duplicate ID never overwrites an existing player archetype
+  const rawDupGenome = {
+    ...base,
+    archetypes: [
+      { ...playerArch, id: 'dup_id', team: 'player' as const },
+      { ...enemyArch, id: 'dup_id', team: 'enemy' as const },
+    ],
+    spawners: [{ ...base.spawners[0], id: 'sp_p', archetypeId: 'dup_id', count: 1 }],
+  };
+  const guardedSim = createEcsSimState(rawDupGenome, 'playing');
+  assert.equal(guardedSim.archetypeMap.get('dup_id')?.team, 'player');
+  assert.ok(getPlayerEntity(guardedSim), 'Guarded archetypeMap must still spawn player');
 });
