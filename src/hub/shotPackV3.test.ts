@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_RUNNER_TARGETS,
   SHOT_PACK_BUNDLE_V3_SCHEMA,
   SHOT_PACK_V3_SCHEMA,
   buildNorthBarnShotPackBundleV3,
@@ -730,9 +731,9 @@ test('validateNorthBarnShotPackV3 validates rendererEngine and adaptNorthBarnV2T
   const omittedRes = normalizeShotPackToV3(omittedTargetsV2);
   assert.equal(omittedRes.valid, true, JSON.stringify(omittedRes.violations));
   assert.deepEqual(omittedRes.shotPack?.runnerTargets, [
+    'runpod_pod_comfyui',
     'runpod_serverless',
-    'antigravity_local',
-    'google_drive_bridge',
+    'local_shotpack_v3',
   ]);
 
   // 4. sanitizeLegacyShotPackToV3 keeps legacy clamping for invalid sceneKey and runnerTargets
@@ -747,9 +748,9 @@ test('validateNorthBarnShotPackV3 validates rendererEngine and adaptNorthBarnV2T
   assert.equal(sanitized.valid, true, JSON.stringify(sanitized.violations));
   assert.equal(sanitized.shotPack?.spatial3DGuide.sceneKey, 'clearing');
   assert.deepEqual(sanitized.shotPack?.runnerTargets, [
+    'runpod_pod_comfyui',
     'runpod_serverless',
-    'antigravity_local',
-    'google_drive_bridge',
+    'local_shotpack_v3',
   ]);
 });
 
@@ -883,4 +884,291 @@ test('validateNorthBarnShotPackV3, adapters, and normalizeShotPackToV3 block tim
     false
   );
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});
+
+test('runnerTargets align with active RunPod runners, reject google_drive_bridge strictly, and strip it in legacy sanitization', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+  const v2Pack = buildRunPodAntigravityShotPack(room, room.filmScenes[0]);
+  const expectedDefaults = [
+    'runpod_pod_comfyui',
+    'runpod_serverless',
+    'local_shotpack_v3',
+  ];
+
+  assert.deepEqual([...DEFAULT_RUNNER_TARGETS], expectedDefaults);
+  assert.deepEqual(v2Pack.runnerTargets, expectedDefaults);
+
+  // Studio Hub Drive job fallback also emits canonical DEFAULT_RUNNER_TARGETS
+  const plan = createDefaultSisterVideoPlan();
+  const driveFallback = buildNorthBarnDriveJobPayload({
+    projectId: plan.projectId,
+    projectTitle: plan.title,
+    beat: plan.beats[0],
+  });
+  assert.deepEqual(driveFallback.payload.shotPack.runnerTargets, expectedDefaults);
+
+  // runpod_pod_comfyui, local_shotpack_v3, and antigravity_local are accepted in V2 and V3
+  const acceptedV2 = normalizeShotPackToV3({
+    ...v2Pack,
+    runnerTargets: ['runpod_pod_comfyui', 'antigravity_local'],
+  });
+  assert.equal(acceptedV2.valid, true, JSON.stringify(acceptedV2.violations));
+  assert.deepEqual(acceptedV2.shotPack?.runnerTargets, [
+    'runpod_pod_comfyui',
+    'antigravity_local',
+  ]);
+  assert.equal(validateNorthBarnShotPackV3(acceptedV2.shotPack).valid, true);
+
+  // google_drive_bridge is strictly rejected in both V2 and V3 validation
+  const rejectedV2 = normalizeShotPackToV3({
+    ...v2Pack,
+    runnerTargets: ['runpod_serverless', 'google_drive_bridge'],
+  });
+  assert.equal(rejectedV2.valid, false);
+  assert.ok(
+    rejectedV2.violations.some(
+      (v) => v.field === 'runnerTargets' && v.code === 'invalid_runner_targets'
+    )
+  );
+
+  const rejectedV3 = validateNorthBarnShotPackV3({
+    ...acceptedV2.shotPack!,
+    runnerTargets: ['google_drive_bridge'],
+  });
+  assert.equal(rejectedV3.valid, false);
+  assert.ok(
+    rejectedV3.violations.some(
+      (v) => v.field === 'runnerTargets' && v.code === 'invalid_runner_targets'
+    )
+  );
+
+  // Legacy sanitization strips google_drive_bridge and falls back when nothing remains
+  const strippedMixed = sanitizeLegacyShotPackToV3({
+    ...v2Pack,
+    runnerTargets: ['runpod_pod_comfyui', 'google_drive_bridge'],
+  });
+  assert.equal(strippedMixed.valid, true, JSON.stringify(strippedMixed.violations));
+  assert.deepEqual(strippedMixed.shotPack?.runnerTargets, ['runpod_pod_comfyui']);
+
+  const strippedOnlyLegacy = sanitizeLegacyShotPackToV3({
+    ...v2Pack,
+    runnerTargets: ['google_drive_bridge'],
+  });
+  assert.equal(
+    strippedOnlyLegacy.valid,
+    true,
+    JSON.stringify(strippedOnlyLegacy.violations)
+  );
+  assert.deepEqual(strippedOnlyLegacy.shotPack?.runnerTargets, expectedDefaults);
+});
+
+test('V2-to-V3 preserves per-scene focal lengths, infers legacy lens/fov fallback, and validates explicit focalLengthMm fail-closed', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+
+  // All 12 canonical scene presets preserve their lens focal lengths (50, 35, 24, 28, 32)
+  const expectedByBeat = [50, 35, 50, 35, 24, 28, 32, 50, 32, 35, 35, 28];
+  const actualByBeat = room.filmScenes.map((scene) => {
+    const v2 = buildRunPodAntigravityShotPack(room, scene);
+    const norm = normalizeShotPackToV3(v2);
+    assert.equal(norm.valid, true, JSON.stringify(norm.violations));
+    assert.equal(v2.spatial3DGuide.focalLengthMm, norm.shotPack?.spatial3DGuide.focalLengthMm);
+    return norm.shotPack!.spatial3DGuide.focalLengthMm;
+  });
+  assert.deepEqual(actualByBeat, expectedByBeat);
+
+  const baseV2 = buildRunPodAntigravityShotPack(room, room.filmScenes[1]);
+  const legacyGuideBase = { ...baseV2.spatial3DGuide } as Record<string, unknown>;
+  delete legacyGuideBase.focalLengthMm;
+
+  // Legacy V2 without focalLengthMm parses lens from shotScale (24mm, 28mm, 32mm, 50mm)
+  for (const [shotScale, expectedMm] of [
+    ['Anamorphic Epic Wide (24mm)', 24],
+    ['Dynamic Tracking Wide (28mm)', 28],
+    ['Hero Action Medium-Wide (32mm)', 32],
+    ['Emotional Close-Up (50mm)', 50],
+  ] as const) {
+    const norm = normalizeShotPackToV3({
+      ...baseV2,
+      spatial3DGuide: {
+        ...legacyGuideBase,
+        shotScale,
+        cameraMove: 'Smooth Dolly',
+      },
+    });
+    assert.equal(norm.valid, true, JSON.stringify(norm.violations));
+    assert.equal(norm.shotPack?.spatial3DGuide.focalLengthMm, expectedMm);
+  }
+
+  // Legacy V2 falls back to cameraMove lens text, then fovDeg <= 32 -> 50, then 35 default
+  const fromCameraMove = normalizeShotPackToV3({
+    ...baseV2,
+    spatial3DGuide: {
+      ...legacyGuideBase,
+      shotScale: 'Medium Portrait',
+      cameraMove: 'Slow 50mm Dolly Push-In',
+    },
+  });
+  assert.equal(fromCameraMove.valid, true, JSON.stringify(fromCameraMove.violations));
+  assert.equal(fromCameraMove.shotPack?.spatial3DGuide.focalLengthMm, 50);
+
+  const fromCloseFov = normalizeShotPackToV3({
+    ...baseV2,
+    spatial3DGuide: {
+      ...legacyGuideBase,
+      shotScale: 'Intimate Portrait',
+      cameraMove: 'Subtle Breathing Hold',
+      startCameraTransform: { fovDeg: 32, zMeters: 3.2, yawDeg: 0 },
+    },
+  });
+  assert.equal(fromCloseFov.valid, true, JSON.stringify(fromCloseFov.violations));
+  assert.equal(fromCloseFov.shotPack?.spatial3DGuide.focalLengthMm, 50);
+
+  const fromDefaultFov = normalizeShotPackToV3({
+    ...baseV2,
+    spatial3DGuide: {
+      ...legacyGuideBase,
+      shotScale: 'Medium Wide',
+      cameraMove: 'Dolly Push',
+      startCameraTransform: { fovDeg: 35, zMeters: 6.8, yawDeg: 0 },
+    },
+  });
+  assert.equal(fromDefaultFov.valid, true, JSON.stringify(fromDefaultFov.violations));
+  assert.equal(fromDefaultFov.shotPack?.spatial3DGuide.focalLengthMm, 35);
+
+  // adaptNorthBarnV2ToV3 fails closed on invalid or out-of-range explicit focalLengthMm
+  for (const badFocal of [5, 250, Number.NaN, '50mm', null]) {
+    const res = normalizeShotPackToV3({
+      ...baseV2,
+      spatial3DGuide: {
+        ...baseV2.spatial3DGuide,
+        focalLengthMm: badFocal,
+      },
+    });
+    assert.equal(res.valid, false);
+    assert.ok(
+      res.violations.some(
+        (v) =>
+          v.field === 'spatial3DGuide.focalLengthMm' &&
+          v.code === 'focal_length_out_of_bounds'
+      ),
+      `Expected focal_length_out_of_bounds for ${JSON.stringify(badFocal)}`
+    );
+  }
+
+  // sanitizeLegacyShotPackToV3 clamps out-of-range explicit focalLengthMm
+  const clampedLow = sanitizeLegacyShotPackToV3({
+    ...baseV2,
+    spatial3DGuide: { ...baseV2.spatial3DGuide, focalLengthMm: 4 },
+  });
+  assert.equal(clampedLow.valid, true, JSON.stringify(clampedLow.violations));
+  assert.equal(clampedLow.shotPack?.spatial3DGuide.focalLengthMm, 12);
+
+  const clampedHigh = sanitizeLegacyShotPackToV3({
+    ...baseV2,
+    spatial3DGuide: { ...baseV2.spatial3DGuide, focalLengthMm: 500 },
+  });
+  assert.equal(clampedHigh.valid, true, JSON.stringify(clampedHigh.violations));
+  assert.equal(clampedHigh.shotPack?.spatial3DGuide.focalLengthMm, 200);
+});
+
+test('sanitizeLegacyShotPackToV3 preserves embedded cloud48 metadata, prevents nested cloud48 recursion, and falls back on corrupt JSON', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+  const embeddedV2 = buildRunPodAntigravityShotPack(room, room.filmScenes[4]);
+  const legacyEmbeddedV2 = {
+    ...embeddedV2,
+    bpm: 158,
+    runnerTargets: ['runpod_pod_comfyui', 'google_drive_bridge'],
+    spatial3DGuide: {
+      ...embeddedV2.spatial3DGuide,
+      vaceControlStrength: 0.96,
+    },
+    pinnedWorldBibleRefs: Array.from({ length: 8 }, (_, idx) => ({
+      id: `wb_ref_${idx + 1}`,
+      kind: 'character',
+      name: `Canon Ref ${idx + 1}`,
+      angleLabel: 'front',
+      continuityNotes: 'Locked World Bible reference',
+    })),
+  };
+
+  const plan = createDefaultSisterVideoPlan();
+  const baseDriveJob = buildNorthBarnDriveJobPayload({
+    projectId: plan.projectId,
+    projectTitle: plan.title,
+    beat: plan.beats[0],
+  });
+
+  // 1. Embedded object shotPack preserves pinnedWorldBibleRefs (8), bpm (158), and focalLengthMm (24)
+  const sanitizedObject = sanitizeLegacyShotPackToV3({
+    ...baseDriveJob.payload,
+    shotPack: legacyEmbeddedV2,
+    shotPackManifest: null,
+  });
+  assert.equal(
+    sanitizedObject.valid,
+    true,
+    JSON.stringify(sanitizedObject.violations)
+  );
+  assert.equal(sanitizedObject.shotPack?.bpm, 158);
+  assert.equal(sanitizedObject.shotPack?.pinnedWorldBibleRefs.length, 8);
+  assert.equal(sanitizedObject.shotPack?.spatial3DGuide.focalLengthMm, 24);
+  assert.deepEqual(sanitizedObject.shotPack?.runnerTargets, ['runpod_pod_comfyui']);
+  assert.equal(validateNorthBarnShotPackV3(sanitizedObject.shotPack).valid, true);
+
+  // 2. Embedded string shotPackManifest preserves pinnedWorldBibleRefs and bpm
+  const sanitizedManifestStr = sanitizeLegacyShotPackToV3({
+    ...baseDriveJob.payload,
+    shotPack: null,
+    shotPackManifest: JSON.stringify(legacyEmbeddedV2),
+  });
+  assert.equal(
+    sanitizedManifestStr.valid,
+    true,
+    JSON.stringify(sanitizedManifestStr.violations)
+  );
+  assert.equal(sanitizedManifestStr.shotPack?.bpm, 158);
+  assert.equal(sanitizedManifestStr.shotPack?.pinnedWorldBibleRefs.length, 8);
+  assert.equal(validateNorthBarnShotPackV3(sanitizedManifestStr.shotPack).valid, true);
+
+  // 3. Nested / cyclic nbs.runpod-cloud48.v2 payloads do not recurse infinitely
+  const cyclicCloud48: Record<string, unknown> = {
+    ...baseDriveJob.payload,
+    shotPack: null,
+    shotPackManifest: null,
+  };
+  cyclicCloud48.shotPack = cyclicCloud48;
+  cyclicCloud48.shotPackManifest = JSON.stringify({
+    ...baseDriveJob.payload,
+    shotPack: null,
+    shotPackManifest: null,
+  });
+  const sanitizedCyclic = sanitizeLegacyShotPackToV3(cyclicCloud48);
+  assert.equal(
+    sanitizedCyclic.valid,
+    true,
+    JSON.stringify(sanitizedCyclic.violations)
+  );
+  assert.equal(sanitizedCyclic.shotPack?.pinnedWorldBibleRefs.length, 0);
+  assert.equal(validateNorthBarnShotPackV3(sanitizedCyclic.shotPack).valid, true);
+
+  // 4. Corrupt JSON in shotPackManifest falls back cleanly to top-level beat fields
+  const sanitizedCorruptJson = sanitizeLegacyShotPackToV3({
+    ...baseDriveJob.payload,
+    shotPack: null,
+    shotPackManifest: '{not-valid-json',
+  });
+  assert.equal(
+    sanitizedCorruptJson.valid,
+    true,
+    JSON.stringify(sanitizedCorruptJson.violations)
+  );
+  assert.equal(sanitizedCorruptJson.shotPack?.bpm, 124);
+  assert.equal(sanitizedCorruptJson.shotPack?.pinnedWorldBibleRefs.length, 0);
+  assert.equal(
+    validateNorthBarnShotPackV3(sanitizedCorruptJson.shotPack).valid,
+    true
+  );
 });
