@@ -5,12 +5,62 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 export interface SanitizedGlbExportScene {
   root: THREE.Group;
   fallbackMaterialCount: number;
+  clampedMaterialCount: number;
   dispose: () => void;
 }
 
 const FALLBACK_BASE_COLOR = 0xcbc2b7;
 const FALLBACK_ROUGHNESS = 0.72;
 const FALLBACK_METALNESS = 0.08;
+
+function sanitizeClampedUnit(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(1, value));
+}
+
+function sanitizeLowerBounded(
+  value: number,
+  min: number,
+  fallback: number
+): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, value);
+}
+
+interface GltfScalarRule {
+  readonly key:
+    | 'opacity'
+    | 'roughness'
+    | 'metalness'
+    | 'clearcoat'
+    | 'clearcoatRoughness'
+    | 'transmission'
+    | 'specularIntensity'
+    | 'sheenRoughness'
+    | 'ior'
+    | 'emissiveIntensity';
+  readonly min: number;
+  readonly max: number;
+  readonly fallback: number;
+}
+
+const GLTF_MATERIAL_SCALAR_RULES: readonly GltfScalarRule[] = [
+  { key: 'opacity', min: 0, max: 1, fallback: 1 },
+  { key: 'roughness', min: 0, max: 1, fallback: 1 },
+  { key: 'metalness', min: 0, max: 1, fallback: 0 },
+  { key: 'clearcoat', min: 0, max: 1, fallback: 0 },
+  { key: 'clearcoatRoughness', min: 0, max: 1, fallback: 0 },
+  { key: 'transmission', min: 0, max: 1, fallback: 0 },
+  { key: 'specularIntensity', min: 0, max: 1, fallback: 1 },
+  { key: 'sheenRoughness', min: 0, max: 1, fallback: 1 },
+  { key: 'ior', min: 1, max: Number.POSITIVE_INFINITY, fallback: 1.5 },
+  {
+    key: 'emissiveIntensity',
+    min: 0,
+    max: Number.POSITIVE_INFINITY,
+    fallback: 1,
+  },
+];
 
 /**
  * Ensures exported GLB filenames always carry a `.glb` suffix.
@@ -43,9 +93,36 @@ function createGltfFallbackMaterial(
     roughness: FALLBACK_ROUGHNESS,
     metalness: FALLBACK_METALNESS,
     transparent: source.transparent,
-    opacity: source.opacity,
+    opacity: sanitizeClampedUnit(source.opacity, 1),
     side: source.side,
   });
+}
+
+function needsGltfScalarClamping(material: THREE.Material): boolean {
+  const record = material as unknown as Record<string, unknown>;
+  for (const rule of GLTF_MATERIAL_SCALAR_RULES) {
+    const val = record[rule.key];
+    if (typeof val !== 'number') continue;
+    if (!Number.isFinite(val) || val < rule.min || val > rule.max) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createClampedMaterialClone(source: THREE.Material): THREE.Material {
+  const cloned = source.clone();
+  const record = cloned as unknown as Record<string, unknown>;
+  for (const rule of GLTF_MATERIAL_SCALAR_RULES) {
+    const val = record[rule.key];
+    if (typeof val !== 'number') continue;
+    if (rule.min === 0 && rule.max === 1) {
+      record[rule.key] = sanitizeClampedUnit(val, rule.fallback);
+    } else {
+      record[rule.key] = sanitizeLowerBounded(val, rule.min, rule.fallback);
+    }
+  }
+  return cloned;
 }
 
 function isObjectWithMaterial(
@@ -56,13 +133,15 @@ function isObjectWithMaterial(
 
 /**
  * Clones viewport groups via `SkeletonUtils.clone` (preserving SkinnedMesh
- * bone bindings without mutating live viewport nodes) and substitutes
- * glTF-safe `MeshStandardMaterial` fallbacks for any non-glTF materials
- * lacking `.color` (such as `MeshNormalMaterial` and `MeshDepthMaterial`,
- * including inside material arrays).
+ * bone bindings without mutating live viewport nodes), substitutes glTF-safe
+ * `MeshStandardMaterial` fallbacks for any non-glTF materials lacking `.color`
+ * (such as `MeshNormalMaterial`, `MeshDepthMaterial`, and `ShaderMaterial`,
+ * including inside material arrays), and clones + clamps color-bearing
+ * materials whose glTF 2.0 scalar factors are non-finite or out of range.
  *
- * `dispose()` cleans up ONLY the newly allocated fallback materials — it never
- * disposes cloned geometries or shared live materials.
+ * `dispose()` cleans up ONLY the newly allocated fallback and cloned materials
+ * — it never disposes cloned geometries, shared textures, or shared live
+ * materials.
  */
 export function buildSanitizedGlbExportRoot(
   roots: readonly (THREE.Object3D | null | undefined)[]
@@ -71,20 +150,37 @@ export function buildSanitizedGlbExportRoot(
   root.name = 'ViewportGlbExportRoot';
 
   const fallbackMaterials: THREE.MeshStandardMaterial[] = [];
-  const replacementBySource = new Map<
-    THREE.Material,
-    THREE.MeshStandardMaterial
-  >();
+  const clampedMaterials: THREE.Material[] = [];
+  const replacementBySource = new Map<THREE.Material, THREE.Material>();
 
   const getOrCreateFallback = (
     source: THREE.Material
   ): THREE.MeshStandardMaterial => {
     const existing = replacementBySource.get(source);
-    if (existing) return existing;
+    if (existing) return existing as THREE.MeshStandardMaterial;
     const fallback = createGltfFallbackMaterial(source);
     replacementBySource.set(source, fallback);
     fallbackMaterials.push(fallback);
     return fallback;
+  };
+
+  const getOrCreateClampedClone = (source: THREE.Material): THREE.Material => {
+    const existing = replacementBySource.get(source);
+    if (existing) return existing;
+    const clamped = createClampedMaterialClone(source);
+    replacementBySource.set(source, clamped);
+    clampedMaterials.push(clamped);
+    return clamped;
+  };
+
+  const sanitizeMaterial = (source: THREE.Material): THREE.Material => {
+    if (needsGltfFallbackMaterial(source)) {
+      return getOrCreateFallback(source);
+    }
+    if (needsGltfScalarClamping(source)) {
+      return getOrCreateClampedClone(source);
+    }
+    return source;
   };
 
   for (const sourceRoot of roots) {
@@ -95,15 +191,21 @@ export function buildSanitizedGlbExportRoot(
       if (!isObjectWithMaterial(node)) return;
       const mat = node.material;
       if (Array.isArray(mat)) {
-        if (mat.some((entry) => entry != null && needsGltfFallbackMaterial(entry))) {
-          node.material = mat.map((entry) =>
-            entry != null && needsGltfFallbackMaterial(entry)
-              ? getOrCreateFallback(entry)
-              : entry
-          );
+        let changed = false;
+        const next = mat.map((entry) => {
+          if (entry == null) return entry;
+          const sanitized = sanitizeMaterial(entry);
+          if (sanitized !== entry) changed = true;
+          return sanitized;
+        });
+        if (changed) {
+          node.material = next;
         }
-      } else if (needsGltfFallbackMaterial(mat)) {
-        node.material = getOrCreateFallback(mat);
+      } else {
+        const sanitized = sanitizeMaterial(mat);
+        if (sanitized !== mat) {
+          node.material = sanitized;
+        }
       }
     });
 
@@ -115,13 +217,18 @@ export function buildSanitizedGlbExportRoot(
   return {
     root,
     fallbackMaterialCount: fallbackMaterials.length,
+    clampedMaterialCount: clampedMaterials.length,
     dispose() {
       if (disposed) return;
       disposed = true;
       for (const mat of fallbackMaterials) {
         mat.dispose();
       }
+      for (const mat of clampedMaterials) {
+        mat.dispose();
+      }
       fallbackMaterials.length = 0;
+      clampedMaterials.length = 0;
       replacementBySource.clear();
       root.clear();
     },
