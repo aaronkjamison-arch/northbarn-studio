@@ -890,3 +890,540 @@ test('ECS-like scenes with MeshNormalMaterial and ShaderMaterial export with .gl
   normalMat.dispose();
   shaderMat.dispose();
 });
+
+test('exportViewportGroupsToGlbBuffer clamps out-of-range and NaN RGB channels and replaces null/undefined material array slots with 0 glTF-Validator errors and zero live mutation', async () => {
+  const group = new THREE.Group();
+  group.name = 'RgbAndNullSlotGroup';
+
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const sharedTex = new THREE.DataTexture(
+    new Uint8Array([255, 200, 100, 255]),
+    1,
+    1
+  );
+  sharedTex.needsUpdate = true;
+
+  const badColorMat = new THREE.MeshPhysicalMaterial({
+    name: 'BadColorMat',
+    sheen: 0.75,
+    specularIntensity: 0.9,
+  });
+  badColorMat.color.setRGB(1.8, -0.4, Number.NaN);
+  badColorMat.emissive.setRGB(Number.POSITIVE_INFINITY, 2.5, -0.3);
+  badColorMat.sheenColor.setRGB(-0.5, Number.NaN, 1.6);
+  badColorMat.specularColor.setRGB(1.4, Number.NEGATIVE_INFINITY, -0.2);
+  badColorMat.map = sharedTex;
+
+  const validMat = new THREE.MeshStandardMaterial({
+    name: 'ValidSlotMat',
+    color: new THREE.Color(0.3, 0.5, 0.7),
+  });
+
+  const rgbMesh = new THREE.Mesh(geo, badColorMat);
+  rgbMesh.name = 'RgbMesh';
+
+  const nullSlotArray = [
+    validMat,
+    null,
+    undefined,
+    badColorMat,
+    null,
+    validMat,
+  ] as unknown as THREE.Material[];
+  const multiMesh = new THREE.Mesh(geo, nullSlotArray);
+  multiMesh.name = 'NullSlotMultiMesh';
+  multiMesh.position.set(2, 0, 0);
+
+  group.add(rgbMesh, multiMesh);
+
+  let badMatDisposed = false;
+  let validMatDisposed = false;
+  let texDisposed = false;
+  let geoDisposed = false;
+  badColorMat.addEventListener('dispose', () => {
+    badMatDisposed = true;
+  });
+  validMat.addEventListener('dispose', () => {
+    validMatDisposed = true;
+  });
+  sharedTex.addEventListener('dispose', () => {
+    texDisposed = true;
+  });
+  geo.addEventListener('dispose', () => {
+    geoDisposed = true;
+  });
+
+  const built = buildSanitizedGlbExportRoot([group]);
+  assert.equal(built.clampedMaterialCount, 1);
+  assert.equal(
+    built.fallbackMaterialCount,
+    1,
+    'All null/undefined slots should share one tracked fallback material'
+  );
+  assert.equal(
+    built.clonedGeometryCount,
+    0,
+    'Valid geometry must not be cloned'
+  );
+
+  const clonedRgb = built.root.getObjectByName('RgbMesh') as THREE.Mesh;
+  const clampedMat = clonedRgb.material as THREE.MeshPhysicalMaterial;
+  assert.notEqual(clampedMat, badColorMat);
+  assert.equal(clampedMat.color.r, 1);
+  assert.equal(clampedMat.color.g, 0);
+  assert.equal(clampedMat.color.b, 1);
+  assert.equal(clampedMat.emissive.r, 0);
+  assert.equal(clampedMat.emissive.g, 1);
+  assert.equal(clampedMat.emissive.b, 0);
+  assert.equal(clampedMat.sheenColor.r, 0);
+  assert.equal(clampedMat.sheenColor.g, 0);
+  assert.equal(clampedMat.sheenColor.b, 1);
+  assert.equal(clampedMat.specularColor.r, 1);
+  assert.equal(clampedMat.specularColor.g, 1);
+  assert.equal(clampedMat.specularColor.b, 0);
+  assert.equal(clampedMat.map, sharedTex);
+
+  const clonedMulti = built.root.getObjectByName(
+    'NullSlotMultiMesh'
+  ) as THREE.Mesh;
+  assert.ok(Array.isArray(clonedMulti.material));
+  assert.equal(clonedMulti.material[0], validMat);
+  assert.ok(clonedMulti.material[1] instanceof THREE.MeshStandardMaterial);
+  assert.equal(clonedMulti.material[1], clonedMulti.material[2]);
+  assert.equal(clonedMulti.material[1], clonedMulti.material[4]);
+  assert.equal(clonedMulti.material[3], clampedMat);
+
+  let clampedDisposed = false;
+  let fallbackDisposed = false;
+  clampedMat.addEventListener('dispose', () => {
+    clampedDisposed = true;
+  });
+  clonedMulti.material[1].addEventListener('dispose', () => {
+    fallbackDisposed = true;
+  });
+
+  built.dispose();
+  assert.equal(clampedDisposed, true);
+  assert.equal(fallbackDisposed, true);
+  assert.equal(badMatDisposed, false);
+  assert.equal(validMatDisposed, false);
+  assert.equal(texDisposed, false);
+  assert.equal(geoDisposed, false);
+
+  // Clear DataTexture before Node GLTFExporter call (no DOM canvas)
+  badColorMat.map = null;
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([group])
+  );
+  assert.ok(buffer.byteLength > 200);
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Verify live material and material array were untouched
+  assert.equal(badColorMat.color.r, 1.8);
+  assert.equal(badColorMat.color.g, -0.4);
+  assert.ok(Number.isNaN(badColorMat.color.b));
+  assert.equal(badColorMat.emissive.r, Number.POSITIVE_INFINITY);
+  assert.equal(nullSlotArray[1], null);
+  assert.equal(nullSlotArray[2], undefined);
+
+  geo.dispose();
+  sharedTex.dispose();
+  badColorMat.dispose();
+  validMat.dispose();
+});
+
+test('exportViewportGroupsToGlbBuffer sanitizes zero/NaN node transforms while preserving negative mirrored scale signs with 0 glTF-Validator errors', async () => {
+  const group = new THREE.Group();
+  group.name = 'BadTransformsGroup';
+
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x557799 });
+
+  const zeroScaleMesh = new THREE.Mesh(geo, mat);
+  zeroScaleMesh.name = 'ZeroAndNanScaleMesh';
+  zeroScaleMesh.position.set(Number.NaN, 1.5, Number.POSITIVE_INFINITY);
+  zeroScaleMesh.quaternion.set(Number.NaN, 0, 0, 0);
+  zeroScaleMesh.scale.set(0, Number.NaN, Number.NEGATIVE_INFINITY);
+
+  const mirroredMesh = new THREE.Mesh(geo, mat);
+  mirroredMesh.name = 'MirroredMesh';
+  mirroredMesh.position.set(2, 0, 0);
+  mirroredMesh.quaternion.set(0, 2, 0, 2); // unnormalized valid quaternion
+  mirroredMesh.scale.set(-2, -1e-7, 1);
+
+  const zeroQuatMesh = new THREE.Mesh(geo, mat);
+  zeroQuatMesh.name = 'ZeroQuatMesh';
+  zeroQuatMesh.position.set(-2, 0, 0);
+  zeroQuatMesh.quaternion.set(0, 0, 0, 0);
+  zeroQuatMesh.scale.set(1, 0, 1);
+
+  group.add(zeroScaleMesh, mirroredMesh, zeroQuatMesh);
+
+  const built = buildSanitizedGlbExportRoot([group]);
+  assert.equal(built.clonedGeometryCount, 0);
+
+  const clonedZero = built.root.getObjectByName(
+    'ZeroAndNanScaleMesh'
+  ) as THREE.Mesh;
+  assert.equal(clonedZero.position.x, 0);
+  assert.equal(clonedZero.position.y, 1.5);
+  assert.equal(clonedZero.position.z, 0);
+  assert.deepEqual(clonedZero.quaternion.toArray(), [0, 0, 0, 1]);
+  assert.ok(clonedZero.scale.x > 0 && Number.isFinite(clonedZero.scale.x));
+  assert.equal(clonedZero.scale.y, 1);
+  assert.equal(clonedZero.scale.z, -1);
+
+  const clonedMirrored = built.root.getObjectByName(
+    'MirroredMesh'
+  ) as THREE.Mesh;
+  assert.equal(clonedMirrored.scale.x, -2, 'Valid negative scale preserved');
+  assert.ok(
+    clonedMirrored.scale.y < 0 && Number.isFinite(clonedMirrored.scale.y),
+    'Near-zero negative scale preserves negative sign'
+  );
+  assert.equal(clonedMirrored.scale.z, 1);
+  assert.ok(
+    Math.abs(clonedMirrored.quaternion.length() - 1) < 1e-5,
+    'Unnormalized quaternion should be normalized'
+  );
+
+  const clonedZeroQuat = built.root.getObjectByName(
+    'ZeroQuatMesh'
+  ) as THREE.Mesh;
+  assert.deepEqual(clonedZeroQuat.quaternion.toArray(), [0, 0, 0, 1]);
+  assert.ok(clonedZeroQuat.scale.y > 0);
+
+  built.dispose();
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([group])
+  );
+  assert.ok(buffer.byteLength > 200);
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Live nodes must remain untouched
+  assert.ok(Number.isNaN(zeroScaleMesh.position.x));
+  assert.equal(zeroScaleMesh.scale.x, 0);
+  assert.ok(Number.isNaN(zeroScaleMesh.scale.y));
+  assert.equal(mirroredMesh.scale.x, -2);
+  assert.equal(mirroredMesh.scale.y, -1e-7);
+
+  geo.dispose();
+  mat.dispose();
+});
+
+test('exportViewportGroupsToGlbBuffer repairs NaN and non-invertible InstancedMesh matrices with 0 glTF-Validator errors and zero live mutation', async () => {
+  const group = new THREE.Group();
+  const geo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x44aa66 });
+  const instanced = new THREE.InstancedMesh(geo, mat, 3);
+  instanced.name = 'CorruptInstances';
+
+  // Instance 0: valid TRS
+  const m0 = new THREE.Matrix4().compose(
+    new THREE.Vector3(1, 2, 3),
+    new THREE.Quaternion(),
+    new THREE.Vector3(1, 1, 1)
+  );
+  instanced.setMatrixAt(0, m0);
+
+  // Instance 1: non-invertible (zero scale)
+  const m1 = new THREE.Matrix4().compose(
+    new THREE.Vector3(4, 0, -1),
+    new THREE.Quaternion(),
+    new THREE.Vector3(0, 1, 1)
+  );
+  instanced.setMatrixAt(1, m1);
+
+  // Instance 2: NaN elements
+  const m2 = new THREE.Matrix4();
+  m2.elements[0] = Number.NaN;
+  m2.elements[12] = Number.POSITIVE_INFINITY;
+  m2.elements[13] = 2.5;
+  instanced.setMatrixAt(2, m2);
+  instanced.instanceMatrix.needsUpdate = true;
+
+  group.add(instanced);
+
+  const origArr = Float32Array.from(instanced.instanceMatrix.array);
+
+  const built = buildSanitizedGlbExportRoot([group]);
+  const clonedInstanced = built.root.getObjectByName(
+    'CorruptInstances'
+  ) as THREE.InstancedMesh;
+  assert.notEqual(clonedInstanced.instanceMatrix, instanced.instanceMatrix);
+
+  const checkMat = new THREE.Matrix4();
+  for (let i = 0; i < 3; i++) {
+    clonedInstanced.getMatrixAt(i, checkMat);
+    for (const el of checkMat.elements) {
+      assert.ok(Number.isFinite(el), `Instance ${i} element must be finite`);
+    }
+    assert.ok(
+      Math.abs(checkMat.determinant()) > 1e-14,
+      `Instance ${i} matrix must be invertible`
+    );
+  }
+  built.dispose();
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([group])
+  );
+  assert.ok(buffer.byteLength > 200);
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Live InstancedMesh instanceMatrix must remain untouched
+  assert.ok(Number.isNaN(instanced.instanceMatrix.array[2 * 16]!));
+  assert.equal(instanced.instanceMatrix.array[1 * 16]!, origArr[1 * 16]!);
+
+  geo.dispose();
+  mat.dispose();
+});
+
+test('exportViewportGroupsToGlbBuffer repairs NaN position/normal/uv attributes via copy-on-write clones with 0 glTF-Validator errors and disposes only cloned geometries', async () => {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8899aa });
+
+  const corruptGeo = new THREE.BoxGeometry(1, 1, 1);
+  const posAttr = corruptGeo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = corruptGeo.getAttribute('normal') as THREE.BufferAttribute;
+  const uvAttr = corruptGeo.getAttribute('uv') as THREE.BufferAttribute;
+
+  posAttr.setXYZ(0, Number.NaN, Number.POSITIVE_INFINITY, 0.5);
+  normAttr.setXYZ(0, Number.NaN, 0, 0);
+  normAttr.setXYZ(1, 0, 0, 0);
+  uvAttr.setXY(0, Number.NaN, Number.NEGATIVE_INFINITY);
+  corruptGeo.boundingBox = new THREE.Box3(
+    new THREE.Vector3(Number.NaN, -0.5, -0.5),
+    new THREE.Vector3(0.5, Number.POSITIVE_INFINITY, 0.5)
+  );
+  corruptGeo.boundingSphere = new THREE.Sphere(
+    new THREE.Vector3(Number.NaN, 0, 0),
+    Number.NaN
+  );
+
+  const validGeo = new THREE.BoxGeometry(1, 1, 1);
+
+  const meshA = new THREE.Mesh(corruptGeo, mat);
+  meshA.name = 'CorruptGeoMeshA';
+  const meshB = new THREE.Mesh(corruptGeo, mat);
+  meshB.name = 'CorruptGeoMeshB';
+  meshB.position.set(2, 0, 0);
+  const meshValid = new THREE.Mesh(validGeo, mat);
+  meshValid.name = 'ValidGeoMesh';
+  meshValid.position.set(-2, 0, 0);
+
+  group.add(meshA, meshB, meshValid);
+
+  let liveCorruptDisposed = false;
+  let liveValidDisposed = false;
+  corruptGeo.addEventListener('dispose', () => {
+    liveCorruptDisposed = true;
+  });
+  validGeo.addEventListener('dispose', () => {
+    liveValidDisposed = true;
+  });
+
+  const built = buildSanitizedGlbExportRoot([group]);
+  assert.equal(
+    built.clonedGeometryCount,
+    1,
+    'Shared corrupt geometry should be cloned once; valid geometry must not be cloned'
+  );
+
+  const clonedA = built.root.getObjectByName('CorruptGeoMeshA') as THREE.Mesh;
+  const clonedB = built.root.getObjectByName('CorruptGeoMeshB') as THREE.Mesh;
+  const clonedValid = built.root.getObjectByName('ValidGeoMesh') as THREE.Mesh;
+
+  assert.notEqual(clonedA.geometry, corruptGeo);
+  assert.equal(clonedA.geometry, clonedB.geometry);
+  assert.equal(clonedValid.geometry, validGeo);
+
+  const repairedPos = clonedA.geometry.getAttribute(
+    'position'
+  ) as THREE.BufferAttribute;
+  assert.equal(repairedPos.getX(0), 0);
+  assert.equal(repairedPos.getY(0), 0);
+  assert.equal(repairedPos.getZ(0), 0.5);
+
+  const repairedNorm = clonedA.geometry.getAttribute(
+    'normal'
+  ) as THREE.BufferAttribute;
+  assert.deepEqual(
+    [repairedNorm.getX(0), repairedNorm.getY(0), repairedNorm.getZ(0)],
+    [0, 1, 0]
+  );
+  assert.deepEqual(
+    [repairedNorm.getX(1), repairedNorm.getY(1), repairedNorm.getZ(1)],
+    [0, 1, 0]
+  );
+
+  const repairedUv = clonedA.geometry.getAttribute('uv') as THREE.BufferAttribute;
+  assert.equal(repairedUv.getX(0), 0);
+  assert.equal(repairedUv.getY(0), 0);
+
+  let clonedGeoDisposed = false;
+  clonedA.geometry.addEventListener('dispose', () => {
+    clonedGeoDisposed = true;
+  });
+  built.dispose();
+  assert.equal(clonedGeoDisposed, true, 'Cloned geometry must be disposed');
+  assert.equal(liveCorruptDisposed, false, 'Live corrupt geometry must not be disposed');
+  assert.equal(liveValidDisposed, false, 'Live valid geometry must not be disposed');
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([group])
+  );
+  assert.ok(buffer.byteLength > 200);
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Live geometry attributes must remain untouched
+  assert.ok(Number.isNaN(posAttr.getX(0)));
+  assert.ok(Number.isNaN(normAttr.getX(0)));
+  assert.ok(Number.isNaN(uvAttr.getX(0)));
+
+  corruptGeo.dispose();
+  validGeo.dispose();
+  mat.dispose();
+});
+
+test('exportViewportGroupsToGlbBuffer deduplicates per-vertex skinIndex entries and normalizes skinWeight rows with 0 glTF-Validator errors and zero live mutation', async () => {
+  const actor = createRiggedSkinnedActor('bad_skin_actor');
+  const skinIndex = actor.geometry.getAttribute(
+    'skinIndex'
+  ) as THREE.BufferAttribute;
+  const skinWeight = actor.geometry.getAttribute(
+    'skinWeight'
+  ) as THREE.BufferAttribute;
+
+  // Vertex 0: duplicate joint index 1 with unnormalized weights (0.4 + 0.6 + 1.0 = 2.0)
+  skinIndex.setXYZW(0, 1, 1, 2, 0);
+  skinWeight.setXYZW(0, 0.4, 0.6, 1.0, 0);
+
+  // Vertex 1: all-zero / NaN weights
+  skinIndex.setXYZW(1, 2, 1, 0, 0);
+  skinWeight.setXYZW(1, Number.NaN, 0, -0.5, 0);
+
+  // Vertex 2: unnormalized weights summing to 0.5 with non-zero index on zero-weight slot
+  skinIndex.setXYZW(2, 0, 1, 2, 0);
+  skinWeight.setXYZW(2, 0.2, 0.3, 0, 0);
+
+  let liveGeoDisposed = false;
+  actor.geometry.addEventListener('dispose', () => {
+    liveGeoDisposed = true;
+  });
+
+  const built = buildSanitizedGlbExportRoot([actor.group]);
+  assert.equal(built.clonedGeometryCount, 1);
+
+  const clonedMesh = built.root.getObjectByName(
+    'bad_skin_actor_body'
+  ) as THREE.SkinnedMesh;
+  assert.notEqual(clonedMesh.geometry, actor.geometry);
+
+  const repairedIdx = clonedMesh.geometry.getAttribute(
+    'skinIndex'
+  ) as THREE.BufferAttribute;
+  const repairedW = clonedMesh.geometry.getAttribute(
+    'skinWeight'
+  ) as THREE.BufferAttribute;
+
+  // Vertex 0: joint 1 merged to 1.0/2.0 = 0.5, joint 2 = 0.5, duplicate slot cleared
+  assert.deepEqual(
+    [
+      repairedIdx.getX(0),
+      repairedIdx.getY(0),
+      repairedIdx.getZ(0),
+      repairedIdx.getW(0),
+    ],
+    [1, 0, 2, 0]
+  );
+  assert.ok(Math.abs(repairedW.getX(0) - 0.5) < 1e-5);
+  assert.equal(repairedW.getY(0), 0);
+  assert.ok(Math.abs(repairedW.getZ(0) - 0.5) < 1e-5);
+  assert.equal(repairedW.getW(0), 0);
+
+  // Vertex 1: all-zero/NaN falls back to [1, 0, 0, 0] on fallback joint 2
+  assert.deepEqual(
+    [
+      repairedIdx.getX(1),
+      repairedIdx.getY(1),
+      repairedIdx.getZ(1),
+      repairedIdx.getW(1),
+    ],
+    [2, 0, 0, 0]
+  );
+  assert.deepEqual(
+    [repairedW.getX(1), repairedW.getY(1), repairedW.getZ(1), repairedW.getW(1)],
+    [1, 0, 0, 0]
+  );
+
+  // Vertex 2: normalized to 0.4 / 0.6 and zero-weight slot index cleared to 0
+  assert.deepEqual(
+    [
+      repairedIdx.getX(2),
+      repairedIdx.getY(2),
+      repairedIdx.getZ(2),
+      repairedIdx.getW(2),
+    ],
+    [0, 1, 0, 0]
+  );
+  assert.ok(Math.abs(repairedW.getX(2) - 0.4) < 1e-5);
+  assert.ok(Math.abs(repairedW.getY(2) - 0.6) < 1e-5);
+  assert.equal(repairedW.getZ(2), 0);
+  assert.equal(repairedW.getW(2), 0);
+
+  let clonedGeoDisposed = false;
+  clonedMesh.geometry.addEventListener('dispose', () => {
+    clonedGeoDisposed = true;
+  });
+  built.dispose();
+  assert.equal(clonedGeoDisposed, true);
+  assert.equal(liveGeoDisposed, false);
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([actor.group])
+  );
+  assert.ok(buffer.byteLength > 200);
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Live SkinnedMesh attributes must remain untouched
+  assert.equal(skinIndex.getX(0), 1);
+  assert.equal(skinIndex.getY(0), 1);
+  assert.ok(Math.abs(skinWeight.getX(0) - 0.4) < 1e-5);
+  assert.ok(Number.isNaN(skinWeight.getX(1)));
+
+  actor.geometry.dispose();
+  actor.material.dispose();
+});
