@@ -307,6 +307,8 @@ export class NorthBarnSqliteHubStore {
   private readonly db: DatabaseSync;
   private readonly getJournalModeStmt: StatementSync;
   private readonly getForeignKeysStmt: StatementSync;
+  private readonly getSchemaVersionStmt: StatementSync;
+  private readonly verifyStrictTablesStmt: StatementSync;
   private readonly getStatusCountsStmt: StatementSync;
   private readonly upsertStudioRoomStmt: StatementSync;
   private readonly upsertContinuityEntityStmt: StatementSync;
@@ -319,6 +321,8 @@ export class NorthBarnSqliteHubStore {
   private readonly loadRoomsByStudioStmt: StatementSync;
   private readonly loadEntitiesByStudioStmt: StatementSync;
   private readonly loadMemoriesByStudioStmt: StatementSync;
+  private cachedSchemaVersion: number | null = null;
+  private cachedStrictTables: string[] | null = null;
 
   constructor(overridePath?: string) {
     this.dbPath = resolveNorthBarnDbPath(overridePath);
@@ -328,6 +332,10 @@ export class NorthBarnSqliteHubStore {
 
     this.getJournalModeStmt = this.db.prepare('PRAGMA journal_mode');
     this.getForeignKeysStmt = this.db.prepare('PRAGMA foreign_keys');
+    this.getSchemaVersionStmt = this.db.prepare('PRAGMA schema_version');
+    this.verifyStrictTablesStmt = this.db.prepare(
+      `SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name IN ('studio_rooms', 'continuity_entities', 'agent_memories') ORDER BY name ASC`
+    );
 
     this.getStatusCountsStmt = this.db.prepare(`
       SELECT
@@ -560,14 +568,30 @@ export class NorthBarnSqliteHubStore {
   }
 
   public verifyStrictTablesInSchema(): string[] {
-    const rows = this.db
-      .prepare(
-        `SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name IN ('studio_rooms', 'continuity_entities', 'agent_memories') ORDER BY name ASC`
-      )
-      .all();
-    return rows
+    const schemaRow = this.getSchemaVersionStmt.get();
+    const rawVersion = schemaRow?.schema_version;
+    const hasValidSchemaVersion =
+      typeof rawVersion === 'number' && Number.isFinite(rawVersion);
+
+    if (
+      hasValidSchemaVersion &&
+      this.cachedSchemaVersion === rawVersion &&
+      this.cachedStrictTables !== null
+    ) {
+      return [...this.cachedStrictTables];
+    }
+
+    const rows = this.verifyStrictTablesStmt.all();
+    const verified = rows
       .filter((r) => /\bSTRICT\s*$/i.test(String(r.sql ?? '').trim()))
       .map((r) => String(r.name));
+
+    if (hasValidSchemaVersion) {
+      this.cachedSchemaVersion = rawVersion;
+      this.cachedStrictTables = verified;
+    }
+
+    return [...verified];
   }
 
   public upsertStudioRoom(input: {
