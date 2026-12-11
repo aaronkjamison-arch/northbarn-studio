@@ -44,10 +44,13 @@ import type { TrainedAiPolicy } from '../physics-engine/aiTrainer';
 import type { PhysicsGameGenome } from '../physics-engine/spgWire';
 import {
   formatShortcutBinding,
+  isCharacterShortcutAllowed,
   isEditableTarget,
   isInteractiveControlTarget,
   matchesShortcutKey,
   useKeyboardShortcuts,
+  type KeyboardShortcutMode,
+  type ShortcutKeyEventLike,
 } from '../hooks/useKeyboardShortcuts';
 import {
   buildAiGroundTruthPacket,
@@ -145,6 +148,78 @@ function formatClock(sec: number): string {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${m}:${rem.toString().padStart(2, '0')}`;
+}
+
+const PHYSICS_CHARACTER_MOVEMENT_CODES = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+]);
+
+const PHYSICS_NON_CHARACTER_CONTROL_CODES = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Space',
+  'ShiftLeft',
+  'ShiftRight',
+]);
+
+export interface PhysicsViewportControlKeyEventLike
+  extends ShortcutKeyEventLike {
+  code: string;
+  defaultPrevented?: boolean;
+  target?: EventTarget | null;
+}
+
+export interface PhysicsViewportControlResolution {
+  ram: boolean;
+  switchPlayer: boolean;
+  pass: boolean;
+  holdCode: string | null;
+}
+
+export function resolvePhysicsViewportControlKeyDown(
+  event: PhysicsViewportControlKeyEventLike,
+  mode: KeyboardShortcutMode,
+  activeElement?: EventTarget | null
+): PhysicsViewportControlResolution {
+  const empty: PhysicsViewportControlResolution = {
+    ram: false,
+    switchPlayer: false,
+    pass: false,
+    holdCode: null,
+  };
+  if (event.defaultPrevented) return empty;
+  if (
+    isEditableTarget(event.target ?? null) ||
+    isEditableTarget(activeElement ?? null)
+  ) {
+    return empty;
+  }
+  if (
+    isInteractiveControlTarget(event.target ?? null) ||
+    isInteractiveControlTarget(activeElement ?? null)
+  ) {
+    return empty;
+  }
+
+  if (PHYSICS_NON_CHARACTER_CONTROL_CODES.has(event.code)) {
+    return { ...empty, holdCode: event.code };
+  }
+
+  const ram = matchesShortcutKey(event, 'e', mode);
+  const switchPlayer = matchesShortcutKey(event, 'q', mode);
+  const pass = matchesShortcutKey(event, 'f', mode);
+  const holdCode =
+    PHYSICS_CHARACTER_MOVEMENT_CODES.has(event.code) &&
+    isCharacterShortcutAllowed(event, mode)
+      ? event.code
+      : null;
+
+  return { ram, switchPlayer, pass, holdCode };
 }
 
 export const PhysicsEngineViewport = forwardRef<
@@ -550,6 +625,11 @@ export const PhysicsEngineViewport = forwardRef<
     wakeRenderLoopRef.current?.();
   }, [ageTierId, activePlay, showPlaybookOverlay, mirrorPlayY]);
 
+  // Clear held movement keys whenever shortcut mode changes so characters do not stay stuck moving
+  useEffect(() => {
+    keysRef.current.clear();
+  }, [shortcutMode]);
+
   // Unified keyboard & focus-loss hygiene
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -632,12 +712,17 @@ export const PhysicsEngineViewport = forwardRef<
         e.preventDefault();
       }
 
-      if (!e.repeat) {
-        if (code === 'KeyE') ramQueuedRef.current = true;
-        if (code === 'KeyQ') switchQueuedRef.current = true;
-        if (code === 'KeyF') passQueuedRef.current = true;
+      const control = resolvePhysicsViewportControlKeyDown(
+        e,
+        mode,
+        document.activeElement
+      );
+      if (control.ram) ramQueuedRef.current = true;
+      if (control.switchPlayer) switchQueuedRef.current = true;
+      if (control.pass) passQueuedRef.current = true;
+      if (control.holdCode) {
+        keysRef.current.add(control.holdCode);
       }
-      keysRef.current.add(code);
     };
 
     const onKeyUp = (e: KeyboardEvent) => {

@@ -108,25 +108,12 @@ export function isInteractiveControlTarget(target: EventTarget | null): boolean 
   return false;
 }
 
-export function matchesShortcutKey(
+export function isCharacterShortcutAllowed(
   event: ShortcutKeyEventLike,
-  key: string,
   mode: KeyboardShortcutMode
 ): boolean {
-  if (mode === 'off' || event.repeat) return false;
+  if (mode === 'off') return false;
   if (event.ctrlKey || event.metaKey) return false;
-
-  const normalizedKey = key.toLowerCase();
-  const expectedCode =
-    normalizedKey.length === 1 && /^[a-z]$/.test(normalizedKey)
-      ? `Key${normalizedKey.toUpperCase()}`
-      : null;
-
-  const keyMatches =
-    (typeof event.key === 'string' && event.key.toLowerCase() === normalizedKey) ||
-    (expectedCode !== null && event.code === expectedCode);
-
-  if (!keyMatches) return false;
 
   if (mode === 'single-key') {
     return !event.altKey;
@@ -134,6 +121,25 @@ export function matchesShortcutKey(
 
   // mode === 'alt-shift'
   return Boolean(event.altKey && event.shiftKey);
+}
+
+export function matchesShortcutKey(
+  event: ShortcutKeyEventLike,
+  key: string,
+  mode: KeyboardShortcutMode
+): boolean {
+  if (event.repeat || !isCharacterShortcutAllowed(event, mode)) return false;
+
+  const normalizedKey = key.toLowerCase();
+  const expectedCode =
+    normalizedKey.length === 1 && /^[a-z]$/.test(normalizedKey)
+      ? `Key${normalizedKey.toUpperCase()}`
+      : null;
+
+  return (
+    (typeof event.key === 'string' && event.key.toLowerCase() === normalizedKey) ||
+    (expectedCode !== null && event.code === expectedCode)
+  );
 }
 
 export function formatShortcutBinding(
