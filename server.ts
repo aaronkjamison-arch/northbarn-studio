@@ -58,6 +58,7 @@ import {
   type VideoBeatCard,
 } from './src/hub/studioHubPlanner';
 import { evaluateFilmSceneContinuity } from './src/hub/northBarnStudioStore';
+import { isSafeControlVideoFilename } from './src/hub/shotPackGuardrails';
 import {
   normalizeShotPackToV3,
   type NorthBarnShotPackV3,
@@ -1167,6 +1168,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         }
       }
 
+      if (
+        controlVideoFilename !== undefined &&
+        controlVideoFilename !== null &&
+        controlVideoFilename !== '' &&
+        !isSafeControlVideoFilename(controlVideoFilename)
+      ) {
+        res.status(400).json({
+          error:
+            'controlVideoFilename must be a flat safe basename matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$ with no "..", "/", or "\\".',
+          field: 'controlVideoFilename',
+        });
+        return;
+      }
+
       const effectiveControlVideoDataUrl =
         typeof controlVideoDataUrl === 'string' && controlVideoDataUrl.length > 0
           ? controlVideoDataUrl
@@ -1196,9 +1211,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           (typeof controlVideoFilename === 'string' && controlVideoFilename.trim()) ||
           canonicalShotPack?.vace3DAnchors.control_video_filename ||
           `loom3d_control_${Date.now()}.${ext}`;
-        const safeVideoName =
-          rawFilename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) ||
-          `loom3d_control_${Date.now()}.${ext}`;
+        const safeVideoName = isSafeControlVideoFilename(rawFilename)
+          ? rawFilename
+          : `loom3d_control_${Date.now()}.${ext}`;
         const videoForm = new FormData();
         videoForm.append(
           'image',
@@ -1220,11 +1235,9 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           return;
         }
         const upVideoJson = (await upVideoRes.json()) as { name?: string };
-        uploadedControlVideoName =
-          typeof upVideoJson.name === 'string' &&
-          /^[a-zA-Z0-9._-]{1,140}$/.test(upVideoJson.name)
-            ? upVideoJson.name
-            : safeVideoName;
+        uploadedControlVideoName = isSafeControlVideoFilename(upVideoJson.name)
+          ? upVideoJson.name
+          : safeVideoName;
       }
 
       const baseSeed = Math.floor(100000 + Math.random() * 899999);
