@@ -33,6 +33,16 @@ export const FOCAL_LENGTH_MM_DEFAULT = 35;
 export const SHOT_PACK_FPS = 24 as const;
 export const MIN_SCENE_DURATION_SEC = 1;
 export const MAX_SHOT_PACK_TIMING_SEC = 86400;
+export const MAX_SHOT_PACK_FRAMES = MAX_SHOT_PACK_TIMING_SEC * SHOT_PACK_FPS;
+
+export const MAX_PINNED_WORLD_BIBLE_REFS = 64;
+export const MAX_PINNED_REF_FIELD_LENGTH = 1000;
+
+export const SAFE_CONTROL_VIDEO_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
+const ANCHOR_IMAGE_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/_-]+={0,2}$/;
+const CONTROL_VIDEO_DATA_URL_RE =
+  /^data:video\/(?:webm|mp4)(?:;[a-zA-Z0-9.=_-]+)*;base64,[A-Za-z0-9+/_-]+={0,2}$/;
 
 export interface NormalizedShotPackTiming {
   startSec: number;
@@ -56,6 +66,137 @@ export interface ShotPackValidationResult {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Validates that a control video filename is a flat safe basename matching
+ * `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$` with no `..`, `/`, or `\` characters.
+ */
+export function isSafeControlVideoFilename(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value.includes('..') || value.includes('/') || value.includes('\\')) {
+    return false;
+  }
+  return SAFE_CONTROL_VIDEO_FILENAME_RE.test(value);
+}
+
+/**
+ * Validates that an anchor image URL is a strict base64 `data:image/(png|jpeg|webp);base64,...`
+ * data URL (rejecting `javascript:`, `file://`, `http(s)://`, SVG, and malformed strings).
+ */
+export function isValidAnchorImageDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && ANCHOR_IMAGE_DATA_URL_RE.test(value);
+}
+
+/**
+ * Validates that a control video URL is a strict base64 `data:video/(webm|mp4)...;base64,...`
+ * data URL (rejecting `javascript:`, `file://`, `http(s)://`, and malformed strings).
+ */
+export function isValidControlVideoDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && CONTROL_VIDEO_DATA_URL_RE.test(value);
+}
+
+/**
+ * Validates `vace3DAnchors` media fields (`start_image`, `mid_image`, `end_image`,
+ * `aov_depth_normal`, `control_video_webm`, `control_video_filename`).
+ * `null` and `undefined` remain valid for uncaptured shot packs.
+ */
+export function validateShotPackAnchors(
+  anchors: Record<string, unknown>,
+  violations: ShotPackValidationIssue[],
+  fieldPrefix = 'vace3DAnchors'
+): void {
+  for (const imageKey of [
+    'start_image',
+    'mid_image',
+    'end_image',
+    'aov_depth_normal',
+  ] as const) {
+    const val = anchors[imageKey];
+    if (val !== null && val !== undefined && !isValidAnchorImageDataUrl(val)) {
+      violations.push({
+        field: `${fieldPrefix}.${imageKey}`,
+        code: 'invalid_anchor_image_url',
+        message: `${fieldPrefix}.${imageKey} must be null or a valid base64 data:image/(png|jpeg|webp) URL.`,
+      });
+    }
+  }
+
+  const videoVal = anchors.control_video_webm;
+  if (
+    videoVal !== null &&
+    videoVal !== undefined &&
+    !isValidControlVideoDataUrl(videoVal)
+  ) {
+    violations.push({
+      field: `${fieldPrefix}.control_video_webm`,
+      code: 'invalid_control_video_url',
+      message: `${fieldPrefix}.control_video_webm must be null or a valid base64 data:video/(webm|mp4) URL.`,
+    });
+  }
+
+  const filenameVal = anchors.control_video_filename;
+  if (
+    filenameVal !== null &&
+    filenameVal !== undefined &&
+    !isSafeControlVideoFilename(filenameVal)
+  ) {
+    violations.push({
+      field: `${fieldPrefix}.control_video_filename`,
+      code: 'invalid_control_video_filename',
+      message: `${fieldPrefix}.control_video_filename must be null or a flat safe basename matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$ with no "..", "/", or "\\".`,
+    });
+  }
+}
+
+/**
+ * Validates `pinnedWorldBibleRefs` is an array of <= `MAX_PINNED_WORLD_BIBLE_REFS`
+ * plain objects with bounded string fields.
+ */
+export function validatePinnedWorldBibleRefs(
+  refs: unknown,
+  violations: ShotPackValidationIssue[]
+): void {
+  if (!Array.isArray(refs)) {
+    violations.push({
+      field: 'pinnedWorldBibleRefs',
+      code: 'invalid_pinned_refs',
+      message: 'pinnedWorldBibleRefs must be an array.',
+    });
+    return;
+  }
+
+  if (refs.length > MAX_PINNED_WORLD_BIBLE_REFS) {
+    violations.push({
+      field: 'pinnedWorldBibleRefs',
+      code: 'pinned_refs_too_many',
+      message: `pinnedWorldBibleRefs must contain at most ${MAX_PINNED_WORLD_BIBLE_REFS} entries (received ${refs.length}).`,
+    });
+    return;
+  }
+
+  const refFields = ['id', 'kind', 'name', 'angleLabel', 'continuityNotes'] as const;
+  for (let i = 0; i < refs.length; i += 1) {
+    const item = refs[i];
+    if (!isPlainRecord(item)) {
+      violations.push({
+        field: `pinnedWorldBibleRefs[${i}]`,
+        code: 'invalid_pinned_ref_item',
+        message: `pinnedWorldBibleRefs[${i}] must be a plain object.`,
+      });
+      continue;
+    }
+    for (const key of refFields) {
+      const val = item[key];
+      if (typeof val !== 'string' || val.length > MAX_PINNED_REF_FIELD_LENGTH) {
+        violations.push({
+          field: `pinnedWorldBibleRefs[${i}].${key}`,
+          code: 'invalid_pinned_ref_item',
+          message: `pinnedWorldBibleRefs[${i}].${key} must be a string with length <= ${MAX_PINNED_REF_FIELD_LENGTH}.`,
+        });
+      }
+    }
+  }
 }
 
 /**
@@ -240,10 +381,14 @@ export function validateNorthBarnShotPackV2(
   } else {
     const { startSec, endSec, durationSec, fps, frameCount } = timing;
     const validStart =
-      typeof startSec === 'number' && Number.isFinite(startSec) && startSec >= 0;
+      typeof startSec === 'number' &&
+      Number.isFinite(startSec) &&
+      startSec >= 0 &&
+      startSec <= MAX_SHOT_PACK_TIMING_SEC;
     const validEnd =
       typeof endSec === 'number' &&
       Number.isFinite(endSec) &&
+      endSec <= MAX_SHOT_PACK_TIMING_SEC &&
       (validStart
         ? Number((endSec - startSec).toFixed(6)) >= MIN_SCENE_DURATION_SEC
         : endSec >= MIN_SCENE_DURATION_SEC);
@@ -252,25 +397,26 @@ export function validateNorthBarnShotPackV2(
       violations.push({
         field: 'timing.startSec',
         code: 'invalid_start_sec',
-        message: 'timing.startSec must be a finite number >= 0.',
+        message: `timing.startSec must be a finite number in [0, ${MAX_SHOT_PACK_TIMING_SEC}].`,
       });
     }
     if (!validEnd) {
       violations.push({
         field: 'timing.endSec',
         code: 'invalid_end_sec',
-        message: `timing.endSec must be a finite number >= timing.startSec + ${MIN_SCENE_DURATION_SEC}.`,
+        message: `timing.endSec must be a finite number in [timing.startSec + ${MIN_SCENE_DURATION_SEC}, ${MAX_SHOT_PACK_TIMING_SEC}].`,
       });
     }
     if (
       typeof durationSec !== 'number' ||
       !Number.isFinite(durationSec) ||
-      durationSec < MIN_SCENE_DURATION_SEC
+      durationSec < MIN_SCENE_DURATION_SEC ||
+      durationSec > MAX_SHOT_PACK_TIMING_SEC
     ) {
       violations.push({
         field: 'timing.durationSec',
         code: 'invalid_duration_sec',
-        message: `timing.durationSec must be a finite number >= ${MIN_SCENE_DURATION_SEC}.`,
+        message: `timing.durationSec must be a finite number in [${MIN_SCENE_DURATION_SEC}, ${MAX_SHOT_PACK_TIMING_SEC}].`,
       });
     } else if (validStart && validEnd) {
       const expectedDuration = Number((endSec - startSec).toFixed(2));
@@ -295,12 +441,13 @@ export function validateNorthBarnShotPackV2(
       typeof frameCount !== 'number' ||
       !Number.isFinite(frameCount) ||
       !Number.isInteger(frameCount) ||
-      frameCount < SHOT_PACK_FPS
+      frameCount < SHOT_PACK_FPS ||
+      frameCount > MAX_SHOT_PACK_FRAMES
     ) {
       violations.push({
         field: 'timing.frameCount',
         code: 'invalid_frame_count',
-        message: `timing.frameCount must be a finite integer >= ${SHOT_PACK_FPS}.`,
+        message: `timing.frameCount must be a finite integer in [${SHOT_PACK_FPS}, ${MAX_SHOT_PACK_FRAMES}].`,
       });
     } else if (typeof durationSec === 'number' && Number.isFinite(durationSec)) {
       const expectedFrames = Math.round(durationSec * SHOT_PACK_FPS);
@@ -422,12 +569,18 @@ export function validateNorthBarnShotPackV2(
     }
   }
 
-  if (!Array.isArray(payload.pinnedWorldBibleRefs)) {
-    violations.push({
-      field: 'pinnedWorldBibleRefs',
-      code: 'invalid_pinned_refs',
-      message: 'pinnedWorldBibleRefs must be an array.',
-    });
+  validatePinnedWorldBibleRefs(payload.pinnedWorldBibleRefs, violations);
+
+  if (payload.vace3DAnchors !== undefined && payload.vace3DAnchors !== null) {
+    if (!isPlainRecord(payload.vace3DAnchors)) {
+      violations.push({
+        field: 'vace3DAnchors',
+        code: 'invalid_vace_3d_anchors',
+        message: 'vace3DAnchors must be a plain object when provided.',
+      });
+    } else {
+      validateShotPackAnchors(payload.vace3DAnchors, violations);
+    }
   }
 
   return {
@@ -567,27 +720,69 @@ export function validateWan22ShotPackV2(
   }
 
   const vaceInputs = payload.vaceControlInputs;
-  if (isPlainRecord(vaceInputs) && vaceInputs.control_video !== null && vaceInputs.control_video !== undefined) {
-    const cv = vaceInputs.control_video;
-    if (!isPlainRecord(cv)) {
-      violations.push({
-        field: 'vaceControlInputs.control_video',
-        code: 'invalid_control_video',
-        message: 'vaceControlInputs.control_video must be an object or null.',
-      });
-    } else {
-      const cvVace = cv.vaceControlStrength;
-      if (
-        typeof cvVace !== 'number' ||
-        !Number.isFinite(cvVace) ||
-        cvVace < VACE_STRENGTH_MIN ||
-        cvVace > VACE_STRENGTH_MAX
-      ) {
+  if (isPlainRecord(vaceInputs)) {
+    for (const imageKey of [
+      'start_image',
+      'mid_reference_image',
+      'end_image',
+      'static_aov_depth_normal',
+    ] as const) {
+      const val = vaceInputs[imageKey];
+      if (val !== null && val !== undefined && !isValidAnchorImageDataUrl(val)) {
         violations.push({
-          field: 'vaceControlInputs.control_video.vaceControlStrength',
-          code: 'vace_strength_out_of_bounds',
-          message: `control_video.vaceControlStrength must be a finite number in [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}].`,
+          field: `vaceControlInputs.${imageKey}`,
+          code: 'invalid_anchor_image_url',
+          message: `vaceControlInputs.${imageKey} must be null or a valid base64 data:image/(png|jpeg|webp) URL.`,
         });
+      }
+    }
+
+    if (vaceInputs.control_video !== null && vaceInputs.control_video !== undefined) {
+      const cv = vaceInputs.control_video;
+      if (!isPlainRecord(cv)) {
+        violations.push({
+          field: 'vaceControlInputs.control_video',
+          code: 'invalid_control_video',
+          message: 'vaceControlInputs.control_video must be an object or null.',
+        });
+      } else {
+        const cvVace = cv.vaceControlStrength;
+        if (
+          typeof cvVace !== 'number' ||
+          !Number.isFinite(cvVace) ||
+          cvVace < VACE_STRENGTH_MIN ||
+          cvVace > VACE_STRENGTH_MAX
+        ) {
+          violations.push({
+            field: 'vaceControlInputs.control_video.vaceControlStrength',
+            code: 'vace_strength_out_of_bounds',
+            message: `control_video.vaceControlStrength must be a finite number in [${VACE_STRENGTH_MIN}, ${VACE_STRENGTH_MAX}].`,
+          });
+        }
+        if (
+          cv.dataUrl !== null &&
+          cv.dataUrl !== undefined &&
+          !isValidControlVideoDataUrl(cv.dataUrl)
+        ) {
+          violations.push({
+            field: 'vaceControlInputs.control_video.dataUrl',
+            code: 'invalid_control_video_url',
+            message:
+              'vaceControlInputs.control_video.dataUrl must be null or a valid base64 data:video/(webm|mp4) URL.',
+          });
+        }
+        if (
+          cv.filename !== null &&
+          cv.filename !== undefined &&
+          !isSafeControlVideoFilename(cv.filename)
+        ) {
+          violations.push({
+            field: 'vaceControlInputs.control_video.filename',
+            code: 'invalid_control_video_filename',
+            message:
+              'vaceControlInputs.control_video.filename must be null or a flat safe basename matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$ with no "..", "/", or "\\".',
+          });
+        }
       }
     }
   }

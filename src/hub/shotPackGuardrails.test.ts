@@ -10,7 +10,9 @@ import {
   FOCAL_LENGTH_MM_DEFAULT,
   FOCAL_LENGTH_MM_MAX,
   FOCAL_LENGTH_MM_MIN,
+  MAX_PINNED_WORLD_BIBLE_REFS,
   MAX_SAFE_FLASH_HZ,
+  MAX_SHOT_PACK_FRAMES,
   MAX_SHOT_PACK_TIMING_SEC,
   RUSKIN_MAX_LUMINANCE,
   SHOT_PACK_BPM_DEFAULT,
@@ -23,6 +25,9 @@ import {
   clampRuskinLuminance,
   clampShotPackBpm,
   clampVaceStrength,
+  isSafeControlVideoFilename,
+  isValidAnchorImageDataUrl,
+  isValidControlVideoDataUrl,
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
   validateNorthBarnShotPackV2,
@@ -395,4 +400,176 @@ test('POST /api/runpod/dispatch rejects malformed/out-of-bounds shotPack with HT
     await stopChild(child2);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('shared anchor validators and V2 shot pack guardrails reject timing/frame ceilings, unsafe anchor URLs, path traversal filenames, and oversized pinnedWorldBibleRefs', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const validPack = buildRunPodAntigravityShotPack(
+    state.studios.film,
+    state.studios.film.filmScenes[0]
+  );
+
+  // 1. Direct helper checks
+  assert.equal(isSafeControlVideoFilename('beat01_aov.webm'), true);
+  assert.equal(isSafeControlVideoFilename('A.b-c_1.mp4'), true);
+  for (const badName of [
+    '../../../../etc/passwd',
+    '../secret.webm',
+    'dir/file.webm',
+    'dir\\file.webm',
+    'foo..bar.webm',
+    '.hidden.webm',
+    '-leading-dash.webm',
+    '',
+    'a'.repeat(121),
+    123,
+  ]) {
+    assert.equal(
+      isSafeControlVideoFilename(badName),
+      false,
+      `Expected unsafe control_video_filename to be rejected: ${JSON.stringify(badName)}`
+    );
+  }
+
+  assert.equal(isValidAnchorImageDataUrl('data:image/png;base64,iVBORw0KGgo='), true);
+  assert.equal(isValidAnchorImageDataUrl('data:image/jpeg;base64,/9j/4AAQ'), true);
+  assert.equal(isValidAnchorImageDataUrl('data:image/webp;base64,UklGRh4='), true);
+  for (const badImg of [
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'http://evil.example.com/a.png',
+    'https://evil.example.com/a.png',
+    'data:image/svg+xml;base64,PHN2Zz4=',
+    'data:image/png;base64,',
+    'data:image/png;base64,not*valid*base64!',
+    '',
+    42,
+  ]) {
+    assert.equal(
+      isValidAnchorImageDataUrl(badImg),
+      false,
+      `Expected unsafe anchor image URL to be rejected: ${JSON.stringify(badImg)}`
+    );
+  }
+
+  assert.equal(isValidControlVideoDataUrl('data:video/webm;base64,GkXfo59C'), true);
+  assert.equal(
+    isValidControlVideoDataUrl('data:video/webm;codecs=vp9;base64,GkXfo59C'),
+    true
+  );
+  assert.equal(isValidControlVideoDataUrl('data:video/mp4;base64,AAAAIGZ0eXA='), true);
+  for (const badVid of [
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'http://evil.example.com/a.webm',
+    'https://evil.example.com/a.mp4',
+    'data:video/webm;base64,',
+    'data:image/png;base64,AAAA',
+    '',
+  ]) {
+    assert.equal(
+      isValidControlVideoDataUrl(badVid),
+      false,
+      `Expected unsafe control video URL to be rejected: ${JSON.stringify(badVid)}`
+    );
+  }
+
+  // 2. Timing & frame ceiling bypasses in V2
+  const overTimingV2 = validateNorthBarnShotPackV2({
+    ...validPack,
+    timing: {
+      startSec: MAX_SHOT_PACK_TIMING_SEC + 1,
+      endSec: MAX_SHOT_PACK_TIMING_SEC + 1000001,
+      durationSec: 1000000,
+      fps: 24,
+      frameCount: 24_000_000,
+    },
+  });
+  assert.equal(overTimingV2.valid, false);
+  const overCodes = new Set(overTimingV2.violations.map((v) => v.code));
+  assert.ok(overCodes.has('invalid_start_sec'));
+  assert.ok(overCodes.has('invalid_end_sec'));
+  assert.ok(overCodes.has('invalid_duration_sec'));
+  assert.ok(overCodes.has('invalid_frame_count'));
+
+  const exactCeilingV2 = validateNorthBarnShotPackV2({
+    ...validPack,
+    timing: {
+      startSec: 0,
+      endSec: MAX_SHOT_PACK_TIMING_SEC,
+      durationSec: MAX_SHOT_PACK_TIMING_SEC,
+      fps: 24,
+      frameCount: MAX_SHOT_PACK_FRAMES,
+    },
+  });
+  assert.equal(exactCeilingV2.valid, true, JSON.stringify(exactCeilingV2.violations));
+
+  // 3. Adversarial anchor URLs & path traversal filename in V2
+  const badAnchorsV2 = validateNorthBarnShotPackV2({
+    ...validPack,
+    vace3DAnchors: {
+      ...validPack.vace3DAnchors,
+      start_image: 'javascript:alert(1)',
+      mid_image: 'file:///etc/passwd',
+      end_image: 'http://evil.example.com/end.png',
+      aov_depth_normal: 'https://evil.example.com/aov.png',
+      control_video_webm: 'file:///tmp/evil.webm',
+      control_video_filename: '../../../../etc/passwd',
+    },
+  });
+  assert.equal(badAnchorsV2.valid, false);
+  const anchorCodes = new Set(badAnchorsV2.violations.map((v) => v.code));
+  assert.ok(anchorCodes.has('invalid_anchor_image_url'));
+  assert.ok(anchorCodes.has('invalid_control_video_url'));
+  assert.ok(anchorCodes.has('invalid_control_video_filename'));
+
+  // 4. Oversized & malformed pinnedWorldBibleRefs
+  const oversizedRefs = Array.from(
+    { length: MAX_PINNED_WORLD_BIBLE_REFS + 1 },
+    (_, i) => ({
+      id: `ref_${i}`,
+      kind: 'character',
+      name: `Hero ${i}`,
+      angleLabel: 'front',
+      continuityNotes: 'locked',
+    })
+  );
+  const tooManyRes = validateNorthBarnShotPackV2({
+    ...validPack,
+    pinnedWorldBibleRefs: oversizedRefs,
+  });
+  assert.equal(tooManyRes.valid, false);
+  assert.ok(tooManyRes.violations.some((v) => v.code === 'pinned_refs_too_many'));
+
+  const malformedRefsRes = validateNorthBarnShotPackV2({
+    ...validPack,
+    pinnedWorldBibleRefs: [
+      'not-an-object',
+      { id: 123, kind: 'character', name: 'Hero', angleLabel: 'front', continuityNotes: 'ok' },
+    ],
+  });
+  assert.equal(malformedRefsRes.valid, false);
+  assert.ok(
+    malformedRefsRes.violations.some((v) => v.code === 'invalid_pinned_ref_item')
+  );
+
+  // 5. Wan22 V2 also rejects unsafe anchor URLs & path traversal filename
+  const badWan22Anchors = validateWan22ShotPackV2({
+    schema: 'loom3d.wan22_shot_pack.v2',
+    camera: { focalLengthMm: 35, recommendedVaceStrength: 0.72 },
+    beatFx: { bpm: 124, intensity: 0.64, ruskinMaxLuminance: 0.84, maxFlashHz: 3.0 },
+    vaceControlInputs: {
+      start_image: 'https://evil.example.com/start.png',
+      control_video: {
+        vaceControlStrength: 0.72,
+        dataUrl: 'javascript:alert(1)',
+        filename: '../../../../etc/passwd',
+      },
+    },
+  });
+  assert.equal(badWan22Anchors.valid, false);
+  const wanAnchorCodes = new Set(badWan22Anchors.violations.map((v) => v.code));
+  assert.ok(wanAnchorCodes.has('invalid_anchor_image_url'));
+  assert.ok(wanAnchorCodes.has('invalid_control_video_url'));
+  assert.ok(wanAnchorCodes.has('invalid_control_video_filename'));
 });
