@@ -34,7 +34,7 @@ import { VaultImage } from './VaultImage';
 import { StudioPageShell } from './StudioPageShell';
 import { ToggleButton } from '../ui/ToggleButton';
 import { Tabs, TabList, Tab, TabPanel } from '../ui/Tabs';
-import { StatusRegion } from '../ui/StatusRegion';
+import { StatusAlertPair, StatusRegion } from '../ui/StatusRegion';
 import { FormField, useFieldValidation } from '../ui/FormField';
 
 export {
@@ -1554,43 +1554,48 @@ export function AppWebStudioWorkspace({
               </div>
             )}
 
-            {uiStateMode === 'loading' && (
-              <div
-                aria-busy="true"
-                aria-label="Loading prototype records preview"
-                className="space-y-2.5 py-2"
-              >
-                <p className="text-xs text-[var(--color-accent-sky)]">
-                  Hydrating persisted prototype checklist from local SQLite…
-                </p>
-                <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
-                <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
-                <div className="h-11 w-2/3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
-              </div>
-            )}
-
-            {uiStateMode === 'error' && (
-              <div className="rounded-lg border border-[var(--color-status-danger)]/50 bg-[var(--color-status-danger-bg)] p-3.5 space-y-2.5">
-                <p className="text-xs font-semibold text-[var(--color-status-danger-ink)]">
-                  SQLite read timeout: Unable to hydrate offline checklist state.
-                </p>
-                <p className="text-xs text-[var(--color-status-danger-ink)]">
-                  Local changes stay queued safely in memory until the database responds.
-                </p>
-                <button
-                  type="button"
-                  disabled={retryHydrationBusy}
-                  onClick={() => {
-                    void handleRetryLocalHydration();
-                  }}
-                  className="min-h-[44px] px-3.5 rounded-lg border border-[var(--color-status-danger)]/60 bg-[var(--color-surface-low)] text-[var(--color-status-danger-ink)] text-xs font-semibold studio-focus-ring disabled:opacity-60"
-                >
-                  {retryHydrationBusy
-                    ? 'Retrying SQLite…'
-                    : 'Retry Local Hydration'}
-                </button>
-              </div>
-            )}
+            <StatusAlertPair
+              status={
+                uiStateMode === 'loading' ? (
+                  <div
+                    aria-busy="true"
+                    aria-label="Loading prototype records preview"
+                    className="space-y-2.5 py-2"
+                  >
+                    <p className="text-xs text-[var(--color-accent-sky)]">
+                      Hydrating persisted prototype checklist from local SQLite…
+                    </p>
+                    <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                    <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                    <div className="h-11 w-2/3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                  </div>
+                ) : null
+              }
+              alert={
+                uiStateMode === 'error' ? (
+                  <div className="rounded-lg border border-[var(--color-status-danger)]/50 bg-[var(--color-status-danger-bg)] p-3.5 space-y-2.5">
+                    <p className="text-xs font-semibold text-[var(--color-status-danger-ink)]">
+                      SQLite read timeout: Unable to hydrate offline checklist state.
+                    </p>
+                    <p className="text-xs text-[var(--color-status-danger-ink)]">
+                      Local changes stay queued safely in memory until the database responds.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={retryHydrationBusy}
+                      onClick={() => {
+                        void handleRetryLocalHydration();
+                      }}
+                      className="min-h-[44px] px-3.5 rounded-lg border border-[var(--color-status-danger)]/60 bg-[var(--color-surface-low)] text-[var(--color-status-danger-ink)] text-xs font-semibold studio-focus-ring disabled:opacity-60"
+                    >
+                      {retryHydrationBusy
+                        ? 'Retrying SQLite…'
+                        : 'Retry Local Hydration'}
+                    </button>
+                  </div>
+                ) : null
+              }
+            />
 
             <StatusRegion
               variant="status"

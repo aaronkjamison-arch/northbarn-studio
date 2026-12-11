@@ -25,7 +25,14 @@ import {
   subscribePrefersReducedMotion,
 } from '../../hooks/usePrefersReducedMotion';
 import { CompactPillButton } from './CompactPillButton';
-import { StatusRegion, isStatusRegionContentEmpty } from './StatusRegion';
+import {
+  FilterResultStatus,
+  StatusAlertPair,
+  StatusRegion,
+  formatFilterResultAnnouncement,
+  isStatusRegionContentEmpty,
+  shouldWarnStatusRegionVariantMutation,
+} from './StatusRegion';
 import {
   FormField,
   buildFormFieldAriaProps,
@@ -3778,5 +3785,240 @@ test('WCAG 2.2 SC 2.5.3 Label in Name & SC 2.4.6 Headings and Labels: workbench 
     filmWorkspaceSrc,
     /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?srContext=\{`for \$\{lk\.triggerLabel\} beat lock`\}[\s\S]*?Remove\s*<\/CompactPillButton>/,
     'FilmStudioWorkspace repeated Remove beat lock buttons must pass item-scoped srContext'
+  );
+});
+
+test('StatusAlertPair, FilterResultStatus, and StatusRegion variant-mutation guard enforce WCAG 2.2 SC 4.1.3', () => {
+  // 1. Variant mutation guard predicate
+  assert.equal(shouldWarnStatusRegionVariantMutation('status', 'status'), false);
+  assert.equal(shouldWarnStatusRegionVariantMutation('alert', 'alert'), false);
+  assert.equal(shouldWarnStatusRegionVariantMutation('status', 'alert'), true);
+  assert.equal(shouldWarnStatusRegionVariantMutation('alert', 'status'), true);
+
+  // 2. StatusAlertPair pre-mounts both polite status and assertive alert regions with !m-0 when empty
+  const emptyPairHtml = renderToStaticMarkup(React.createElement(StatusAlertPair, {}));
+  assert.match(emptyPairHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/);
+  assert.match(emptyPairHtml, /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/);
+  assert.equal((emptyPairHtml.match(/!m-0/g) ?? []).length, 2);
+  assert.doesNotMatch(emptyPairHtml, /display\s*:\s*none/i);
+  assert.doesNotMatch(emptyPairHtml, /\bhidden\b/i);
+
+  // Status populated while alert stays collapsed & mounted
+  const statusPairHtml = renderToStaticMarkup(
+    React.createElement(StatusAlertPair, {
+      status: React.createElement('p', null, 'Pod healthy (48 GB)'),
+      alert: null,
+    })
+  );
+  assert.ok(statusPairHtml.includes('Pod healthy (48 GB)'));
+  assert.equal((statusPairHtml.match(/!m-0/g) ?? []).length, 1);
+
+  // Alert populated while status stays collapsed & mounted
+  const alertPairHtml = renderToStaticMarkup(
+    React.createElement(StatusAlertPair, {
+      status: null,
+      alert: React.createElement('p', null, 'Export failed'),
+    })
+  );
+  assert.ok(alertPairHtml.includes('Export failed'));
+  assert.equal((alertPairHtml.match(/!m-0/g) ?? []).length, 1);
+
+  // 3. FilterResultStatus formats singular/plural and renders empty, sr-only count, or visible empty state
+  assert.equal(
+    formatFilterResultAnnouncement(1, 'permanent rule'),
+    'Showing 1 matching permanent rule.'
+  );
+  assert.equal(
+    formatFilterResultAnnouncement(4, 'permanent rule'),
+    'Showing 4 matching permanent rules.'
+  );
+  assert.equal(
+    formatFilterResultAnnouncement(2, 'entry', 'entries'),
+    'Showing 2 matching entries.'
+  );
+
+  const unfilteredHtml = renderToStaticMarkup(
+    React.createElement(FilterResultStatus, {
+      count: 6,
+      isFiltered: false,
+      itemLabel: 'continuity sheet',
+    })
+  );
+  assert.match(unfilteredHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(unfilteredHtml, /!m-0/);
+  assert.doesNotMatch(unfilteredHtml, /Showing 6 matching/);
+
+  const filteredHtml = renderToStaticMarkup(
+    React.createElement(FilterResultStatus, {
+      count: 1,
+      isFiltered: true,
+      itemLabel: 'stage magic trick',
+    })
+  );
+  assert.match(filteredHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.match(filteredHtml, /class="sr-only"/);
+  assert.ok(filteredHtml.includes('Showing 1 matching stage magic trick.'));
+
+  const zeroResultsHtml = renderToStaticMarkup(
+    React.createElement(FilterResultStatus, {
+      count: 0,
+      isFiltered: true,
+      itemLabel: 'permanent rule',
+      emptyMessage: 'No permanent rules matched "zzz".',
+      onReset: () => {},
+    })
+  );
+  assert.match(zeroResultsHtml, /role="status"[^>]*aria-live="polite"/);
+  assert.ok(zeroResultsHtml.includes('No permanent rules matched &quot;zzz&quot;.'));
+  assert.ok(zeroResultsHtml.includes('Reset Filters'));
+  assert.match(zeroResultsHtml, /min-h-\[44px\]/);
+});
+
+test('All 11 SC 4.1.3 migrated components forbid raw live roles, conditional mounting, and dynamic StatusRegion variant mutation', () => {
+  const elevenLiveRegionComponents = [
+    'src/components/northbarn/FilmStudioWorkspace.tsx',
+    'src/components/northbarn/AppWebStudioWorkspace.tsx',
+    'src/components/northbarn/UnifiedHubLanding.tsx',
+    'src/components/StudioViewport.tsx',
+    'src/components/WorldViewport.tsx',
+    'src/components/PhysicsEngineViewport.tsx',
+    'src/components/StudioDock.tsx',
+    'src/components/WorldDock.tsx',
+    'src/components/EngineDock.tsx',
+    'src/components/CloudGpuDrawer.tsx',
+    'src/components/ExportModal.tsx',
+  ];
+
+  for (const rel of elevenLiveRegionComponents) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    assert.doesNotMatch(
+      src,
+      /role="(?:alert|status)"/,
+      `${rel} must use StatusRegion / StatusAlertPair / FilterResultStatus / FormField instead of raw role="alert" or role="status"`
+    );
+    assert.doesNotMatch(
+      src,
+      /(?:&&|[?:])\s*\(?\s*<(?:StatusRegion|StatusAlertPair|FilterResultStatus)\b/,
+      `${rel} must not conditionally mount live region primitives; keep them always mounted with collapseWhenEmpty`
+    );
+    assert.doesNotMatch(
+      src,
+      /<StatusRegion\b[^>]*\bvariant=\{/,
+      `${rel} must not pass a dynamic variant={...} expression to StatusRegion; use StatusAlertPair instead`
+    );
+  }
+
+  // Targeted structural checks for each migrated component
+  const filmSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    (filmSrc.match(/<StatusAlertPair\b/g) ?? []).length >= 2,
+    'FilmStudioWorkspace must use StatusAlertPair for Stage 5 pod probe and dispatch notices'
+  );
+
+  const appWebSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/AppWebStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appWebSrc,
+    /<StatusAlertPair[\s\S]*?uiStateMode === 'loading'[\s\S]*?uiStateMode === 'error'/,
+    'AppWebStudioWorkspace Stage 4 must wrap loading and SQLite error states in StatusAlertPair'
+  );
+
+  const hubSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/UnifiedHubLanding.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    (hubSrc.match(/<FilterResultStatus\b/g) ?? []).length,
+    3,
+    'UnifiedHubLanding must render FilterResultStatus for all 3 live filter lists (notes, continuity assets, stage magic)'
+  );
+
+  for (const vp of ['src/components/StudioViewport.tsx', 'src/components/WorldViewport.tsx']) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), vp), 'utf8');
+    assert.match(
+      src,
+      /<StatusRegion variant="alert" collapseWhenEmpty>\s*\{contextLost &&/,
+      `${vp} must pre-mount an alert StatusRegion for WebGL context-loss recovery`
+    );
+  }
+
+  const physicsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/PhysicsEngineViewport.tsx'),
+    'utf8'
+  );
+  assert.match(
+    physicsSrc,
+    /<StatusRegion variant="status" collapseWhenEmpty>\s*\{coachTip &&/,
+    'PhysicsEngineViewport must pre-mount a status StatusRegion for coachTip'
+  );
+  assert.match(
+    physicsSrc,
+    /<StatusRegion variant="status" collapseWhenEmpty>\s*\{bannerText &&/,
+    'PhysicsEngineViewport must pre-mount a status StatusRegion for bannerText'
+  );
+  assert.match(
+    physicsSrc,
+    /COACH_TIP_ANNOUNCE_MIN_INTERVAL_MS/,
+    'PhysicsEngineViewport must throttle rapid coachTip updates from 60fps simulation ticks'
+  );
+
+  const studioDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/StudioDock.tsx'),
+    'utf8'
+  );
+  assert.match(
+    studioDockSrc,
+    /<StatusRegion variant="status" as="span" collapseWhenEmpty>\s*\{lastCoEvolve &&/,
+    'StudioDock must pre-mount a status StatusRegion for lastCoEvolve'
+  );
+  assert.match(
+    studioDockSrc,
+    /<StatusRegion variant="status" as="span" collapseWhenEmpty>\s*\{relaxNote &&/,
+    'StudioDock must pre-mount a status StatusRegion for relaxNote'
+  );
+
+  const worldDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/WorldDock.tsx'),
+    'utf8'
+  );
+  assert.match(
+    worldDockSrc,
+    /<StatusRegion variant="status" collapseWhenEmpty>\s*\{lastGeologyResult &&/,
+    'WorldDock must pre-mount a status StatusRegion for lastGeologyResult'
+  );
+
+  const engineDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/EngineDock.tsx'),
+    'utf8'
+  );
+  assert.match(
+    engineDockSrc,
+    /<StatusRegion variant="status" collapseWhenEmpty>\s*\{lastTrainResult &&/,
+    'EngineDock must pre-mount a status StatusRegion for lastTrainResult'
+  );
+
+  const cloudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CloudGpuDrawer.tsx'),
+    'utf8'
+  );
+  assert.match(
+    cloudSrc,
+    /<StatusAlertPair[\s\S]*?vram-tier-summary[\s\S]*?under_48gb_warning/,
+    'CloudGpuDrawer must wrap pod probe telemetry verdicts with StatusAlertPair'
+  );
+
+  const exportSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ExportModal.tsx'),
+    'utf8'
+  );
+  assert.match(
+    exportSrc,
+    /<StatusAlertPair[\s\S]*?statusMessage[\s\S]*?errorMessage/,
+    'ExportModal must use StatusAlertPair for split statusMessage and errorMessage'
   );
 });

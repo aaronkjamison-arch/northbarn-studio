@@ -612,11 +612,13 @@ export function StudioDock({
                 </button>
               </form>
 
-              {(validationMsg || synthError) && (
-                <p className="text-xs font-medium text-[var(--color-status-danger)]" role="alert">
-                  {validationMsg ?? synthError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {(validationMsg || synthError) && (
+                  <p className="text-xs font-medium text-[var(--color-status-danger)]">
+                    {validationMsg ?? synthError}
+                  </p>
+                )}
+              </StatusRegion>
 
               {/* Seed Archetypes + Zero-Token Evolution + Stage in World Row */}
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -753,11 +755,13 @@ export function StudioDock({
                 </div>
               </div>
 
-              {glbImportError && (
-                <p className="text-xs font-medium text-[var(--color-status-danger)]" role="alert">
-                  {glbImportError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {glbImportError && (
+                  <p className="text-xs font-medium text-[var(--color-status-danger)]">
+                    {glbImportError}
+                  </p>
+                )}
+              </StatusRegion>
 
               {/* Zero-Token Morphogenetic Offspring Strip */}
               {offspring.length > 0 && (
@@ -1636,16 +1640,19 @@ export function StudioDock({
                         : 'border-slate-100 text-slate-500'
                     }`}
                   >
-                    {lastCoEvolve ? (
-                      <span>
-                        Co-evolved ({lastCoEvolve.objective}): stability{' '}
-                        {lastCoEvolve.before.stabilityScore} →{' '}
-                        {lastCoEvolve.after.stabilityScore} · stress{' '}
-                        {lastCoEvolve.before.maxCantileverStress.toFixed(2)} →{' '}
-                        {lastCoEvolve.after.maxCantileverStress.toFixed(2)} in{' '}
-                        {lastCoEvolve.elapsedMs}ms
-                      </span>
-                    ) : (
+                    <StatusRegion variant="status" as="span" collapseWhenEmpty>
+                      {lastCoEvolve && (
+                        <>
+                          Co-evolved ({lastCoEvolve.objective}): stability{' '}
+                          {lastCoEvolve.before.stabilityScore} →{' '}
+                          {lastCoEvolve.after.stabilityScore} · stress{' '}
+                          {lastCoEvolve.before.maxCantileverStress.toFixed(2)} →{' '}
+                          {lastCoEvolve.after.maxCantileverStress.toFixed(2)} in{' '}
+                          {lastCoEvolve.elapsedMs}ms
+                        </>
+                      )}
+                    </StatusRegion>
+                    {!lastCoEvolve && (
                       <span>
                         Hull = ground footprint · Green orb = CoM · Cyan = CoP · Rings = bending load
                       </span>
@@ -2101,11 +2108,13 @@ export function StudioDock({
                   >
                     LOD2 Mobile
                   </button>
-                  {relaxNote && (
-                    <span className="text-[11px] font-mono-tabular text-[var(--color-accent-sky)]">
-                      {relaxNote}
-                    </span>
-                  )}
+                  <StatusRegion variant="status" as="span" collapseWhenEmpty>
+                    {relaxNote && (
+                      <span className="text-[11px] font-mono-tabular text-[var(--color-accent-sky)]">
+                        {relaxNote}
+                      </span>
+                    )}
+                  </StatusRegion>
                 </div>
               </div>
           </TabPanel>

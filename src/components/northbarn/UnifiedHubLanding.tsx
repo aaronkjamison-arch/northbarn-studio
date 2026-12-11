@@ -14,7 +14,7 @@ import {
   type VaultEntitySheet,
 } from '../../hub/northBarnStudioStore';
 import { VaultImage } from './VaultImage';
-import { StatusRegion } from '../ui/StatusRegion';
+import { FilterResultStatus, StatusRegion } from '../ui/StatusRegion';
 import { FormField, useFieldValidation } from '../ui/FormField';
 import { ModalDialog } from '../ui/ModalDialog';
 import { ToggleButton } from '../ui/ToggleButton';
@@ -1447,6 +1447,24 @@ export function UnifiedHubLanding({
               </div>
             </form>
 
+            <FilterResultStatus
+              count={filteredNotes.length}
+              isFiltered={
+                notesSearch.trim().length > 0 || notesScopeFilter !== 'all'
+              }
+              itemLabel="permanent rule"
+              emptyMessage={
+                notesSearch.trim()
+                  ? `No permanent rules matched "${notesSearch.trim()}".`
+                  : 'No permanent rules in this studio scope.'
+              }
+              onReset={() => {
+                setNotesSearch('');
+                setNotesScopeFilter('all');
+              }}
+              data-testid="hub-notes-filter-status"
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {filteredNotes.map((n) => (
                 <div
@@ -1672,6 +1690,24 @@ export function UnifiedHubLanding({
               </div>
             </div>
 
+            <FilterResultStatus
+              count={allVaultAssets.length}
+              isFiltered={
+                assetQuery.trim().length > 0 || assetStudioFilter !== 'all'
+              }
+              itemLabel="continuity sheet"
+              emptyMessage={
+                assetQuery.trim()
+                  ? `No continuity sheets matched "${assetQuery.trim()}".`
+                  : 'No continuity sheets in this studio.'
+              }
+              onReset={() => {
+                setAssetQuery('');
+                setAssetStudioFilter('all');
+              }}
+              data-testid="hub-assets-filter-status"
+            />
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {allVaultAssets.map((asset) => (
                 <div
@@ -1844,6 +1880,24 @@ export function UnifiedHubLanding({
                 </div>
               )}
             </StatusRegion>
+
+            <FilterResultStatus
+              count={filteredMagicTricks.length}
+              isFiltered={
+                magicSearch.trim().length > 0 || magicStudioFilter !== 'all'
+              }
+              itemLabel="stage magic trick"
+              emptyMessage={
+                magicSearch.trim()
+                  ? `No stage magic tricks matched "${magicSearch.trim()}".`
+                  : 'No stage magic tricks for this studio.'
+              }
+              onReset={() => {
+                setMagicSearch('');
+                setMagicStudioFilter('all');
+              }}
+              data-testid="hub-magic-filter-status"
+            />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredMagicTricks.map((trick) => {

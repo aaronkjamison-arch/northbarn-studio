@@ -23,6 +23,7 @@ import { compileWorldScene } from '../world/terrainSolver';
 import type { WorldGenome } from '../world/worldGenome';
 import { PhysicsAudioEngine } from '../physics-engine/engineAudio';
 import { ModalDialog } from './ui/ModalDialog';
+import { StatusRegion } from './ui/StatusRegion';
 import {
   createPhysicsSimState,
   findBestPassTarget,
@@ -1337,6 +1338,8 @@ export const PhysicsEngineViewport = forwardRef<
     let lastAwayScore = -1;
     let lastTeamworkIQ = -1;
     let lastCoachTip = '';
+    let lastCoachTipAnnouncedAt = 0;
+    const COACH_TIP_ANNOUNCE_MIN_INTERVAL_MS = 1000;
     let lastBanner = '';
 
     function afterDraw(cb: () => void) {
@@ -1726,8 +1729,18 @@ export const PhysicsEngineViewport = forwardRef<
       }
       const nextCoachTip = sim.coachTipTimer > 0 ? sim.coachTip : '';
       if (nextCoachTip !== lastCoachTip) {
-        lastCoachTip = nextCoachTip;
-        setCoachTip(nextCoachTip);
+        const nowMs = performance.now();
+        const shouldCommitTip =
+          nextCoachTip === '' ||
+          lastCoachTip === '' ||
+          nowMs - lastCoachTipAnnouncedAt >= COACH_TIP_ANNOUNCE_MIN_INTERVAL_MS;
+        if (shouldCommitTip) {
+          lastCoachTip = nextCoachTip;
+          if (nextCoachTip !== '') {
+            lastCoachTipAnnouncedAt = nowMs;
+          }
+          setCoachTip(nextCoachTip);
+        }
       }
       const nextBanner = sim.goalBannerTimer > 0 ? sim.goalBannerText : '';
       if (nextBanner !== lastBanner) {
@@ -1926,14 +1939,16 @@ export const PhysicsEngineViewport = forwardRef<
               )}
             </div>
 
-            {coachTip && genome.rules.mode === 'goals' && (
-              <div
-                data-testid="coach-tip"
-                className="px-3.5 py-1 rounded-md bg-[#0d1320]/90 border border-emerald-500/45 text-xs font-medium text-emerald-200 shadow-md max-w-xl text-center"
-              >
-                {coachTip}
-              </div>
-            )}
+            <StatusRegion variant="status" collapseWhenEmpty>
+              {coachTip && genome.rules.mode === 'goals' && (
+                <div
+                  data-testid="coach-tip"
+                  className="px-3.5 py-1 rounded-md bg-[#0d1320]/90 border border-emerald-500/45 text-xs font-medium text-emerald-200 shadow-md max-w-xl text-center"
+                >
+                  {coachTip}
+                </div>
+              )}
+            </StatusRegion>
           </div>
 
           {/* Top-Right Compact Utility Buttons (Time-Travel, Mute, Pause, Restart) */}
@@ -2012,13 +2027,15 @@ export const PhysicsEngineViewport = forwardRef<
           </div>
 
           {/* Goal / Score Event Banner */}
-          {bannerText && (
-            <div className="absolute top-20 inset-x-0 flex justify-center">
-              <div className="px-6 py-2.5 rounded-lg bg-[#0d1320]/95 border-2 border-sky-400 text-white font-display text-xl font-bold tracking-wide shadow-2xl">
-                {bannerText}
+          <StatusRegion variant="status" collapseWhenEmpty>
+            {bannerText && (
+              <div className="absolute top-20 inset-x-0 flex justify-center">
+                <div className="px-6 py-2.5 rounded-lg bg-[#0d1320]/95 border-2 border-sky-400 text-white font-display text-xl font-bold tracking-wide shadow-2xl">
+                  {bannerText}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </StatusRegion>
 
           {/* Bottom-Left Compact Telemetry Cluster (Speed + Charge + Stamina) */}
           <div className="absolute bottom-4 left-5 flex items-end gap-3 px-3.5 py-2.5 rounded-lg bg-[#0d1320]/90 border border-slate-700/80 text-white">

@@ -1048,14 +1048,7 @@ export function EngineDock({
                     </div>
                   )}
 
-                  <StatusRegion
-                    variant="alert"
-                    className={
-                      !ecsSynthError && ecsCompileErrors.length === 0
-                        ? '!m-0'
-                        : undefined
-                    }
-                  >
+                  <StatusRegion variant="alert" collapseWhenEmpty>
                     {ecsCompileErrors.length > 0 && (
                       <div
                         data-testid="ecs-wire-validation-errors"
@@ -1088,11 +1081,14 @@ export function EngineDock({
                         </p>
                       </div>
                     )}
-                    {ecsSynthError && (
-                      <p role="alert" className="text-xs text-rose-400">
-                        {ecsSynthError}
-                      </p>
-                    )}
+                  </StatusRegion>
+                  <StatusRegion
+                    variant="alert"
+                    as="p"
+                    collapseWhenEmpty
+                    className="text-xs text-rose-400"
+                  >
+                    {ecsSynthError}
                   </StatusRegion>
                   <StatusRegion
                     variant="status"
@@ -1250,14 +1246,7 @@ export function EngineDock({
                     </div>
                   )}
 
-                  <StatusRegion
-                    variant="alert"
-                    className={
-                      !synthError && spgCompileErrors.length === 0
-                        ? '!m-0'
-                        : undefined
-                    }
-                  >
+                  <StatusRegion variant="alert" collapseWhenEmpty>
                     {spgCompileErrors.length > 0 && (
                       <div
                         data-testid="spg-wire-validation-errors"
@@ -1290,11 +1279,14 @@ export function EngineDock({
                         </p>
                       </div>
                     )}
-                    {synthError && (
-                      <p role="alert" className="text-xs text-rose-400">
-                        {synthError}
-                      </p>
-                    )}
+                  </StatusRegion>
+                  <StatusRegion
+                    variant="alert"
+                    as="p"
+                    collapseWhenEmpty
+                    className="text-xs text-rose-400"
+                  >
+                    {synthError}
                   </StatusRegion>
                   <StatusRegion
                     variant="status"
@@ -2161,28 +2153,30 @@ export function EngineDock({
                 </div>
               </div>
 
-              {lastTrainResult && (
-                <div className="rounded-lg bg-slate-900/95 border border-emerald-500/40 px-3 py-2 text-xs flex flex-col gap-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-emerald-300 font-semibold">
-                      {lastTrainResult.summary}
-                    </span>
-                    <span className="font-mono-tabular text-slate-400">
-                      Skill {lastTrainResult.skillScore}/100 · Integrity{' '}
-                      {lastTrainResult.fairPlayScore}%
-                    </span>
-                  </div>
-                  {lastTrainResult.violationsCaught.length > 0 && (
-                    <div className="flex flex-wrap gap-2 text-[11px] text-amber-300/95">
-                      {lastTrainResult.violationsCaught.map((v) => (
-                        <span key={v.kind}>
-                          [BLOCKED {v.kind}]: {v.detail}
-                        </span>
-                      ))}
+              <StatusRegion variant="status" collapseWhenEmpty>
+                {lastTrainResult && (
+                  <div className="rounded-lg bg-slate-900/95 border border-emerald-500/40 px-3 py-2 text-xs flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-emerald-300 font-semibold">
+                        {lastTrainResult.summary}
+                      </span>
+                      <span className="font-mono-tabular text-slate-400">
+                        Skill {lastTrainResult.skillScore}/100 · Integrity{' '}
+                        {lastTrainResult.fairPlayScore}%
+                      </span>
                     </div>
-                  )}
-                </div>
-              )}
+                    {lastTrainResult.violationsCaught.length > 0 && (
+                      <div className="flex flex-wrap gap-2 text-[11px] text-amber-300/95">
+                        {lastTrainResult.violationsCaught.map((v) => (
+                          <span key={v.kind}>
+                            [BLOCKED {v.kind}]: {v.detail}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </StatusRegion>
           </TabPanel>
       </div>
       </Tabs>

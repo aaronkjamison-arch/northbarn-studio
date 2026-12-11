@@ -13,6 +13,7 @@ import * as THREE_WEBGPU from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { downloadViewportGlb } from '../engine/viewportGlbExporter';
+import { StatusRegion } from './ui/StatusRegion';
 import type {
   CompiledAssembly,
   CompiledSkeletonNode,
@@ -1821,18 +1822,20 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
           itemNoun="part"
           isDark={isDarkBackdrop}
         />
-        {contextLost && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#eceef2] text-slate-700 z-20">
-            <div className="max-w-sm text-center px-6 py-5 bg-white border border-slate-200 rounded-xl shadow-sm">
-              <p className="font-display text-base font-semibold text-slate-900">
-                WebGL Context Paused
-              </p>
-              <p className="mt-1 text-sm text-slate-600">
-                The 3D viewport is recovering its graphics context.
-              </p>
+        <StatusRegion variant="alert" collapseWhenEmpty>
+          {contextLost && (
+            <div className="absolute inset-0 flex items-center justify-center bg-[#eceef2] text-slate-700 z-20">
+              <div className="max-w-sm text-center px-6 py-5 bg-white border border-slate-200 rounded-xl shadow-sm">
+                <p className="font-display text-base font-semibold text-slate-900">
+                  WebGL Context Paused
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  The 3D viewport is recovering its graphics context.
+                </p>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </StatusRegion>
       </div>
     );
   }
