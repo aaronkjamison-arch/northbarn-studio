@@ -2,11 +2,11 @@ import {
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
-  parseStrictWireBoolean,
   parseWireBoolean,
   splitIndexedWireLines,
   splitWireLines,
   unescapeWireField,
+  validateWireBoolean,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
@@ -1513,6 +1513,8 @@ export function parseEcsWireStrict(
   let controlsHint = 'WASD Move · Space Primary Action · Shift Boost/Dash · P Pause';
 
   let world: EcsWorldConfig | null = null;
+  let seenHeaderLine: number | null = null;
+  let seenWLine: number | null = null;
   let seenW = false;
   let seenA = false;
   let lastALine = 0;
@@ -1527,6 +1529,16 @@ export function parseEcsWireStrict(
 
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
+      if (seenHeaderLine !== null) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'section',
+          message: `duplicate '#' header section (already defined on line ${seenHeaderLine}).`,
+        });
+        continue;
+      }
+      seenHeaderLine = lineNumber;
       const [rawName, rawGenre, rawPitch, rawControls] = line.slice(1).split('|');
       if (rawName?.trim()) name = unescapeWireField(rawName.trim()).slice(0, 44);
       if (rawGenre?.trim()) genre = unescapeWireField(rawGenre.trim()).slice(0, 34);
@@ -1536,6 +1548,16 @@ export function parseEcsWireStrict(
       }
     } else if (line.startsWith('W:')) {
       seenW = true;
+      if (seenWLine !== null) {
+        errors.push({
+          line: lineNumber,
+          section: 'W',
+          field: 'section',
+          message: `duplicate 'W:' section (already defined on line ${seenWLine}).`,
+        });
+        continue;
+      }
+      seenWLine = lineNumber;
       const f = line.slice(2).split('|');
       if (f.length < 8) {
         errors.push({
@@ -1709,17 +1731,9 @@ export function parseEcsWireStrict(
           ? pushNumberError(lineNumber, 'A', 'restitution', physParts[4], 0, 1.2)
           : null;
       const useGravity =
-        physParts.length === 6 ? parseStrictWireBoolean(physParts[5]) : null;
-      if (physParts.length === 6 && useGravity === null) {
-        errors.push({
-          line: lineNumber,
-          section: 'A',
-          field: 'useGravity',
-          received: (physParts[5] ?? '').trim(),
-          allowedValues: ['0', '1', 'true', 'false'],
-          message: `invalid boolean '${(physParts[5] ?? '').trim()}'. Allowed: 0, 1, true, false.`,
-        });
-      }
+        physParts.length === 6
+          ? validateWireBoolean(errors, lineNumber, 'A', 'useGravity', physParts[5])
+          : null;
 
       const ctrlParts = f[6].split(',');
       if (ctrlParts.length !== 3) {
@@ -1945,17 +1959,8 @@ export function parseEcsWireStrict(
       const spawnArchetypeId = unescapeWireField(f[6].trim()) || 'none';
       let enabled = true;
       if (f[7] !== undefined && f[7].trim().length > 0) {
-        const parsedEnabled = parseStrictWireBoolean(f[7]);
-        if (parsedEnabled === null) {
-          errors.push({
-            line: lineNumber,
-            section: 'G',
-            field: 'enabled',
-            received: f[7].trim(),
-            allowedValues: ['0', '1', 'true', 'false'],
-            message: `invalid boolean '${f[7].trim()}'. Allowed: 0, 1, true, false.`,
-          });
-        } else {
+        const parsedEnabled = validateWireBoolean(errors, lineNumber, 'G', 'enabled', f[7]);
+        if (parsedEnabled !== null) {
           enabled = parsedEnabled;
         }
       }

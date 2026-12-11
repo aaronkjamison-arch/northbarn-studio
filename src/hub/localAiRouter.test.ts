@@ -241,9 +241,9 @@ test('Wire structural validators fail closed on invalid payloads and pass valid 
   );
   const validSpg = [
     '#Barn Ice|Hockey|Fast 3v3 pond hockey',
-    'A:stadium_rink|ice|54|26|6|1.4|22|3.2|1.2|1.8|#0b1020|#38bdf8',
+    'A:stadium_rink|ice|54|26|6|1.4|4.3|3.2|1.2|1.8|#0b1020|#38bdf8',
     'W:9.8|0.18|7.5|0.12|0.82|0.76',
-    'C:skater|78|14|32|1.35|7.5|16|10|18',
+    'C:skater|1.2|14|32|1.35|7.5|16|10|18',
     'B:puck|0.28|0.32|0.4|0.2',
     'R:goals|3|1|180|5|0.7|0.6|balanced_122',
   ].join('\n');
@@ -286,9 +286,9 @@ test('Wire structural validators accept inline and trailing triple backticks bot
   ].join('\n');
   const spgRaw = [
     '#Barn Ice|Hockey|Fast ```3v3``` pond hockey ```',
-    'A:stadium_rink|ice|54|26|6|1.4|22|3.2|1.2|1.8|#0b1020|#38bdf8',
+    'A:stadium_rink|ice|54|26|6|1.4|4.3|3.2|1.2|1.8|#0b1020|#38bdf8',
     'W:9.8|0.18|7.5|0.12|0.82|0.76',
-    'C:skater|78|14|32|1.35|7.5|16|10|18',
+    'C:skater|1.2|14|32|1.35|7.5|16|10|18',
     'B:puck|0.28|0.32|0.4|0.2',
     'R:goals|3|1|180|5|0.7|0.6|balanced_122',
   ].join('\n');
@@ -501,5 +501,94 @@ test('assertValidSmgWireOutput and assertValidSwgWireOutput enforce strict enum,
   assert.throws(
     () => assertValidSwgWireOutput(baseSwg.join('\n').replace('#0b132b', 'not-hex')),
     is422
+  );
+});
+
+test('all four assertValid*WireOutput validators reject trailing W:NaN duplicates, invalid enums, non-hex colors, out-of-range numbers, and garbage lines with structured LocalAiError.errors', () => {
+  const isStructured422 = (err: unknown): boolean =>
+    err instanceof LocalAiError &&
+    err.statusCode === 422 &&
+    Array.isArray(err.errors) &&
+    err.errors.length > 0;
+
+  const validSmg = [
+    '#Lantern|Prop|0.2,-0.1|Iron lantern',
+    'P:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H',
+  ].join('\n');
+  const validSwg = [
+    '#Starlight Basin|Alpine Fantasy|-0.2,0.5|Alpine basin',
+    'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+    'A:22.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+    'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+    'L:arch_1|Mirror Arch|MA|0,-16,1.3,0',
+  ].join('\n');
+  const validSpg = [
+    '#Barn Ice|Hockey|Fast 3v3 pond hockey',
+    'A:stadium_rink|ice|54|26|6|1.4|4.3|3.2|1.2|1.8|#0b1020|#38bdf8',
+    'W:9.8|0.18|7.5|0.12|0.82|0.76',
+    'C:skater|1.2|14|32|1.35|7.5|16|10|18',
+    'B:puck|0.28|0.32|0.4|0.2',
+    'R:goals|3|1|180|5|0.7|0.6|balanced_122',
+  ].join('\n');
+  const validEcs = [
+    '#Star Skirmish|Space 6DoF|Dogfight through asteroid belt|WASD + Space',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe',
+    'S:s_hero|hero|origin|1|0|0|0',
+    'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
+  ].join('\n');
+
+  // Trailing corrupted W:NaN|... line must fail closed across all four Wire formats
+  const trailingBadW = 'W:NaN|NaN|NaN|NaN|NaN|NaN';
+  assert.throws(() => assertValidSmgWireOutput(`${validSmg}\n${trailingBadW}`), isStructured422);
+  assert.throws(() => assertValidSwgWireOutput(`${validSwg}\n${trailingBadW}`), isStructured422);
+  assert.throws(() => assertValidSpgWireOutput(`${validSpg}\n${trailingBadW}`), isStructured422);
+  assert.throws(() => assertValidEcsWireOutput(`${validEcs}\n${trailingBadW}`), isStructured422);
+
+  // SPG: invalid enum, non-hex color, out-of-range number, garbage line, and duplicate singleton fail closed
+  assert.throws(
+    () => assertValidSpgWireOutput(validSpg.replace('stadium_rink', 'hex_dome')),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidSpgWireOutput(validSpg.replace('#0b1020', 'blue')),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidSpgWireOutput(validSpg.replace('|54|', '|999|')),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidSpgWireOutput(`${validSpg}\nGARBAGE_LINE`),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidSpgWireOutput(`${validSpg}\nW:9.8|0.18|7.5|0.12|0.82|0.76`),
+    isStructured422
+  );
+
+  // ECS: invalid enum, non-hex color, out-of-range number, garbage line, and duplicate W: fail closed
+  assert.throws(
+    () => assertValidEcsWireOutput(validEcs.replace('void_space', 'unknown_space')),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidEcsWireOutput(validEcs.replace('#0b1020', '#123')),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidEcsWireOutput(validEcs.replace('|100|', '|9999|')),
+    isStructured422
+  );
+  assert.throws(
+    () => assertValidEcsWireOutput(`${validEcs}\nGARBAGE_LINE`),
+    isStructured422
+  );
+  assert.throws(
+    () =>
+      assertValidEcsWireOutput(
+        `${validEcs}\nW:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8`
+      ),
+    isStructured422
   );
 });

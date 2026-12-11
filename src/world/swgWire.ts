@@ -98,7 +98,11 @@ function fmt(n: number, d = 2): string {
  * into ultra-compact SWG-Wire (~160-240 tokens instead of 250,000+ tokens of scene geometry).
  */
 export function encodeSwgWire(world: WorldGenome): string {
-  const w = sanitizeWorldGenome(world, world.name || 'Synthesized World');
+  const fallbackName =
+    world && typeof world.name === 'string' && world.name
+      ? world.name
+      : 'Synthesized World';
+  const w = sanitizeWorldGenome(world, fallbackName);
   const t = w.terrain;
   const a = w.atmosphere;
   const b = w.biome;
@@ -273,9 +277,26 @@ export function parseSwgWireStrict(
   const landmarks: WorldLandmark[] = [];
   const actors: WorldActorSpec[] = [];
   const seenSections = new Set<string>();
+  const seenSingletons = new Map<string, number>();
+
+  const claimSingleton = (prefix: '#' | 'T:' | 'A:' | 'B:', section: string, lineNumber: number): boolean => {
+    const firstLine = seenSingletons.get(prefix);
+    if (firstLine !== undefined) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'section',
+        message: `duplicate '${prefix}' section (already defined on line ${firstLine}).`,
+      });
+      return false;
+    }
+    seenSingletons.set(prefix, lineNumber);
+    return true;
+  };
 
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
+      if (!claimSingleton('#', '#', lineNumber)) continue;
       const segs = line.slice(1).split('|');
       if (segs[0]?.trim()) name = unescapeWireField(segs[0].trim()).slice(0, 42);
       if (segs[1]?.trim()) genre = unescapeWireField(segs[1].trim()) as WorldGenre;
@@ -300,6 +321,7 @@ export function parseSwgWireStrict(
       if (segs[3]?.trim()) description = unescapeWireField(segs[3].trim()).slice(0, 180);
     } else if (line.startsWith('T:')) {
       seenSections.add('T:');
+      if (!claimSingleton('T:', 'T', lineNumber)) continue;
       const vals = line.slice(2).split(',');
       if (vals.length < 10) {
         errors.push({
@@ -358,6 +380,7 @@ export function parseSwgWireStrict(
       }
     } else if (line.startsWith('A:')) {
       seenSections.add('A:');
+      if (!claimSingleton('A:', 'A', lineNumber)) continue;
       const vals = line.slice(2).split(',').map((s) => s.trim());
       if (vals.length < 10) {
         errors.push({
@@ -415,6 +438,7 @@ export function parseSwgWireStrict(
       }
     } else if (line.startsWith('B:')) {
       seenSections.add('B:');
+      if (!claimSingleton('B:', 'B', lineNumber)) continue;
       const vals = line.slice(2).split(',').map((s) => s.trim());
       if (vals.length < 11) {
         errors.push({

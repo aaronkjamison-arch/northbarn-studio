@@ -2,11 +2,11 @@ import {
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
-  parseStrictWireBoolean,
   parseWireBoolean,
   splitIndexedWireLines,
   splitWireLines,
   unescapeWireField,
+  validateWireBoolean,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
@@ -1092,15 +1092,37 @@ export function parseSpgWireStrict(
   let awayTeam: TeamPalette | null = null;
   const props: ArenaPropSpec[] = [];
   const seenSections = new Set<string>();
+  const seenSingletons = new Map<string, number>();
+
+  const claimSingleton = (
+    prefix: '#' | 'A:' | 'W:' | 'C:' | 'B:' | 'R:' | 'H:' | 'V:',
+    section: string,
+    lineNumber: number
+  ): boolean => {
+    const firstLine = seenSingletons.get(prefix);
+    if (firstLine !== undefined) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'section',
+        message: `duplicate '${prefix}' section (already defined on line ${firstLine}).`,
+      });
+      return false;
+    }
+    seenSingletons.set(prefix, lineNumber);
+    return true;
+  };
 
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
+      if (!claimSingleton('#', '#', lineNumber)) continue;
       const [rawName, rawGenre, rawPitch] = line.slice(1).split('|');
       if (rawName?.trim()) name = unescapeWireField(rawName.trim()).slice(0, 44);
       if (rawGenre?.trim()) genre = unescapeWireField(rawGenre.trim()).slice(0, 32);
       if (rawPitch?.trim()) pitch = unescapeWireField(rawPitch.trim()).slice(0, 220);
     } else if (line.startsWith('A:')) {
       seenSections.add('A:');
+      if (!claimSingleton('A:', 'A', lineNumber)) continue;
       const f = line.slice(2).split('|');
       if (f.length < 10) {
         errors.push({
@@ -1166,6 +1188,7 @@ export function parseSpgWireStrict(
       }
     } else if (line.startsWith('W:')) {
       seenSections.add('W:');
+      if (!claimSingleton('W:', 'W', lineNumber)) continue;
       const f = line.slice(2).split('|');
       if (f.length < 6) {
         errors.push({
@@ -1208,6 +1231,7 @@ export function parseSpgWireStrict(
       }
     } else if (line.startsWith('C:')) {
       seenSections.add('C:');
+      if (!claimSingleton('C:', 'C', lineNumber)) continue;
       const f = line.slice(2).split('|');
       if (f.length < 9) {
         errors.push({
@@ -1252,6 +1276,7 @@ export function parseSpgWireStrict(
       }
     } else if (line.startsWith('B:')) {
       seenSections.add('B:');
+      if (!claimSingleton('B:', 'B', lineNumber)) continue;
       const f = line.slice(2).split('|');
       if (f.length < 5) {
         errors.push({
@@ -1278,6 +1303,7 @@ export function parseSpgWireStrict(
       }
     } else if (line.startsWith('R:')) {
       seenSections.add('R:');
+      if (!claimSingleton('R:', 'R', lineNumber)) continue;
       const f = line.slice(2).split('|');
       if (f.length < 8) {
         errors.push({
@@ -1290,17 +1316,7 @@ export function parseSpgWireStrict(
       }
       const mode = pushEnumError(lineNumber, 'R', 'mode', f[0], VALID_GAME_RULE_MODES);
       const teamSize = pushNumberError(lineNumber, 'R', 'teamSize', f[1], 1, 3);
-      const includeKeepers = parseStrictWireBoolean(f[2]);
-      if (includeKeepers === null) {
-        errors.push({
-          line: lineNumber,
-          section: 'R',
-          field: 'includeKeepers',
-          received: (f[2] ?? '').trim(),
-          allowedValues: ['0', '1', 'true', 'false'],
-          message: `invalid boolean '${(f[2] ?? '').trim()}'. Allowed: 0, 1, true, false.`,
-        });
-      }
+      const includeKeepers = validateWireBoolean(errors, lineNumber, 'R', 'includeKeepers', f[2]);
       const matchSeconds = pushNumberError(lineNumber, 'R', 'matchSeconds', f[3], 45, 240);
       const scoreTarget = pushNumberError(lineNumber, 'R', 'scoreTarget', f[4], 0, 20);
       const aiSkill = pushNumberError(lineNumber, 'R', 'aiSkill', f[5], 0.3, 1.0);
@@ -1328,7 +1344,8 @@ export function parseSpgWireStrict(
         };
       }
     } else if (line.startsWith('H:') || line.startsWith('V:')) {
-      const section = line[0];
+      const section = line[0] as 'H' | 'V';
+      if (!claimSingleton(section === 'H' ? 'H:' : 'V:', section, lineNumber)) continue;
       const f = line.slice(2).split('|');
       if (f.length < 5) {
         errors.push({
