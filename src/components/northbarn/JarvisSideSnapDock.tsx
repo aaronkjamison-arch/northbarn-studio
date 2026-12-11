@@ -746,7 +746,7 @@ export function JarvisSideSnapDock({
                                 };
                                 onApplyProposal?.(msg.id);
                               }}
-                              className="min-h-[30px] px-3 rounded-md bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-[11px] font-extrabold disabled:opacity-60"
+                              className="min-h-[30px] px-3 rounded-md bg-[var(--color-accent-container)] hover:brightness-105 text-[var(--color-accent-amber-on-fill)] text-[11px] font-extrabold disabled:opacity-60"
                             >
                               {isSaving
                                 ? 'Saving…'
@@ -908,7 +908,7 @@ export function JarvisSideSnapDock({
                     setNewRuleTitle('');
                     setNewRuleText('');
                   }}
-                  className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] text-[#09090B] text-xs font-bold hover:brightness-105 studio-focus-ring"
+                  className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] text-xs font-bold hover:brightness-105 studio-focus-ring"
                 >
                   Save Rule to Persistent Memory
                 </button>
@@ -1051,7 +1051,7 @@ export function JarvisSideSnapDock({
                 ) : (
                   <button
                     type="submit"
-                    className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                    className="min-h-[44px] min-w-[44px] px-4 rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] hover:brightness-105 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                   >
                     Send →
                   </button>
@@ -1198,7 +1198,7 @@ export function JarvisSideSnapDock({
                       </span>
                       <CompactPillButton
                         onClick={() => onImportDriveFileToVault(df)}
-                        className="rounded bg-[var(--color-accent-container)] text-[#09090B] text-[10px] font-bold shrink-0"
+                        className="rounded bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] text-[10px] font-bold shrink-0"
                       >
                         + Vault
                       </CompactPillButton>
@@ -1441,7 +1441,7 @@ export function JarvisSideSnapDock({
                       }
                       className={`min-h-[26px] px-1.5 rounded text-[10px] font-extrabold border ${
                         isSolo
-                          ? 'bg-[var(--color-accent-container)] border-[var(--color-accent-container)] text-[#09090B]'
+                          ? 'bg-[var(--color-accent-container)] border-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)]'
                           : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)]'
                       }`}
                     >
@@ -1510,7 +1510,7 @@ export function JarvisSideSnapDock({
               <button
                 type="button"
                 onClick={() => onOpen3DSculptorWithAngle(selectedRigAngle)}
-                className="w-full min-h-[40px] rounded-lg bg-[var(--color-accent-container)] text-[#09090B] hover:brightness-105 text-xs font-bold"
+                className="w-full min-h-[40px] rounded-lg bg-[var(--color-accent-container)] text-[var(--color-accent-amber-on-fill)] hover:brightness-105 text-xs font-bold"
               >
                 Open 3D Sculptor ({selectedRigAngle} View) →
               </button>

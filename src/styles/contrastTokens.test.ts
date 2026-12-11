@@ -692,27 +692,21 @@ test('src/App.tsx binds data-theme from isDarkTheme on root workspace containers
   );
 });
 
-test('migrated components forbid hardcoded amber-container dark text and low-contrast filled buttons', () => {
-  const amberOnFillFiles = [
-    'src/components/northbarn/AgentManualModal.tsx',
-    'src/components/northbarn/NorthBarnTopBar.tsx',
-    'src/components/northbarn/ContinuityVaultInspectorModal.tsx',
-    'src/components/northbarn/SqliteSyncInspectorDrawer.tsx',
-  ];
-
-  for (const relPath of amberOnFillFiles) {
-    const source = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
-    assert.doesNotMatch(
-      source,
-      /bg-\[var\(--color-accent-container\)\][^\n]*text-\[#09090b\]|text-\[#09090b\][^\n]*bg-\[var\(--color-accent-container\)\]/i,
-      `${relPath} must use text-[var(--color-accent-amber-on-fill)] instead of text-[#09090B] on bg-[var(--color-accent-container)]`
-    );
-  }
-
+test('all non-test TSX files forbid hardcoded amber-container dark text and low-contrast filled buttons', () => {
   const allTsxFiles = walkSourceFiles(SRC_DIR).filter(
     (file) => file.endsWith('.tsx') && !file.endsWith('.test.tsx')
   );
   const lowContrastFillPatterns: Array<{ pattern: RegExp; label: string }> = [
+    {
+      pattern:
+        /bg-\[var\(--color-accent-container\)\][^\n]*text-\[#09090b\]|text-\[#09090b\][^\n]*bg-\[var\(--color-accent-container\)\]/i,
+      label:
+        'bg-[var(--color-accent-container)] text-[#09090B] (use text-[var(--color-accent-amber-on-fill)])',
+    },
+    {
+      pattern: /\bbg-blue-600\b[^\n]*\btext-blue-100\b|\btext-blue-100\b[^\n]*\bbg-blue-600\b/,
+      label: 'bg-blue-600 with text-blue-100 (use bg-blue-700 with text-white or text-blue-50)',
+    },
     {
       pattern: /\bbg-emerald-600\b[^\n]*\btext-white\b|\btext-white\b[^\n]*\bbg-emerald-600\b/,
       label: 'bg-emerald-600 text-white (use bg-emerald-700 text-white)',
@@ -727,6 +721,8 @@ test('migrated components forbid hardcoded amber-container dark text and low-con
     },
   ];
 
+  const buttonWithBlue600Re = /<button\b[\s\S]*?<\/button>/g;
+
   for (const file of allTsxFiles) {
     const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
     const source = fs.readFileSync(file, 'utf8');
@@ -737,5 +733,110 @@ test('migrated components forbid hardcoded amber-container dark text and low-con
         `${rel} contains forbidden low-contrast button pairing: ${label}`
       );
     }
+
+    for (const match of source.matchAll(buttonWithBlue600Re)) {
+      const buttonBlock = match[0];
+      if (/\bbg-blue-600\b/.test(buttonBlock)) {
+        assert.doesNotMatch(
+          buttonBlock,
+          /\btext-blue-100\b/,
+          `${rel} pairs bg-blue-600 button with low-contrast text-blue-100 sublabel (use bg-blue-700 with text-white or text-blue-50)`
+        );
+      }
+    }
+  }
+});
+
+test('export modals, Stage 4 checklist, muted stem canvas labels, and ECS accents enforce WCAG 2.2 AA contrast', async () => {
+  const exportModalSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'ExportModal.tsx'),
+    'utf8'
+  );
+  assert.match(
+    exportModalSource,
+    /bg-blue-700 text-white hover:bg-blue-800/,
+    'ExportModal Animated Rigged GLB button must use bg-blue-700'
+  );
+  assert.doesNotMatch(
+    exportModalSource,
+    /\btext-blue-100\b/,
+    'ExportModal must not use low-contrast text-blue-100'
+  );
+  const exportModalControlBorders =
+    exportModalSource.match(/\bborder-border-control\b/g) ?? [];
+  assert.ok(
+    exportModalControlBorders.length >= 3,
+    `ExportModal secondary export buttons must use border-border-control, found ${exportModalControlBorders.length}`
+  );
+
+  const worldExportModalSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'WorldExportModal.tsx'),
+    'utf8'
+  );
+  assert.match(
+    worldExportModalSource,
+    /bg-blue-700 text-white hover:bg-blue-800/,
+    'WorldExportModal WebM record button must use bg-blue-700'
+  );
+  assert.doesNotMatch(
+    worldExportModalSource,
+    /\btext-blue-100\b/,
+    'WorldExportModal must not use low-contrast text-blue-100'
+  );
+  const worldControlBorders =
+    worldExportModalSource.match(/\bborder-border-control\b/g) ?? [];
+  assert.ok(
+    worldControlBorders.length >= 4,
+    `WorldExportModal interactive export controls must use border-border-control, found ${worldControlBorders.length}`
+  );
+
+  const appWebSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'northbarn', 'AppWebStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appWebSource,
+    /border border-border-control bg-\[var\(--color-surface-lowest\)\]/,
+    'AppWebStudioWorkspace unchecked Stage 4 checklist box must use border-border-control'
+  );
+
+  const filmSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'northbarn', 'FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    filmSource,
+    /#52525B/i,
+    'FilmStudioWorkspace must not draw muted stem canvas labels with low-contrast #52525B'
+  );
+  const mutedLabelRatio = contrastRatio('#8E8E93', '#09090B');
+  assert.ok(
+    mutedLabelRatio >= 4.5,
+    `Muted stem canvas label #8E8E93 on #09090B must meet >= 4.5:1, got ${mutedLabelRatio.toFixed(2)}:1`
+  );
+
+  const ecsWireSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'ecs-engine', 'ecsWire.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    ecsWireSource,
+    /accentColor:\s*'#64748b'/i,
+    'ecsWire.ts must not ship low-contrast #64748b accentColor presets'
+  );
+
+  const { ensureAccessibleEcsAccent } = await import('../components/EcsGraphViewport');
+  for (const rawHex of ['#64748b', '#a855f7', '#1e293b', '#000000', '#38bdf8', 'invalid']) {
+    const safeHex = ensureAccessibleEcsAccent(rawHex);
+    const onOverlay = contrastRatio(safeHex, '#0a0f1c');
+    const onSlate950 = contrastRatio(safeHex, '#020617');
+    assert.ok(
+      onOverlay >= 4.5,
+      `ensureAccessibleEcsAccent(${rawHex}) -> ${safeHex} must meet >= 4.5:1 on #0a0f1c, got ${onOverlay.toFixed(2)}:1`
+    );
+    assert.ok(
+      onSlate950 >= 4.5,
+      `ensureAccessibleEcsAccent(${rawHex}) -> ${safeHex} must meet >= 4.5:1 against text-slate-950 (#020617), got ${onSlate950.toFixed(2)}:1`
+    );
   }
 });

@@ -47,6 +47,76 @@ export interface EcsGraphViewportHandle {
   exportGLB: (filename: string) => Promise<void>;
 }
 
+const ECS_OVERLAY_DARK_SURFACE_LUMINANCE = 0.009;
+const ECS_ACCENT_MIN_CONTRAST = 4.5;
+
+function srgbChannelLuminance(byte: number): number {
+  const c = byte / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function rgbRelativeLuminance(r: number, g: number, b: number): number {
+  return (
+    0.2126 * srgbChannelLuminance(r) +
+    0.7152 * srgbChannelLuminance(g) +
+    0.0722 * srgbChannelLuminance(b)
+  );
+}
+
+/**
+ * Ensures dynamic ECS accent colors achieve >= 4.5:1 WCAG 2.2 AA contrast
+ * both as text on dark HUD overlays (#0a0f1c / #0f172a) and as button fills
+ * behind `text-slate-950` (#020617).
+ */
+export function ensureAccessibleEcsAccent(
+  hex: string,
+  fallback = '#38bdf8'
+): string {
+  const trimmed = hex.trim().replace(/^#/, '');
+  const expanded =
+    trimmed.length === 3 && /^[0-9a-fA-F]{3}$/.test(trimmed)
+      ? trimmed
+          .split('')
+          .map((ch) => ch + ch)
+          .join('')
+      : trimmed;
+  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
+    return fallback;
+  }
+
+  const r = parseInt(expanded.slice(0, 2), 16);
+  const g = parseInt(expanded.slice(2, 4), 16);
+  const b = parseInt(expanded.slice(4, 6), 16);
+
+  const contrastAt = (mix: number): number => {
+    const mr = Math.round(r + (255 - r) * mix);
+    const mg = Math.round(g + (255 - g) * mix);
+    const mb = Math.round(b + (255 - b) * mix);
+    const lum = rgbRelativeLuminance(mr, mg, mb);
+    return (lum + 0.05) / (ECS_OVERLAY_DARK_SURFACE_LUMINANCE + 0.05);
+  };
+
+  if (contrastAt(0) >= ECS_ACCENT_MIN_CONTRAST) {
+    return `#${expanded.toLowerCase()}`;
+  }
+
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 10; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (contrastAt(mid) >= ECS_ACCENT_MIN_CONTRAST) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+
+  const mr = Math.round(r + (255 - r) * hi);
+  const mg = Math.round(g + (255 - g) * hi);
+  const mb = Math.round(b + (255 - b) * hi);
+  return `#${mr.toString(16).padStart(2, '0')}${mg.toString(16).padStart(2, '0')}${mb.toString(16).padStart(2, '0')}`;
+}
+
 interface EcsGraphViewportProps {
   genome: EcsGameGenome;
   cameraRigOverride?: EcsCameraRig | null;
@@ -1197,6 +1267,9 @@ export const EcsGraphViewport = forwardRef<
 
   const mins = Math.floor(hud.timeRemaining / 60);
   const secs = String(hud.timeRemaining % 60).padStart(2, '0');
+  const accessibleAccentColor = ensureAccessibleEcsAccent(
+    genome.world.accentColor
+  );
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none">
@@ -1230,7 +1303,7 @@ export const EcsGraphViewport = forwardRef<
               cy="24"
               r="14"
               fill="none"
-              stroke={genome.world.accentColor}
+              stroke={accessibleAccentColor}
               strokeWidth="1.4"
               strokeDasharray="6 5"
             />
@@ -1260,12 +1333,12 @@ export const EcsGraphViewport = forwardRef<
             <div className="flex items-center gap-3.5">
               <GenreEmblemSvg
                 spaceType={genome.world.spaceType}
-                accentColor={genome.world.accentColor}
+                accentColor={accessibleAccentColor}
               />
               <div>
                 <div
                   className="text-xs font-medium tracking-wide"
-                  style={{ color: genome.world.accentColor }}
+                  style={{ color: accessibleAccentColor }}
                 >
                   {genome.genre} · {genome.archetypes.length} Archetypes ·{' '}
                   {genome.rules.filter((r) => r.enabled).length} Rules
@@ -1286,7 +1359,7 @@ export const EcsGraphViewport = forwardRef<
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
                 className="min-h-[44px] min-w-[44px] px-5 py-2.5 rounded-lg text-sm font-bold text-slate-950 cursor-pointer transition-transform active:scale-98 motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:scale-100"
-                style={{ backgroundColor: genome.world.accentColor }}
+                style={{ backgroundColor: accessibleAccentColor }}
               >
                 Start Game
               </button>
@@ -1382,7 +1455,7 @@ export const EcsGraphViewport = forwardRef<
                   className="h-full"
                   style={{
                     width: `${hud.energy}%`,
-                    backgroundColor: genome.world.accentColor,
+                    backgroundColor: accessibleAccentColor,
                   }}
                 />
               </div>
@@ -1415,7 +1488,7 @@ export const EcsGraphViewport = forwardRef<
               </span>
               <span
                 className="text-xs font-semibold mt-0.5 whitespace-nowrap"
-                style={{ color: genome.world.accentColor }}
+                style={{ color: accessibleAccentColor }}
               >
                 {objectiveText}
               </span>
@@ -1540,7 +1613,7 @@ export const EcsGraphViewport = forwardRef<
             type="button"
             onClick={togglePause}
             className="flex-1 min-h-[44px] min-w-[44px] py-2 px-4 rounded-lg text-xs font-bold text-slate-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-            style={{ backgroundColor: genome.world.accentColor }}
+            style={{ backgroundColor: accessibleAccentColor }}
           >
             Resume
           </button>
@@ -1630,7 +1703,7 @@ export const EcsGraphViewport = forwardRef<
                 data-start="true"
                 onClick={() => startOrRestartGame('playing')}
                 className="flex-1 min-h-[44px] min-w-[44px] py-2.5 px-4 rounded-lg text-sm font-bold text-slate-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-                style={{ backgroundColor: genome.world.accentColor }}
+                style={{ backgroundColor: accessibleAccentColor }}
               >
                 {hud.endSummary.outcome === 'victory'
                   ? 'Play Again'

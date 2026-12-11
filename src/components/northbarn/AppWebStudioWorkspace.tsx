@@ -1470,7 +1470,7 @@ export function AppWebStudioWorkspace({
                               className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-bold ${
                                 item.done
                                   ? 'bg-[#F59E0B] text-[#09090B]'
-                                  : 'border border-[var(--border-hairline)] bg-[var(--color-surface-lowest)]'
+                                  : 'border border-border-control bg-[var(--color-surface-lowest)]'
                               }`}
                             >
                               {item.done ? '✓' : ''}
