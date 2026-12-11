@@ -118,6 +118,159 @@ function isWhereStarlightFallsProject(projectId: string): boolean {
   );
 }
 
+function isAudioTrackDescriptor(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.fileName === 'string' &&
+    obj.fileName.trim().length > 0 &&
+    typeof obj.sizeBytes === 'number' &&
+    Number.isFinite(obj.sizeBytes) &&
+    obj.sizeBytes >= 0 &&
+    typeof obj.mimeType === 'string' &&
+    typeof obj.url === 'string' &&
+    obj.url.trim().length > 0
+  );
+}
+
+export function isProjectAudioManifest(
+  value: unknown
+): value is ProjectAudioManifest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  if (
+    typeof obj.projectId !== 'string' ||
+    obj.projectId.trim().length === 0 ||
+    typeof obj.hasPlayableAudio !== 'boolean' ||
+    typeof obj.hasAllFourStems !== 'boolean'
+  ) {
+    return false;
+  }
+  if (obj.masterTrack !== null && !isAudioTrackDescriptor(obj.masterTrack)) {
+    return false;
+  }
+  if (!obj.stems || typeof obj.stems !== 'object' || Array.isArray(obj.stems)) {
+    return false;
+  }
+  const stems = obj.stems as Record<string, unknown>;
+  for (const lane of ['drums', 'bass', 'melodics', 'vocals'] as const) {
+    if (stems[lane] !== null && !isAudioTrackDescriptor(stems[lane])) {
+      return false;
+    }
+  }
+  if (
+    obj.stemScore !== null &&
+    (typeof obj.stemScore !== 'object' || Array.isArray(obj.stemScore))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export async function parseProjectAudioManifestResponse(
+  response: Pick<Response, 'ok' | 'status' | 'json'>
+): Promise<ProjectAudioManifest> {
+  let data: unknown;
+  let jsonParseFailed = false;
+  try {
+    data = await response.json();
+  } catch {
+    jsonParseFailed = true;
+  }
+
+  if (!response.ok) {
+    const errMsg =
+      !jsonParseFailed &&
+      data &&
+      typeof data === 'object' &&
+      !Array.isArray(data) &&
+      typeof (data as { error?: unknown }).error === 'string' &&
+      (data as { error: string }).error.trim()
+        ? (data as { error: string }).error.trim()
+        : `Media manifest lookup failed (HTTP ${response.status}).`;
+    throw new Error(errMsg);
+  }
+
+  if (jsonParseFailed) {
+    throw new Error(
+      `Media manifest response contained invalid JSON (HTTP ${response.status}).`
+    );
+  }
+
+  if (!isProjectAudioManifest(data)) {
+    throw new Error(
+      `Media manifest response had an invalid payload shape (HTTP ${response.status}).`
+    );
+  }
+
+  return data;
+}
+
+export async function dispatchRunpodShotPackWithBackup(options: {
+  beatNumber: number;
+  fileName: string;
+  shotPack: unknown;
+  fetchImpl?: typeof fetch;
+  downloadBackup: (fileName: string, data: unknown) => void;
+  onQueued?: (jobId: string) => void;
+  onNoticeErrorChange?: (isError: boolean) => void;
+}): Promise<string> {
+  const {
+    beatNumber,
+    fileName,
+    shotPack,
+    fetchImpl = fetch,
+    downloadBackup,
+    onQueued,
+    onNoticeErrorChange,
+  } = options;
+
+  let res: Response;
+  let data: unknown = null;
+  try {
+    res = await fetchImpl('/api/runpod/dispatch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shotPack }),
+    });
+    data = await res.json().catch(() => null);
+  } catch (err) {
+    downloadBackup(fileName, shotPack);
+    onNoticeErrorChange?.(true);
+    const errMsg =
+      err instanceof Error && err.message ? err.message : 'network error';
+    throw new Error(
+      `RunPod dispatch error (${errMsg}) — exported ${fileName} locally as backup.`
+    );
+  }
+
+  downloadBackup(fileName, shotPack);
+
+  const parsed = parseRunpodDispatchResponse(res.ok, res.status, data);
+  if (parsed.outcome === 'queued') {
+    onNoticeErrorChange?.(false);
+    onQueued?.(parsed.jobId);
+    return `Beat ${beatNumber} dispatched to RunPod Serverless (Job ${parsed.jobId}) + Shot Pack JSON downloaded.`;
+  }
+
+  if (parsed.outcome === 'error') {
+    onNoticeErrorChange?.(true);
+    throw new Error(
+      `RunPod dispatch failed: ${parsed.error} Local Shot Pack ${fileName} was downloaded as backup.`
+    );
+  }
+
+  onNoticeErrorChange?.(false);
+  return (
+    parsed.message ||
+    `Exported ${fileName} locally (northbarn.shotpack.v3) — not queued on RunPod Serverless.`
+  );
+}
+
 function slugifyFilmFilename(raw: string): string {
   const cleaned = raw
     .toLowerCase()
@@ -1147,18 +1300,7 @@ export function FilmStudioWorkspace({
     setPlayheadSec(room.playheadSec);
 
     fetch(`/api/media/${encodeURIComponent(room.activeProjectId)}/manifest`)
-      .then(async (r) => {
-        const data = (await r.json().catch(() => ({}))) as
-          | ProjectAudioManifest
-          | { error?: string };
-        if (!r.ok) {
-          throw new Error(
-            ('error' in data && data.error) ||
-              `Media manifest lookup failed (HTTP ${r.status}).`
-          );
-        }
-        return data as ProjectAudioManifest;
-      })
+      .then((r) => parseProjectAudioManifestResponse(r))
       .then(async (manifest) => {
         if (cancelled) return;
         setAudioManifest(manifest);
@@ -1184,12 +1326,13 @@ export function FilmStudioWorkspace({
       })
       .catch((err) => {
         if (!cancelled) {
-          setAudioManifest(null);
-          setAudioErrorBanner(
+          const message =
             err instanceof Error
               ? err.message
-              : 'Failed to load audio manifest for this project.'
-          );
+              : 'Failed to load audio manifest for this project.';
+          setAudioManifest(null);
+          setAudioErrorBanner(message);
+          player.setError(room.activeProjectId, message);
         }
       });
 
@@ -1483,43 +1626,19 @@ export function FilmStudioWorkspace({
     ).padStart(2, '0')}-shotpack.json`;
 
     // Dispatch to /api/runpod/dispatch if configured, and download portable JSON Shot Pack
-    try {
-      const res = await fetch('/api/runpod/dispatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shotPack }),
-      });
-      const data = await res.json().catch(() => null);
-
-      downloadJsonFile(fileName, shotPack);
-
-      const parsed = parseRunpodDispatchResponse(res.ok, res.status, data);
-      if (parsed.outcome === 'queued') {
-        setStage5NoticeIsError(false);
+    return dispatchRunpodShotPackWithBackup({
+      beatNumber: scene.beatNumber,
+      fileName,
+      shotPack,
+      downloadBackup: downloadJsonFile,
+      onQueued: (jobId) => {
         onUpdateFilmScene(scene.beatNumber, {
           criticStatus: 'queued_runpod',
-          runpodJobId: parsed.jobId,
+          runpodJobId: jobId,
         });
-        return `Beat ${scene.beatNumber} dispatched to RunPod Serverless (Job ${parsed.jobId}) + Shot Pack JSON downloaded.`;
-      }
-
-      if (parsed.outcome === 'error') {
-        setStage5NoticeIsError(true);
-        return `RunPod dispatch failed: ${parsed.error} Local Shot Pack ${fileName} was downloaded as backup.`;
-      }
-
-      setStage5NoticeIsError(false);
-      return (
-        parsed.message ||
-        `Exported ${fileName} locally (northbarn.shotpack.v3) — not queued on RunPod Serverless.`
-      );
-    } catch (err) {
-      downloadJsonFile(fileName, shotPack);
-      setStage5NoticeIsError(true);
-      const errMsg =
-        err instanceof Error && err.message ? err.message : 'network error';
-      return `RunPod dispatch error (${errMsg}) — exported ${fileName} locally as backup.`;
-    }
+      },
+      onNoticeErrorChange: setStage5NoticeIsError,
+    });
   };
 
   const handleExportAllShotPacksBundle = async (
