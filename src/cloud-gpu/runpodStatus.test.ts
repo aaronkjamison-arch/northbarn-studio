@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  RUNPOD_KEY_ENV_NAMES,
   RUNPOD_NOT_CONFIGURED_REASON,
   buildRunpodStatusReport,
   queryRunpodMyselfGraphql,
   resolveRunpodApiKey,
+  resolveRunpodApiKeyAsync,
   scrubRunpodSecret,
+  type AsyncRunpodKeyLookupDeps,
   type FetchLike,
   type RunpodKeyLookupDeps,
   type RunpodMyselfSnapshot,
@@ -85,6 +90,173 @@ test('resolveRunpodApiKey order: env beats /proc beats CLI config file', () => {
     ),
     'from-cli'
   );
+});
+
+function asyncLookupDeps(
+  overrides: Partial<AsyncRunpodKeyLookupDeps> & {
+    files?: Record<string, string>;
+    errors?: Record<string, NodeJS.ErrnoException>;
+  } = {}
+): AsyncRunpodKeyLookupDeps {
+  const files = overrides.files ?? {};
+  const errors = overrides.errors ?? {};
+  return {
+    env: {},
+    ppid: undefined,
+    homeDir: '/scratch-home',
+    joinPath: (...parts) => path.posix.join(...parts),
+    readTextFile: async (p) => {
+      if (p in errors) throw errors[p];
+      if (!(p in files)) {
+        const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException;
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return files[p];
+    },
+    ...overrides,
+  };
+}
+
+test('resolveRunpodApiKeyAsync returns null when no env var, /proc fails with ENOENT/EACCES, and config.toml is missing', async () => {
+  const eacces = new Error('EACCES: permission denied') as NodeJS.ErrnoException;
+  eacces.code = 'EACCES';
+  const result = await resolveRunpodApiKeyAsync(
+    asyncLookupDeps({
+      ppid: 42,
+      errors: { '/proc/42/environ': eacces },
+    })
+  );
+  assert.equal(result, null);
+});
+
+test('resolveRunpodApiKeyAsync ignores blank env values and accepts names case-insensitively', async () => {
+  assert.equal(
+    await resolveRunpodApiKeyAsync(asyncLookupDeps({ env: { RUNPOD_API_KEY: '   ' } })),
+    null
+  );
+  assert.equal(
+    await resolveRunpodApiKeyAsync(asyncLookupDeps({ env: { 'LOOM3D-48GB': ` ${FAKE_KEY} ` } })),
+    FAKE_KEY
+  );
+  assert.equal(
+    await resolveRunpodApiKeyAsync(asyncLookupDeps({ env: { UNRELATED_KEY: FAKE_KEY } })),
+    null
+  );
+});
+
+test('resolveRunpodApiKeyAsync order: env beats /proc/<ppid> beats /proc/1 beats CLI config file', async () => {
+  const files = {
+    '/proc/42/environ': 'PATH=/bin\0RUNPOD_API_KEY=from-ppid\0',
+    '/proc/1/environ': 'PATH=/bin\0RUNPOD_API_KEY=from-pid1\0',
+    '/scratch-home/.runpod/config.toml': 'api_key = "from-cli"\n',
+  };
+  const eacces = new Error('EACCES: permission denied') as NodeJS.ErrnoException;
+  eacces.code = 'EACCES';
+
+  assert.equal(
+    await resolveRunpodApiKeyAsync(
+      asyncLookupDeps({ env: { RUNPOD_KEY: 'from-env' }, ppid: 42, files })
+    ),
+    'from-env'
+  );
+  assert.equal(
+    await resolveRunpodApiKeyAsync(asyncLookupDeps({ ppid: 42, files })),
+    'from-ppid'
+  );
+  assert.equal(
+    await resolveRunpodApiKeyAsync(
+      asyncLookupDeps({ ppid: 42, files, errors: { '/proc/42/environ': eacces } })
+    ),
+    'from-pid1'
+  );
+  assert.equal(
+    await resolveRunpodApiKeyAsync(
+      asyncLookupDeps({
+        ppid: 42,
+        files: { '/scratch-home/.runpod/config.toml': files['/scratch-home/.runpod/config.toml'] },
+        errors: { '/proc/42/environ': eacces, '/proc/1/environ': eacces },
+      })
+    ),
+    'from-cli'
+  );
+});
+
+test('resolveRunpodApiKeyAsync uses Windows-safe joinPath for .runpod\\config.toml', async () => {
+  const winConfigPath = 'C:\\Users\\Artist\\.runpod\\config.toml';
+  const result = await resolveRunpodApiKeyAsync(
+    asyncLookupDeps({
+      homeDir: 'C:\\Users\\Artist',
+      joinPath: (...parts) => path.win32.join(...parts),
+      files: { [winConfigPath]: `api_key = "${FAKE_KEY}"\r\n` },
+    })
+  );
+  assert.equal(result, FAKE_KEY);
+});
+
+test('resolveRunpodApiKeyAsync fails closed to not_configured with scratch HOME/USERPROFILE and cleared RunPod env vars', async () => {
+  const scratchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-runpod-home-'));
+  const cleanEnv: Record<string, string | undefined> = {
+    HOME: scratchHome,
+    USERPROFILE: scratchHome,
+  };
+  for (const name of RUNPOD_KEY_ENV_NAMES) {
+    cleanEnv[name] = undefined;
+    cleanEnv[name.toUpperCase()] = undefined;
+  }
+
+  try {
+    const missingKey = await resolveRunpodApiKeyAsync({
+      env: cleanEnv,
+      ppid: undefined,
+      homeDir: scratchHome,
+      joinPath: path.join,
+      readTextFile: async (p) => {
+        if (p.startsWith('/proc/')) {
+          const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException;
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return fsPromises.readFile(p, 'utf8');
+      },
+    });
+    assert.equal(missingKey, null);
+
+    const report = await buildRunpodStatusReport({
+      apiKey: missingKey,
+      envEndpointId: '',
+      hasComfyUrl: false,
+      query: async () => emptySnapshot,
+    });
+    assert.equal(report.state, 'not_configured');
+    assert.equal(report.hasApiKey, false);
+
+    // Verify reading a real config.toml inside scratchHome works asynchronously
+    const runpodDir = path.join(scratchHome, '.runpod');
+    fs.mkdirSync(runpodDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runpodDir, 'config.toml'),
+      `api_key = "${FAKE_KEY}"\n`,
+      'utf8'
+    );
+    const loadedKey = await resolveRunpodApiKeyAsync({
+      env: cleanEnv,
+      ppid: undefined,
+      homeDir: scratchHome,
+      joinPath: path.join,
+      readTextFile: async (p) => {
+        if (p.startsWith('/proc/')) {
+          const err = new Error(`ENOENT ${p}`) as NodeJS.ErrnoException;
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return fsPromises.readFile(p, 'utf8');
+      },
+    });
+    assert.equal(loadedKey, FAKE_KEY);
+  } finally {
+    fs.rmSync(scratchHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 // ---------------------------------------------------------------------------

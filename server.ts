@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -48,7 +49,7 @@ import {
   RUNPOD_NOT_CONFIGURED_REASON,
   buildRunpodStatusReport,
   queryRunpodMyselfGraphql,
-  resolveRunpodApiKey,
+  resolveRunpodApiKeyAsync,
   scrubRunpodSecret,
 } from './src/cloud-gpu/runpodStatus';
 import {
@@ -455,14 +456,13 @@ function buildCloudGpuHeaders(
  * or ~/.runpod/config.toml. Never logged or exposed. Lookup lives in
  * src/cloud-gpu/runpodStatus.ts so it can be unit-tested with injected env/home.
  */
-function readRunpodApiKey(): string | null {
-  return resolveRunpodApiKey({
+async function readRunpodApiKey(): Promise<string | null> {
+  return resolveRunpodApiKeyAsync({
     env: process.env,
     ppid: process.ppid,
     homeDir: os.homedir(),
     joinPath: path.join,
-    fileExists: fs.existsSync,
-    readTextFile: (p) => fs.readFileSync(p, 'utf8'),
+    readTextFile: (p) => fsPromises.readFile(p, 'utf8'),
   });
 }
 
@@ -940,19 +940,20 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
   // =========================================================================
   // 48 GB CLOUD GPU CONNECTOR (RunPod / Vast.ai Headless ComfyUI Bridge)
   // =========================================================================
-  app.get('/api/cloud-gpu/config', (_req, res) => {
+  app.get('/api/cloud-gpu/config', async (_req, res) => {
     const envCheck = validateCloudGpuEndpoint('', getConfiguredComfyUrl());
+    const hasRunpodApiKey = Boolean(await readRunpodApiKey());
     res.json({
       defaultEndpointUrl: envCheck.ok ? envCheck.normalizedOrigin : null,
       hasServerAuthToken: Boolean(process.env.CLOUD_GPU_AUTH_TOKEN?.trim()),
-      hasRunpodApiKey: Boolean(readRunpodApiKey()),
+      hasRunpodApiKey,
       hasHfToken: Boolean(process.env.HF_TOKEN?.trim()),
     });
   });
 
   // Read-only pod discovery. States: not_configured (503) / unreachable (502) / connected (200).
   app.get('/api/runpod/pods', async (_req, res) => {
-    const apiKey = readRunpodApiKey();
+    const apiKey = await readRunpodApiKey();
     if (!apiKey) {
       res.status(503).json({
         state: 'not_configured',
@@ -2416,7 +2417,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   // Always HTTP 200 so the UI can show the state; a RunPod failure is reported, never hidden.
   app.get('/api/runpod/config-status', async (_req, res) => {
     const report = await buildRunpodStatusReport({
-      apiKey: readRunpodApiKey(),
+      apiKey: await readRunpodApiKey(),
       envEndpointId: process.env.RUNPOD_ENDPOINT_ID,
       hasComfyUrl: Boolean(getConfiguredComfyUrl()),
       query: (key) => queryRunpodMyselfGraphql(key, 5000),
@@ -2447,7 +2448,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
       const canonicalShotPack = normalized.shotPack;
 
-      apiKey = readRunpodApiKey();
+      apiKey = await readRunpodApiKey();
       let endpointId = process.env.RUNPOD_ENDPOINT_ID?.trim() || '';
 
       if (!apiKey) {

@@ -244,6 +244,22 @@ export function resolveAgyBinaryPath(): string {
   return binName;
 }
 
+export async function resolveAgyBinaryPathAsync(): Promise<string> {
+  const fromEnv = process.env.AGY_BIN?.trim();
+  if (fromEnv) return fromEnv;
+
+  const localAppData =
+    process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local');
+  const binName = process.platform === 'win32' ? 'agy.exe' : 'agy';
+  const defaultLocalPath = path.join(localAppData, 'agy', 'bin', binName);
+  try {
+    await fsPromises.access(defaultLocalPath);
+    return defaultLocalPath;
+  } catch {
+    return binName;
+  }
+}
+
 export const defaultSpawnRunner: AgySpawnRunner = (file, args, options) =>
   new Promise((resolve, reject) => {
     let stdout = '';
@@ -624,7 +640,7 @@ async function executeAgyTurn(
   model: string;
   latencyMs: number;
 }> {
-  const agyBin = resolveAgyBinaryPath();
+  const agyBin = await resolveAgyBinaryPathAsync();
   const model = options.model?.trim() || 'gemini-4-carbon-high';
   const runner = options.spawnRunner ?? defaultSpawnRunner;
   const rawTimeoutMs = options.timeoutMs ?? 95000;
@@ -793,7 +809,7 @@ export async function runAgyJsonTurn<T>(
 export async function getAgyCliStatus(
   spawnRunner?: AgySpawnRunner
 ): Promise<AgyCliStatus> {
-  const binaryPath = resolveAgyBinaryPath();
+  const binaryPath = await resolveAgyBinaryPathAsync();
   const runner = spawnRunner ?? defaultSpawnRunner;
   try {
     const res = await runner(binaryPath, ['models'], {

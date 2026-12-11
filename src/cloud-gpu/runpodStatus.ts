@@ -44,6 +44,53 @@ export interface RunpodKeyLookupDeps {
   readTextFile: (p: string) => string;
 }
 
+export interface AsyncRunpodKeyLookupDeps {
+  env: Record<string, string | undefined>;
+  /** Parent pid and pid 1 are checked via /proc/<pid>/environ (Linux pods only). */
+  ppid?: number;
+  homeDir: string;
+  joinPath: (...parts: string[]) => string;
+  readTextFile: (p: string) => Promise<string>;
+}
+
+const ACCEPTED_RUNPOD_KEY_ENV_NAMES: ReadonlySet<string> = new Set(
+  RUNPOD_KEY_ENV_NAMES
+);
+
+function findRunpodApiKeyInEnv(
+  env: Record<string, string | undefined>,
+  acceptedNames: ReadonlySet<string> = ACCEPTED_RUNPOD_KEY_ENV_NAMES
+): string | null {
+  for (const [k, v] of Object.entries(env)) {
+    if (acceptedNames.has(k.toLowerCase()) && v?.trim()) {
+      return v.trim();
+    }
+  }
+  return null;
+}
+
+function parseRunpodApiKeyFromProcEnviron(
+  raw: string,
+  acceptedNames: ReadonlySet<string> = ACCEPTED_RUNPOD_KEY_ENV_NAMES
+): string | null {
+  const entries = raw.split('\0');
+  for (const entry of entries) {
+    const eqIdx = entry.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = entry.slice(0, eqIdx).trim().toLowerCase();
+    if (acceptedNames.has(key)) {
+      const val = entry.slice(eqIdx + 1).trim();
+      if (val) return val;
+    }
+  }
+  return null;
+}
+
+function parseRunpodApiKeyFromConfigToml(raw: string): string | null {
+  const match = raw.match(/^\s*api_key\s*=\s*"([^"]+)"/m);
+  return match?.[1]?.trim() || null;
+}
+
 /**
  * Resolves the RunPod API key. Lookup order (unchanged from the original server code):
  *   1. process env (accepted names, case-insensitive)
@@ -52,29 +99,18 @@ export interface RunpodKeyLookupDeps {
  * Returns the key for server-side use only. Never log or return it to a client.
  */
 export function resolveRunpodApiKey(deps: RunpodKeyLookupDeps): string | null {
-  const acceptedNames = new Set(RUNPOD_KEY_ENV_NAMES);
-
-  for (const [k, v] of Object.entries(deps.env)) {
-    if (acceptedNames.has(k.toLowerCase()) && v?.trim()) {
-      return v.trim();
-    }
-  }
+  const fromEnv = findRunpodApiKeyInEnv(deps.env);
+  if (fromEnv) return fromEnv;
 
   for (const pid of [deps.ppid, 1]) {
     if (!pid) continue;
     try {
       const envPath = `/proc/${pid}/environ`;
       if (!deps.fileExists(envPath)) continue;
-      const entries = deps.readTextFile(envPath).split('\0');
-      for (const entry of entries) {
-        const eqIdx = entry.indexOf('=');
-        if (eqIdx <= 0) continue;
-        const key = entry.slice(0, eqIdx).trim().toLowerCase();
-        if (acceptedNames.has(key)) {
-          const val = entry.slice(eqIdx + 1).trim();
-          if (val) return val;
-        }
-      }
+      const fromProc = parseRunpodApiKeyFromProcEnviron(
+        deps.readTextFile(envPath)
+      );
+      if (fromProc) return fromProc;
     } catch {
       // /proc is Linux-only and may be permission-restricted; fall through to the CLI config file.
     }
@@ -83,11 +119,41 @@ export function resolveRunpodApiKey(deps: RunpodKeyLookupDeps): string | null {
   try {
     const cfgPath = deps.joinPath(deps.homeDir, '.runpod', 'config.toml');
     if (!deps.fileExists(cfgPath)) return null;
-    const raw = deps.readTextFile(cfgPath);
-    const match = raw.match(/^\s*api_key\s*=\s*"([^"]+)"/m);
-    return match?.[1]?.trim() || null;
+    return parseRunpodApiKeyFromConfigToml(deps.readTextFile(cfgPath));
   } catch {
     // An unreadable CLI config file means "no key found" (reported as not_configured).
+    return null;
+  }
+}
+
+/**
+ * Non-blocking version of resolveRunpodApiKey for Express route handlers.
+ * Uses the exact same lookup order and fail-closed null return on missing/unreadable files.
+ */
+export async function resolveRunpodApiKeyAsync(
+  deps: AsyncRunpodKeyLookupDeps
+): Promise<string | null> {
+  const fromEnv = findRunpodApiKeyInEnv(deps.env);
+  if (fromEnv) return fromEnv;
+
+  for (const pid of [deps.ppid, 1]) {
+    if (!pid) continue;
+    try {
+      const envPath = `/proc/${pid}/environ`;
+      const raw = await deps.readTextFile(envPath);
+      const fromProc = parseRunpodApiKeyFromProcEnviron(raw);
+      if (fromProc) return fromProc;
+    } catch {
+      // /proc is Linux-only and may be permission-restricted; fall through to the CLI config file.
+    }
+  }
+
+  try {
+    const cfgPath = deps.joinPath(deps.homeDir, '.runpod', 'config.toml');
+    const raw = await deps.readTextFile(cfgPath);
+    return parseRunpodApiKeyFromConfigToml(raw);
+  } catch {
+    // An unreadable or missing CLI config file means "no key found" (reported as not_configured).
     return null;
   }
 }

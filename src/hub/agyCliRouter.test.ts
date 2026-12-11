@@ -9,6 +9,7 @@ import {
   buildMinimalAgyEnv,
   defaultSpawnRunner,
   getAgyCliStatus,
+  resolveAgyBinaryPathAsync,
   runAgyJsonTurn,
   runAgyTextTurn,
   stageAttachmentImages,
@@ -974,5 +975,49 @@ test('stageAttachmentImages fails closed with AgyCliError(400) on non-array, >3 
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('resolveAgyBinaryPathAsync honors AGY_BIN override, resolves local binary under scratch LOCALAPPDATA, and falls back to agy/agy.exe', async () => {
+  const prevAgyBin = process.env.AGY_BIN;
+  const prevLocalAppData = process.env.LOCALAPPDATA;
+  const scratchLocalAppData = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'nb-agy-localappdata-')
+  );
+  const expectedBinName = process.platform === 'win32' ? 'agy.exe' : 'agy';
+
+  try {
+    // 1. AGY_BIN override wins (and trims whitespace)
+    process.env.AGY_BIN = '  /custom/bin/agy-override  ';
+    process.env.LOCALAPPDATA = scratchLocalAppData;
+    assert.equal(await resolveAgyBinaryPathAsync(), '/custom/bin/agy-override');
+
+    // 2. When AGY_BIN is unset and local binary is absent, falls back to agy / agy.exe
+    delete process.env.AGY_BIN;
+    assert.equal(await resolveAgyBinaryPathAsync(), expectedBinName);
+
+    // 3. When local binary exists under LOCALAPPDATA/agy/bin/<binName>, resolves full path
+    const binDir = path.join(scratchLocalAppData, 'agy', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const localBinPath = path.join(binDir, expectedBinName);
+    fs.writeFileSync(localBinPath, '', 'utf8');
+    assert.equal(await resolveAgyBinaryPathAsync(), localBinPath);
+  } finally {
+    if (prevAgyBin === undefined) {
+      delete process.env.AGY_BIN;
+    } else {
+      process.env.AGY_BIN = prevAgyBin;
+    }
+    if (prevLocalAppData === undefined) {
+      delete process.env.LOCALAPPDATA;
+    } else {
+      process.env.LOCALAPPDATA = prevLocalAppData;
+    }
+    fs.rmSync(scratchLocalAppData, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
