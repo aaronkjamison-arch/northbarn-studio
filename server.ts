@@ -941,10 +941,14 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
   // 48 GB CLOUD GPU CONNECTOR (RunPod / Vast.ai Headless ComfyUI Bridge)
   // =========================================================================
   app.get('/api/cloud-gpu/config', async (_req, res) => {
-    const envCheck = validateCloudGpuEndpoint('', getConfiguredComfyUrl());
+    const configuredUrl = getConfiguredComfyUrl();
+    const envCheck = validateCloudGpuEndpoint('', configuredUrl);
     const hasRunpodApiKey = Boolean(await readRunpodApiKey());
     res.json({
       defaultEndpointUrl: envCheck.ok ? envCheck.normalizedOrigin : null,
+      ...(configuredUrl && !envCheck.ok && envCheck.error
+        ? { defaultEndpointError: envCheck.error }
+        : {}),
       hasServerAuthToken: Boolean(process.env.CLOUD_GPU_AUTH_TOKEN?.trim()),
       hasRunpodApiKey,
       hasHfToken: Boolean(process.env.HF_TOKEN?.trim()),
@@ -1185,6 +1189,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
       }
       const validFrameCount = parseCloudGpuFrameCount(frameCount, 'frameCount', {
         defaultValue: 81,
+        pipelineId: effectivePipelineId,
       });
 
       let decodedFramePng: Buffer | null = null;
@@ -1201,9 +1206,18 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         );
       }
 
+      const requiresGuideFrame = effectivePipelineId !== 'seedvr2_4k_48gb';
+      if (requiresGuideFrame && !decodedFramePng) {
+        res.status(400).json({
+          error: `Pipeline "${effectivePipelineId}" requires a guide frame PNG via frameDataUrl or shotPack.vace3DAnchors.start_image.`,
+          field: 'frameDataUrl',
+        });
+        return;
+      }
+
       const target = await resolveSafeCloudGpuOrigin(endpointUrl);
       const origin = target.normalizedOrigin;
-      let uploadedImageName = 'loom3d_stage_capture.png';
+      let uploadedImageName: string | undefined;
       let uploadedControlVideoName: string | undefined;
 
       if (decodedFramePng) {
@@ -1228,10 +1242,21 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           });
           return;
         }
-        const upJson = (await upRes.json()) as { name?: string };
-        if (typeof upJson.name === 'string' && /^[a-zA-Z0-9._-]{1,140}$/.test(upJson.name)) {
-          uploadedImageName = upJson.name;
+        const upJson = (await upRes.json().catch(() => null)) as {
+          name?: unknown;
+        } | null;
+        if (
+          typeof upJson?.name !== 'string' ||
+          !/^[a-zA-Z0-9._-]{1,140}$/.test(upJson.name) ||
+          upJson.name.includes('..') ||
+          upJson.name === '.'
+        ) {
+          res.status(502).json({
+            error: 'ComfyUI /upload/image returned a missing or invalid filename.',
+          });
+          return;
         }
+        uploadedImageName = upJson.name;
       }
 
       if (
@@ -1366,7 +1391,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
           segmentCount: plan.segments.length,
           queueNumber: firstQueueNumber,
           normalizedOrigin: origin,
-          uploadedImageName,
+          ...(uploadedImageName ? { uploadedImageName } : {}),
           ...(uploadedControlVideoName ? { uploadedControlVideoName } : {}),
           vramProfile: plan.vramProfile,
           torchCompileApplied: plan.segments.some(
@@ -1428,7 +1453,7 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
         promptId: promptJson.prompt_id,
         queueNumber: promptJson.number ?? 0,
         normalizedOrigin: origin,
-        uploadedImageName,
+        ...(uploadedImageName ? { uploadedImageName } : {}),
         ...(uploadedControlVideoName ? { uploadedControlVideoName } : {}),
         vramProfile: bundle.vramProfile,
         torchCompileApplied: bundle.torchCompileApplied,

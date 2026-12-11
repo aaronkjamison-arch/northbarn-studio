@@ -50,6 +50,7 @@ import {
   applyCloudJobPollFailure,
   applyCloudJobPollSuccess,
   areCloudJobArtifactsEqual,
+  countActiveCloudJobs,
   createCloudGpuPollLoop,
   loadCloudGpuConfigOnce,
   type ActiveCloudJob,
@@ -3484,7 +3485,13 @@ test('All five /api/cloud-gpu/* routes return 502 on upstream failures, 400 on m
       ['/api/cloud-gpu/free-vram', { endpointUrl: upstreamOrigin }],
       [
         '/api/cloud-gpu/submit',
-        { endpointUrl: upstreamOrigin, pipelineId: 'wan22_vace_48gb', prompt: 'test' },
+        {
+          endpointUrl: upstreamOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          prompt: 'test',
+          frameDataUrl:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        },
       ],
       [
         '/api/cloud-gpu/status',
@@ -3672,8 +3679,12 @@ test('build48GbComfyWorkflow and compileShotPackTo48GbWorkflows throw DomainVali
 
   // 3. End-to-end HTTP 400 on POST /api/cloud-gpu/submit for traversal controlVideoFilename and > 64-segment shotPack
   const { server: mockComfy, port: comfyPort } =
-    await bindTrustedLoopbackComfyServer((_req, res) => {
+    await bindTrustedLoopbackComfyServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url === '/upload/image') {
+        res.end(JSON.stringify({ name: 'mock_guide.png' }));
+        return;
+      }
       res.end(JSON.stringify({ prompt_id: 'should_not_be_reached' }));
     });
   const serverPort = await getFreePort();
@@ -3961,7 +3972,8 @@ test('POST /api/cloud-gpu/submit handles null start_image for all 12 default sce
       );
     }
 
-    // 3c. All 12 default uncaptured scenes (start_image: null) queue cleanly without calling /upload/image and pass loom3d_stage_capture.png
+  // 3c. All 12 default uncaptured scenes (start_image: null without frameDataUrl) fail closed with HTTP 400 and ZERO upstream requests;
+  //     with a valid guide PNG, they upload via /upload/image and queue multi-segment shot packs cleanly
     for (const scene of filmRoom.filmScenes) {
       recordedRequests.length = 0;
       const v2 = buildRunPodAntigravityShotPack(filmRoom, scene);
@@ -3969,7 +3981,7 @@ test('POST /api/cloud-gpu/submit handles null start_image for all 12 default sce
       assert.equal(norm.valid, true, `Beat ${scene.beatNumber} should normalize cleanly`);
       assert.equal(norm.shotPack?.vace3DAnchors.start_image, null);
 
-      const submitRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      const missingFrameRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3979,33 +3991,56 @@ test('POST /api/cloud-gpu/submit handles null start_image for all 12 default sce
         }),
       });
       assert.equal(
-        submitRes.status,
-        200,
-        `Expected Beat ${scene.beatNumber} uncaptured submit to return HTTP 200`
+        missingFrameRes.status,
+        400,
+        `Expected Beat ${scene.beatNumber} uncaptured submit without guide frame to return HTTP 400`
       );
-      const submitJson = (await submitRes.json()) as {
-        promptId?: string;
-        uploadedImageName?: string;
+      const missingFrameJson = (await missingFrameRes.json()) as {
+        error?: string;
+        field?: string;
       };
-      assert.ok(submitJson.promptId);
-      assert.equal(submitJson.uploadedImageName, 'loom3d_stage_capture.png');
+      assert.equal(missingFrameJson.field, 'frameDataUrl');
       assert.equal(
-        recordedRequests.some((r) => r.url === '/upload/image'),
-        false,
-        `Beat ${scene.beatNumber} must not call /upload/image when start_image is null`
+        recordedRequests.length,
+        0,
+        `Beat ${scene.beatNumber} missing guide frame must trigger zero upstream requests`
       );
-      const promptCalls = recordedRequests.filter((r) => r.url === '/prompt');
-      assert.ok(promptCalls.length >= 1);
-      const firstPromptPayload = JSON.parse(promptCalls[0].body) as {
-        prompt: Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
-      };
-      const loadImageNode = Object.values(firstPromptPayload.prompt).find(
-        (n) => n.class_type === 'LoadImage'
-      );
-      assert.equal(loadImageNode?.inputs?.image, 'loom3d_stage_capture.png');
     }
 
-    // 3d. Singing-enabled uncaptured scene (silentActingLocked: false -> wan22_s2v_48gb) queues cleanly with wan22_s2v_48gb
+    // 3d. With a valid guide PNG, both VACE and singing-enabled S2V shot packs upload and queue multi-segment workflows cleanly
+    recordedRequests.length = 0;
+    const vaceWithFrameRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: beat1V3.pipelineId,
+        frameDataUrl: validOnePxPng,
+        shotPack: beat1V3,
+      }),
+    });
+    assert.equal(vaceWithFrameRes.status, 200);
+    const vaceWithFrameJson = (await vaceWithFrameRes.json()) as {
+      promptId?: string;
+      uploadedImageName?: string;
+      segments?: Array<{ frameCount: number }>;
+    };
+    assert.ok(vaceWithFrameJson.promptId);
+    assert.equal(vaceWithFrameJson.uploadedImageName, 'unexpected_upload.png');
+    assert.equal(
+      recordedRequests.some((r) => r.url === '/upload/image'),
+      true
+    );
+    const vacePromptCalls = recordedRequests.filter((r) => r.url === '/prompt');
+    assert.ok(vacePromptCalls.length >= 1);
+    const firstVacePromptPayload = JSON.parse(vacePromptCalls[0].body) as {
+      prompt: Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+    };
+    const loadImageNode = Object.values(firstVacePromptPayload.prompt).find(
+      (n) => n.class_type === 'LoadImage'
+    );
+    assert.equal(loadImageNode?.inputs?.image, 'unexpected_upload.png');
+
     recordedRequests.length = 0;
     const s2vRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
       method: 'POST',
@@ -4013,6 +4048,7 @@ test('POST /api/cloud-gpu/submit handles null start_image for all 12 default sce
       body: JSON.stringify({
         endpointUrl: comfyOrigin,
         pipelineId: singingNorm.shotPack!.pipelineId,
+        frameDataUrl: validOnePxPng,
         shotPack: singingNorm.shotPack,
       }),
     });
@@ -4020,13 +4056,17 @@ test('POST /api/cloud-gpu/submit handles null start_image for all 12 default sce
     const s2vJson = (await s2vRes.json()) as {
       promptId?: string;
       uploadedImageName?: string;
+      segments?: Array<{ frameCount: number }>;
     };
     assert.ok(s2vJson.promptId);
-    assert.equal(s2vJson.uploadedImageName, 'loom3d_stage_capture.png');
-    assert.equal(
-      recordedRequests.some((r) => r.url === '/upload/image'),
-      false
-    );
+    assert.equal(s2vJson.uploadedImageName, 'unexpected_upload.png');
+    assert.ok(Array.isArray(s2vJson.segments) && s2vJson.segments.length >= 1);
+    for (const seg of s2vJson.segments!) {
+      assert.ok(
+        seg.frameCount >= 49 && seg.frameCount <= 121,
+        `Expected S2V segment frameCount in 49..121, got ${seg.frameCount}`
+      );
+    }
     const s2vPromptCalls = recordedRequests.filter((r) => r.url === '/prompt');
     assert.ok(s2vPromptCalls.length >= 1);
   } finally {
@@ -4037,6 +4077,343 @@ test('POST /api/cloud-gpu/submit handles null start_image for all 12 default sce
     });
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+});
+
+test('build48GbComfyWorkflow rejects out-of-range S2V (49..121) and VACE (33..121) frameCount with DomainValidationError instead of clamping', () => {
+  // Valid boundary values succeed
+  const s2vMin = build48GbComfyWorkflow({
+    pipelineId: 'wan22_s2v_48gb',
+    prompt: 'Singing close-up',
+    frameCount: 49,
+  });
+  assert.equal(s2vMin.promptGraph['10'].inputs.length, 49);
+
+  const s2vMax = build48GbComfyWorkflow({
+    pipelineId: 'wan22_s2v_48gb',
+    prompt: 'Singing close-up',
+    frameCount: 121,
+  });
+  assert.equal(s2vMax.promptGraph['10'].inputs.length, 121);
+
+  const vaceMin = build48GbComfyWorkflow({
+    pipelineId: 'wan22_vace_48gb',
+    prompt: 'Crane sweep',
+    frameCount: 33,
+  });
+  assert.equal(vaceMin.promptGraph['8'].inputs.length, 33);
+
+  const vaceMax = build48GbComfyWorkflow({
+    pipelineId: 'wan22_vace_48gb',
+    prompt: 'Crane sweep',
+    frameCount: 121,
+  });
+  assert.equal(vaceMax.promptGraph['8'].inputs.length, 121);
+
+  // Out-of-range and non-integer values throw DomainValidationError (no silent clamping)
+  for (const badS2v of [0, 33, 48, 122, 241, 81.5]) {
+    assert.throws(
+      () =>
+        build48GbComfyWorkflow({
+          pipelineId: 'wan22_s2v_48gb',
+          prompt: 'Singing close-up',
+          frameCount: badS2v,
+        }),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.statusCode === 400 &&
+        err.field === 'frameCount',
+      `Expected DomainValidationError for wan22_s2v_48gb frameCount=${badS2v}`
+    );
+  }
+
+  for (const badVace of [0, 1, 32, 122, 241, 81.5]) {
+    assert.throws(
+      () =>
+        build48GbComfyWorkflow({
+          pipelineId: 'wan22_vace_48gb',
+          prompt: 'Crane sweep',
+          frameCount: badVace,
+        }),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.statusCode === 400 &&
+        err.field === 'frameCount',
+      `Expected DomainValidationError for wan22_vace_48gb frameCount=${badVace}`
+    );
+  }
+});
+
+test('POST /api/cloud-gpu/submit rejects missing frames (400) and invalid /upload/image filenames (502), while allowing seedvr2_4k_48gb without a guide frame', async () => {
+  let uploadResponseMode: 'valid' | 'missing_name' | 'bad_name' | 'traversal_name' = 'valid';
+  const recordedRequests: Array<{ method: string; url: string }> = [];
+
+  const { server: mockComfy, port: comfyPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        recordedRequests.push({ method: req.method ?? 'GET', url: req.url ?? '/' });
+        if (req.url === '/upload/image') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          if (uploadResponseMode === 'missing_name') {
+            res.end(JSON.stringify({}));
+          } else if (uploadResponseMode === 'bad_name') {
+            res.end(JSON.stringify({ name: 'bad name/with spaces!.png' }));
+          } else if (uploadResponseMode === 'traversal_name') {
+            res.end(JSON.stringify({ name: '../escape.png' }));
+          } else {
+            res.end(JSON.stringify({ name: 'uploaded_guide_ok.png' }));
+          }
+          return;
+        }
+        if (req.url === '/prompt') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ prompt_id: 'prompt_strict_ok', number: 1 }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-submit-strict-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const comfyOrigin = `http://127.0.0.1:${comfyPort}`;
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: comfyOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+    const validOnePxPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    // 1. All image-backed pipelines reject missing guide frame with HTTP 400 and zero upstream calls
+    for (const pipelineId of [
+      'wan22_vace_48gb',
+      'wan22_s2v_48gb',
+      'trellis2_glb_48gb',
+      'qwen_image_edit_style_48gb',
+      'flux_kontext_style_48gb',
+    ] as const) {
+      recordedRequests.length = 0;
+      const res = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: comfyOrigin,
+          pipelineId,
+          prompt: 'Test shot',
+        }),
+      });
+      assert.equal(
+        res.status,
+        400,
+        `Expected HTTP 400 when ${pipelineId} lacks a guide frame`
+      );
+      assert.equal(recordedRequests.length, 0);
+    }
+
+    // 2. Missing or invalid /upload/image name returns HTTP 502 and never calls /prompt
+    for (const mode of ['missing_name', 'bad_name', 'traversal_name'] as const) {
+      uploadResponseMode = mode;
+      recordedRequests.length = 0;
+      const res = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: comfyOrigin,
+          pipelineId: 'wan22_vace_48gb',
+          prompt: 'Test shot',
+          frameDataUrl: validOnePxPng,
+        }),
+      });
+      assert.equal(
+        res.status,
+        502,
+        `Expected HTTP 502 when /upload/image returns ${mode}`
+      );
+      assert.equal(
+        recordedRequests.some((r) => r.url === '/prompt'),
+        false,
+        `Expected /prompt not to be called when /upload/image returns ${mode}`
+      );
+    }
+
+    // 3. seedvr2_4k_48gb submits cleanly without a guide frame and omits uploadedImageName
+    uploadResponseMode = 'valid';
+    recordedRequests.length = 0;
+    const seedvrRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: 'seedvr2_4k_48gb',
+        prompt: '4K upscale master',
+        slug: 'beat01_master',
+      }),
+    });
+    assert.equal(seedvrRes.status, 200);
+    const seedvrJson = (await seedvrRes.json()) as Record<string, unknown>;
+    assert.equal(seedvrJson.promptId, 'prompt_strict_ok');
+    assert.equal('uploadedImageName' in seedvrJson, false);
+    assert.equal(
+      recordedRequests.some((r) => r.url === '/upload/image'),
+      false
+    );
+    assert.equal(
+      recordedRequests.some((r) => r.url === '/prompt'),
+      true
+    );
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockComfy.closeAllConnections?.();
+      mockComfy.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('GET /api/cloud-gpu/config surfaces defaultEndpointError when CLOUD_GPU_COMFY_URL is invalid, omits it when empty, and CloudGpuDrawer handles config errors and active queue filtering', async () => {
+  // 1. Server with empty CLOUD_GPU_COMFY_URL omits defaultEndpointError
+  const emptyPort = await getFreePort();
+  const emptyTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-cfg-empty-'));
+  const emptyChild = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(emptyTmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(emptyPort),
+      NORTHBARN_DB_PATH: path.join(emptyTmpDir, 'hub.db'),
+    }),
+    shell: false,
+  });
+
+  // 2. Server with invalid CLOUD_GPU_COMFY_URL returns defaultEndpointError
+  const invalidPort = await getFreePort();
+  const invalidTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-cfg-invalid-'));
+  const invalidChild = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(invalidTmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(invalidPort),
+      NORTHBARN_DB_PATH: path.join(invalidTmpDir, 'hub.db'),
+      CLOUD_GPU_COMFY_URL: 'http://evil.example.com:8188',
+    }),
+    shell: false,
+  });
+
+  try {
+    await Promise.all([
+      waitForServerReady(emptyPort, emptyChild),
+      waitForServerReady(invalidPort, invalidChild),
+    ]);
+
+    const emptyRes = await fetch(`http://127.0.0.1:${emptyPort}/api/cloud-gpu/config`);
+    assert.equal(emptyRes.status, 200);
+    const emptyJson = (await emptyRes.json()) as Record<string, unknown>;
+    assert.equal(emptyJson.defaultEndpointUrl, null);
+    assert.equal('defaultEndpointError' in emptyJson, false);
+
+    const invalidRes = await fetch(`http://127.0.0.1:${invalidPort}/api/cloud-gpu/config`);
+    assert.equal(invalidRes.status, 200);
+    const invalidJson = (await invalidRes.json()) as {
+      defaultEndpointUrl?: string | null;
+      defaultEndpointError?: string;
+    };
+    assert.equal(invalidJson.defaultEndpointUrl, null);
+    assert.equal(typeof invalidJson.defaultEndpointError, 'string');
+    assert.ok((invalidJson.defaultEndpointError ?? '').length > 0);
+
+    // 3. loadCloudGpuConfigOnce forwards defaultEndpointError to onConfigError without calling onNotConfigured
+    let capturedConfigError = '';
+    let notConfiguredCalls = 0;
+    let refreshPodsCalls = 0;
+    const fakeFetchInvalidConfig = (async () =>
+      new Response(JSON.stringify(invalidJson), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await loadCloudGpuConfigOnce(
+      fakeFetchInvalidConfig,
+      {
+        onServerDefaultUrl: () => {},
+        onHasServerAuthToken: () => {},
+        onHasHfToken: () => {},
+        onHasRunpodApiKey: () => {},
+        onNotConfigured: () => {
+          notConfiguredCalls += 1;
+        },
+        onRefreshRunpodPods: () => {
+          refreshPodsCalls += 1;
+        },
+        onConfigError: (msg) => {
+          capturedConfigError = msg;
+        },
+      },
+      () => false
+    );
+    assert.equal(capturedConfigError, invalidJson.defaultEndpointError);
+    assert.equal(notConfiguredCalls, 0);
+    assert.equal(refreshPodsCalls, 0);
+  } finally {
+    await Promise.all([stopChild(emptyChild), stopChild(invalidChild)]);
+    fs.rmSync(emptyTmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    fs.rmSync(invalidTmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+
+  // 4. countActiveCloudJobs counts only queued and running jobs (excludes completed and error)
+  const mixedJobs: ActiveCloudJob[] = [
+    {
+      promptId: 'job_queued',
+      pipelineId: 'wan22_vace_48gb',
+      title: 'Queued job',
+      submittedAt: 1000,
+      state: 'queued',
+      artifacts: [],
+    },
+    {
+      promptId: 'job_running',
+      pipelineId: 'wan22_s2v_48gb',
+      title: 'Running job',
+      submittedAt: 1001,
+      state: 'running',
+      artifacts: [],
+    },
+    {
+      promptId: 'job_completed',
+      pipelineId: 'seedvr2_4k_48gb',
+      title: 'Completed job',
+      submittedAt: 1002,
+      state: 'done',
+      artifacts: [],
+    },
+    {
+      promptId: 'job_error',
+      pipelineId: 'trellis2_glb_48gb',
+      title: 'Errored job',
+      submittedAt: 1003,
+      state: 'error',
+      artifacts: [],
+    },
+  ];
+  assert.equal(countActiveCloudJobs(mixedJobs), 2);
+  assert.equal(
+    countActiveCloudJobs(mixedJobs.filter((j) => j.state === 'done' || j.state === 'error')),
+    0
+  );
 });
 
 

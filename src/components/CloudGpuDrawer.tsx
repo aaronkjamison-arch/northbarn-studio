@@ -252,6 +252,10 @@ export interface CloudGpuConfigLoadCallbacks {
   onConfigError: (message: string) => void;
 }
 
+export function countActiveCloudJobs(jobs: readonly ActiveCloudJob[]): number {
+  return jobs.filter((j) => j.state === 'queued' || j.state === 'running').length;
+}
+
 export async function loadCloudGpuConfigOnce(
   fetchImpl: typeof fetch,
   callbacks: CloudGpuConfigLoadCallbacks,
@@ -273,6 +277,13 @@ export async function loadCloudGpuConfigOnce(
     callbacks.onHasHfToken(Boolean(data.hasHfToken));
     const rpReady = Boolean(data.hasRunpodApiKey);
     callbacks.onHasRunpodApiKey(rpReady);
+    if (
+      typeof data.defaultEndpointError === 'string' &&
+      data.defaultEndpointError.trim().length > 0
+    ) {
+      callbacks.onConfigError(data.defaultEndpointError);
+      return;
+    }
     if (rpReady) {
       void callbacks.onRefreshRunpodPods();
     } else {
@@ -584,6 +595,7 @@ export function CloudGpuDrawer({
     }
   };
 
+  const activeJobCount = countActiveCloudJobs(activeJobs);
   const hasPendingJobs = activeJobs.some(
     (j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused
   );
@@ -1135,7 +1147,7 @@ export function CloudGpuDrawer({
             Queue
           </p>
           <p className="text-[11px] font-mono font-semibold text-[var(--color-ink-primary)] tabular-nums mt-0.5">
-            {activeJobs.length} Active
+            {activeJobCount} Active
           </p>
         </div>
       </div>

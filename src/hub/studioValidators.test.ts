@@ -458,11 +458,33 @@ test('studioValidators new fail-closed parsers validate mode, workspace, stage, 
     assert.throws(() => parseHighestApprovedStage(bad), DomainValidationError);
   }
 
-  // Cloud GPU frameCount
+  // Cloud GPU frameCount (generic + per-pipeline bounds)
   assert.equal(parseCloudGpuFrameCount(undefined, 'frameCount', { defaultValue: 81 }), 81);
   assert.equal(parseCloudGpuFrameCount(49), 49);
   for (const bad of [0, -5, 242, 81.5, '81', null, Number.NaN]) {
     assert.throws(() => parseCloudGpuFrameCount(bad, 'frameCount', { defaultValue: 81 }), DomainValidationError);
+  }
+  assert.equal(parseCloudGpuFrameCount(49, 'frameCount', { pipelineId: 'wan22_s2v_48gb' }), 49);
+  assert.equal(parseCloudGpuFrameCount(121, 'frameCount', { pipelineId: 'wan22_s2v_48gb' }), 121);
+  for (const badS2v of [33, 48, 122, 241]) {
+    assert.throws(
+      () => parseCloudGpuFrameCount(badS2v, 'frameCount', { pipelineId: 'wan22_s2v_48gb' }),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.statusCode === 400 &&
+        err.field === 'frameCount'
+    );
+  }
+  assert.equal(parseCloudGpuFrameCount(33, 'frameCount', { pipelineId: 'wan22_vace_48gb' }), 33);
+  assert.equal(parseCloudGpuFrameCount(121, 'frameCount', { pipelineId: 'wan22_vace_48gb' }), 121);
+  for (const badVace of [1, 32, 122, 241]) {
+    assert.throws(
+      () => parseCloudGpuFrameCount(badVace, 'frameCount', { pipelineId: 'wan22_vace_48gb' }),
+      (err: unknown) =>
+        err instanceof DomainValidationError &&
+        err.statusCode === 400 &&
+        err.field === 'frameCount'
+    );
   }
 
   // PNG data URL
@@ -641,16 +663,28 @@ process.stdout.write(JSON.stringify({
     assert.equal(badFrameUrlRes.status, 400);
     assert.equal(((await badFrameUrlRes.json()) as { field?: string }).field, 'frameDataUrl');
 
-    const badFrameCountRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        pipelineId: 'wan22_vace_48gb',
-        frameCount: 0,
-      }),
-    });
-    assert.equal(badFrameCountRes.status, 400);
-    assert.equal(((await badFrameCountRes.json()) as { field?: string }).field, 'frameCount');
+    for (const [pipelineId, badCount] of [
+      ['wan22_vace_48gb', 0],
+      ['wan22_vace_48gb', 32],
+      ['wan22_vace_48gb', 122],
+      ['wan22_s2v_48gb', 48],
+      ['wan22_s2v_48gb', 122],
+    ] as const) {
+      const badFrameCountRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pipelineId,
+          frameCount: badCount,
+        }),
+      });
+      assert.equal(
+        badFrameCountRes.status,
+        400,
+        `Expected HTTP 400 for ${pipelineId} frameCount=${badCount}`
+      );
+      assert.equal(((await badFrameCountRes.json()) as { field?: string }).field, 'frameCount');
+    }
 
     // 4. POST /api/media/:projectId/upload rejects duplicate ?slot= with HTTP 400
     const dupSlotRes = await fetch(
