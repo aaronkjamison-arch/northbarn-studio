@@ -330,13 +330,31 @@ export function resolveReferenceCamera(
     );
   }
   const base = DEFAULT_REFERENCE_CAMERAS[slot];
+  if (override !== undefined && override !== null) {
+    const overrideFields: ReadonlyArray<keyof ReferenceCameraAlignment> = [
+      'yawDeg',
+      'pitchDeg',
+      'fovDeg',
+      'offsetX',
+      'offsetY',
+      'scale',
+    ];
+    for (const field of overrideFields) {
+      const val = override[field];
+      if (val !== undefined && !Number.isFinite(val)) {
+        throw new Error(
+          `Invalid reference camera override for slot "${slot}": "${field}" must be a finite number (received ${String(val)}).`
+        );
+      }
+    }
+  }
   return {
     yawDeg: override?.yawDeg ?? base.yawDeg,
-    pitchDeg: override?.pitchDeg ?? base.pitchDeg,
-    fovDeg: clamp(override?.fovDeg ?? base.fovDeg, 10, 75),
-    offsetX: clamp(override?.offsetX ?? base.offsetX, -1, 1),
-    offsetY: clamp(override?.offsetY ?? base.offsetY, -1, 1),
-    scale: clamp(override?.scale ?? base.scale, 0.25, 4),
+    pitchDeg: clamp(override?.pitchDeg ?? base.pitchDeg, -89, 89, base.pitchDeg),
+    fovDeg: clamp(override?.fovDeg ?? base.fovDeg, 10, 75, base.fovDeg),
+    offsetX: clamp(override?.offsetX ?? base.offsetX, -1, 1, base.offsetX),
+    offsetY: clamp(override?.offsetY ?? base.offsetY, -1, 1, base.offsetY),
+    scale: clamp(override?.scale ?? base.scale, 0.25, 4, base.scale),
   };
 }
 
@@ -1301,7 +1319,6 @@ export async function bakeCharacterAlbedo2048(options: {
   }
 
   const decodedRefs = await decodeReferenceImages(options.referenceImages);
-  const projectedViews = decodedRefs.map((d) => d.slot);
   const preparedRefs: PreparedReferenceView[] = decodedRefs.map((refImg) => ({
     width: refImg.width,
     maxX: refImg.width - 1,
@@ -1309,6 +1326,8 @@ export async function bakeCharacterAlbedo2048(options: {
     rgba: refImg.rgba,
     camera: prepareReferenceCamera(refImg.camera, params.heightM),
   }));
+  const projectedTexelCounts = new Uint32Array(preparedRefs.length);
+  const texelContributed = new Uint8Array(preparedRefs.length);
   const projScratch: ReferenceProjectionScratch = {
     imgU: 0,
     imgV: 0,
@@ -1428,6 +1447,7 @@ export async function bakeCharacterAlbedo2048(options: {
           let accG = 0;
           let accB = 0;
           let accW = 0;
+          let contributedCount = 0;
 
           for (let r = 0; r < preparedRefs.length; r++) {
             const refView = preparedRefs[r]!;
@@ -1441,7 +1461,9 @@ export async function bakeCharacterAlbedo2048(options: {
               refView.camera,
               projScratch
             );
-            if (projScratch.weight <= 1e-4) continue;
+            if (!Number.isFinite(projScratch.weight) || projScratch.weight <= 1e-4) {
+              continue;
+            }
             sampleBilinearRgbaInto(
               refView,
               projScratch.imgU,
@@ -1449,14 +1471,18 @@ export async function bakeCharacterAlbedo2048(options: {
               sampleScratch
             );
             const alphaW = projScratch.weight * (sampleScratch[3]! / 255);
-            if (alphaW <= 1e-4) continue;
+            if (!Number.isFinite(alphaW) || alphaW <= 1e-4) continue;
             accR += sampleScratch[0]! * alphaW;
             accG += sampleScratch[1]! * alphaW;
             accB += sampleScratch[2]! * alphaW;
             accW += alphaW;
+            texelContributed[contributedCount++] = r;
           }
 
           if (accW > 1e-3) {
+            for (let c = 0; c < contributedCount; c++) {
+              projectedTexelCounts[texelContributed[c]!]!++;
+            }
             const projR = accR / accW;
             const projG = accG / accW;
             const projB = accB / accW;
@@ -1485,6 +1511,13 @@ export async function bakeCharacterAlbedo2048(options: {
           }
         }
       }
+    }
+  }
+
+  const projectedViews: ReferenceViewSlot[] = [];
+  for (let r = 0; r < decodedRefs.length; r++) {
+    if (projectedTexelCounts[r]! > 0) {
+      projectedViews.push(decodedRefs[r]!.slot);
     }
   }
 
