@@ -4879,6 +4879,378 @@ test('createCloudGpuPollLoop supports pollBatch with overlap protection, AbortSi
   assert.equal(abortedObserved, true, 'Expected stop() to abort in-flight pollBatch AbortSignal');
 });
 
+test('compileShotPackTo48GbWorkflows pads short VACE and S2V Shot Packs with trim metadata while keeping exact-floor and multi-segment plans unpadded', async () => {
+  const {
+    buildRunPodAntigravityShotPack,
+    createInitialNorthBarnMultiStudioState,
+  } = await import('../hub/northBarnStudioStore');
+  const { normalizeShotPackToV3 } = await import('../hub/shotPackV3');
+
+  const state = createInitialNorthBarnMultiStudioState();
+  const filmRoom = state.studios.film;
+  const singingRoom = {
+    ...filmRoom,
+    teaMix: {
+      ...filmRoom.teaMix,
+      silentActingLocked: false,
+    },
+  };
+
+  // 1. Padded VACE single-segment (1.0s = 24 frames -> 33 rendered, 9 padded)
+  const vace24V2 = buildRunPodAntigravityShotPack(filmRoom, {
+    ...filmRoom.filmScenes[0],
+    startSec: 0,
+    endSec: 1,
+  });
+  const vace24V3 = normalizeShotPackToV3(vace24V2).shotPack!;
+  assert.equal(vace24V3.pipelineId, 'wan22_vace_48gb');
+  assert.equal(vace24V3.timing.frameCount, 24);
+
+  const vace24Plan = compileShotPackTo48GbWorkflows(vace24V3, {
+    inputImageName: 'quick_cut_start.png',
+    vramTotalMiB: 48000,
+    seed: 2026,
+  });
+  assert.equal(vace24Plan.totalFrames, 24);
+  assert.equal(vace24Plan.requestedFrameCount, 24);
+  assert.equal(vace24Plan.renderedFrameCount, 33);
+  assert.equal(vace24Plan.paddedFrames, 9);
+  assert.equal(vace24Plan.trimRequired, true);
+  assert.deepEqual(vace24Plan.trimRange, { startFrame: 0, endFrame: 23 });
+  assert.equal(vace24Plan.allowHighVramFlag, false);
+  assert.equal(vace24Plan.minVramFloorMiB, 44000);
+  assert.ok(vace24Plan.estimatedPeakVramGb <= 36.4);
+  assert.equal(vace24Plan.segments.length, 1);
+  const vace24Seg = vace24Plan.segments[0];
+  assert.equal(vace24Seg.startFrame, 0);
+  assert.equal(vace24Seg.endFrame, 23);
+  assert.equal(vace24Seg.frameCount, 33);
+  assert.equal(vace24Seg.requestedFrameCount, 24);
+  assert.equal(vace24Seg.renderedFrameCount, 33);
+  assert.equal(vace24Seg.paddedFrames, 9);
+  assert.equal(vace24Seg.trimRequired, true);
+  assert.deepEqual(vace24Seg.trimRange, { startFrame: 0, endFrame: 23 });
+  assert.equal(vace24Seg.workflow.promptGraph['8'].class_type, 'WanVaceToVideo');
+  assert.equal(vace24Seg.workflow.promptGraph['8'].inputs.length, 33);
+
+  // 2. Padded S2V single-segment (1.5s = 36 frames -> 49 rendered, 13 padded)
+  const s2v36V2 = buildRunPodAntigravityShotPack(singingRoom, {
+    ...singingRoom.filmScenes[0],
+    startSec: 0,
+    endSec: 1.5,
+  });
+  const s2v36V3 = normalizeShotPackToV3(s2v36V2).shotPack!;
+  assert.equal(s2v36V3.pipelineId, 'wan22_s2v_48gb');
+  assert.equal(s2v36V3.timing.frameCount, 36);
+
+  const s2v36Plan = compileShotPackTo48GbWorkflows(s2v36V3, {
+    inputImageName: 'vocal_beat_start.png',
+    vramTotalMiB: 48000,
+    seed: 2027,
+  });
+  assert.equal(s2v36Plan.totalFrames, 36);
+  assert.equal(s2v36Plan.requestedFrameCount, 36);
+  assert.equal(s2v36Plan.renderedFrameCount, 49);
+  assert.equal(s2v36Plan.paddedFrames, 13);
+  assert.equal(s2v36Plan.trimRequired, true);
+  assert.deepEqual(s2v36Plan.trimRange, { startFrame: 0, endFrame: 35 });
+  assert.equal(s2v36Plan.segments.length, 1);
+  const s2v36Seg = s2v36Plan.segments[0];
+  assert.equal(s2v36Seg.startFrame, 0);
+  assert.equal(s2v36Seg.endFrame, 35);
+  assert.equal(s2v36Seg.frameCount, 49);
+  assert.equal(s2v36Seg.requestedFrameCount, 36);
+  assert.equal(s2v36Seg.renderedFrameCount, 49);
+  assert.equal(s2v36Seg.paddedFrames, 13);
+  assert.equal(s2v36Seg.trimRequired, true);
+  assert.deepEqual(s2v36Seg.trimRange, { startFrame: 0, endFrame: 35 });
+  assert.equal(s2v36Seg.workflow.promptGraph['10'].class_type, 'WanSoundImageToVideo');
+  assert.equal(s2v36Seg.workflow.promptGraph['10'].inputs.length, 49);
+
+  // 3. Clamped fallback timings (inverted, zero, negative, NaN -> 24 frames) compile cleanly for VACE & S2V
+  const clampedTimingCases: Array<{ label: string; startSec: number; endSec: number }> = [
+    { label: 'inverted', startSec: 12, endSec: 4 },
+    { label: 'zero', startSec: 0, endSec: 0 },
+    { label: 'negative', startSec: -5, endSec: -1 },
+    { label: 'NaN', startSec: Number.NaN, endSec: Number.NaN },
+  ];
+  for (const tc of clampedTimingCases) {
+    const clampedVaceV2 = buildRunPodAntigravityShotPack(filmRoom, {
+      ...filmRoom.filmScenes[0],
+      startSec: tc.startSec,
+      endSec: tc.endSec,
+    });
+    const clampedVacePlan = compileShotPackTo48GbWorkflows(clampedVaceV2, {
+      inputImageName: 'clamped_vace.png',
+    });
+    assert.equal(clampedVacePlan.requestedFrameCount, 24, `VACE ${tc.label} requestedFrameCount`);
+    assert.equal(clampedVacePlan.renderedFrameCount, 33, `VACE ${tc.label} renderedFrameCount`);
+    assert.equal(clampedVacePlan.paddedFrames, 9, `VACE ${tc.label} paddedFrames`);
+    assert.equal(clampedVacePlan.trimRequired, true, `VACE ${tc.label} trimRequired`);
+    assert.deepEqual(clampedVacePlan.trimRange, { startFrame: 0, endFrame: 23 });
+    assert.equal(clampedVacePlan.segments[0].workflow.promptGraph['8'].inputs.length, 33);
+
+    const clampedS2vV2 = buildRunPodAntigravityShotPack(singingRoom, {
+      ...singingRoom.filmScenes[0],
+      startSec: tc.startSec,
+      endSec: tc.endSec,
+    });
+    const clampedS2vPlan = compileShotPackTo48GbWorkflows(clampedS2vV2, {
+      inputImageName: 'clamped_s2v.png',
+    });
+    assert.equal(clampedS2vPlan.requestedFrameCount, 24, `S2V ${tc.label} requestedFrameCount`);
+    assert.equal(clampedS2vPlan.renderedFrameCount, 49, `S2V ${tc.label} renderedFrameCount`);
+    assert.equal(clampedS2vPlan.paddedFrames, 25, `S2V ${tc.label} paddedFrames`);
+    assert.equal(clampedS2vPlan.trimRequired, true, `S2V ${tc.label} trimRequired`);
+    assert.deepEqual(clampedS2vPlan.trimRange, { startFrame: 0, endFrame: 23 });
+    assert.equal(clampedS2vPlan.segments[0].workflow.promptGraph['10'].inputs.length, 49);
+  }
+
+  // 4. Exact-floor Shot Packs (33 frames VACE, 49 frames S2V) have zero padding and trimRequired: false
+  const exactVaceV3 = {
+    ...vace24V3,
+    timing: {
+      startSec: 0,
+      endSec: 1.38,
+      durationSec: 1.38,
+      fps: 24 as const,
+      frameCount: 33,
+    },
+  };
+  const exactVacePlan = compileShotPackTo48GbWorkflows(exactVaceV3, {
+    inputImageName: 'exact_vace.png',
+  });
+  assert.equal(exactVacePlan.requestedFrameCount, 33);
+  assert.equal(exactVacePlan.renderedFrameCount, 33);
+  assert.equal(exactVacePlan.paddedFrames, 0);
+  assert.equal(exactVacePlan.trimRequired, false);
+  assert.deepEqual(exactVacePlan.trimRange, { startFrame: 0, endFrame: 32 });
+  assert.equal(exactVacePlan.segments.length, 1);
+  assert.equal(exactVacePlan.segments[0].paddedFrames, 0);
+  assert.equal(exactVacePlan.segments[0].trimRequired, false);
+  assert.equal(exactVacePlan.segments[0].workflow.promptGraph['8'].inputs.length, 33);
+
+  const exactS2vV3 = {
+    ...s2v36V3,
+    timing: {
+      startSec: 0,
+      endSec: 2.04,
+      durationSec: 2.04,
+      fps: 24 as const,
+      frameCount: 49,
+    },
+  };
+  const exactS2vPlan = compileShotPackTo48GbWorkflows(exactS2vV3, {
+    inputImageName: 'exact_s2v.png',
+  });
+  assert.equal(exactS2vPlan.requestedFrameCount, 49);
+  assert.equal(exactS2vPlan.renderedFrameCount, 49);
+  assert.equal(exactS2vPlan.paddedFrames, 0);
+  assert.equal(exactS2vPlan.trimRequired, false);
+  assert.deepEqual(exactS2vPlan.trimRange, { startFrame: 0, endFrame: 48 });
+  assert.equal(exactS2vPlan.segments.length, 1);
+  assert.equal(exactS2vPlan.segments[0].paddedFrames, 0);
+  assert.equal(exactS2vPlan.segments[0].trimRequired, false);
+  assert.equal(exactS2vPlan.segments[0].workflow.promptGraph['10'].inputs.length, 49);
+
+  // 5. Canonical 15-second (360-frame) multi-segment plan has paddedFrames: 0 and trimRequired: false
+  const beat360V2 = buildRunPodAntigravityShotPack(filmRoom, {
+    ...filmRoom.filmScenes[0],
+    startSec: 0,
+    endSec: 15,
+  });
+  const beat360Plan = compileShotPackTo48GbWorkflows(beat360V2, {
+    inputImageName: 'beat360.png',
+  });
+  assert.equal(beat360Plan.totalFrames, 360);
+  assert.equal(beat360Plan.requestedFrameCount, 360);
+  assert.equal(beat360Plan.renderedFrameCount, 360);
+  assert.equal(beat360Plan.paddedFrames, 0);
+  assert.equal(beat360Plan.trimRequired, false);
+  assert.deepEqual(beat360Plan.trimRange, { startFrame: 0, endFrame: 359 });
+  assert.ok(beat360Plan.segments.length >= 3);
+  for (const seg of beat360Plan.segments) {
+    assert.equal(seg.paddedFrames, 0);
+    assert.equal(seg.trimRequired, false);
+    assert.equal(seg.requestedFrameCount, seg.frameCount);
+    assert.equal(seg.renderedFrameCount, seg.frameCount);
+    assert.deepEqual(seg.trimRange, {
+      startFrame: 0,
+      endFrame: seg.requestedFrameCount - 1,
+    });
+  }
+});
+
+test('POST /api/cloud-gpu/submit propagates trim metadata for short padded VACE (24->33) and S2V (36->49) Shot Packs', async () => {
+  const {
+    buildRunPodAntigravityShotPack,
+    createInitialNorthBarnMultiStudioState,
+  } = await import('../hub/northBarnStudioStore');
+  const { normalizeShotPackToV3 } = await import('../hub/shotPackV3');
+
+  const state = createInitialNorthBarnMultiStudioState();
+  const filmRoom = state.studios.film;
+  const singingRoom = {
+    ...filmRoom,
+    teaMix: {
+      ...filmRoom.teaMix,
+      silentActingLocked: false,
+    },
+  };
+
+  const vace24V3 = normalizeShotPackToV3(
+    buildRunPodAntigravityShotPack(filmRoom, {
+      ...filmRoom.filmScenes[0],
+      startSec: 0,
+      endSec: 1,
+    })
+  ).shotPack!;
+
+  const s2v36V3 = normalizeShotPackToV3(
+    buildRunPodAntigravityShotPack(singingRoom, {
+      ...singingRoom.filmScenes[0],
+      startSec: 0,
+      endSec: 1.5,
+    })
+  ).shotPack!;
+
+  const submittedPrompts: Array<Record<string, { class_type: string; inputs: Record<string, unknown> }>> = [];
+  let promptCounter = 0;
+
+  const { server: mockComfy, port: comfyPort } =
+    await bindTrustedLoopbackComfyServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on('end', () => {
+        const bodyStr = Buffer.concat(chunks).toString('utf8');
+        if (req.url === '/upload/image') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ name: 'guide_short.png' }));
+          return;
+        }
+        if (req.url === '/prompt') {
+          const parsed = JSON.parse(bodyStr) as {
+            prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+          };
+          submittedPrompts.push(parsed.prompt);
+          promptCounter += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              prompt_id: `trim_prompt_${promptCounter}`,
+              number: promptCounter,
+            })
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-short-pack-submit-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const comfyOrigin = `http://127.0.0.1:${comfyPort}`;
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: comfyOrigin,
+    }),
+    shell: false,
+  });
+
+  const validOnePxPng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // 1. Submit 24-frame VACE Shot Pack -> HTTP 200 with 33-frame padded graph + trim metadata
+    const vaceRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: 'wan22_vace_48gb',
+        frameDataUrl: validOnePxPng,
+        shotPack: vace24V3,
+      }),
+    });
+    assert.equal(vaceRes.status, 200);
+    const vaceJson = (await vaceRes.json()) as {
+      promptId: string;
+      segmentCount: number;
+      requestedFrameCount: number;
+      renderedFrameCount: number;
+      paddedFrames: number;
+      trimRequired: boolean;
+      trimRange: { startFrame: number; endFrame: number };
+      segments: Array<{
+        frameCount: number;
+        requestedFrameCount: number;
+        renderedFrameCount: number;
+        paddedFrames: number;
+        trimRequired: boolean;
+        trimRange: { startFrame: number; endFrame: number };
+      }>;
+    };
+    assert.equal(vaceJson.segmentCount, 1);
+    assert.equal(vaceJson.requestedFrameCount, 24);
+    assert.equal(vaceJson.renderedFrameCount, 33);
+    assert.equal(vaceJson.paddedFrames, 9);
+    assert.equal(vaceJson.trimRequired, true);
+    assert.deepEqual(vaceJson.trimRange, { startFrame: 0, endFrame: 23 });
+    assert.equal(vaceJson.segments[0].frameCount, 33);
+    assert.equal(vaceJson.segments[0].requestedFrameCount, 24);
+    assert.equal(vaceJson.segments[0].renderedFrameCount, 33);
+    assert.equal(vaceJson.segments[0].paddedFrames, 9);
+    assert.equal(vaceJson.segments[0].trimRequired, true);
+    assert.deepEqual(vaceJson.segments[0].trimRange, { startFrame: 0, endFrame: 23 });
+    assert.equal(submittedPrompts[0]['8'].inputs.length, 33);
+
+    // 2. Submit 36-frame S2V Shot Pack -> HTTP 200 with 49-frame padded graph + trim metadata
+    const s2vRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: 'wan22_s2v_48gb',
+        frameDataUrl: validOnePxPng,
+        shotPack: s2v36V3,
+      }),
+    });
+    assert.equal(s2vRes.status, 200);
+    const s2vJson = (await s2vRes.json()) as typeof vaceJson;
+    assert.equal(s2vJson.segmentCount, 1);
+    assert.equal(s2vJson.requestedFrameCount, 36);
+    assert.equal(s2vJson.renderedFrameCount, 49);
+    assert.equal(s2vJson.paddedFrames, 13);
+    assert.equal(s2vJson.trimRequired, true);
+    assert.deepEqual(s2vJson.trimRange, { startFrame: 0, endFrame: 35 });
+    assert.equal(s2vJson.segments[0].frameCount, 49);
+    assert.equal(s2vJson.segments[0].requestedFrameCount, 36);
+    assert.equal(s2vJson.segments[0].renderedFrameCount, 49);
+    assert.equal(s2vJson.segments[0].paddedFrames, 13);
+    assert.equal(s2vJson.segments[0].trimRequired, true);
+    assert.deepEqual(s2vJson.segments[0].trimRange, { startFrame: 0, endFrame: 35 });
+    assert.equal(submittedPrompts[1]['10'].inputs.length, 49);
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockComfy.closeAllConnections?.();
+      mockComfy.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+
 
 
 
