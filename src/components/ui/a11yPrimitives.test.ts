@@ -337,7 +337,11 @@ test('migrated drawers, modals, and studios emit connected Tabs, ToggleButton, a
       workspace: 'world',
       defaultPromptSeed: 'prompt',
       defaultSlug: 'slug',
-      onCaptureViewportPng: () => null,
+      onCaptureViewportPng: () => ({
+        ok: false as const,
+        reason: 'canvas_not_ready' as const,
+        message: '3D canvas is still initializing—try again in a moment.',
+      }),
       onMountForgedGlb: async () => {},
     })
   );
@@ -2590,7 +2594,11 @@ test('FormField and StatusRegion migrations cover SC 3.3.1, SC 3.3.2, and SC 4.1
       workspace: 'world',
       defaultPromptSeed: 'prompt',
       defaultSlug: 'slug',
-      onCaptureViewportPng: () => null,
+      onCaptureViewportPng: () => ({
+        ok: false as const,
+        reason: 'canvas_not_ready' as const,
+        message: '3D canvas is still initializing—try again in a moment.',
+      }),
       onMountForgedGlb: async () => {},
     })
   );

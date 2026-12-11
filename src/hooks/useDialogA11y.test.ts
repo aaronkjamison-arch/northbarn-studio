@@ -341,7 +341,11 @@ test('AiXRayDrawer and CloudGpuDrawer omit dialog semantics when docked and expo
     workspace: 'world' as const,
     defaultPromptSeed: 'test prompt',
     defaultSlug: 'test-slug',
-    onCaptureViewportPng: () => null,
+    onCaptureViewportPng: () => ({
+      ok: false as const,
+      reason: 'canvas_not_ready' as const,
+      message: '3D canvas is still initializing—try again in a moment.',
+    }),
     onMountForgedGlb: async () => {},
   };
 

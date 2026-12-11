@@ -60,6 +60,12 @@ import {
   useDocumentTitle,
 } from './hooks/useDocumentTitle';
 import {
+  captureViewportCanvasPng,
+  postSynthesisJson,
+  resolveEcsSynthesisTelemetry,
+  type ViewportCaptureResult,
+} from './utils/workbenchSynthesis';
+import {
   isEditableTarget,
   matchesShortcutKey,
   useKeyboardShortcuts,
@@ -996,40 +1002,46 @@ export default function App() {
     setAssetSynthesizing(true);
     setAssetSynthError(null);
     try {
-      const res = await fetch('/api/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await postSynthesisJson<
+        {
+          genome?: SemanticGenome;
+          latencyMs?: number;
+          outputTokens?: number;
+        },
+        'genome'
+      >({
+        url: '/api/synthesize',
+        body: {
           prompt,
           mode,
           currentGenome: mode === 'mutate' ? genome : undefined,
           referenceImage: referenceImage
             ? { mimeType: referenceImage.mimeType, data: referenceImage.data }
             : undefined,
-        }),
+        },
+        requiredKey: 'genome',
+        label: 'asset synthesis',
+        fallbackHttpError: 'Synthesis request failed.',
+        networkError: 'Network error while contacting the synthesis server.',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setAssetSynthError(data?.error || 'Synthesis request failed.');
+      if (!result.ok) {
+        setAssetSynthError(result.error);
         return;
       }
-      if (data?.genome) {
-        setGenome(data.genome);
-        setSelectedPartId(null);
-        setSelectedNodeIdx(0);
-        setAssetBlendSummary(`Synthesized: ${data.genome.name}`);
-        if (
-          typeof data.latencyMs === 'number' &&
-          typeof data.outputTokens === 'number'
-        ) {
-          setLastAssetSynthMeta({
-            latencyMs: data.latencyMs,
-            outputTokens: data.outputTokens,
-          });
-        }
+      const { data } = result;
+      setGenome(data.genome);
+      setSelectedPartId(null);
+      setSelectedNodeIdx(0);
+      setAssetBlendSummary(`Synthesized: ${data.genome.name}`);
+      if (
+        typeof data.latencyMs === 'number' &&
+        typeof data.outputTokens === 'number'
+      ) {
+        setLastAssetSynthMeta({
+          latencyMs: data.latencyMs,
+          outputTokens: data.outputTokens,
+        });
       }
-    } catch {
-      setAssetSynthError('Network error while contacting the synthesis server.');
     } finally {
       setAssetSynthesizing(false);
     }
@@ -3185,38 +3197,43 @@ export default function App() {
     setWorldSynthesizing(true);
     setWorldSynthError(null);
     try {
-      const res = await fetch('/api/synthesize-world', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await postSynthesisJson<
+        {
+          world?: WorldGenome;
+          latencyMs?: number;
+          outputTokens?: number;
+        },
+        'world'
+      >({
+        url: '/api/synthesize-world',
+        body: {
           prompt,
           mode,
           currentWorld: mode === 'mutate' ? world : undefined,
-        }),
+        },
+        requiredKey: 'world',
+        label: 'world synthesis',
+        fallbackHttpError: 'World synthesis request failed.',
+        networkError:
+          'Network error while contacting the world synthesis server.',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setWorldSynthError(data?.error || 'World synthesis request failed.');
+      if (!result.ok) {
+        setWorldSynthError(result.error);
         return;
       }
-      if (data?.world) {
-        setWorld(data.world);
-        setLastGeologyResult(null);
-        setWorldBlendSummary(`Synthesized: ${data.world.name}`);
-        if (
-          typeof data.latencyMs === 'number' &&
-          typeof data.outputTokens === 'number'
-        ) {
-          setLastWorldSynthMeta({
-            latencyMs: data.latencyMs,
-            outputTokens: data.outputTokens,
-          });
-        }
+      const { data } = result;
+      setWorld(data.world);
+      setLastGeologyResult(null);
+      setWorldBlendSummary(`Synthesized: ${data.world.name}`);
+      if (
+        typeof data.latencyMs === 'number' &&
+        typeof data.outputTokens === 'number'
+      ) {
+        setLastWorldSynthMeta({
+          latencyMs: data.latencyMs,
+          outputTokens: data.outputTokens,
+        });
       }
-    } catch {
-      setWorldSynthError(
-        'Network error while contacting the world synthesis server.'
-      );
     } finally {
       setWorldSynthesizing(false);
     }
@@ -3240,47 +3257,70 @@ export default function App() {
   ) => {
     setEcsSynthesizing(true);
     setEcsSynthError(null);
+    const startedAt =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
     try {
-      const res = await fetch('/api/synthesize-ecs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await postSynthesisJson<
+        {
+          ecsGenome?: EcsGameGenome;
+          audit?: EcsPlayabilityAudit;
+          latencyMs?: number;
+          outputTokens?: number;
+        },
+        'ecsGenome'
+      >({
+        url: '/api/synthesize-ecs',
+        body: {
           prompt,
           mode,
           currentEcs: mode === 'mutate' ? ecsGenome : undefined,
-        }),
+        },
+        requiredKey: 'ecsGenome',
+        label: 'Universal ECS synthesis',
+        fallbackHttpError: 'Universal ECS game synthesis failed.',
+        networkError:
+          'Network error while contacting the Universal ECS synthesis server.',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setEcsSynthError(data?.error || 'Universal ECS game synthesis failed.');
+      if (!result.ok) {
+        setEcsSynthError(result.error);
         return;
       }
-      if (data?.ecsGenome) {
-        setEcsCameraOverride(null);
-        setEcsGenome(data.ecsGenome);
-        if (data.audit) setEcsAudit(data.audit);
-        if (
-          typeof data.latencyMs === 'number' &&
-          typeof data.outputTokens === 'number'
-        ) {
-          setLastEcsSynthMeta({
-            latencyMs: data.latencyMs,
-            outputTokens: data.outputTokens,
-          });
-        }
-        appendManualTrace(
-          `Synthesize ECS-Wire: ${prompt.slice(0, 44)}`,
-          'synthesize_ecs_wire',
-          `mode=${mode}`,
-          `${data.ecsGenome.name} (${data.ecsGenome.genre}) · ${data.audit?.status ?? 'UNVERIFIED'}`,
-          Number(data.latencyMs) || 120,
-          'engine',
-          Number(data.outputTokens) || 180
-        );
+      const { data } = result;
+      const endedAt =
+        typeof performance !== 'undefined' &&
+        typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now();
+      const telemetry = resolveEcsSynthesisTelemetry({
+        latencyMs: data.latencyMs,
+        outputTokens: data.outputTokens,
+        measuredElapsedMs: Math.max(0, endedAt - startedAt),
+      });
+      setEcsCameraOverride(null);
+      setEcsGenome(data.ecsGenome);
+      if (data.audit) setEcsAudit(data.audit);
+      if (
+        typeof data.latencyMs === 'number' &&
+        typeof data.outputTokens === 'number'
+      ) {
+        setLastEcsSynthMeta({
+          latencyMs: data.latencyMs,
+          outputTokens: data.outputTokens,
+        });
       }
-    } catch {
-      setEcsSynthError(
-        'Network error while contacting the Universal ECS synthesis server.'
+      const baseSummary = `${data.ecsGenome.name} (${data.ecsGenome.genre}) · ${data.audit?.status ?? 'UNVERIFIED'}`;
+      appendManualTrace(
+        `Synthesize ECS-Wire: ${prompt.slice(0, 44)}`,
+        'synthesize_ecs_wire',
+        `mode=${mode}`,
+        telemetry.telemetryNote
+          ? `${baseSummary} · ${telemetry.telemetryNote}`
+          : baseSummary,
+        telemetry.durationMs,
+        'engine',
+        telemetry.outputTokens
       );
     } finally {
       setEcsSynthesizing(false);
@@ -3294,37 +3334,42 @@ export default function App() {
     setGameSynthesizing(true);
     setGameSynthError(null);
     try {
-      const res = await fetch('/api/synthesize-game', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await postSynthesisJson<
+        {
+          game?: PhysicsGameGenome;
+          latencyMs?: number;
+          outputTokens?: number;
+        },
+        'game'
+      >({
+        url: '/api/synthesize-game',
+        body: {
           prompt,
           mode,
           currentGame: mode === 'mutate' ? gameGenome : undefined,
-        }),
+        },
+        requiredKey: 'game',
+        label: 'physics game synthesis',
+        fallbackHttpError: 'Physics game synthesis failed.',
+        networkError:
+          'Network error while contacting the physics game synthesis server.',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setGameSynthError(data?.error || 'Physics game synthesis failed.');
+      if (!result.ok) {
+        setGameSynthError(result.error);
         return;
       }
-      if (data?.game) {
-        setGameGenome(data.game);
-        setLastTuneReport(null);
-        if (
-          typeof data.latencyMs === 'number' &&
-          typeof data.outputTokens === 'number'
-        ) {
-          setLastGameSynthMeta({
-            latencyMs: data.latencyMs,
-            outputTokens: data.outputTokens,
-          });
-        }
+      const { data } = result;
+      setGameGenome(data.game);
+      setLastTuneReport(null);
+      if (
+        typeof data.latencyMs === 'number' &&
+        typeof data.outputTokens === 'number'
+      ) {
+        setLastGameSynthMeta({
+          latencyMs: data.latencyMs,
+          outputTokens: data.outputTokens,
+        });
       }
-    } catch {
-      setGameSynthError(
-        'Network error while contacting the physics game synthesis server.'
-      );
     } finally {
       setGameSynthesizing(false);
     }
@@ -4457,19 +4502,11 @@ export default function App() {
     gameGenome.pitch,
   ]);
 
-  const handleCaptureViewportPng = useCallback((): string | null => {
-    try {
-      const canvas = document.querySelector('main canvas') as
-        | (HTMLCanvasElement & { __loomCapturePng?: () => string })
-        | null;
-      if (!canvas) return null;
-      if (typeof canvas.__loomCapturePng === 'function') {
-        return canvas.__loomCapturePng();
-      }
-      return canvas.toDataURL('image/png');
-    } catch {
-      return null;
-    }
+  const handleCaptureViewportPng = useCallback((): ViewportCaptureResult => {
+    const canvas = document.querySelector('main canvas') as
+      | (HTMLCanvasElement & { __loomCapturePng?: () => string })
+      | null;
+    return captureViewportCanvasPng(canvas);
   }, []);
 
   const activeStudioRoom =

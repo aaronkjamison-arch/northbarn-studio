@@ -2528,7 +2528,11 @@ test('CloudGpuDrawer defers /api/cloud-gpu/config and /api/runpod/pods until fir
       workspace: 'world',
       defaultPromptSeed: 'Starlight clearing',
       defaultSlug: 'starlight_clearing',
-      onCaptureViewportPng: () => null,
+      onCaptureViewportPng: () => ({
+        ok: false as const,
+        reason: 'canvas_not_ready' as const,
+        message: '3D canvas is still initializing—try again in a moment.',
+      }),
       onMountForgedGlb: async () => {},
     })
   );
@@ -3571,7 +3575,11 @@ test('UI fail-closed checks: FilmStudioWorkspace badge/probe and CloudGpuDrawer 
       isDarkTheme: true,
       defaultPromptSeed: 'Test shot',
       defaultSlug: 'test_shot',
-      onCaptureViewportPng: () => null,
+      onCaptureViewportPng: () => ({
+        ok: false as const,
+        reason: 'canvas_not_ready' as const,
+        message: '3D canvas is still initializing—try again in a moment.',
+      }),
       onMountForgedGlb: async () => {},
     })
   );
