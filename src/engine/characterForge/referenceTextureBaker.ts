@@ -471,6 +471,154 @@ export async function decodeReferenceImages(
   return out;
 }
 
+interface PreparedReferenceCamera {
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  camX: number;
+  camY: number;
+  camZ: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  tanHalf: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+interface ReferenceProjectionScratch {
+  imgU: number;
+  imgV: number;
+  weight: number;
+}
+
+interface PreparedReferenceView {
+  width: number;
+  maxX: number;
+  maxY: number;
+  rgba: Uint8Array;
+  camera: PreparedReferenceCamera;
+}
+
+function prepareReferenceCamera(
+  camera: ReferenceCameraAlignment,
+  heightM: number
+): PreparedReferenceCamera {
+  const yaw = (camera.yawDeg * Math.PI) / 180;
+  const pitch = (camera.pitchDeg * Math.PI) / 180;
+  const fov = (camera.fovDeg * Math.PI) / 180;
+
+  // Camera orbits character center (0, heightM * 0.51, 0); yaw=0 sits on +Z looking toward -Z
+  const dirX = Math.sin(yaw) * Math.cos(pitch);
+  const dirY = Math.sin(pitch);
+  const dirZ = Math.cos(yaw) * Math.cos(pitch);
+
+  const tanHalf = Math.tan(fov * 0.5);
+  const halfSpan = heightM * 0.54;
+  const camDist = halfSpan / Math.max(0.08, tanHalf);
+  const targetY = heightM * 0.51;
+
+  const camX = dirX * camDist;
+  const camY = targetY + dirY * camDist;
+  const camZ = dirZ * camDist;
+
+  // Camera basis: forward = -dir, right = cross(up, dir), camUp = cross(dir, right)
+  let rx = dirZ;
+  const ry = 0;
+  let rz = -dirX;
+  const rLen = Math.hypot(rx, ry, rz) || 1;
+  rx /= rLen;
+  rz /= rLen;
+
+  const ux = dirY * rz - dirZ * ry;
+  const uy = dirZ * rx - dirX * rz;
+  const uz = dirX * ry - dirY * rx;
+
+  return {
+    dirX,
+    dirY,
+    dirZ,
+    camX,
+    camY,
+    camZ,
+    rx,
+    ry,
+    rz,
+    ux,
+    uy,
+    uz,
+    tanHalf,
+    scale: camera.scale,
+    offsetX: camera.offsetX,
+    offsetY: camera.offsetY,
+  };
+}
+
+function projectSurfacePointWithPreparedCamera(
+  px: number,
+  py: number,
+  pz: number,
+  nx: number,
+  ny: number,
+  nz: number,
+  camera: PreparedReferenceCamera,
+  out: ReferenceProjectionScratch
+): void {
+  const facing = nx * camera.dirX + ny * camera.dirY + nz * camera.dirZ;
+  if (facing <= 0.12) {
+    out.imgU = 0;
+    out.imgV = 0;
+    out.weight = 0;
+    return;
+  }
+
+  const vx = px - camera.camX;
+  const vy = py - camera.camY;
+  const vz = pz - camera.camZ;
+
+  const depth = -(vx * camera.dirX + vy * camera.dirY + vz * camera.dirZ);
+  if (depth <= 0.05) {
+    out.imgU = 0;
+    out.imgV = 0;
+    out.weight = 0;
+    return;
+  }
+
+  const ndcX =
+    ((vx * camera.rx + vy * camera.ry + vz * camera.rz) /
+      (depth * camera.tanHalf)) *
+      camera.scale +
+    camera.offsetX;
+  const ndcY =
+    ((vx * camera.ux + vy * camera.uy + vz * camera.uz) /
+      (depth * camera.tanHalf)) *
+      camera.scale +
+    camera.offsetY;
+
+  const imgU = ndcX * 0.5 + 0.5;
+  const imgV = 0.5 - ndcY * 0.5;
+
+  if (imgU < 0.002 || imgU > 0.998 || imgV < 0.002 || imgV > 0.998) {
+    out.imgU = imgU;
+    out.imgV = imgV;
+    out.weight = 0;
+    return;
+  }
+
+  // Smooth edge vignette + normal incidence power weight
+  const borderFade =
+    clamp(Math.min(imgU, 1 - imgU) * 14, 0, 1) *
+    clamp(Math.min(imgV, 1 - imgV) * 14, 0, 1);
+  const weight = Math.pow((facing - 0.12) / 0.88, 2.2) * borderFade;
+  out.imgU = imgU;
+  out.imgV = imgV;
+  out.weight = weight;
+}
+
 /**
  * Projects a 3D surface point & normal into a calibrated ReferenceCameraAlignment view,
  * returning normalized image UV [0..1]^2 and angular visibility weight.
@@ -485,98 +633,54 @@ export function projectSurfacePointToReferenceView(
   camera: ReferenceCameraAlignment,
   heightM: number
 ): { imgU: number; imgV: number; weight: number } {
-  const yaw = (camera.yawDeg * Math.PI) / 180;
-  const pitch = (camera.pitchDeg * Math.PI) / 180;
-  const fov = (camera.fovDeg * Math.PI) / 180;
-
-  // Camera orbits character center (0, heightM * 0.51, 0); yaw=0 sits on +Z looking toward -Z
-  const dirX = Math.sin(yaw) * Math.cos(pitch);
-  const dirY = Math.sin(pitch);
-  const dirZ = Math.cos(yaw) * Math.cos(pitch);
-
-  const facing = nx * dirX + ny * dirY + nz * dirZ;
-  if (facing <= 0.12) {
-    return { imgU: 0, imgV: 0, weight: 0 };
-  }
-
-  const halfSpan = heightM * 0.54;
-  const camDist = halfSpan / Math.max(0.08, Math.tan(fov * 0.5));
-  const targetY = heightM * 0.51;
-
-  const camX = dirX * camDist;
-  const camY = targetY + dirY * camDist;
-  const camZ = dirZ * camDist;
-
-  // Camera basis: forward = -dir, right = cross(up, dir), camUp = cross(dir, right)
-  let rx = dirZ;
-  let ry = 0;
-  let rz = -dirX;
-  const rLen = Math.hypot(rx, ry, rz) || 1;
-  rx /= rLen;
-  rz /= rLen;
-
-  const ux = dirY * rz - dirZ * ry;
-  const uy = dirZ * rx - dirX * rz;
-  const uz = dirX * ry - dirY * rx;
-
-  const vx = px - camX;
-  const vy = py - camY;
-  const vz = pz - camZ;
-
-  const depth = -(vx * dirX + vy * dirY + vz * dirZ);
-  if (depth <= 0.05) {
-    return { imgU: 0, imgV: 0, weight: 0 };
-  }
-
-  const tanHalf = Math.tan(fov * 0.5);
-  const ndcX =
-    ((vx * rx + vy * ry + vz * rz) / (depth * tanHalf)) * camera.scale +
-    camera.offsetX;
-  const ndcY =
-    ((vx * ux + vy * uy + vz * uz) / (depth * tanHalf)) * camera.scale +
-    camera.offsetY;
-
-  const imgU = ndcX * 0.5 + 0.5;
-  const imgV = 0.5 - ndcY * 0.5;
-
-  if (imgU < 0.002 || imgU > 0.998 || imgV < 0.002 || imgV > 0.998) {
-    return { imgU, imgV, weight: 0 };
-  }
-
-  // Smooth edge vignette + normal incidence power weight
-  const borderFade =
-    clamp(Math.min(imgU, 1 - imgU) * 14, 0, 1) *
-    clamp(Math.min(imgV, 1 - imgV) * 14, 0, 1);
-  const weight = Math.pow((facing - 0.12) / 0.88, 2.2) * borderFade;
-  return { imgU, imgV, weight };
+  const prepared = prepareReferenceCamera(camera, heightM);
+  const out: ReferenceProjectionScratch = { imgU: 0, imgV: 0, weight: 0 };
+  projectSurfacePointWithPreparedCamera(px, py, pz, nx, ny, nz, prepared, out);
+  return out;
 }
 
-function sampleBilinearRgba(
-  img: DecodedReferenceImage,
+function sampleBilinearRgbaInto(
+  ref: PreparedReferenceView,
   u: number,
-  v: number
-): [number, number, number, number] {
-  const fx = clamp(u, 0, 1) * (img.width - 1);
-  const fy = clamp(v, 0, 1) * (img.height - 1);
+  v: number,
+  out: Float64Array
+): void {
+  const fx = clamp(u, 0, 1) * ref.maxX;
+  const fy = clamp(v, 0, 1) * ref.maxY;
   const x0 = Math.floor(fx);
   const y0 = Math.floor(fy);
-  const x1 = Math.min(img.width - 1, x0 + 1);
-  const y1 = Math.min(img.height - 1, y0 + 1);
+  const x1 = Math.min(ref.maxX, x0 + 1);
+  const y1 = Math.min(ref.maxY, y0 + 1);
   const tx = fx - x0;
   const ty = fy - y0;
 
-  const idx00 = (y0 * img.width + x0) * 4;
-  const idx10 = (y0 * img.width + x1) * 4;
-  const idx01 = (y1 * img.width + x0) * 4;
-  const idx11 = (y1 * img.width + x1) * 4;
+  const width = ref.width;
+  const rgba = ref.rgba;
+  const idx00 = (y0 * width + x0) * 4;
+  const idx10 = (y0 * width + x1) * 4;
+  const idx01 = (y1 * width + x0) * 4;
+  const idx11 = (y1 * width + x1) * 4;
 
-  const out: [number, number, number, number] = [0, 0, 0, 255];
-  for (let c = 0; c < 4; c++) {
-    const top = lerp(img.rgba[idx00 + c]!, img.rgba[idx10 + c]!, tx);
-    const bot = lerp(img.rgba[idx01 + c]!, img.rgba[idx11 + c]!, tx);
-    out[c] = lerp(top, bot, ty);
-  }
-  return out;
+  out[0] = lerp(
+    lerp(rgba[idx00]!, rgba[idx10]!, tx),
+    lerp(rgba[idx01]!, rgba[idx11]!, tx),
+    ty
+  );
+  out[1] = lerp(
+    lerp(rgba[idx00 + 1]!, rgba[idx10 + 1]!, tx),
+    lerp(rgba[idx01 + 1]!, rgba[idx11 + 1]!, tx),
+    ty
+  );
+  out[2] = lerp(
+    lerp(rgba[idx00 + 2]!, rgba[idx10 + 2]!, tx),
+    lerp(rgba[idx01 + 2]!, rgba[idx11 + 2]!, tx),
+    ty
+  );
+  out[3] = lerp(
+    lerp(rgba[idx00 + 3]!, rgba[idx10 + 3]!, tx),
+    lerp(rgba[idx01 + 3]!, rgba[idx11 + 3]!, tx),
+    ty
+  );
 }
 
 // ============================================================================
@@ -1198,6 +1302,19 @@ export async function bakeCharacterAlbedo2048(options: {
 
   const decodedRefs = await decodeReferenceImages(options.referenceImages);
   const projectedViews = decodedRefs.map((d) => d.slot);
+  const preparedRefs: PreparedReferenceView[] = decodedRefs.map((refImg) => ({
+    width: refImg.width,
+    maxX: refImg.width - 1,
+    maxY: refImg.height - 1,
+    rgba: refImg.rgba,
+    camera: prepareReferenceCamera(refImg.camera, params.heightM),
+  }));
+  const projScratch: ReferenceProjectionScratch = {
+    imgU: 0,
+    imgV: 0,
+    weight: 0,
+  };
+  const sampleScratch = new Float64Array(4);
 
   // Step 2: Rasterize UV triangles to paint exact region details (Lips, Gold Trim)
   // AND project 1 to 4 camera-aligned reference images directly onto the 3D surface texels!
@@ -1214,7 +1331,7 @@ export async function bakeCharacterAlbedo2048(options: {
       continue;
     }
     const needsVertexRaster =
-      decodedRefs.length > 0 ||
+      preparedRefs.length > 0 ||
       r0 === AnatomicalRegion.Lips ||
       r0 === AnatomicalRegion.GownGoldTrim ||
       r0 === AnatomicalRegion.RoyalCirclet;
@@ -1276,7 +1393,7 @@ export async function bakeCharacterAlbedo2048(options: {
           rgba[dst + 2] = trimRgb[2];
         }
 
-        if (decodedRefs.length > 0) {
+        if (preparedRefs.length > 0) {
           const wx =
             positions[i0 * 3]! * w0 +
             positions[i1 * 3]! * w1 +
@@ -1312,28 +1429,30 @@ export async function bakeCharacterAlbedo2048(options: {
           let accB = 0;
           let accW = 0;
 
-          for (const refImg of decodedRefs) {
-            const proj = projectSurfacePointToReferenceView(
+          for (let r = 0; r < preparedRefs.length; r++) {
+            const refView = preparedRefs[r]!;
+            projectSurfacePointWithPreparedCamera(
               wx,
               wy,
               wz,
               nx,
               ny,
               nz,
-              refImg.camera,
-              params.heightM
+              refView.camera,
+              projScratch
             );
-            if (proj.weight <= 1e-4) continue;
-            const [sr, sg, sb, sa] = sampleBilinearRgba(
-              refImg,
-              proj.imgU,
-              proj.imgV
+            if (projScratch.weight <= 1e-4) continue;
+            sampleBilinearRgbaInto(
+              refView,
+              projScratch.imgU,
+              projScratch.imgV,
+              sampleScratch
             );
-            const alphaW = proj.weight * (sa / 255);
+            const alphaW = projScratch.weight * (sampleScratch[3]! / 255);
             if (alphaW <= 1e-4) continue;
-            accR += sr * alphaW;
-            accG += sg * alphaW;
-            accB += sb * alphaW;
+            accR += sampleScratch[0]! * alphaW;
+            accG += sampleScratch[1]! * alphaW;
+            accB += sampleScratch[2]! * alphaW;
             accW += alphaW;
           }
 

@@ -27,14 +27,19 @@ import {
   decodeReferenceImages,
   encodeRgbaToPngBytes,
   parseHexRgb,
+  projectSurfacePointToReferenceView,
   resolveReferenceCamera,
   unwrapCharacterMeshUvs,
 } from './referenceTextureBaker';
 import {
+  AnatomicalRegion,
   DEFAULT_ELVEN_SCULPT_PARAMS,
   DEFAULT_REFERENCE_CAMERAS,
+  type AnatomicalRegionId,
+  type CharacterReferenceImageInput,
   type HumanoidClipName,
   type ReferenceImageInput,
+  type ReferenceViewSlot,
 } from './types';
 
 function parseGlbJsonChunk(glbBytes: Uint8Array): Record<string, unknown> {
@@ -1877,4 +1882,430 @@ test('forgeHighResOrganicCharacterMesh surfaces WebGPU fallbackReason on GPU err
     }
   }
 });
+
+test('bakeCharacterAlbedo2048 matches direct projectSurfacePointToReferenceView with exact 8-bit RGB parity for 2 and 4 views and 0 glTF-Validator errors', async () => {
+  const clampNum = (v: number, lo: number, hi: number): number =>
+    !Number.isFinite(v) ? lo : v < lo ? lo : v > hi ? hi : v;
+  const lerpNum = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+  const makePatternRef = (
+    slot: ReferenceViewSlot,
+    rBase: number,
+    gBase: number,
+    bBase: number,
+    alphaVal = 255,
+    cameraOverride?: Partial<typeof DEFAULT_REFERENCE_CAMERAS.front>
+  ): CharacterReferenceImageInput => {
+    const width = 64;
+    const height = 64;
+    const rgbaPixels = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        rgbaPixels[idx] = clampNum(rBase + ((x * 5 + y * 3) % 41) - 20, 0, 255);
+        rgbaPixels[idx + 1] = clampNum(
+          gBase + ((x * 3 + y * 7) % 37) - 18,
+          0,
+          255
+        );
+        rgbaPixels[idx + 2] = clampNum(
+          bBase + ((x * 7 + y * 5) % 31) - 15,
+          0,
+          255
+        );
+        rgbaPixels[idx + 3] = alphaVal;
+      }
+    }
+    return {
+      id: `parity_${slot}`,
+      slot,
+      width,
+      height,
+      rgbaPixels,
+      camera: {
+        ...DEFAULT_REFERENCE_CAMERAS[slot],
+        ...cameraOverride,
+      },
+    };
+  };
+
+  // Edge-case checks on exported projectSurfacePointToReferenceView
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const frontCam = DEFAULT_REFERENCE_CAMERAS.front;
+  // Back-facing normal => facing <= 0.12
+  assert.deepEqual(
+    projectSurfacePointToReferenceView(0, 1.0, 0.1, 0, 0, -1, frontCam, params.heightM),
+    { imgU: 0, imgV: 0, weight: 0 }
+  );
+  // Behind camera => depth <= 0.05
+  assert.deepEqual(
+    projectSurfacePointToReferenceView(0, 1.0, 50, 0, 0, 1, frontCam, params.heightM),
+    { imgU: 0, imgV: 0, weight: 0 }
+  );
+  // Out of UV bounds => weight = 0 with raw imgU/imgV preserved
+  const outOfBounds = projectSurfacePointToReferenceView(
+    5,
+    1.0,
+    0,
+    0,
+    0,
+    1,
+    frontCam,
+    params.heightM
+  );
+  assert.equal(outOfBounds.weight, 0);
+  assert.ok(outOfBounds.imgU > 0.998);
+  // Narrow FOV (triggers Math.max(0.08, tanHalf)) and vertical pitch (triggers rLen || 1)
+  const narrowRes = projectSurfacePointToReferenceView(
+    0,
+    params.heightM * 0.51,
+    0.1,
+    0,
+    0,
+    1,
+    { ...frontCam, fovDeg: 4 },
+    params.heightM
+  );
+  assert.ok(Number.isFinite(narrowRes.weight) && narrowRes.weight > 0);
+  const topDownRes = projectSurfacePointToReferenceView(
+    0,
+    params.heightM * 0.51 + 0.1,
+    0,
+    0,
+    1,
+    0,
+    { ...frontCam, pitchDeg: 90 },
+    params.heightM
+  );
+  assert.ok(Number.isFinite(topDownRes.weight) && topDownRes.weight > 0);
+
+  // Build a multi-region test mesh covering FaceSkin, Lips, SilkGown, GownGoldTrim, and EyeBall
+  // with front-, side-, back-, and three-quarter-facing triangles.
+  const mesh = {
+    positions: new Float32Array([
+      // Tri 0: FaceSkin facing +Z (front)
+      -0.12, 1.48, 0.14, 0.12, 1.48, 0.14, 0.0, 1.66, 0.14,
+      // Tri 1: Lips facing +Z (front, regionMaxBlend=0.42)
+      -0.05, 1.49, 0.15, 0.05, 1.49, 0.15, 0.0, 1.54, 0.15,
+      // Tri 2: SilkGown facing +X (side)
+      0.22, 0.65, -0.1, 0.22, 0.65, 0.1, 0.22, 1.05, 0.0,
+      // Tri 3: SilkGown facing -Z (back)
+      -0.18, 0.7, -0.18, 0.18, 0.7, -0.18, 0.0, 1.1, -0.18,
+      // Tri 4: GownGoldTrim facing +X/+Z (three_quarter, regionMaxBlend=0.42)
+      0.14, 0.85, 0.14, 0.24, 0.85, 0.04, 0.19, 1.05, 0.09,
+      // Tri 5: EyeBall facing +Z (must be excluded from reference projection)
+      -0.04, 1.59, 0.15, -0.02, 1.59, 0.15, -0.03, 1.62, 0.15,
+    ]),
+    normals: new Float32Array([
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      0, 0.1, 0.995, 0, 0.1, 0.995, 0, 0.1, 0.995,
+      1, 0, 0, 1, 0, 0, 1, 0, 0,
+      0, 0, -1, 0, 0, -1, 0, 0, -1,
+      0.707, 0, 0.707, 0.707, 0, 0.707, 0.707, 0, 0.707,
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+    ]),
+    regions: new Uint8Array([
+      AnatomicalRegion.FaceSkin,
+      AnatomicalRegion.FaceSkin,
+      AnatomicalRegion.FaceSkin,
+      AnatomicalRegion.Lips,
+      AnatomicalRegion.Lips,
+      AnatomicalRegion.Lips,
+      AnatomicalRegion.SilkGown,
+      AnatomicalRegion.SilkGown,
+      AnatomicalRegion.SilkGown,
+      AnatomicalRegion.SilkGown,
+      AnatomicalRegion.SilkGown,
+      AnatomicalRegion.SilkGown,
+      AnatomicalRegion.GownGoldTrim,
+      AnatomicalRegion.GownGoldTrim,
+      AnatomicalRegion.GownGoldTrim,
+      AnatomicalRegion.EyeBall,
+      AnatomicalRegion.EyeBall,
+      AnatomicalRegion.EyeBall,
+    ]),
+    uvs: new Float32Array([
+      0.10, 0.22, 0.24, 0.22, 0.17, 0.36,
+      0.28, 0.26, 0.36, 0.26, 0.32, 0.34,
+      0.10, 0.60, 0.26, 0.60, 0.18, 0.78,
+      0.30, 0.60, 0.44, 0.60, 0.37, 0.78,
+      0.56, 0.62, 0.70, 0.62, 0.63, 0.76,
+      0.37, 0.04, 0.42, 0.04, 0.395, 0.12,
+    ]),
+    indices: new Uint32Array([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]),
+  };
+
+  const allRefs: CharacterReferenceImageInput[] = [
+    makePatternRef('front', 215, 160, 132, 255, { scale: 1.05, offsetX: 0.01 }),
+    makePatternRef('side', 64, 135, 156, 220, { yawDeg: 88, offsetY: -0.02 }),
+    makePatternRef('back', 42, 74, 118, 255),
+    makePatternRef('three_quarter', 194, 168, 118, 240, { yawDeg: 42 }),
+  ];
+
+  const size = 2048;
+  const baseBaked = await bakeCharacterAlbedo2048({
+    mesh,
+    params,
+    textureSize: size,
+    includePreview: false,
+  });
+
+  const referenceProjectPass = async (
+    refs: CharacterReferenceImageInput[]
+  ): Promise<Uint8Array> => {
+    const expected = new Uint8Array(baseBaked.rgbaPixels);
+    const decoded = await decodeReferenceImages(refs);
+    const skinRgb = parseHexRgb(params.skinToneHex);
+    const lipRgb: [number, number, number] = [
+      clampNum(Math.round(skinRgb[0] * 0.84 + 28), 90, 235),
+      clampNum(Math.round(skinRgb[1] * 0.52 + 12), 45, 165),
+      clampNum(Math.round(skinRgb[2] * 0.58 + 18), 55, 175),
+    ];
+    const trimRgb = parseHexRgb(params.gownTrimHex);
+    const { positions, normals, regions, uvs, indices } = mesh;
+
+    for (let t = 0; t < indices.length; t += 3) {
+      const i0 = indices[t]!;
+      const i1 = indices[t + 1]!;
+      const i2 = indices[t + 2]!;
+      const r0 = regions[i0]! as AnatomicalRegionId;
+      if (r0 === AnatomicalRegion.EyeBall) continue;
+
+      const u0 = uvs[i0 * 2]! * (size - 1);
+      const v0 = uvs[i0 * 2 + 1]! * (size - 1);
+      const u1 = uvs[i1 * 2]! * (size - 1);
+      const v1 = uvs[i1 * 2 + 1]! * (size - 1);
+      const u2 = uvs[i2 * 2]! * (size - 1);
+      const v2 = uvs[i2 * 2 + 1]! * (size - 1);
+
+      const minX = Math.max(0, Math.floor(Math.min(u0, u1, u2) - 1));
+      const maxX = Math.min(size - 1, Math.ceil(Math.max(u0, u1, u2) + 1));
+      const minY = Math.max(0, Math.floor(Math.min(v0, v1, v2) - 1));
+      const maxY = Math.min(size - 1, Math.ceil(Math.max(v0, v1, v2) + 1));
+      if (maxX - minX > size * 0.65 || maxY - minY > size * 0.65) continue;
+
+      const denom = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2);
+      if (Math.abs(denom) < 1e-5) continue;
+      const invDenom = 1 / denom;
+
+      for (let py = minY; py <= maxY; py++) {
+        for (let px = minX; px <= maxX; px++) {
+          let w0 = ((v1 - v2) * (px - u2) + (u2 - u1) * (py - v2)) * invDenom;
+          let w1 = ((v2 - v0) * (px - u2) + (u0 - u2) * (py - v2)) * invDenom;
+          let w2 = 1 - w0 - w1;
+          if (w0 < -0.06 || w1 < -0.06 || w2 < -0.06) continue;
+          w0 = clampNum(w0, 0, 1);
+          w1 = clampNum(w1, 0, 1);
+          w2 = clampNum(w2, 0, 1);
+          const wSum = w0 + w1 + w2 || 1;
+          w0 /= wSum;
+          w1 /= wSum;
+          w2 /= wSum;
+
+          const dst = (py * size + px) * 4;
+          if (r0 === AnatomicalRegion.Lips) {
+            const ny =
+              normals[i0 * 3 + 1]! * w0 +
+              normals[i1 * 3 + 1]! * w1 +
+              normals[i2 * 3 + 1]! * w2;
+            const sheen = clampNum(0.88 + ny * 0.16, 0.72, 1.08);
+            expected[dst] = clampNum(Math.round(lipRgb[0] * sheen), 0, 255);
+            expected[dst + 1] = clampNum(Math.round(lipRgb[1] * sheen), 0, 255);
+            expected[dst + 2] = clampNum(Math.round(lipRgb[2] * sheen), 0, 255);
+          } else if (
+            r0 === AnatomicalRegion.GownGoldTrim ||
+            r0 === AnatomicalRegion.RoyalCirclet
+          ) {
+            expected[dst] = trimRgb[0];
+            expected[dst + 1] = trimRgb[1];
+            expected[dst + 2] = trimRgb[2];
+          }
+
+          const wx =
+            positions[i0 * 3]! * w0 +
+            positions[i1 * 3]! * w1 +
+            positions[i2 * 3]! * w2;
+          const wy =
+            positions[i0 * 3 + 1]! * w0 +
+            positions[i1 * 3 + 1]! * w1 +
+            positions[i2 * 3 + 1]! * w2;
+          const wz =
+            positions[i0 * 3 + 2]! * w0 +
+            positions[i1 * 3 + 2]! * w1 +
+            positions[i2 * 3 + 2]! * w2;
+
+          let nx =
+            normals[i0 * 3]! * w0 +
+            normals[i1 * 3]! * w1 +
+            normals[i2 * 3]! * w2;
+          let ny =
+            normals[i0 * 3 + 1]! * w0 +
+            normals[i1 * 3 + 1]! * w1 +
+            normals[i2 * 3 + 1]! * w2;
+          let nz =
+            normals[i0 * 3 + 2]! * w0 +
+            normals[i1 * 3 + 2]! * w1 +
+            normals[i2 * 3 + 2]! * w2;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          nx /= nLen;
+          ny /= nLen;
+          nz /= nLen;
+
+          let accR = 0;
+          let accG = 0;
+          let accB = 0;
+          let accW = 0;
+
+          for (const refImg of decoded) {
+            const proj = projectSurfacePointToReferenceView(
+              wx,
+              wy,
+              wz,
+              nx,
+              ny,
+              nz,
+              refImg.camera,
+              params.heightM
+            );
+            if (proj.weight <= 1e-4) continue;
+            const fx = clampNum(proj.imgU, 0, 1) * (refImg.width - 1);
+            const fy = clampNum(proj.imgV, 0, 1) * (refImg.height - 1);
+            const x0 = Math.floor(fx);
+            const y0 = Math.floor(fy);
+            const x1 = Math.min(refImg.width - 1, x0 + 1);
+            const y1 = Math.min(refImg.height - 1, y0 + 1);
+            const tx = fx - x0;
+            const ty = fy - y0;
+            const idx00 = (y0 * refImg.width + x0) * 4;
+            const idx10 = (y0 * refImg.width + x1) * 4;
+            const idx01 = (y1 * refImg.width + x0) * 4;
+            const idx11 = (y1 * refImg.width + x1) * 4;
+            const sr = lerpNum(
+              lerpNum(refImg.rgba[idx00]!, refImg.rgba[idx10]!, tx),
+              lerpNum(refImg.rgba[idx01]!, refImg.rgba[idx11]!, tx),
+              ty
+            );
+            const sg = lerpNum(
+              lerpNum(refImg.rgba[idx00 + 1]!, refImg.rgba[idx10 + 1]!, tx),
+              lerpNum(refImg.rgba[idx01 + 1]!, refImg.rgba[idx11 + 1]!, tx),
+              ty
+            );
+            const sb = lerpNum(
+              lerpNum(refImg.rgba[idx00 + 2]!, refImg.rgba[idx10 + 2]!, tx),
+              lerpNum(refImg.rgba[idx01 + 2]!, refImg.rgba[idx11 + 2]!, tx),
+              ty
+            );
+            const sa = lerpNum(
+              lerpNum(refImg.rgba[idx00 + 3]!, refImg.rgba[idx10 + 3]!, tx),
+              lerpNum(refImg.rgba[idx01 + 3]!, refImg.rgba[idx11 + 3]!, tx),
+              ty
+            );
+            const alphaW = proj.weight * (sa / 255);
+            if (alphaW <= 1e-4) continue;
+            accR += sr * alphaW;
+            accG += sg * alphaW;
+            accB += sb * alphaW;
+            accW += alphaW;
+          }
+
+          if (accW > 1e-3) {
+            const projR = accR / accW;
+            const projG = accG / accW;
+            const projB = accB / accW;
+            const regionMaxBlend =
+              r0 === AnatomicalRegion.Lips ||
+              r0 === AnatomicalRegion.RoyalCirclet ||
+              r0 === AnatomicalRegion.GownGoldTrim
+                ? 0.42
+                : 0.88;
+            const blend = clampNum(accW * 1.25, 0, regionMaxBlend);
+            expected[dst] = clampNum(
+              Math.round(lerpNum(expected[dst]!, projR, blend)),
+              0,
+              255
+            );
+            expected[dst + 1] = clampNum(
+              Math.round(lerpNum(expected[dst + 1]!, projG, blend)),
+              0,
+              255
+            );
+            expected[dst + 2] = clampNum(
+              Math.round(lerpNum(expected[dst + 2]!, projB, blend)),
+              0,
+              255
+            );
+          }
+        }
+      }
+    }
+    return expected;
+  };
+
+  for (const viewCount of [2, 4] as const) {
+    const refs = allRefs.slice(0, viewCount);
+    const baked = await bakeCharacterAlbedo2048({
+      mesh,
+      params,
+      textureSize: size,
+      referenceImages: refs,
+      includePreview: false,
+    });
+    const expected = await referenceProjectPass(refs);
+
+    assert.equal(baked.width, 2048);
+    assert.equal(baked.height, 2048);
+    assert.equal(baked.rgbaPixels.byteLength, 2048 * 2048 * 4);
+    assert.equal(baked.projectedViews.length, viewCount);
+
+    let modifiedNonEyeballPixels = 0;
+    for (let i = 0; i < baked.rgbaPixels.length; i += 4) {
+      assert.equal(
+        baked.rgbaPixels[i],
+        expected[i],
+        `${viewCount}-view R mismatch at byte ${i}`
+      );
+      assert.equal(
+        baked.rgbaPixels[i + 1],
+        expected[i + 1],
+        `${viewCount}-view G mismatch at byte ${i}`
+      );
+      assert.equal(
+        baked.rgbaPixels[i + 2],
+        expected[i + 2],
+        `${viewCount}-view B mismatch at byte ${i}`
+      );
+      assert.equal(
+        baked.rgbaPixels[i + 3],
+        255,
+        `${viewCount}-view alpha must remain opaque 255 at byte ${i}`
+      );
+      if (
+        baked.rgbaPixels[i] !== baseBaked.rgbaPixels[i] ||
+        baked.rgbaPixels[i + 1] !== baseBaked.rgbaPixels[i + 1] ||
+        baked.rgbaPixels[i + 2] !== baseBaked.rgbaPixels[i + 2]
+      ) {
+        modifiedNonEyeballPixels++;
+      }
+    }
+    assert.ok(
+      modifiedNonEyeballPixels > 1000,
+      `Expected ${viewCount}-view projection to modify surface texels, got ${modifiedNonEyeballPixels}`
+    );
+
+    // End-to-end GLB build with glTF-Validator verification (0 errors, 2048x2048)
+    const built = await buildCharacterForgeGlb({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      preferCpuBackend: true,
+      referenceImages: refs,
+    });
+    assert.equal(built.report.textureWidth, 2048);
+    assert.equal(built.report.textureHeight, 2048);
+    assert.equal(built.report.projectedReferenceViews.length, viewCount);
+    assert.equal(built.report.gltfValidation.valid, true);
+    assert.equal(built.report.gltfValidation.numErrors, 0);
+  }
+});
+
 
