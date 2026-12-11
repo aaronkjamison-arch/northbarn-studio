@@ -623,4 +623,38 @@ test('missed compact buttons, range sliders, and checkbox labels adopt 44px targ
     /<label\b[^>]*\bmin-h-\[44px\][^>]*\bmin-w-\[44px\][^>]*>[\s\S]*?type="checkbox"[\s\S]*?checked=\{notePinned\}[\s\S]*?Pin\s*<\/label>/,
     'UnifiedHubLanding Pin checkbox label must enforce min-h-[44px] min-w-[44px]'
   );
+
+  const engineDock = readRepoFile('src', 'components', 'EngineDock.tsx');
+  assert.match(
+    engineDock,
+    /import\s*\{\s*CompactPillButton\s*\}\s*from\s*['"]\.\/ui\/CompactPillButton['"]/,
+    'EngineDock must import CompactPillButton'
+  );
+  assert.match(
+    engineDock,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?srContext="step backward one frame"[\s\S]*?-1f\s*<\/CompactPillButton>/,
+    'EngineDock -1f control must use CompactPillButton with srContext'
+  );
+  assert.match(
+    engineDock,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?srContext="step forward one frame"[\s\S]*?\+1f\s*<\/CompactPillButton>/,
+    'EngineDock +1f control must use CompactPillButton with srContext'
+  );
+  assert.doesNotMatch(
+    engineDock,
+    /<button\b(?:(?!<\/button>)[\s\S])*?aria-label="Step (?:backward|forward) one frame"/,
+    'EngineDock -1f/+1f controls must not remain raw <button> elements with mismatched aria-label'
+  );
+
+  const filmDirector = readRepoFile('src', 'components', 'FilmDirectorPanel.tsx');
+  assert.match(
+    filmDirector,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?onClick=\{onTogglePlay\}[\s\S]*?srContext="directed film"[\s\S]*?\{playing \? 'Pause' : 'Play Film'\}[\s\S]*?<\/CompactPillButton>/,
+    'FilmDirectorPanel Play Film / Pause control must use CompactPillButton with srContext'
+  );
+  assert.doesNotMatch(
+    filmDirector,
+    /<button\b(?:(?!<\/button>)[\s\S])*?onClick=\{onTogglePlay\}[\s\S]*?aria-label=\{playing \? 'Pause directed film' : 'Play directed film'\}/,
+    'FilmDirectorPanel Play Film / Pause control must not remain a raw <button> with mismatched aria-label'
+  );
 });

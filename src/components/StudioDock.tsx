@@ -411,12 +411,12 @@ export function StudioDock({
           type="button"
           onClick={onToggleCollapsed}
           aria-expanded={false}
-          aria-label="Show studio controls"
           title="Expand Sculpt & Rig Sidebar [H]"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 md:p-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${subtleSurface}`}
         >
-          <ChevronRight className="w-4 h-4" />
-          <span className="md:hidden">Show Controls</span>
+          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          <span className="md:sr-only">Show Controls</span>
+          <span className="sr-only"> for studio</span>
         </button>
       </aside>
     );

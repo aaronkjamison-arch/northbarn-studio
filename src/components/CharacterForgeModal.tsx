@@ -774,10 +774,11 @@ export function CharacterForgeModal({
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
-                  <span className="text-slate-400">Gold Trim</span>
+                  <span className="text-slate-400">
+                    Gold Trim<span className="sr-only"> color</span>
+                  </span>
                   <input
                     type="color"
-                    aria-label="Gown trim color"
                     value={sculpt.gownTrimHex}
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, gownTrimHex: e.target.value }))
@@ -786,10 +787,11 @@ export function CharacterForgeModal({
                   />
                 </label>
                 <label className="inline-flex items-center gap-1.5">
-                  <span className="text-slate-400">Hair / Braids</span>
+                  <span className="text-slate-400">
+                    Hair / Braids<span className="sr-only"> color</span>
+                  </span>
                   <input
                     type="color"
-                    aria-label="Hair and braid color"
                     value={sculpt.hairHex}
                     onChange={(e) =>
                       setSculpt((s) => ({ ...s, hairHex: e.target.value }))
@@ -1169,7 +1171,6 @@ export function CharacterForgeModal({
                 <label className="space-y-1">
                   <span className="text-slate-400">Character Cast Slot</span>
                   <select
-                    aria-label="Target WorldViewport character slot"
                     value={targetMarkId}
                     onChange={(e) => setTargetMarkId(e.target.value)}
                     className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#090B10] border border-border-control text-xs text-slate-100 studio-focus-ring"
@@ -1185,7 +1186,6 @@ export function CharacterForgeModal({
                 <label className="space-y-1">
                   <span className="text-slate-400">Active Animation Clip</span>
                   <select
-                    aria-label="Animation clip to play on mount"
                     value={targetClip}
                     onChange={(e) =>
                       setTargetClip(e.target.value as HumanoidClipName)

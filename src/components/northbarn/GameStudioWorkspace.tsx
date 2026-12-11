@@ -1001,6 +1001,7 @@ export function GameStudioWorkspace({
                   </div>
                   <ToggleButton
                     pressed={armed}
+                    srContext={`for ${trick.title}`}
                     onClick={() => {
                       const err = onToggleStageMagicArm(trick.id);
                       setMagicAlert(err);
@@ -1011,7 +1012,13 @@ export function GameStudioWorkspace({
                         : 'bg-[var(--color-surface-lowest)] border-[var(--border-hairline)] text-[var(--color-ink-primary)]'
                     }`}
                   >
-                    {armed ? 'Armed ✓' : 'Arm'}
+                    {armed ? (
+                      <>
+                        Armed <span aria-hidden="true">✓</span>
+                      </>
+                    ) : (
+                      'Arm'
+                    )}
                   </ToggleButton>
                 </div>
               );

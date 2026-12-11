@@ -3579,3 +3579,204 @@ test('WCAG 1.3.1: ViewportOverlayFrame landmark naming, modal/drawer landmarks, 
     'Stage Magic studio filter group must contain all 4 studio toggle buttons'
   );
 });
+
+test('ToggleButton supports srContext in both pressed and current modes, trims whitespace, and omits span when empty (WCAG 2.2 SC 2.5.3 / SC 2.4.6)', () => {
+  const pressedWithContext = renderToStaticMarkup(
+    React.createElement(
+      ToggleButton,
+      { pressed: false, srContext: '  for Hit Stop Freeze  ' },
+      'Arm'
+    )
+  );
+  assert.match(pressedWithContext, /<button\b[^>]*type="button"/);
+  assert.match(pressedWithContext, /aria-pressed="false"/);
+  assert.doesNotMatch(pressedWithContext, /\bsrcontext=/i);
+  assert.doesNotMatch(pressedWithContext, /\baria-label=/);
+  assert.match(
+    pressedWithContext,
+    />Arm<span class="sr-only"> for Hit Stop Freeze<\/span><\/button>/,
+    'ToggleButton (pressed) must append trimmed srContext in an sr-only span with leading whitespace after children'
+  );
+
+  const pressedEmptyContext = renderToStaticMarkup(
+    React.createElement(
+      ToggleButton,
+      { pressed: true, srContext: '   ' },
+      'Armed'
+    )
+  );
+  assert.doesNotMatch(
+    pressedEmptyContext,
+    /\bsr-only\b/,
+    'ToggleButton (pressed) must omit sr-only span when srContext is empty or whitespace-only'
+  );
+
+  const currentWithContext = renderToStaticMarkup(
+    React.createElement(
+      ToggleButton,
+      { current: 'step', srContext: '  in Film Studio pipeline  ' },
+      'Stage 1'
+    )
+  );
+  assert.match(currentWithContext, /aria-current="step"/);
+  assert.doesNotMatch(currentWithContext, /\bsrcontext=/i);
+  assert.match(
+    currentWithContext,
+    />Stage 1<span class="sr-only"> in Film Studio pipeline<\/span><\/button>/,
+    'ToggleButton (current) must append trimmed srContext in an sr-only span with leading whitespace after children'
+  );
+
+  const currentEmptyContext = renderToStaticMarkup(
+    React.createElement(
+      ToggleButton,
+      { current: false, srContext: '' },
+      'Stage 2'
+    )
+  );
+  assert.doesNotMatch(
+    currentEmptyContext,
+    /\bsr-only\b/,
+    'ToggleButton (current) must omit sr-only span when srContext is empty'
+  );
+});
+
+test('WCAG 2.2 SC 2.5.3 Label in Name & SC 2.4.6 Headings and Labels: workbench controls and repeated Studio actions preserve visible labels with srContext', () => {
+  // 1. CharacterForgeModal: native <label> association without mismatched aria-label overrides
+  const forgeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CharacterForgeModal.tsx'),
+    'utf8'
+  );
+  for (const forbidden of [
+    'aria-label="Gown trim color"',
+    'aria-label="Hair and braid color"',
+    'aria-label="Target WorldViewport character slot"',
+    'aria-label="Animation clip to play on mount"',
+  ]) {
+    assert.ok(
+      !forgeSrc.includes(forbidden),
+      `CharacterForgeModal.tsx must not contain mismatched override ${forbidden}`
+    );
+  }
+  assert.match(
+    forgeSrc,
+    /Gold Trim<span className="sr-only"> color<\/span>/,
+    'CharacterForgeModal Gold Trim label must append sr-only color context'
+  );
+  assert.match(
+    forgeSrc,
+    /Hair \/ Braids<span className="sr-only"> color<\/span>/,
+    'CharacterForgeModal Hair / Braids label must append sr-only color context'
+  );
+
+  // 2. EngineDock (-1f / +1f) and FilmDirectorPanel (Play Film / Pause)
+  const engineDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/EngineDock.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    engineDockSrc,
+    /aria-label="Step backward one frame"/,
+    'EngineDock.tsx must not override -1f with mismatched aria-label'
+  );
+  assert.doesNotMatch(
+    engineDockSrc,
+    /aria-label="Step forward one frame"/,
+    'EngineDock.tsx must not override +1f with mismatched aria-label'
+  );
+  assert.match(
+    engineDockSrc,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?srContext="step backward one frame"[\s\S]*?-1f\s*<\/CompactPillButton>/
+  );
+  assert.match(
+    engineDockSrc,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?srContext="step forward one frame"[\s\S]*?\+1f\s*<\/CompactPillButton>/
+  );
+
+  const filmDirectorSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/FilmDirectorPanel.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    filmDirectorSrc,
+    /aria-label=\{playing \? 'Pause directed film' : 'Play directed film'\}/,
+    'FilmDirectorPanel.tsx must not override Play Film / Pause with mismatched aria-label'
+  );
+  assert.match(
+    filmDirectorSrc,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?onClick=\{onTogglePlay\}[\s\S]*?srContext="directed film"[\s\S]*?\{playing \? 'Pause' : 'Play Film'\}[\s\S]*?<\/CompactPillButton>/
+  );
+
+  // 3. StudioDock & WorldDock collapsed Show Controls buttons
+  const studioDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/StudioDock.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    studioDockSrc,
+    /aria-label="Show studio controls"/,
+    'StudioDock.tsx collapsed toggle must not use mismatched aria-label'
+  );
+  assert.match(
+    studioDockSrc,
+    /<span className="md:sr-only">Show Controls<\/span>\s*<span className="sr-only"> for studio<\/span>/,
+    'StudioDock.tsx collapsed toggle must expose Show Controls with sr-only studio context'
+  );
+
+  const worldDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/WorldDock.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    worldDockSrc,
+    /aria-label="Show world controls"/,
+    'WorldDock.tsx collapsed toggle must not use mismatched aria-label'
+  );
+  assert.match(
+    worldDockSrc,
+    /<span className="md:sr-only">Show Controls<\/span>\s*<span className="sr-only"> for world<\/span>/,
+    'WorldDock.tsx collapsed toggle must expose Show Controls with sr-only world context'
+  );
+
+  // 4. PhysicsEngineViewport Time-Travel button
+  const physicsViewportSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/PhysicsEngineViewport.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    physicsViewportSrc,
+    /aria-label="Freeze and open Time-Travel"/,
+    'PhysicsEngineViewport.tsx must not override Time-Travel with mismatched aria-label'
+  );
+  assert.match(
+    physicsViewportSrc,
+    /Time-Travel[\s\S]*?<span className="sr-only"> freeze and scrub simulation<\/span>/,
+    'PhysicsEngineViewport.tsx Time-Travel button must append sr-only context after visible label'
+  );
+
+  // 5. GameStudioWorkspace Stage 5 repeated Arm/Armed ToggleButtons
+  const gameWorkspaceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/GameStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    gameWorkspaceSrc,
+    /<ToggleButton\b(?:(?!<\/ToggleButton>)[\s\S])*?pressed=\{armed\}[\s\S]*?srContext=\{`for \$\{trick\.title\}`\}[\s\S]*?Armed <span aria-hidden="true">✓<\/span>[\s\S]*?'Arm'[\s\S]*?<\/ToggleButton>/,
+    'GameStudioWorkspace Stage 5 Arm/Armed ToggleButton must pass item-scoped srContext and mark decorative checkmark aria-hidden="true"'
+  );
+
+  // 6. FilmStudioWorkspace repeated Apply and Remove CompactPillButtons
+  const filmWorkspaceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    filmWorkspaceSrc,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?onClick=\{\(\) => handleApplyVisualIdea\(idea\)\}[\s\S]*?srContext=\{`for \$\{idea\.title\}`\}[\s\S]*?Apply\s*<\/CompactPillButton>/,
+    'FilmStudioWorkspace repeated Apply buttons must pass item-scoped srContext'
+  );
+  assert.match(
+    filmWorkspaceSrc,
+    /<CompactPillButton\b(?:(?!<\/CompactPillButton>)[\s\S])*?srContext=\{`for \$\{lk\.triggerLabel\} beat lock`\}[\s\S]*?Remove\s*<\/CompactPillButton>/,
+    'FilmStudioWorkspace repeated Remove beat lock buttons must pass item-scoped srContext'
+  );
+});
