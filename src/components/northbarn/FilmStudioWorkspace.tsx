@@ -1729,7 +1729,7 @@ export function FilmStudioWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           endpointUrl: podEndpointUrl.trim() || undefined,
-          pipelineId: 'wan22_vace_48gb',
+          pipelineId: normalized.shotPack.pipelineId,
           shotPack: normalized.shotPack,
           frameDataUrl,
           controlVideoDataUrl,
