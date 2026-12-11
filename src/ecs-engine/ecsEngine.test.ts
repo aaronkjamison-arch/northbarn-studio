@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import type { ImportedGlbAsset } from '../engine/importedGlbStore';
+import type { SemanticGenome } from '../engine/semanticGenome';
+import {
+  buildEcsArchetypeGroup,
+  buildEcsEnvironmentGroup,
+  createEcsArchetypeAssetCache,
+  disposeEcsObject3D,
+  getEcsArchetypeCacheKey,
+  getRadialContactShadowTexture,
+} from './ecsBuilders3D';
 import {
   computeEcsTokenEconomy,
   ECS_GAME_CARTRIDGES,
@@ -10,6 +21,7 @@ import {
   parseEcsWire,
   parseEcsWireStrict,
   sanitizeEcsGenome,
+  type EcsWorldConfig,
 } from './ecsWire';
 import {
   auditEcsWorldPlayability,
@@ -941,4 +953,488 @@ test('sanitizeEcsGenome deduplicates colliding archetype IDs, protects fallback 
   const guardedSim = createEcsSimState(rawDupGenome, 'playing');
   assert.equal(guardedSim.archetypeMap.get('dup_id')?.team, 'player');
   assert.ok(getPlayerEntity(guardedSim), 'Guarded archetypeMap must still spawn player');
+});
+
+function withMockCanvasDocument<T>(fn: () => T): T {
+  const prevDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElement: (tag: string) => {
+      if (tag === 'canvas') {
+        return {
+          width: 64,
+          height: 64,
+          getContext: () => null,
+        };
+      }
+      return {};
+    },
+  };
+  try {
+    return fn();
+  } finally {
+    if (prevDocument === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDocument;
+    }
+  }
+}
+
+test('createEcsArchetypeAssetCache bounds geometry and material allocations to O(N_archetypes) across 200 spawn-despawn cycles', () => {
+  withMockCanvasDocument(() => {
+    const pairs = ECS_GAME_CARTRIDGES.flatMap((cart) =>
+      cart.archetypes.map((arch) => ({
+        arch,
+        spaceType: cart.world.spaceType,
+      }))
+    );
+    assert.equal(pairs.length, 26, 'Expected 26 total archetypes across all 4 cartridges');
+
+    const cache = createEcsArchetypeAssetCache();
+    const uniqueGeos = new Set<THREE.BufferGeometry>();
+    const uniqueNormalMats = new Set<THREE.Material>();
+    const uniqueFlashMats = new Set<THREE.MeshStandardMaterial>();
+    const spawnedGroups: THREE.Group[] = [];
+
+    for (let cycle = 0; cycle < 200; cycle++) {
+      const { arch, spaceType } = pairs[cycle % pairs.length];
+      const built = buildEcsArchetypeGroup(arch, spaceType, {
+        assetCache: cache,
+      });
+      assert.equal(built.ownedDisposable, false);
+      assert.ok(built.flashBindings.length > 0);
+      spawnedGroups.push(built.group);
+
+      built.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          uniqueGeos.add(obj.geometry);
+          uniqueNormalMats.add(obj.material as THREE.Material);
+        }
+      });
+      for (const binding of built.flashBindings) {
+        uniqueFlashMats.add(binding.flashMaterial);
+      }
+    }
+
+    assert.equal(spawnedGroups.length, 200);
+    assert.equal(cache.size, pairs.length);
+    // Bounded O(N_archetypes) rather than O(200 cycles): uncached allocates 1,015 geos & 681 mats
+    assert.ok(
+      uniqueGeos.size <= pairs.length * 8,
+      `Expected O(N_archetypes) geometries, got ${uniqueGeos.size}`
+    );
+    assert.ok(
+      uniqueNormalMats.size <= pairs.length * 4,
+      `Expected O(N_archetypes) normal materials, got ${uniqueNormalMats.size}`
+    );
+    assert.equal(
+      uniqueFlashMats.size,
+      pairs.length * 2,
+      'Each cached archetype should allocate exactly 2 flash-state materials (hull + accent)'
+    );
+
+    // Changing radius, height, or spaceType must produce distinct cache keys
+    const sample = pairs[0];
+    const baseKey = getEcsArchetypeCacheKey(sample.arch, sample.spaceType);
+    assert.notEqual(
+      getEcsArchetypeCacheKey({ ...sample.arch, radius: sample.arch.radius + 0.5 }, sample.spaceType),
+      baseKey
+    );
+    assert.notEqual(
+      getEcsArchetypeCacheKey({ ...sample.arch, height: sample.arch.height + 0.5 }, sample.spaceType),
+      baseKey
+    );
+    assert.notEqual(
+      getEcsArchetypeCacheKey(sample.arch, 'ground_plane'),
+      baseKey
+    );
+
+    // Backward-compatible uncached call still returns ownedDisposable: true
+    const uncached = buildEcsArchetypeGroup(sample.arch, sample.spaceType);
+    assert.equal(uncached.ownedDisposable, true);
+    disposeEcsObject3D(uncached.group);
+
+    cache.dispose();
+    assert.equal(cache.size, 0);
+  });
+});
+
+test('Shared cached archetype hit-flash swapping isolates entity A from entity B', () => {
+  withMockCanvasDocument(() => {
+    const cache = createEcsArchetypeAssetCache();
+    const cart = ECS_GAME_CARTRIDGES[2]; // mech_dungeon
+    const enemyArch = cart.archetypes.find((a) => a.team === 'enemy')!;
+
+    const entityA = buildEcsArchetypeGroup(enemyArch, cart.world.spaceType, {
+      assetCache: cache,
+    });
+    const entityB = buildEcsArchetypeGroup(enemyArch, cart.world.spaceType, {
+      assetCache: cache,
+    });
+
+    assert.ok(entityA.flashBindings.length > 0);
+    assert.equal(entityA.flashBindings.length, entityB.flashBindings.length);
+    // Both entities share the exact same cached normal and flash materials
+    assert.equal(
+      entityA.flashBindings[0].normalMaterial,
+      entityB.flashBindings[0].normalMaterial
+    );
+    assert.equal(
+      entityA.flashBindings[0].flashMaterial,
+      entityB.flashBindings[0].flashMaterial
+    );
+
+    // Flash entity A only
+    for (const binding of entityA.flashBindings) {
+      binding.mesh.material = binding.flashMaterial;
+    }
+
+    for (let i = 0; i < entityA.flashBindings.length; i++) {
+      const matA = entityA.flashBindings[i].mesh.material as THREE.MeshStandardMaterial;
+      const matB = entityB.flashBindings[i].mesh.material as THREE.MeshStandardMaterial;
+      assert.equal(matA, entityA.flashBindings[i].flashMaterial);
+      assert.equal(matA.emissive.getHex(), 0xffffff);
+      assert.equal(matA.emissiveIntensity, 1.4);
+
+      assert.equal(matB, entityB.flashBindings[i].normalMaterial);
+      assert.notEqual(matB.emissive.getHex(), 0xffffff);
+    }
+
+    // Restore entity A back to normal
+    for (const binding of entityA.flashBindings) {
+      binding.mesh.material = binding.normalMaterial;
+      assert.equal(binding.mesh.material, binding.normalMaterial);
+    }
+
+    cache.dispose();
+  });
+});
+
+test('disposeEcsObject3D disposes envGroup geometries, deduplicated materials, and CanvasTextures without disposing singleton contact shadow texture', () => {
+  withMockCanvasDocument(() => {
+    const spaceTypes: EcsWorldConfig['spaceType'][] = [
+      'void_space',
+      'sky_islands',
+      'dungeon_grid',
+      'canyon_corridor',
+      'ground_plane',
+    ];
+    const baseWorld = ECS_GAME_CARTRIDGES[0].world;
+    const shadowTex = getRadialContactShadowTexture();
+    let shadowDisposeCount = 0;
+    const origShadowDispose = shadowTex.dispose.bind(shadowTex);
+    shadowTex.dispose = () => {
+      shadowDisposeCount += 1;
+      origShadowDispose();
+    };
+
+    try {
+      for (const spaceType of spaceTypes) {
+        const envGroup = buildEcsEnvironmentGroup(
+          { ...baseWorld, spaceType },
+          4
+        );
+
+        const geoDisposeCounts = new Map<THREE.BufferGeometry, number>();
+        const matDisposeCounts = new Map<THREE.Material, number>();
+        const texDisposeCounts = new Map<THREE.Texture, number>();
+
+        envGroup.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (!geoDisposeCounts.has(obj.geometry)) {
+              geoDisposeCounts.set(obj.geometry, 0);
+              const orig = obj.geometry.dispose.bind(obj.geometry);
+              obj.geometry.dispose = () => {
+                geoDisposeCounts.set(
+                  obj.geometry,
+                  (geoDisposeCounts.get(obj.geometry) ?? 0) + 1
+                );
+                orig();
+              };
+            }
+            const mats = Array.isArray(obj.material)
+              ? obj.material
+              : [obj.material];
+            for (const mat of mats) {
+              if (!matDisposeCounts.has(mat)) {
+                matDisposeCounts.set(mat, 0);
+                const orig = mat.dispose.bind(mat);
+                mat.dispose = () => {
+                  matDisposeCounts.set(mat, (matDisposeCounts.get(mat) ?? 0) + 1);
+                  orig();
+                };
+              }
+              const map = (mat as THREE.MeshStandardMaterial).map;
+              if (map instanceof THREE.Texture && !texDisposeCounts.has(map)) {
+                texDisposeCounts.set(map, 0);
+                const origTex = map.dispose.bind(map);
+                map.dispose = () => {
+                  texDisposeCounts.set(map, (texDisposeCounts.get(map) ?? 0) + 1);
+                  origTex();
+                };
+              }
+            }
+          }
+        });
+
+        disposeEcsObject3D(envGroup);
+
+        assert.ok(geoDisposeCounts.size > 0, `${spaceType} should have geometries`);
+        for (const count of geoDisposeCounts.values()) {
+          assert.equal(count, 1, `${spaceType} geometry must be disposed exactly once`);
+        }
+        for (const count of matDisposeCounts.values()) {
+          assert.equal(count, 1, `${spaceType} shared material must be disposed exactly once`);
+        }
+        if (
+          spaceType === 'dungeon_grid' ||
+          spaceType === 'canyon_corridor' ||
+          spaceType === 'ground_plane'
+        ) {
+          assert.equal(
+            texDisposeCounts.size,
+            1,
+            `${spaceType} should create and dispose its CanvasTexture map`
+          );
+          for (const count of texDisposeCounts.values()) {
+            assert.equal(count, 1);
+          }
+        }
+      }
+
+      // Disposing an uncached grounded actor group must never dispose cachedShadowTexture
+      const groundedArch = ECS_GAME_CARTRIDGES[2].archetypes[0];
+      const groundedBuilt = buildEcsArchetypeGroup(groundedArch, 'dungeon_grid');
+      disposeEcsObject3D(groundedBuilt.group);
+      assert.equal(
+        shadowDisposeCount,
+        0,
+        'Singleton contact shadow texture must never be disposed'
+      );
+    } finally {
+      shadowTex.dispose = origShadowDispose;
+    }
+  });
+});
+
+test('importedGlb clones are never disposed (ownedDisposable: false) while customSculpt heroes are disposed (ownedDisposable: true)', () => {
+  withMockCanvasDocument(() => {
+    const cache = createEcsArchetypeAssetCache();
+    const playerArch = ECS_GAME_CARTRIDGES[2].archetypes.find(
+      (a) => a.team === 'player'
+    )!;
+
+    // 1. importedGlb ownership
+    const glbGeo = new THREE.BoxGeometry(1, 2, 1);
+    const glbMat = new THREE.MeshStandardMaterial({ color: '#38bdf8' });
+    let glbGeoDisposed = 0;
+    let glbMatDisposed = 0;
+    const origGlbGeoDispose = glbGeo.dispose.bind(glbGeo);
+    const origGlbMatDispose = glbMat.dispose.bind(glbMat);
+    glbGeo.dispose = () => {
+      glbGeoDisposed += 1;
+      origGlbGeoDispose();
+    };
+    glbMat.dispose = () => {
+      glbMatDisposed += 1;
+      origGlbMatDispose();
+    };
+    const glbRoot = new THREE.Group();
+    glbRoot.add(new THREE.Mesh(glbGeo, glbMat));
+    const mockGlb: ImportedGlbAsset = {
+      id: 'glb_test_hero',
+      name: 'Test GLB Hero',
+      filename: 'test.glb',
+      object: glbRoot,
+      animations: [],
+      clipNames: [],
+      boneCount: 0,
+      triangleCount: 12,
+      widthM: 1,
+      heightM: 2,
+      depthM: 1,
+    };
+
+    const builtGlb = buildEcsArchetypeGroup(playerArch, 'dungeon_grid', {
+      mountCustomOnPlayer: true,
+      importedGlb: mockGlb,
+      assetCache: cache,
+    });
+    assert.equal(builtGlb.ownedDisposable, false);
+    if (builtGlb.ownedDisposable) {
+      disposeEcsObject3D(builtGlb.group);
+    }
+    assert.equal(glbGeoDisposed, 0, 'importedGlb shared geometry must not be disposed');
+    assert.equal(glbMatDisposed, 0, 'importedGlb shared material must not be disposed');
+
+    // Clean up test fixture manually after assertion
+    origGlbGeoDispose();
+    origGlbMatDispose();
+
+    // 2. customSculpt ownership
+    const customSculpt: SemanticGenome = {
+      id: 'sculpt_test_hero',
+      name: 'Test Sculpt Hero',
+      category: 'character',
+      description: 'Test sculpt fixture',
+      latentCoords: [0, 0],
+      parts: [
+        {
+          id: 'torso',
+          name: 'Torso',
+          role: 'core',
+          mirrorX: false,
+          topology: 'loft',
+          blendSmoothness: 0.2,
+          material: {
+            color: '#f59e0b',
+            roughness: 0.45,
+            metalness: 0.2,
+          },
+          nodes: [
+            { id: 'n0', pos: [0, 0, 0], radius: 0.35, profile: 'circle' },
+            { id: 'n1', pos: [0, 1.0, 0], radius: 0.4, profile: 'circle' },
+            { id: 'n2', pos: [0, 1.8, 0], radius: 0.25, profile: 'circle' },
+          ],
+        },
+      ],
+    };
+
+    const builtSculpt = buildEcsArchetypeGroup(playerArch, 'dungeon_grid', {
+      mountCustomOnPlayer: true,
+      customSculpt,
+      assetCache: cache,
+    });
+    assert.equal(builtSculpt.ownedDisposable, true);
+
+    const sculptGeoDisposes = new Map<THREE.BufferGeometry, number>();
+    const sculptMatDisposes = new Map<THREE.Material, number>();
+    builtSculpt.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (!sculptGeoDisposes.has(obj.geometry)) {
+          sculptGeoDisposes.set(obj.geometry, 0);
+          const orig = obj.geometry.dispose.bind(obj.geometry);
+          obj.geometry.dispose = () => {
+            sculptGeoDisposes.set(
+              obj.geometry,
+              (sculptGeoDisposes.get(obj.geometry) ?? 0) + 1
+            );
+            orig();
+          };
+        }
+        const mat = obj.material as THREE.Material;
+        if (!sculptMatDisposes.has(mat)) {
+          sculptMatDisposes.set(mat, 0);
+          const orig = mat.dispose.bind(mat);
+          mat.dispose = () => {
+            sculptMatDisposes.set(mat, (sculptMatDisposes.get(mat) ?? 0) + 1);
+            orig();
+          };
+        }
+      }
+    });
+
+    assert.ok(sculptGeoDisposes.size > 0);
+    assert.ok(sculptMatDisposes.size > 0);
+    if (builtSculpt.ownedDisposable) {
+      disposeEcsObject3D(builtSculpt.group);
+    }
+    for (const count of sculptGeoDisposes.values()) {
+      assert.equal(count, 1, 'customSculpt geometry must be disposed once');
+    }
+    for (const count of sculptMatDisposes.values()) {
+      assert.equal(count, 1, 'customSculpt material must be disposed once');
+    }
+
+    cache.dispose();
+  });
+});
+
+test('createEcsArchetypeAssetCache.dispose() disposes every cached geometry and normal/flash material without disposing singleton shadow texture, and EcsGraphViewport wires full cleanup', () => {
+  withMockCanvasDocument(() => {
+    const cache = createEcsArchetypeAssetCache();
+    const shadowTex = getRadialContactShadowTexture();
+    let shadowDisposeCount = 0;
+    const origShadowDispose = shadowTex.dispose.bind(shadowTex);
+    shadowTex.dispose = () => {
+      shadowDisposeCount += 1;
+      origShadowDispose();
+    };
+
+    try {
+      const geoCounts = new Map<THREE.BufferGeometry, number>();
+      const matCounts = new Map<THREE.Material, number>();
+
+      for (const cart of ECS_GAME_CARTRIDGES) {
+        for (const arch of cart.archetypes) {
+          const built = buildEcsArchetypeGroup(arch, cart.world.spaceType, {
+            assetCache: cache,
+          });
+          built.group.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              if (!geoCounts.has(obj.geometry)) {
+                geoCounts.set(obj.geometry, 0);
+                const orig = obj.geometry.dispose.bind(obj.geometry);
+                obj.geometry.dispose = () => {
+                  geoCounts.set(obj.geometry, (geoCounts.get(obj.geometry) ?? 0) + 1);
+                  orig();
+                };
+              }
+              const mat = obj.material as THREE.Material;
+              if (!matCounts.has(mat)) {
+                matCounts.set(mat, 0);
+                const orig = mat.dispose.bind(mat);
+                mat.dispose = () => {
+                  matCounts.set(mat, (matCounts.get(mat) ?? 0) + 1);
+                  orig();
+                };
+              }
+            }
+          });
+          for (const binding of built.flashBindings) {
+            if (!matCounts.has(binding.flashMaterial)) {
+              matCounts.set(binding.flashMaterial, 0);
+              const orig = binding.flashMaterial.dispose.bind(binding.flashMaterial);
+              binding.flashMaterial.dispose = () => {
+                matCounts.set(
+                  binding.flashMaterial,
+                  (matCounts.get(binding.flashMaterial) ?? 0) + 1
+                );
+                orig();
+              };
+            }
+          }
+        }
+      }
+
+      assert.equal(cache.size, 26);
+      cache.dispose();
+      assert.equal(cache.size, 0);
+
+      for (const count of geoCounts.values()) {
+        assert.equal(count, 1, 'Every cached geometry must be disposed exactly once on cache teardown');
+      }
+      for (const count of matCounts.values()) {
+        assert.equal(count, 1, 'Every cached normal and flash material must be disposed exactly once on cache teardown');
+      }
+      assert.equal(shadowDisposeCount, 0, 'Singleton contact shadow texture must survive cache teardown');
+    } finally {
+      shadowTex.dispose = origShadowDispose;
+    }
+
+    // Verify EcsGraphViewport wires cache, roomEnv disposal, flashBindings swap, envGroup & telegraphLines disposal, and scene.environment = null
+    const viewportSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src', 'components', 'EcsGraphViewport.tsx'),
+      'utf8'
+    );
+    assert.match(viewportSrc, /createEcsArchetypeAssetCache\(\)/);
+    assert.match(viewportSrc, /roomEnv\.dispose\(\)/);
+    assert.match(viewportSrc, /getEcsArchetypeCacheKey\(/);
+    assert.match(viewportSrc, /binding\.mesh\.material\s*=\s*shouldFlash/);
+    assert.match(viewportSrc, /disposeEcsObject3D\(envGroup\)/);
+    assert.match(viewportSrc, /archetypeAssetCache\.clear\(\)/);
+    assert.match(viewportSrc, /archetypeAssetCache\.dispose\(\)/);
+    assert.match(viewportSrc, /disposeEcsObject3D\(line\)/);
+    assert.match(viewportSrc, /scene\.environment\s*=\s*null/);
+  });
 });
