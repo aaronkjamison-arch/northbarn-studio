@@ -768,6 +768,46 @@ test('NorthBarnTopBar hub action group and ContinuityVaultInspectorModal header 
     studioTopBarHtml,
     /focus-visible:outline-\[var\(--color-accent-sky\)\]/
   );
+  const historyBtnMatch = studioTopBarHtml.match(
+    /<button\b[^>]*class="([^"]*)"[^>]*>History<\/button>/
+  );
+  assert.ok(historyBtnMatch, 'Studio-mode NorthBarnTopBar must render a History button');
+  const historyBtnTokens = new Set(historyBtnMatch[1].split(/\s+/).filter(Boolean));
+  assert.equal(
+    historyBtnTokens.has('hidden'),
+    false,
+    'History button must not use hidden so it remains reachable below 1536px (WCAG 1.4.10)'
+  );
+  assert.equal(
+    historyBtnTokens.has('2xl:inline-flex'),
+    false,
+    'History button must not gate visibility on 2xl:inline-flex'
+  );
+  assert.equal(
+    historyBtnTokens.has('inline-flex'),
+    true,
+    'History button must use inline-flex at all viewport widths'
+  );
+  assert.equal(
+    historyBtnTokens.has('whitespace-nowrap'),
+    true,
+    'History button must keep whitespace-nowrap so its label stays on a single line'
+  );
+  assert.equal(
+    historyBtnTokens.has('min-h-[44px]'),
+    true,
+    'History button must preserve 44px minimum target height'
+  );
+  assert.equal(
+    historyBtnTokens.has('px-2.5'),
+    true,
+    'History button must preserve px-2.5 horizontal padding'
+  );
+  assert.match(
+    studioTopBarHtml,
+    /<div class="[^"]*\bflex-wrap\b[^"]*">[\s\S]*?<button\b[^>]*>History<\/button>/,
+    'History button must stay inside a flex-wrap action group for 320px reflow'
+  );
 });
 
 test('index.html and src/index.css enforce reflow and prefers-reduced-motion rules', () => {
