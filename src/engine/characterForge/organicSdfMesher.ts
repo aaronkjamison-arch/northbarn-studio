@@ -1356,19 +1356,18 @@ async function extractSparseHermiteBrickSurface(options: {
   const totalBricks = bricksX * bricksY * bricksZ;
   const brickLookup = new Int32Array(totalBricks).fill(-1);
 
-  // Project each union primitive's inflated AABB onto the coarse brick grid to reject empty bricks in O(1)
-  const coarseCandidate = new Uint8Array(totalBricks);
+  // Project each union primitive's inflated AABB into a per-brick bitmask so candidate brick centers
+  // only evaluate primitives whose inflated AABBs overlap that brick.
   const invCell = 1 / cellSize;
   const fullRangeCount = endOp - startOp;
-  const fullRangeIndices = new Uint16Array(fullRangeCount);
-  for (let i = 0; i < fullRangeCount; i++) {
-    fullRangeIndices[i] = startOp + i;
-  }
+  const maskWords = Math.max(1, Math.ceil(fullRangeCount / 32));
+  const coarseMasks = new Uint32Array(totalBricks * maskWords);
 
-  for (let i = startOp; i < endOp; i++) {
+  for (let p = 0; p < fullRangeCount; p++) {
+    const i = startOp + p;
     const base = i * PRIMITIVE_STRIDE;
     const op = prims[base]!;
-    if (op === 2) continue; // Subtractions only increase d, never pull empty space inside the narrow band
+    if (op === 2) continue; // Project subtractions in a second pass only onto union-occupied bricks
     const k = prims[base + 1]!;
     const margin = (coarseThreshold + k) * primInvDistScale[i]! + 1e-4;
     const ab = i * AABB_STRIDE;
@@ -1398,16 +1397,78 @@ async function extractSparseHermiteBrickSurface(options: {
       Math.ceil(((primAabbs[ab + 5]! + margin - oz) * invCell - 2) * 0.25)
     );
 
+    const wordIdx = p >>> 5;
+    const bit = 1 << (p & 31);
     for (let bz = minBz; bz <= maxBz; bz++) {
       const zOff = bz * bricksY;
       for (let by = minBy; by <= maxBy; by++) {
         const rowOff = (zOff + by) * bricksX;
         for (let bx = minBx; bx <= maxBx; bx++) {
-          coarseCandidate[rowOff + bx] = 1;
+          coarseMasks[(rowOff + bx) * maskWords + wordIdx] |= bit;
         }
       }
     }
   }
+
+  // Project subtraction ops with the same conservative margin only onto union-occupied bricks
+  for (let p = 0; p < fullRangeCount; p++) {
+    const i = startOp + p;
+    const base = i * PRIMITIVE_STRIDE;
+    const op = prims[base]!;
+    if (op !== 2) continue;
+    const k = prims[base + 1]!;
+    const margin = (coarseThreshold + k) * primInvDistScale[i]! + 1e-4;
+    const ab = i * AABB_STRIDE;
+
+    const minBx = Math.max(
+      0,
+      Math.floor(((primAabbs[ab]! - margin - ox) * invCell - 2) * 0.25)
+    );
+    const maxBx = Math.min(
+      bricksX - 1,
+      Math.ceil(((primAabbs[ab + 3]! + margin - ox) * invCell - 2) * 0.25)
+    );
+    const minBy = Math.max(
+      0,
+      Math.floor(((primAabbs[ab + 1]! - margin - oy) * invCell - 2) * 0.25)
+    );
+    const maxBy = Math.min(
+      bricksY - 1,
+      Math.ceil(((primAabbs[ab + 4]! + margin - oy) * invCell - 2) * 0.25)
+    );
+    const minBz = Math.max(
+      0,
+      Math.floor(((primAabbs[ab + 2]! - margin - oz) * invCell - 2) * 0.25)
+    );
+    const maxBz = Math.min(
+      bricksZ - 1,
+      Math.ceil(((primAabbs[ab + 5]! + margin - oz) * invCell - 2) * 0.25)
+    );
+
+    const wordIdx = p >>> 5;
+    const bit = 1 << (p & 31);
+    for (let bz = minBz; bz <= maxBz; bz++) {
+      const zOff = bz * bricksY;
+      for (let by = minBy; by <= maxBy; by++) {
+        const rowOff = (zOff + by) * bricksX;
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          const maskBase = (rowOff + bx) * maskWords;
+          let occupied = false;
+          for (let w = 0; w < maskWords; w++) {
+            if (coarseMasks[maskBase + w] !== 0) {
+              occupied = true;
+              break;
+            }
+          }
+          if (occupied) {
+            coarseMasks[maskBase + wordIdx] |= bit;
+          }
+        }
+      }
+    }
+  }
+
+  const activePrimBuf = new Uint16Array(fullRangeCount);
 
   for (let bz = 0; bz < bricksZ; bz++) {
     const cz = oz + (bz * 4 + 2) * cellSize;
@@ -1417,16 +1478,29 @@ async function extractSparseHermiteBrickSurface(options: {
       const rowOff = (zOff + by) * bricksX;
       for (let bx = 0; bx < bricksX; bx++) {
         const key = rowOff + bx;
-        if (coarseCandidate[key] === 0) continue;
+        const maskBase = key * maskWords;
+        let activeCount = 0;
+        for (let w = 0; w < maskWords; w++) {
+          let word = coarseMasks[maskBase + w]! | 0;
+          if (word === 0) continue;
+          const wordBase = startOp + (w << 5);
+          while (word !== 0) {
+            const lsb = word & -word;
+            const bitIdx = 31 - Math.clz32(lsb);
+            activePrimBuf[activeCount++] = wordBase + bitIdx;
+            word ^= lsb;
+          }
+        }
+        if (activeCount === 0) continue;
         const cx = ox + (bx * 4 + 2) * cellSize;
         const centerEval = evaluateSdfDistanceFromList(
           cx,
           cy,
           cz,
           program,
-          fullRangeIndices,
+          activePrimBuf,
           0,
-          fullRangeCount
+          activeCount
         );
         if (Math.abs(centerEval) <= coarseThreshold) {
           const bId = activeBrickCoordsList.length / 3;
@@ -2360,6 +2434,18 @@ function remeshAndDecimateToBudget(
     }
 
     if (clusterableVerts > 1000) {
+      const remap = new Int32Array(vCount);
+      let tableCap = 16;
+      const minTableCap = clusterableVerts * 2;
+      while (tableCap < minTableCap) {
+        tableCap *= 2;
+      }
+      const tableMask = tableCap - 1;
+      const hashKeys = new Float64Array(tableCap);
+      const hashVals = new Int32Array(tableCap);
+      const hashStamps = new Uint32Array(tableCap);
+      let hashStamp = 0;
+
       const runClusterTrial = (
         tier0CellH: number,
         tier1CellH: number,
@@ -2371,17 +2457,73 @@ function remeshAndDecimateToBudget(
         outReg?: Uint8Array;
         outIdx?: Uint32Array;
       } => {
-        const remap = new Int32Array(vCount);
-        const bucketToNewId = new Map<number, number>();
+        hashStamp = (hashStamp + 1) >>> 0;
+        if (hashStamp === 0) {
+          hashStamps.fill(0);
+          hashStamp = 1;
+        }
+
+        const invH0 = tier0CellH > 0 ? 1 / tier0CellH : 0;
+        const invH1 = tier1CellH > 0 ? 1 / tier1CellH : 0;
+        const invH2 = tier2CellH > 0 ? 1 / tier2CellH : 0;
+
+        if (!materialize) {
+          let nextId = 0;
+          for (let v = 0; v < vCount; v++) {
+            const tier = vertexTier[v]!;
+            const invH =
+              tier === 0 ? invH0 : tier === 1 ? invH1 : tier === 2 ? invH2 : 0;
+
+            if (invH === 0) {
+              remap[v] = nextId++;
+            } else {
+              const r = reg[v]!;
+              const qx = Math.round(pos[v * 3]! * invH) + 2048;
+              const qy = Math.round(pos[v * 3 + 1]! * invH) + 2048;
+              const qz = Math.round(pos[v * 3 + 2]! * invH) + 2048;
+              const key =
+                (((r * 4 + tier) * 4096 + qx) * 4096 + qy) * 4096 + qz;
+              let h =
+                Math.imul(qx, 0x9e3779b1) ^
+                Math.imul(qy, 0x85ebca77) ^
+                Math.imul(qz, 0xc2b2ae3d) ^
+                Math.imul((r << 2) | tier, 0x27d4eb2f);
+              h ^= h >>> 16;
+              let slot = h & tableMask;
+              let nid = -1;
+              while (hashStamps[slot] === hashStamp) {
+                if (hashKeys[slot] === key) {
+                  nid = hashVals[slot]!;
+                  break;
+                }
+                slot = (slot + 1) & tableMask;
+              }
+              if (nid < 0) {
+                nid = nextId++;
+                hashStamps[slot] = hashStamp;
+                hashKeys[slot] = key;
+                hashVals[slot] = nid;
+              }
+              remap[v] = nid;
+            }
+          }
+
+          let validTris = 0;
+          for (let t = 0; t < idx.length; t += 3) {
+            const a = remap[idx[t]!]!;
+            const b = remap[idx[t + 1]!]!;
+            const c = remap[idx[t + 2]!]!;
+            if (a === b || b === c || a === c) continue;
+            validTris++;
+          }
+          return { triCount: validTris };
+        }
+
         const sumX: number[] = [];
         const sumY: number[] = [];
         const sumZ: number[] = [];
         const counts: number[] = [];
         const newRegs: number[] = [];
-
-        const invH0 = tier0CellH > 0 ? 1 / tier0CellH : 0;
-        const invH1 = tier1CellH > 0 ? 1 / tier1CellH : 0;
-        const invH2 = tier2CellH > 0 ? 1 / tier2CellH : 0;
 
         for (let v = 0; v < vCount; v++) {
           const px = pos[v * 3]!;
@@ -2406,10 +2548,26 @@ function remeshAndDecimateToBudget(
             const qz = Math.round(pz * invH) + 2048;
             const key =
               (((r * 4 + tier) * 4096 + qx) * 4096 + qy) * 4096 + qz;
-            let nid = bucketToNewId.get(key);
-            if (nid === undefined) {
+            let h =
+              Math.imul(qx, 0x9e3779b1) ^
+              Math.imul(qy, 0x85ebca77) ^
+              Math.imul(qz, 0xc2b2ae3d) ^
+              Math.imul((r << 2) | tier, 0x27d4eb2f);
+            h ^= h >>> 16;
+            let slot = h & tableMask;
+            let nid = -1;
+            while (hashStamps[slot] === hashStamp) {
+              if (hashKeys[slot] === key) {
+                nid = hashVals[slot]!;
+                break;
+              }
+              slot = (slot + 1) & tableMask;
+            }
+            if (nid < 0) {
               nid = counts.length;
-              bucketToNewId.set(key, nid);
+              hashStamps[slot] = hashStamp;
+              hashKeys[slot] = key;
+              hashVals[slot] = nid;
               sumX.push(px);
               sumY.push(py);
               sumZ.push(pz);
@@ -2426,20 +2584,14 @@ function remeshAndDecimateToBudget(
         }
 
         let validTris = 0;
-        const keptIdx: number[] = materialize ? [] : [];
+        const keptIdx: number[] = [];
         for (let t = 0; t < idx.length; t += 3) {
           const a = remap[idx[t]!]!;
           const b = remap[idx[t + 1]!]!;
           const c = remap[idx[t + 2]!]!;
           if (a === b || b === c || a === c) continue;
           validTris++;
-          if (materialize) {
-            keptIdx.push(a, b, c);
-          }
-        }
-
-        if (!materialize) {
-          return { triCount: validTris };
+          keptIdx.push(a, b, c);
         }
 
         const nVerts = counts.length;

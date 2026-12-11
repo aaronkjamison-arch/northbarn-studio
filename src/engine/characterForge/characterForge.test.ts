@@ -2619,4 +2619,77 @@ test('bakeCharacterAlbedo2048 reports projectedViews only for views with > 0 ble
   assert.deepEqual(mixedBake.rgbaPixels, frontOnlyBake.rgbaPixels);
 });
 
+test('forgeHighResOrganicCharacterMesh preserves exact CPU geometric equivalence at 264 and 384 resolutions', async () => {
+  const expectedByResolution = [
+    {
+      resolution: 264,
+      activeSparseBricks: 25099,
+      rawExtractedTriangles: 223850,
+      triangleCount: 58500,
+      facialReliefMetrics: {
+        noseTipOverCheekM: 0.0399,
+        eyeSocketDepthM: 0.0136,
+        lipCreaseDepthM: 0.0201,
+        earHelixProminenceM: 0.0474,
+      },
+    },
+    {
+      resolution: 384,
+      activeSparseBricks: 52965,
+      rawExtractedTriangles: 460682,
+      triangleCount: 59919,
+      facialReliefMetrics: {
+        noseTipOverCheekM: 0.0395,
+        eyeSocketDepthM: 0.012,
+        lipCreaseDepthM: 0.0199,
+        earHelixProminenceM: 0.0473,
+      },
+    },
+  ] as const;
+
+  for (const expected of expectedByResolution) {
+    const forged = await forgeHighResOrganicCharacterMesh({
+      ...ELVEN_QUEEN_SAMPLE_SPEC,
+      effectiveGridResolution: expected.resolution,
+      preferCpuBackend: true,
+    });
+
+    assert.equal(forged.meshingBackend, 'cpu-sparse-256');
+    assert.equal(forged.effectiveGridResolution, expected.resolution);
+    assert.equal(forged.activeSparseBricks, expected.activeSparseBricks);
+    assert.equal(forged.rawExtractedTriangles, expected.rawExtractedTriangles);
+    assert.equal(forged.triangleCount, expected.triangleCount);
+    assert.deepEqual(forged.facialReliefMetrics, expected.facialReliefMetrics);
+    assert.ok(
+      forged.triangleCount >= 55000 && forged.triangleCount <= 80000,
+      `Expected ${expected.resolution}^3 build triangleCount (${forged.triangleCount}) within [55000, 80000]`
+    );
+  }
+});
+
+test('Hero Character Forge CPU build preserves all quality floors (>=256^3, 55k-80k tris, 79 bones, 0 glTF-Validator errors)', async () => {
+  const built = await buildCharacterForgeGlb({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    preferCpuBackend: true,
+  });
+  const { report } = built;
+
+  assert.ok(
+    report.effectiveGridResolution >= 256,
+    `Expected effectiveGridResolution >= 256, got ${report.effectiveGridResolution}`
+  );
+  assert.ok(
+    report.triangleCount >= 55000 && report.triangleCount <= 80000,
+    `Expected 55k-80k triangles on default build, got ${report.triangleCount}`
+  );
+  assert.equal(report.boneCount, 79);
+  assert.equal(report.gltfValidation.valid, true);
+  assert.equal(
+    report.gltfValidation.numErrors,
+    0,
+    `glTF-Validator errors: ${report.gltfValidation.messages.join('; ')}`
+  );
+});
+
+
 
