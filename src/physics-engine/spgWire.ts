@@ -1,4 +1,5 @@
 import {
+  decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
@@ -1087,10 +1088,13 @@ export function parseSpgWireStrict(
   let physics: PhysicsWorldParams | null = null;
   let actor: ActorPhysicsParams | null = null;
   let ball: BallPhysicsParams | null = null;
+  let ballLine = 0;
   let rules: GameRulesConfig | null = null;
   let homeTeam: TeamPalette | null = null;
   let awayTeam: TeamPalette | null = null;
-  const props: ArenaPropSpec[] = [];
+  const rawProps: { line: number; prop: ArenaPropSpec }[] = [];
+  let propCount = 0;
+  const seenPropIds = new Map<string, number>();
   const seenSections = new Set<string>();
   const seenSingletons = new Map<string, number>();
 
@@ -1116,20 +1120,64 @@ export function parseSpgWireStrict(
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
       if (!claimSingleton('#', '#', lineNumber)) continue;
-      const [rawName, rawGenre, rawPitch] = line.slice(1).split('|');
-      if (rawName?.trim()) name = unescapeWireField(rawName.trim()).slice(0, 44);
-      if (rawGenre?.trim()) genre = unescapeWireField(rawGenre.trim()).slice(0, 32);
-      if (rawPitch?.trim()) pitch = unescapeWireField(rawPitch.trim()).slice(0, 220);
+      const headerCols = line.slice(1).split('|');
+      if (headerCols.length > 3) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'columns',
+          received: String(headerCols.length),
+          message: `expected at most 3 pipe-delimited header fields, got ${headerCols.length}.`,
+        });
+      }
+      const [rawName, rawGenre, rawPitch] = headerCols;
+      const dName = decodeTrimmedWireField(rawName);
+      const dGenre = decodeTrimmedWireField(rawGenre);
+      const dPitch = decodeTrimmedWireField(rawPitch);
+      if (rawName?.trim() && !dName) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'name',
+          received: rawName.trim(),
+          message: 'header name must not be whitespace-only.',
+        });
+      } else if (dName) {
+        name = dName.slice(0, 44);
+      }
+      if (rawGenre?.trim() && !dGenre) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'genre',
+          received: rawGenre.trim(),
+          message: 'header genre must not be whitespace-only.',
+        });
+      } else if (dGenre) {
+        genre = dGenre.slice(0, 32);
+      }
+      if (rawPitch?.trim() && !dPitch) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'pitch',
+          received: rawPitch.trim(),
+          message: 'header pitch must not be whitespace-only.',
+        });
+      } else if (dPitch) {
+        pitch = dPitch.slice(0, 220);
+      }
     } else if (line.startsWith('A:')) {
       seenSections.add('A:');
       if (!claimSingleton('A:', 'A', lineNumber)) continue;
       const f = line.slice(2).split('|');
-      if (f.length < 10) {
+      if (f.length < 10 || f.length > 12) {
         errors.push({
           line: lineNumber,
           section: 'A',
           field: 'columns',
-          message: `expected at least 10 pipe-delimited fields, got ${f.length}.`,
+          received: String(f.length),
+          message: `expected 10 to 12 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
       }
@@ -1166,35 +1214,65 @@ export function parseSpgWireStrict(
         skyColor !== null &&
         accentColor !== null
       ) {
+        const minCorner = shape === 'floating_platform' ? Math.min(length, width) * 0.35 : 0;
         const maxCorner = Math.min(14.5, Math.min(length, width) * 0.44);
-        arena = {
-          shape,
-          surface,
-          length,
-          width,
-          cornerRadius: clamp(
+        let arenaCrossValid = true;
+        if (cornerRadius < minCorner - 1e-6 || cornerRadius > maxCorner + 1e-6) {
+          arenaCrossValid = false;
+          errors.push({
+            line: lineNumber,
+            section: 'A',
+            field: 'cornerRadius',
+            received: String(cornerRadius),
+            message: `cornerRadius ${cornerRadius} out of bounds [${Number(minCorner.toFixed(2))}, ${Number(maxCorner.toFixed(2))}] for ${shape} (${length}x${width}).`,
+          });
+        }
+        if (shape === 'floating_platform' && wallHeight !== 0) {
+          arenaCrossValid = false;
+          errors.push({
+            line: lineNumber,
+            section: 'A',
+            field: 'wallHeight',
+            received: String(wallHeight),
+            message: "wallHeight must be 0 for 'floating_platform' arenas.",
+          });
+        } else if (shape !== 'floating_platform' && wallHeight < 0.5) {
+          arenaCrossValid = false;
+          errors.push({
+            line: lineNumber,
+            section: 'A',
+            field: 'wallHeight',
+            received: String(wallHeight),
+            message: `wallHeight ${wallHeight} out of range [0.5, 3.2] for '${shape}' arenas.`,
+          });
+        }
+        if (arenaCrossValid) {
+          arena = {
+            shape,
+            surface,
+            length,
+            width,
             cornerRadius,
-            shape === 'floating_platform' ? Math.min(length, width) * 0.35 : 0,
-            maxCorner
-          ),
-          wallHeight: shape === 'floating_platform' ? 0 : clamp(wallHeight, 0.5, 3.2),
-          goalLineOffset,
-          goalWidth,
-          goalDepth,
-          goalHeight,
-          skyColor,
-          accentColor,
-        };
+            wallHeight,
+            goalLineOffset,
+            goalWidth,
+            goalDepth,
+            goalHeight,
+            skyColor,
+            accentColor,
+          };
+        }
       }
     } else if (line.startsWith('W:')) {
       seenSections.add('W:');
       if (!claimSingleton('W:', 'W', lineNumber)) continue;
       const f = line.slice(2).split('|');
-      if (f.length < 6) {
+      if (f.length !== 6) {
         errors.push({
           line: lineNumber,
           section: 'W',
           field: 'columns',
+          received: String(f.length),
           message: `expected 6 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
@@ -1233,11 +1311,12 @@ export function parseSpgWireStrict(
       seenSections.add('C:');
       if (!claimSingleton('C:', 'C', lineNumber)) continue;
       const f = line.slice(2).split('|');
-      if (f.length < 9) {
+      if (f.length !== 9) {
         errors.push({
           line: lineNumber,
           section: 'C',
           field: 'columns',
+          received: String(f.length),
           message: `expected 9 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
@@ -1277,12 +1356,14 @@ export function parseSpgWireStrict(
     } else if (line.startsWith('B:')) {
       seenSections.add('B:');
       if (!claimSingleton('B:', 'B', lineNumber)) continue;
+      ballLine = lineNumber;
       const f = line.slice(2).split('|');
-      if (f.length < 5) {
+      if (f.length !== 5) {
         errors.push({
           line: lineNumber,
           section: 'B',
           field: 'columns',
+          received: String(f.length),
           message: `expected 5 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
@@ -1305,11 +1386,12 @@ export function parseSpgWireStrict(
       seenSections.add('R:');
       if (!claimSingleton('R:', 'R', lineNumber)) continue;
       const f = line.slice(2).split('|');
-      if (f.length < 8) {
+      if (f.length !== 8) {
         errors.push({
           line: lineNumber,
           section: 'R',
           field: 'columns',
+          received: String(f.length),
           message: `expected 8 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
@@ -1322,10 +1404,20 @@ export function parseSpgWireStrict(
       const aiSkill = pushNumberError(lineNumber, 'R', 'aiSkill', f[5], 0.3, 1.0);
       const aiAggression = pushNumberError(lineNumber, 'R', 'aiAggression', f[6], 0.2, 1.0);
       const tactic = pushEnumError(lineNumber, 'R', 'tactic', f[7], VALID_TACTICAL_POLICIES);
+      if (mode !== null && includeKeepers !== null && mode !== 'goals' && includeKeepers) {
+        errors.push({
+          line: lineNumber,
+          section: 'R',
+          field: 'includeKeepers',
+          received: String(includeKeepers),
+          message: `includeKeepers must be false when mode is '${mode}'.`,
+        });
+      }
       if (
         mode !== null &&
         teamSize !== null &&
         includeKeepers !== null &&
+        !(mode !== 'goals' && includeKeepers) &&
         matchSeconds !== null &&
         scoreTarget !== null &&
         aiSkill !== null &&
@@ -1335,7 +1427,7 @@ export function parseSpgWireStrict(
         rules = {
           mode,
           teamSize: Math.round(teamSize),
-          includeKeepers: mode === 'goals' ? includeKeepers : false,
+          includeKeepers,
           matchSeconds: Math.round(matchSeconds),
           scoreTarget: Math.round(scoreTarget),
           aiSkill,
@@ -1347,17 +1439,18 @@ export function parseSpgWireStrict(
       const section = line[0] as 'H' | 'V';
       if (!claimSingleton(section === 'H' ? 'H:' : 'V:', section, lineNumber)) continue;
       const f = line.slice(2).split('|');
-      if (f.length < 5) {
+      if (f.length !== 5) {
         errors.push({
           line: lineNumber,
           section,
           field: 'columns',
+          received: String(f.length),
           message: `expected 5 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
       }
-      const abbr = unescapeWireField(f[0].trim()).toUpperCase().slice(0, 3);
-      const teamName = unescapeWireField(f[1].trim()).slice(0, 26);
+      const abbr = decodeTrimmedWireField(f[0]).toUpperCase().slice(0, 3);
+      const teamName = decodeTrimmedWireField(f[1]).slice(0, 26);
       if (!abbr) {
         errors.push({
           line: lineNumber,
@@ -1383,17 +1476,30 @@ export function parseSpgWireStrict(
         else awayTeam = team;
       }
     } else if (line.startsWith('P:')) {
+      propCount++;
+      if (propCount > 12) {
+        errors.push({
+          line: lineNumber,
+          section: 'P',
+          field: 'section',
+          received: String(propCount),
+          message: 'too many prop records (maximum 12).',
+        });
+        continue;
+      }
       const f = line.slice(2).split('|');
-      if (f.length < 8) {
+      if (f.length !== 8) {
         errors.push({
           line: lineNumber,
           section: 'P',
           field: 'columns',
+          received: String(f.length),
           message: `expected 8 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
       }
-      const id = unescapeWireField(f[0].trim()).slice(0, 16);
+      const id = decodeTrimmedWireField(f[0]).slice(0, 16);
+      let isDuplicatePropId = false;
       if (!id) {
         errors.push({
           line: lineNumber,
@@ -1401,6 +1507,17 @@ export function parseSpgWireStrict(
           field: 'id',
           message: 'prop id must not be empty.',
         });
+      } else if (seenPropIds.has(id)) {
+        isDuplicatePropId = true;
+        errors.push({
+          line: lineNumber,
+          section: 'P',
+          field: 'id',
+          received: id,
+          message: `duplicate prop id '${id}' (already defined on line ${seenPropIds.get(id)}).`,
+        });
+      } else {
+        seenPropIds.set(id, lineNumber);
       }
       const kind = pushEnumError(lineNumber, 'P', 'kind', f[1], VALID_ARENA_PROP_KINDS);
       const x = pushNumberError(lineNumber, 'P', 'x', f[2], -34, 34);
@@ -1421,16 +1538,16 @@ export function parseSpgWireStrict(
       const strength = pushNumberError(lineNumber, 'P', 'strength', f[7], 0.2, 24);
       if (
         id &&
+        !isDuplicatePropId &&
         kind !== null &&
         x !== null &&
         z !== null &&
         radius !== null &&
         height !== null &&
         angle !== null &&
-        strength !== null &&
-        props.length < 12
+        strength !== null
       ) {
-        props.push({ id, kind, x, z, radius, height, angle, strength });
+        rawProps.push({ line: lineNumber, prop: { id, kind, x, z, radius, height, angle, strength } });
       }
     } else {
       errors.push({
@@ -1455,15 +1572,52 @@ export function parseSpgWireStrict(
     }
   }
 
+  if (rules && ball && rules.mode === 'goals' && ball.kind === 'none') {
+    errors.push({
+      line: ballLine,
+      section: 'B',
+      field: 'kind',
+      received: ball.kind,
+      allowedValues: VALID_BALL_KINDS.filter((k) => k !== 'none'),
+      message: "ball kind 'none' is not allowed when rules mode is 'goals'.",
+    });
+  }
+
+  const props: ArenaPropSpec[] = [];
+  if (arena) {
+    const maxX = arena.length * 0.42;
+    const maxZ = arena.width * 0.42;
+    for (const entry of rawProps) {
+      let withinBounds = true;
+      if (entry.prop.x < -maxX - 1e-6 || entry.prop.x > maxX + 1e-6) {
+        withinBounds = false;
+        errors.push({
+          line: entry.line,
+          section: 'P',
+          field: 'x',
+          received: String(entry.prop.x),
+          message: `prop x=${entry.prop.x} out of arena bounds [${Number((-maxX).toFixed(2))}, ${Number(maxX.toFixed(2))}].`,
+        });
+      }
+      if (entry.prop.z < -maxZ - 1e-6 || entry.prop.z > maxZ + 1e-6) {
+        withinBounds = false;
+        errors.push({
+          line: entry.line,
+          section: 'P',
+          field: 'z',
+          received: String(entry.prop.z),
+          message: `prop z=${entry.prop.z} out of arena bounds [${Number((-maxZ).toFixed(2))}, ${Number(maxZ.toFixed(2))}].`,
+        });
+      }
+      if (withinBounds) {
+        props.push(entry.prop);
+      }
+    }
+  }
+
   if (errors.length > 0 || !arena || !physics || !actor || !ball || !rules) {
     return { ok: false, errors };
   }
-
-  const normalizedProps = props.map((pr) => ({
-    ...pr,
-    x: clamp(pr.x, -arena!.length * 0.42, arena!.length * 0.42),
-    z: clamp(pr.z, -arena!.width * 0.42, arena!.width * 0.42),
-  }));
 
   const genome: PhysicsGameGenome = {
     id: `spg_${rules.mode}_${Math.round(arena.length)}`,
@@ -1473,12 +1627,9 @@ export function parseSpgWireStrict(
     arena,
     physics,
     actor,
-    ball: {
-      ...ball,
-      kind: rules.mode === 'goals' && ball.kind === 'none' ? 'ball' : ball.kind,
-    },
+    ball,
     rules,
-    props: normalizedProps,
+    props,
     homeTeam: homeTeam ?? {
       name: 'Home Squad',
       abbr: 'HOM',

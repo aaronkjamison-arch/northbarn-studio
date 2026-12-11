@@ -1,4 +1,5 @@
 import {
+  decodeTrimmedWireField,
   splitWireLines,
   stripWireCodeFences,
   type WireValidationError,
@@ -626,7 +627,7 @@ export function assertValidSwgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
   const lines = splitWireLines(cleaned);
   const hasHeader = lines.some(
-    (line) => line.startsWith('#') && line.slice(1).trim().length > 0
+    (line) => line.startsWith('#') && decodeTrimmedWireField(line.slice(1)).length > 0
   );
   const parsed = parseSwgWireStrict(cleaned);
 

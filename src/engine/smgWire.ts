@@ -7,13 +7,13 @@ import type {
 } from './semanticGenome';
 import { sanitizeGenome } from './semanticGenome';
 import {
+  decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
   parseWireBoolean,
   splitIndexedWireLines,
   splitWireLines,
-  unescapeWireField,
   validateWireBoolean,
   validateWireEnum,
   validateWireHexColor,
@@ -96,7 +96,7 @@ export function encodeSmgWire(genome: SemanticGenome): string {
     ].join(',');
 
     const nodesStr = part.nodes
-      .map((n) => {
+      .map((n, idx) => {
         const pCode = PROFILE_TO_CODE[n.profile ?? 'circle'] ?? 'C';
         const fields = [
           fmt(n.pos[0]),
@@ -106,7 +106,14 @@ export function encodeSmgWire(genome: SemanticGenome): string {
           fmt(n.aspect ?? 1),
           pCode,
         ];
-        if ((n.sharpness ?? 0.15) !== 0.15 || (n.roll ?? 0) !== 0) {
+        const defaultNodeId = `${part.id}_${idx}`;
+        const customNodeId = typeof n.id === 'string' ? n.id.trim() : '';
+        const hasCustomId = customNodeId.length > 0 && customNodeId !== defaultNodeId;
+        if (hasCustomId) {
+          fields.push(fmt(n.sharpness ?? 0.15));
+          fields.push(fmt(n.roll ?? 0));
+          fields.push(escapeWireField(customNodeId));
+        } else if ((n.sharpness ?? 0.15) !== 0.15 || (n.roll ?? 0) !== 0) {
           fields.push(fmt(n.sharpness ?? 0.15));
           if ((n.roll ?? 0) !== 0) fields.push(fmt(n.roll ?? 0));
         }
@@ -114,8 +121,13 @@ export function encodeSmgWire(genome: SemanticGenome): string {
       })
       .join(';');
 
+    const edgesSuffix =
+      Array.isArray(part.edges) && part.edges.length > 0
+        ? `|${part.edges.map(([a, b]) => `${a}-${b}`).join(',')}`
+        : '';
+
     lines.push(
-      `P:${escapeWireField(part.id)}|${escapeWireField(part.name)}|${part.role}|${mFlag}|${tFlag}|${fmt(part.blendSmoothness)}|${matStr}|${nodesStr}`
+      `P:${escapeWireField(part.id)}|${escapeWireField(part.name)}|${part.role}|${mFlag}|${tFlag}|${fmt(part.blendSmoothness)}|${matStr}|${nodesStr}${edgesSuffix}`
     );
   }
 
@@ -138,8 +150,10 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
   for (const line of lines) {
     if (line.startsWith('#')) {
       const header = line.slice(1).split('|');
-      if (header[0]?.trim()) name = unescapeWireField(header[0].trim());
-      if (header[1]?.trim()) category = unescapeWireField(header[1].trim());
+      const hName = decodeTrimmedWireField(header[0]);
+      const hCategory = decodeTrimmedWireField(header[1]);
+      if (hName) name = hName;
+      if (hCategory) category = hCategory;
       if (header[2]?.includes(',')) {
         const [lxRaw, lyRaw] = header[2].split(',');
         const lx = parseStrictFiniteNumber(lxRaw);
@@ -148,7 +162,8 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
           latentCoords = [lx, ly];
         }
       }
-      if (header[3]?.trim()) description = unescapeWireField(header[3].trim());
+      const hDesc = decodeTrimmedWireField(header[3]);
+      if (hDesc) description = hDesc;
       continue;
     }
 
@@ -157,9 +172,9 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
     const cols = line.slice(isNegPrefix ? 3 : 2).split('|');
     if (cols.length < 8) continue;
 
-    const [idRaw, nameRaw, roleRaw, mirrorRaw, topoRaw, blendRaw, matRaw, nodesRaw] = cols;
-    const partId = unescapeWireField(idRaw.trim());
-    const partName = unescapeWireField(nameRaw.trim());
+    const [idRaw, nameRaw, roleRaw, mirrorRaw, topoRaw, blendRaw, matRaw, nodesRaw, edgesRaw] = cols;
+    const partId = decodeTrimmedWireField(idRaw);
+    const partName = decodeTrimmedWireField(nameRaw);
     const matTokens = matRaw.split(',');
     const nodeTokens = nodesRaw.split(';').filter((s) => s.trim().length > 0);
 
@@ -177,9 +192,10 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
         const profile = CODE_TO_PROFILE[pCode] ?? 'circle';
         const sharpness = parseStrictFiniteNumber(f[6]) ?? 0.15;
         const roll = parseStrictFiniteNumber(f[7]) ?? 0;
+        const customNodeId = f.length >= 9 ? decodeTrimmedWireField(f[8]) : '';
 
         return {
-          id: `${partId || 'p'}_${idx}`,
+          id: customNodeId || `${partId || 'p'}_${idx}`,
           pos: [x, y, z],
           radius: r,
           aspect,
@@ -191,6 +207,33 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
       .filter((n): n is SemanticNode => n !== null);
 
     if (nodes.length < 2) continue;
+
+    let edges: [number, number][] | undefined;
+    if (edgesRaw !== undefined && edgesRaw.trim().length > 0) {
+      const parsedEdges: [number, number][] = [];
+      for (const token of edgesRaw.split(',')) {
+        const pair = token.trim().split('-');
+        if (pair.length !== 2) continue;
+        const a = parseStrictFiniteNumber(pair[0]);
+        const b = parseStrictFiniteNumber(pair[1]);
+        if (
+          a !== null &&
+          b !== null &&
+          Number.isInteger(a) &&
+          Number.isInteger(b) &&
+          a >= 0 &&
+          a < nodes.length &&
+          b >= 0 &&
+          b < nodes.length &&
+          a !== b
+        ) {
+          parsedEdges.push([a, b]);
+        }
+      }
+      if (parsedEdges.length > 0) {
+        edges = parsedEdges;
+      }
+    }
 
     const topoCode = topoRaw.trim().toUpperCase();
     const isSubtract = isNegPrefix || topoCode === 'C' || topoCode === 'SUB' || topoCode === '-';
@@ -210,6 +253,7 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
         clearcoat: parseStrictFiniteNumber(matTokens[3]) ?? 0.15,
       },
       nodes,
+      ...(edges ? { edges } : {}),
     });
   }
 
@@ -276,8 +320,19 @@ export function parseSmgWireStrict(
       }
       seenHeaderLine = lineNumber;
       const header = line.slice(1).split('|');
-      if (header[0]?.trim()) name = unescapeWireField(header[0].trim()).slice(0, 48);
-      if (header[1]?.trim()) category = unescapeWireField(header[1].trim()).slice(0, 28);
+      if (header.length > 4) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'columns',
+          received: String(header.length),
+          message: `expected at most 4 pipe-delimited header fields, got ${header.length}.`,
+        });
+      }
+      const hName = decodeTrimmedWireField(header[0]);
+      const hCategory = decodeTrimmedWireField(header[1]);
+      if (hName) name = hName.slice(0, 48);
+      if (hCategory) category = hCategory.slice(0, 28);
       if (header[2] !== undefined && header[2].trim().length > 0) {
         const coordTokens = header[2].split(',');
         if (coordTokens.length !== 2) {
@@ -296,7 +351,8 @@ export function parseSmgWireStrict(
           }
         }
       }
-      if (header[3]?.trim()) description = unescapeWireField(header[3].trim()).slice(0, 180);
+      const hDesc = decodeTrimmedWireField(header[3]);
+      if (hDesc) description = hDesc.slice(0, 180);
       continue;
     }
 
@@ -315,19 +371,19 @@ export function parseSmgWireStrict(
 
     const section = isNegPrefix ? 'P-' : 'P';
     const cols = line.slice(isNegPrefix ? 3 : 2).split('|');
-    if (cols.length < 8) {
+    if (cols.length < 8 || cols.length > 9) {
       errors.push({
         line: lineNumber,
         section,
         field: 'columns',
         received: String(cols.length),
-        message: `expected at least 8 pipe-delimited columns, got ${cols.length}.`,
+        message: `expected 8 or 9 pipe-delimited columns, got ${cols.length}.`,
       });
       continue;
     }
 
-    const [idRaw, nameRaw, roleRaw, mirrorRaw, topoRaw, blendRaw, matRaw, nodesRaw] = cols;
-    const partId = unescapeWireField(idRaw.trim());
+    const [idRaw, nameRaw, roleRaw, mirrorRaw, topoRaw, blendRaw, matRaw, nodesRaw, edgesRaw] = cols;
+    const partId = decodeTrimmedWireField(idRaw);
     if (!partId) {
       errors.push({
         line: lineNumber,
@@ -338,7 +394,7 @@ export function parseSmgWireStrict(
       });
     }
 
-    const partName = unescapeWireField(nameRaw.trim()).slice(0, 40);
+    const partName = decodeTrimmedWireField(nameRaw).slice(0, 40);
     if (!partName) {
       errors.push({
         line: lineNumber,
@@ -435,13 +491,13 @@ export function parseSmgWireStrict(
     for (let idx = 0; idx < nodeTokens.length; idx++) {
       const f = nodeTokens[idx].split(',').map((s) => s.trim());
       const nodeField = `nodes[${idx}]`;
-      if (f.length < 4 || f.length > 8) {
+      if (f.length < 4 || f.length > 9) {
         errors.push({
           line: lineNumber,
           section,
           field: nodeField,
           received: nodeTokens[idx],
-          message: `expected 4 to 8 comma-separated node fields (x,y,z,r[,aspect[,profile[,sharpness[,roll]]]]), got ${f.length}.`,
+          message: `expected 4 to 9 comma-separated node fields (x,y,z,r[,aspect[,profile[,sharpness[,roll[,id]]]]]), got ${f.length}.`,
         });
         continue;
       }
@@ -486,6 +542,23 @@ export function parseSmgWireStrict(
             )
           : 0;
 
+      let nodeId: string | null = `${partId || 'p'}_${idx}`;
+      if (f.length === 9) {
+        const decodedNodeId = decodeTrimmedWireField(f[8]);
+        if (!decodedNodeId) {
+          errors.push({
+            line: lineNumber,
+            section,
+            field: `${nodeField}.id`,
+            received: f[8],
+            message: 'node id must not be empty when specified.',
+          });
+          nodeId = null;
+        } else {
+          nodeId = decodedNodeId;
+        }
+      }
+
       if (
         x !== null &&
         y !== null &&
@@ -494,10 +567,11 @@ export function parseSmgWireStrict(
         aspect !== null &&
         profileCode !== null &&
         sharpness !== null &&
-        roll !== null
+        roll !== null &&
+        nodeId !== null
       ) {
         nodes.push({
-          id: `${partId || 'p'}_${idx}`,
+          id: nodeId,
           pos: [x, y, z],
           radius: r,
           aspect,
@@ -518,6 +592,57 @@ export function parseSmgWireStrict(
       });
     }
 
+    let edges: [number, number][] | undefined;
+    let edgesValid = true;
+    if (cols.length === 9) {
+      const trimmedEdges = (edgesRaw ?? '').trim();
+      if (!trimmedEdges) {
+        edgesValid = false;
+        errors.push({
+          line: lineNumber,
+          section,
+          field: 'edges',
+          received: edgesRaw ?? '',
+          message: 'edges column must not be empty when present.',
+        });
+      } else {
+        const edgeTokens = trimmedEdges.split(',');
+        const parsedEdges: [number, number][] = [];
+        for (let eIdx = 0; eIdx < edgeTokens.length; eIdx++) {
+          const token = edgeTokens[eIdx].trim();
+          const match = /^(\d+)-(\d+)$/.exec(token);
+          if (!match) {
+            edgesValid = false;
+            errors.push({
+              line: lineNumber,
+              section,
+              field: `edges[${eIdx}]`,
+              received: token,
+              message: `invalid edge token '${token}'. Expected 'a-b' integer node indices.`,
+            });
+            continue;
+          }
+          const a = Number(match[1]);
+          const b = Number(match[2]);
+          if (a === b || a < 0 || a >= nodes.length || b < 0 || b >= nodes.length) {
+            edgesValid = false;
+            errors.push({
+              line: lineNumber,
+              section,
+              field: `edges[${eIdx}]`,
+              received: token,
+              message: `edge '${token}' references out-of-range or self-loop node index (nodes.length=${nodes.length}).`,
+            });
+            continue;
+          }
+          parsedEdges.push([a, b]);
+        }
+        if (parsedEdges.length > 0 && edgesValid) {
+          edges = parsedEdges;
+        }
+      }
+    }
+
     if (
       partId &&
       partName &&
@@ -529,7 +654,8 @@ export function parseSmgWireStrict(
       matRoughness !== null &&
       matMetalness !== null &&
       matClearcoat !== null &&
-      nodes.length >= 2
+      nodes.length >= 2 &&
+      edgesValid
     ) {
       const isSubtract = isNegPrefix || topoCode === 'C' || topoCode === 'SUB' || topoCode === '-';
       parts.push({
@@ -547,6 +673,7 @@ export function parseSmgWireStrict(
           clearcoat: matClearcoat,
         },
         nodes,
+        ...(edges ? { edges } : {}),
       });
     }
   }

@@ -1,11 +1,11 @@
 import {
+  decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
   parseWireBoolean,
   splitIndexedWireLines,
   splitWireLines,
-  unescapeWireField,
   validateWireBoolean,
   validateWireEnum,
   validateWireHexColor,
@@ -1338,19 +1338,26 @@ export function parseEcsWire(
     name: fallbackName,
     archetypes: [],
     spawners: [],
-    rules: [],
   };
+  const parsedRules: EcsBehaviorRule[] = [];
+  let sawAnyRecord = false;
 
   const lines = splitWireLines(rawWire);
 
   for (const line of lines) {
     if (line.startsWith('#')) {
+      sawAnyRecord = true;
       const [name, genre, pitch, controlsHint] = line.slice(1).split('|');
-      if (name?.trim()) draft.name = unescapeWireField(name.trim());
-      if (genre?.trim()) draft.genre = unescapeWireField(genre.trim());
-      if (pitch?.trim()) draft.pitch = unescapeWireField(pitch.trim());
-      if (controlsHint?.trim()) draft.controlsHint = unescapeWireField(controlsHint.trim());
+      const dName = decodeTrimmedWireField(name);
+      const dGenre = decodeTrimmedWireField(genre);
+      const dPitch = decodeTrimmedWireField(pitch);
+      const dControls = decodeTrimmedWireField(controlsHint);
+      if (dName) draft.name = dName;
+      if (dGenre) draft.genre = dGenre;
+      if (dPitch) draft.pitch = dPitch;
+      if (dControls) draft.controlsHint = dControls;
     } else if (line.startsWith('W:')) {
+      sawAnyRecord = true;
       const f = line.slice(2).split('|');
       if (f.length >= 8) {
         const [bx, by, bz] = f[2].split(',').map(parseStrictFiniteNumber);
@@ -1371,6 +1378,7 @@ export function parseEcsWire(
         };
       }
     } else if (line.startsWith('A:')) {
+      sawAnyRecord = true;
       const f = line.slice(2).split('|');
       if (f.length >= 11) {
         const [rad, h, mass, drag, rest, grav] = f[5].split(',');
@@ -1378,8 +1386,8 @@ export function parseEcsWire(
         const [wpn, projId, cd] = f[8].split(',');
         const [prim, acc] = f[10].split(',');
         draft.archetypes!.push({
-          id: unescapeWireField(f[0].trim()),
-          name: unescapeWireField(f[1].trim()),
+          id: decodeTrimmedWireField(f[0]),
+          name: decodeTrimmedWireField(f[1]),
           team: f[2].trim() as EcsTeamTag,
           silhouette: f[3].trim() as EcsSilhouetteKind,
           body: f[4].trim() as EcsBodyKind,
@@ -1394,7 +1402,7 @@ export function parseEcsWire(
           jumpOrBoost: parseStrictFiniteNumber(jb) ?? Number.NaN,
           aiBrain: f[7].trim() as EcsAiBrainKind,
           weapon: (wpn?.trim() || 'none') as EcsWeaponKind,
-          projectileId: (projId?.trim() ? unescapeWireField(projId.trim()) : '') || 'none',
+          projectileId: decodeTrimmedWireField(projId) || 'none',
           fireCooldown: parseStrictFiniteNumber(cd) ?? Number.NaN,
           hp: parseStrictFiniteNumber(f[9]) ?? Number.NaN,
           primaryColor: prim?.trim() || '#38bdf8',
@@ -1402,11 +1410,12 @@ export function parseEcsWire(
         });
       }
     } else if (line.startsWith('S:')) {
+      sawAnyRecord = true;
       const f = line.slice(2).split('|');
       if (f.length >= 7) {
         draft.spawners!.push({
-          id: unescapeWireField(f[0].trim()),
-          archetypeId: unescapeWireField(f[1].trim()),
+          id: decodeTrimmedWireField(f[0]),
+          archetypeId: decodeTrimmedWireField(f[1]),
           pattern: f[2].trim() as EcsSpawnPattern,
           count: parseStrictFiniteNumber(f[3]) ?? Number.NaN,
           spreadRadius: parseStrictFiniteNumber(f[4]) ?? Number.NaN,
@@ -1415,20 +1424,25 @@ export function parseEcsWire(
         });
       }
     } else if (line.startsWith('G:')) {
+      sawAnyRecord = true;
       const f = line.slice(2).split('|');
       if (f.length >= 7) {
-        draft.rules!.push({
-          id: unescapeWireField(f[0].trim()),
+        parsedRules.push({
+          id: decodeTrimmedWireField(f[0]),
           enabled: parseWireBoolean(f[7], true),
           trigger: f[1].trim() as EcsTriggerKind,
-          subjectTag: unescapeWireField(f[2].trim()),
-          targetTag: unescapeWireField(f[3].trim()),
+          subjectTag: decodeTrimmedWireField(f[2]),
+          targetTag: decodeTrimmedWireField(f[3]),
           effect: f[4].trim() as EcsEffectKind,
           amount: parseStrictFiniteNumber(f[5]) ?? Number.NaN,
-          spawnArchetypeId: unescapeWireField(f[6].trim()),
+          spawnArchetypeId: decodeTrimmedWireField(f[6]),
         });
       }
     }
+  }
+
+  if (sawAnyRecord) {
+    draft.rules = parsedRules;
   }
 
   return sanitizeEcsGenome(draft, fallbackName);
@@ -1519,13 +1533,19 @@ export function parseEcsWireStrict(
   let seenA = false;
   let lastALine = 0;
   let seenS = false;
+  let lastSLine = 0;
   let seenG = false;
+  let archetypeCount = 0;
+  let spawnerCount = 0;
+  let ruleCount = 0;
 
-  const archetypes: EcsArchetype[] = [];
+  const rawArchetypes: { line: number; archetype: EcsArchetype }[] = [];
   const rawSpawners: { line: number; directive: EcsSpawnDirective }[] = [];
-  const rules: EcsBehaviorRule[] = [];
+  const rawRules: { line: number; rule: EcsBehaviorRule }[] = [];
   const rawToCanonicalId = new Map<string, string>();
   const seenCanonicalIds = new Map<string, number>();
+  const seenSpawnerIds = new Map<string, number>();
+  const seenRuleIds = new Map<string, number>();
 
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
@@ -1539,12 +1559,64 @@ export function parseEcsWireStrict(
         continue;
       }
       seenHeaderLine = lineNumber;
-      const [rawName, rawGenre, rawPitch, rawControls] = line.slice(1).split('|');
-      if (rawName?.trim()) name = unescapeWireField(rawName.trim()).slice(0, 44);
-      if (rawGenre?.trim()) genre = unescapeWireField(rawGenre.trim()).slice(0, 34);
-      if (rawPitch?.trim()) pitch = unescapeWireField(rawPitch.trim()).slice(0, 220);
-      if (rawControls?.trim()) {
-        controlsHint = unescapeWireField(rawControls.trim()).slice(0, 120);
+      const headerCols = line.slice(1).split('|');
+      if (headerCols.length > 4) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'columns',
+          received: String(headerCols.length),
+          message: `expected at most 4 pipe-delimited header fields, got ${headerCols.length}.`,
+        });
+      }
+      const [rawName, rawGenre, rawPitch, rawControls] = headerCols;
+      const dName = decodeTrimmedWireField(rawName);
+      const dGenre = decodeTrimmedWireField(rawGenre);
+      const dPitch = decodeTrimmedWireField(rawPitch);
+      const dControls = decodeTrimmedWireField(rawControls);
+      if (rawName?.trim() && !dName) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'name',
+          received: rawName.trim(),
+          message: 'header name must not be whitespace-only.',
+        });
+      } else if (dName) {
+        name = dName.slice(0, 44);
+      }
+      if (rawGenre?.trim() && !dGenre) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'genre',
+          received: rawGenre.trim(),
+          message: 'header genre must not be whitespace-only.',
+        });
+      } else if (dGenre) {
+        genre = dGenre.slice(0, 34);
+      }
+      if (rawPitch?.trim() && !dPitch) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'pitch',
+          received: rawPitch.trim(),
+          message: 'header pitch must not be whitespace-only.',
+        });
+      } else if (dPitch) {
+        pitch = dPitch.slice(0, 220);
+      }
+      if (rawControls?.trim() && !dControls) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'controlsHint',
+          received: rawControls.trim(),
+          message: 'header controlsHint must not be whitespace-only.',
+        });
+      } else if (dControls) {
+        controlsHint = dControls.slice(0, 120);
       }
     } else if (line.startsWith('W:')) {
       seenW = true;
@@ -1559,11 +1631,12 @@ export function parseEcsWireStrict(
       }
       seenWLine = lineNumber;
       const f = line.slice(2).split('|');
-      if (f.length < 8) {
+      if (f.length !== 8) {
         errors.push({
           line: lineNumber,
           section: 'W',
           field: 'columns',
+          received: String(f.length),
           message: `expected 8 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
@@ -1654,17 +1727,29 @@ export function parseEcsWireStrict(
     } else if (line.startsWith('A:')) {
       seenA = true;
       lastALine = lineNumber;
+      archetypeCount++;
+      if (archetypeCount > 12) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'section',
+          received: String(archetypeCount),
+          message: 'too many archetype records (maximum 12).',
+        });
+        continue;
+      }
       const f = line.slice(2).split('|');
-      if (f.length < 11) {
+      if (f.length !== 11) {
         errors.push({
           line: lineNumber,
           section: 'A',
           field: 'columns',
+          received: String(f.length),
           message: `expected 11 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
       }
-      const rawId = unescapeWireField(f[0].trim());
+      const rawId = decodeTrimmedWireField(f[0]);
       const canonicalId = normalizeArchetypeId(rawId);
       let isDuplicateId = false;
       if (!canonicalId) {
@@ -1687,7 +1772,7 @@ export function parseEcsWireStrict(
       } else {
         seenCanonicalIds.set(canonicalId, lineNumber);
       }
-      const archName = unescapeWireField(f[1].trim()).slice(0, 28);
+      const archName = decodeTrimmedWireField(f[1]).slice(0, 28);
       if (!archName) {
         errors.push({
           line: lineNumber,
@@ -1774,10 +1859,23 @@ export function parseEcsWireStrict(
         weaponParts.length === 3
           ? pushEnumError(lineNumber, 'A', 'weapon', weaponParts[0], VALID_ECS_WEAPONS)
           : null;
-      const projectileId =
-        weaponParts.length === 3
-          ? unescapeWireField(weaponParts[1].trim()) || 'none'
-          : 'none';
+      let projectileIdValid = true;
+      let projectileId = 'none';
+      if (weaponParts.length === 3) {
+        const decodedProj = decodeTrimmedWireField(weaponParts[1]);
+        if (weaponParts[1].trim().length > 0 && !decodedProj) {
+          projectileIdValid = false;
+          errors.push({
+            line: lineNumber,
+            section: 'A',
+            field: 'projectileId',
+            received: weaponParts[1].trim(),
+            message: 'projectileId must not be whitespace-only.',
+          });
+        } else {
+          projectileId = decodedProj || 'none';
+        }
+      }
       const fireCooldown =
         weaponParts.length === 3
           ? pushNumberError(lineNumber, 'A', 'fireCooldown', weaponParts[2], 0.1, 4.0)
@@ -1822,52 +1920,69 @@ export function parseEcsWireStrict(
         jumpOrBoost !== null &&
         aiBrain !== null &&
         weapon !== null &&
+        projectileIdValid &&
         fireCooldown !== null &&
         hp !== null &&
         primaryColor !== null &&
-        accentColor !== null &&
-        archetypes.length < 12
+        accentColor !== null
       ) {
         if (!rawToCanonicalId.has(rawId)) {
           rawToCanonicalId.set(rawId, canonicalId);
         }
-        archetypes.push({
-          id: canonicalId,
-          name: archName,
-          team,
-          silhouette,
-          body,
-          radius,
-          height,
-          mass,
-          drag,
-          restitution,
-          useGravity,
-          controller,
-          speed,
-          jumpOrBoost,
-          aiBrain,
-          weapon,
-          projectileId,
-          fireCooldown,
-          hp: Math.round(hp),
-          primaryColor,
-          accentColor,
+        rawArchetypes.push({
+          line: lineNumber,
+          archetype: {
+            id: canonicalId,
+            name: archName,
+            team,
+            silhouette,
+            body,
+            radius,
+            height,
+            mass,
+            drag,
+            restitution,
+            useGravity,
+            controller,
+            speed,
+            jumpOrBoost,
+            aiBrain,
+            weapon,
+            projectileId,
+            fireCooldown,
+            hp: Math.round(hp),
+            primaryColor,
+            accentColor,
+          },
         });
       }
     } else if (line.startsWith('S:')) {
       seenS = true;
+      lastSLine = lineNumber;
+      spawnerCount++;
+      if (spawnerCount > 12) {
+        errors.push({
+          line: lineNumber,
+          section: 'S',
+          field: 'section',
+          received: String(spawnerCount),
+          message: 'too many spawner records (maximum 12).',
+        });
+        continue;
+      }
       const f = line.slice(2).split('|');
-      if (f.length < 7) {
+      if (f.length !== 7) {
         errors.push({
           line: lineNumber,
           section: 'S',
           field: 'columns',
+          received: String(f.length),
           message: `expected 7 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
       }
-      const id = unescapeWireField(f[0].trim()).slice(0, 20);
+      const id = decodeTrimmedWireField(f[0]).slice(0, 20);
+      let isDuplicateSpawnerId = false;
       if (!id) {
         errors.push({
           line: lineNumber,
@@ -1875,8 +1990,19 @@ export function parseEcsWireStrict(
           field: 'id',
           message: 'spawner id must not be empty.',
         });
+      } else if (seenSpawnerIds.has(id)) {
+        isDuplicateSpawnerId = true;
+        errors.push({
+          line: lineNumber,
+          section: 'S',
+          field: 'id',
+          received: id,
+          message: `duplicate spawner id '${id}' (already defined on line ${seenSpawnerIds.get(id)}).`,
+        });
+      } else {
+        seenSpawnerIds.set(id, lineNumber);
       }
-      const archetypeId = unescapeWireField(f[1].trim());
+      const archetypeId = decodeTrimmedWireField(f[1]);
       if (!archetypeId) {
         errors.push({
           line: lineNumber,
@@ -1893,13 +2019,13 @@ export function parseEcsWireStrict(
 
       if (
         id &&
+        !isDuplicateSpawnerId &&
         archetypeId &&
         pattern !== null &&
         count !== null &&
         spreadRadius !== null &&
         baseY !== null &&
-        respawnSec !== null &&
-        rawSpawners.length < 12
+        respawnSec !== null
       ) {
         rawSpawners.push({
           line: lineNumber,
@@ -1916,17 +2042,30 @@ export function parseEcsWireStrict(
       }
     } else if (line.startsWith('G:')) {
       seenG = true;
+      ruleCount++;
+      if (ruleCount > 14) {
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'section',
+          received: String(ruleCount),
+          message: 'too many rule records (maximum 14).',
+        });
+        continue;
+      }
       const f = line.slice(2).split('|');
-      if (f.length < 7) {
+      if (f.length < 7 || f.length > 8) {
         errors.push({
           line: lineNumber,
           section: 'G',
           field: 'columns',
-          message: `expected at least 7 pipe-delimited fields, got ${f.length}.`,
+          received: String(f.length),
+          message: `expected 7 or 8 pipe-delimited fields, got ${f.length}.`,
         });
         continue;
       }
-      const id = unescapeWireField(f[0].trim()).slice(0, 16);
+      const id = decodeTrimmedWireField(f[0]).slice(0, 16);
+      let isDuplicateRuleId = false;
       if (!id) {
         errors.push({
           line: lineNumber,
@@ -1934,9 +2073,20 @@ export function parseEcsWireStrict(
           field: 'id',
           message: 'rule id must not be empty.',
         });
+      } else if (seenRuleIds.has(id)) {
+        isDuplicateRuleId = true;
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'id',
+          received: id,
+          message: `duplicate rule id '${id}' (already defined on line ${seenRuleIds.get(id)}).`,
+        });
+      } else {
+        seenRuleIds.set(id, lineNumber);
       }
       const trigger = pushEnumError(lineNumber, 'G', 'trigger', f[1], VALID_ECS_TRIGGER_KINDS);
-      const subjectTag = unescapeWireField(f[2].trim()).slice(0, 24);
+      const subjectTag = decodeTrimmedWireField(f[2]);
       if (!subjectTag) {
         errors.push({
           line: lineNumber,
@@ -1945,7 +2095,7 @@ export function parseEcsWireStrict(
           message: 'rule subjectTag must not be empty.',
         });
       }
-      const targetTag = unescapeWireField(f[3].trim()).slice(0, 24);
+      const targetTag = decodeTrimmedWireField(f[3]);
       if (!targetTag) {
         errors.push({
           line: lineNumber,
@@ -1956,7 +2106,19 @@ export function parseEcsWireStrict(
       }
       const effect = pushEnumError(lineNumber, 'G', 'effect', f[4], VALID_ECS_EFFECT_KINDS);
       const amount = pushNumberError(lineNumber, 'G', 'amount', f[5], 0, 2000);
-      const spawnArchetypeId = unescapeWireField(f[6].trim()) || 'none';
+      let spawnArchetypeIdValid = true;
+      const decodedSpawnArch = decodeTrimmedWireField(f[6]);
+      if (f[6].trim().length > 0 && !decodedSpawnArch) {
+        spawnArchetypeIdValid = false;
+        errors.push({
+          line: lineNumber,
+          section: 'G',
+          field: 'spawnArchetypeId',
+          received: f[6].trim(),
+          message: 'rule spawnArchetypeId must not be whitespace-only.',
+        });
+      }
+      const spawnArchetypeId = decodedSpawnArch || 'none';
       let enabled = true;
       if (f[7] !== undefined && f[7].trim().length > 0) {
         const parsedEnabled = validateWireBoolean(errors, lineNumber, 'G', 'enabled', f[7]);
@@ -1967,22 +2129,26 @@ export function parseEcsWireStrict(
 
       if (
         id &&
+        !isDuplicateRuleId &&
         trigger !== null &&
         subjectTag &&
         targetTag &&
         effect !== null &&
         amount !== null &&
-        rules.length < 14
+        spawnArchetypeIdValid
       ) {
-        rules.push({
-          id,
-          enabled,
-          trigger,
-          subjectTag,
-          targetTag,
-          effect,
-          amount,
-          spawnArchetypeId,
+        rawRules.push({
+          line: lineNumber,
+          rule: {
+            id,
+            enabled,
+            trigger,
+            subjectTag,
+            targetTag,
+            effect,
+            amount,
+            spawnArchetypeId,
+          },
         });
       }
     } else {
@@ -1996,6 +2162,8 @@ export function parseEcsWireStrict(
       });
     }
   }
+
+  const archetypes = rawArchetypes.map((e) => e.archetype);
 
   if (!seenW) {
     errors.push({
@@ -2062,20 +2230,75 @@ export function parseEcsWireStrict(
     spawners.push({ ...entry.directive, archetypeId: resolved });
   }
 
-  if (errors.length > 0 || !world || archetypes.length === 0 || spawners.length === 0) {
-    return { ok: false, errors };
+  const playerArchIds = new Set(
+    archetypes.filter((a) => a.team === 'player').map((a) => a.id)
+  );
+  if (
+    playerArchIds.size > 0 &&
+    seenS &&
+    !spawners.some((s) => playerArchIds.has(s.archetypeId))
+  ) {
+    errors.push({
+      line: lastSLine || 0,
+      section: 'S',
+      field: 'archetypeId',
+      allowedValues: [...playerArchIds],
+      message: "missing required spawner for a 'player' archetype.",
+    });
   }
 
-  const resolvedArchetypes = archetypes.map((a) => ({
-    ...a,
-    projectileId: resolveArchId(a.projectileId) ?? 'none',
-  }));
-  const resolvedRules = rules.map((r) => ({
-    ...r,
-    subjectTag: rawToCanonicalId.get(r.subjectTag) ?? r.subjectTag,
-    targetTag: rawToCanonicalId.get(r.targetTag) ?? r.targetTag,
-    spawnArchetypeId: resolveArchId(r.spawnArchetypeId) ?? 'none',
-  }));
+  const resolvedArchetypes: EcsArchetype[] = [];
+  for (const entry of rawArchetypes) {
+    const a = entry.archetype;
+    if (a.projectileId === 'none') {
+      resolvedArchetypes.push(a);
+      continue;
+    }
+    const resolvedProj = resolveArchId(a.projectileId);
+    if (!resolvedProj) {
+      errors.push({
+        line: entry.line,
+        section: 'A',
+        field: 'projectileId',
+        received: a.projectileId,
+        allowedValues: ['none', ...archetypes.map((x) => x.id)],
+        message: `unknown projectileId '${a.projectileId}'.`,
+      });
+      continue;
+    }
+    resolvedArchetypes.push({ ...a, projectileId: resolvedProj });
+  }
+
+  const resolvedRules: EcsBehaviorRule[] = [];
+  for (const entry of rawRules) {
+    const r = entry.rule;
+    let resolvedSpawn = 'none';
+    if (r.spawnArchetypeId !== 'none') {
+      const resolved = resolveArchId(r.spawnArchetypeId);
+      if (!resolved) {
+        errors.push({
+          line: entry.line,
+          section: 'G',
+          field: 'spawnArchetypeId',
+          received: r.spawnArchetypeId,
+          allowedValues: ['none', ...archetypes.map((x) => x.id)],
+          message: `unknown spawnArchetypeId '${r.spawnArchetypeId}'.`,
+        });
+        continue;
+      }
+      resolvedSpawn = resolved;
+    }
+    resolvedRules.push({
+      ...r,
+      subjectTag: rawToCanonicalId.get(r.subjectTag) ?? r.subjectTag.slice(0, 24),
+      targetTag: rawToCanonicalId.get(r.targetTag) ?? r.targetTag.slice(0, 24),
+      spawnArchetypeId: resolvedSpawn,
+    });
+  }
+
+  if (errors.length > 0 || !world || resolvedArchetypes.length === 0 || spawners.length === 0) {
+    return { ok: false, errors };
+  }
 
   const genome: EcsGameGenome = {
     id: `ecs_${world.spaceType}_${Date.now().toString(36)}`,
