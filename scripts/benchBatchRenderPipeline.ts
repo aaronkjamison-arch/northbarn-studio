@@ -91,7 +91,7 @@ async function getFreePort(): Promise<number> {
 async function bindTrustedLoopbackComfyServer(
   handler: http.RequestListener
 ): Promise<{ server: http.Server; port: number }> {
-  for (const candidatePort of [8189, 8188]) {
+  for (const candidatePort of [8188, 8189]) {
     const server = http.createServer(handler);
     try {
       await new Promise<void>((resolve, reject) => {

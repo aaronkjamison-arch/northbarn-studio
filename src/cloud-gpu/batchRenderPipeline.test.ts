@@ -99,25 +99,32 @@ async function getFreePort(): Promise<number> {
 async function bindTrustedLoopbackComfyServer(
   handler: http.RequestListener
 ): Promise<{ server: http.Server; port: number }> {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    for (const candidatePort of [8189, 8188]) {
-      const server = http.createServer(handler);
-      try {
-        await new Promise<void>((resolve, reject) => {
-          server.once('error', reject);
-          server.listen(candidatePort, '127.0.0.1', () => {
-            server.off('error', reject);
-            resolve();
-          });
+  // Reserve 127.0.0.1:8189 for cloudGpuBridge.test.ts (whose bootstrap script test
+  // hardcodes --port 8189 and whose other server tests try 8189 first). Binding
+  // strictly to 127.0.0.1:8188 keeps parallel `npm test` runs 100% port-disjoint
+  // while staying within validateCloudGpuEndpoint's trusted loopback allowlist.
+  const dedicatedPort = 8188;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const server = http.createServer(handler);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(dedicatedPort, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve();
         });
-        return { server, port: candidatePort };
-      } catch {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+      });
+      return { server, port: dedicatedPort };
+    } catch (err: unknown) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'EADDRINUSE') {
+        throw err;
       }
     }
     await sleep(100);
   }
-  throw new Error('Could not bind trusted loopback ComfyUI mock on 8188 or 8189');
+  throw new Error('Could not bind trusted loopback ComfyUI mock on 127.0.0.1:8188');
 }
 
 async function waitForServerReady(
