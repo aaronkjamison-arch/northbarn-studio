@@ -2,7 +2,10 @@ import {
   parseStrictFiniteNumber,
   splitWireLines,
   stripWireCodeFences,
+  type WireValidationError,
 } from '../wire/wireCodecCore';
+import { parseSmgWireStrict } from '../engine/smgWire';
+import { parseSwgWireStrict } from '../world/swgWire';
 
 export { stripWireCodeFences };
 
@@ -587,74 +590,27 @@ function hasFiniteNumericFields(
   return indices.every((idx) => parseStrictFiniteNumber(values[idx]) !== null);
 }
 
+function formatStrictWireErrors(errors: readonly WireValidationError[]): string {
+  return errors
+    .slice(0, 3)
+    .map((err) =>
+      err.line > 0
+        ? `Line ${err.line} (${err.section}:${err.field}) ${err.message}`
+        : `(${err.section}:${err.field}) ${err.message}`
+    )
+    .join('; ');
+}
+
 /**
  * Validates SMG-Wire syntax before parsing so malformed output never degrades silently.
  */
 export function assertValidSmgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitWireLines(cleaned);
-  let validParts = 0;
-
-  for (const line of lines) {
-    const isNeg = line.startsWith('P-:');
-    if (!line.startsWith('P:') && !isNeg) continue;
-    const cols = line.slice(isNeg ? 3 : 2).split('|');
-    if (cols.length < 8) continue;
-
-    if (
-      !cols[0].trim() ||
-      !cols[1].trim() ||
-      !cols[2].trim() ||
-      !cols[3].trim() ||
-      !cols[4].trim() ||
-      parseStrictFiniteNumber(cols[5]) === null
-    ) {
-      continue;
-    }
-
-    const matTokens = cols[6].split(',');
-    if (
-      matTokens.length < 3 ||
-      !matTokens[0].trim() ||
-      parseStrictFiniteNumber(matTokens[1]) === null ||
-      parseStrictFiniteNumber(matTokens[2]) === null ||
-      (matTokens.length >= 4 &&
-        matTokens[3].trim().length > 0 &&
-        parseStrictFiniteNumber(matTokens[3]) === null)
-    ) {
-      continue;
-    }
-
-    const nodeTokens = cols[7]
-      .split(';')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-
-    const validNodes = nodeTokens.filter((token) => {
-      const f = token.split(',');
-      if (f.length < 4) return false;
-      const x = parseStrictFiniteNumber(f[0]);
-      const y = parseStrictFiniteNumber(f[1]);
-      const z = parseStrictFiniteNumber(f[2]);
-      const r = parseStrictFiniteNumber(f[3]);
-      if (x === null || y === null || z === null || r === null || r <= 0) {
-        return false;
-      }
-      if (f.length >= 5 && parseStrictFiniteNumber(f[4]) === null) return false;
-      if (f.length >= 7 && parseStrictFiniteNumber(f[6]) === null) return false;
-      if (f.length >= 8 && parseStrictFiniteNumber(f[7]) === null) return false;
-      return true;
-    });
-
-    if (validNodes.length >= 2) {
-      validParts += 1;
-    }
-  }
-
-  if (validParts === 0) {
+  const parsed = parseSmgWireStrict(cleaned);
+  if (!parsed.ok) {
     throw new LocalAiError(
       422,
-      'Synthesized SMG-Wire failed structural validation (requires >=1 P: part with >=8 fields and >=2 valid nodes with radius > 0). Stopped without fallback.'
+      `Synthesized SMG-Wire failed structural validation (${formatStrictWireErrors(parsed.errors)}). Stopped without fallback.`
     );
   }
   return cleaned;
@@ -666,57 +622,18 @@ export function assertValidSmgWireOutput(raw: string): string {
 export function assertValidSwgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
   const lines = splitWireLines(cleaned);
-
   const hasHeader = lines.some(
     (line) => line.startsWith('#') && line.slice(1).trim().length > 0
   );
-  const hasTerrain = lines.some((line) => {
-    if (!line.startsWith('T:')) return false;
-    const fields = line.slice(2).split(',');
-    if (fields.length < 8) return false;
-    return fields
-      .slice(0, Math.min(fields.length, 10))
-      .every((v) => parseStrictFiniteNumber(v) !== null);
-  });
-  const hasAtmosphere = lines.some((line) => {
-    if (!line.startsWith('A:')) return false;
-    const fields = line.slice(2).split(',').map((v) => v.trim());
-    return (
-      fields.length >= 9 &&
-      fields.slice(0, 9).every(Boolean) &&
-      hasFiniteNumericFields(fields, [0, 1, 2])
-    );
-  });
-  const hasBiome = lines.some((line) => {
-    if (!line.startsWith('B:')) return false;
-    const fields = line.slice(2).split(',').map((v) => v.trim());
-    return (
-      fields.length >= 9 &&
-      fields.slice(0, 9).every(Boolean) &&
-      parseStrictFiniteNumber(fields[7]) !== null
-    );
-  });
-  const hasLandmark = lines.some((line) => {
-    if (!line.startsWith('L:')) return false;
-    const cols = line.slice(2).split('|').map((v) => v.trim());
-    if (cols.length !== 4 || !cols.every(Boolean)) return false;
-    const coords = cols[3].split(',');
-    return (
-      coords.length >= 4 &&
-      coords.slice(0, 4).every((v) => parseStrictFiniteNumber(v) !== null)
-    );
-  });
+  const parsed = parseSwgWireStrict(cleaned);
 
-  if (
-    !hasHeader ||
-    !hasTerrain ||
-    !hasAtmosphere ||
-    !hasBiome ||
-    !hasLandmark
-  ) {
+  if (!hasHeader || !parsed.ok) {
+    const detail = !hasHeader
+      ? 'missing required # header line'
+      : formatStrictWireErrors(parsed.errors);
     throw new LocalAiError(
       422,
-      'Synthesized SWG-Wire failed structural validation (requires # header, T:, A:, B:, and >=1 L: landmark line). Stopped without fallback.'
+      `Synthesized SWG-Wire failed structural validation (${detail}). Stopped without fallback.`
     );
   }
   return cleaned;

@@ -2,9 +2,15 @@ import {
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
+  parseStrictWireBoolean,
   parseWireBoolean,
+  splitIndexedWireLines,
   splitWireLines,
   unescapeWireField,
+  validateWireEnum,
+  validateWireHexColor,
+  validateWireNumberRange,
+  type WireValidationError,
 } from '../wire/wireCodecCore';
 
 export type ArenaShape =
@@ -1013,60 +1019,11 @@ export const VALID_TACTICAL_POLICIES: readonly TacticalPolicyId[] = [
   'chaos_brawl',
 ] as const;
 
-export interface SpgWireValidationError {
-  line: number;
-  section: string;
-  field: string;
-  message: string;
-  received?: string;
-  allowedValues?: readonly string[];
-}
+export type SpgWireValidationError = WireValidationError;
 
 export type SpgWireStrictParseResult =
   | { ok: true; genome: PhysicsGameGenome; errors: [] }
   | { ok: false; errors: SpgWireValidationError[] };
-
-interface IndexedWireLine {
-  lineNumber: number;
-  text: string;
-}
-
-function splitIndexedWireLines(raw: string): IndexedWireLine[] {
-  const rawLines = raw.split(/\r?\n/);
-  let start = 0;
-  let end = rawLines.length - 1;
-  while (start <= end && rawLines[start].trim().length === 0) start++;
-  while (end >= start && rawLines[end].trim().length === 0) end--;
-  if (start > end) return [];
-
-  if (/^```[a-zA-Z0-9_-]*[ \t]*$/.test(rawLines[start].trim())) {
-    start++;
-  }
-  if (end >= start && /^[ \t]*```[ \t]*$/.test(rawLines[end].trim())) {
-    end--;
-  }
-
-  const out: IndexedWireLine[] = [];
-  for (let i = start; i <= end; i++) {
-    const trimmed = rawLines[i].trim();
-    if (trimmed.length > 0) {
-      out.push({ lineNumber: i + 1, text: trimmed });
-    }
-  }
-  return out;
-}
-
-function parseStrictWireBoolean(raw: string | undefined): boolean | null {
-  if (typeof raw !== 'string') return null;
-  const v = raw.trim().toLowerCase();
-  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
-  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
-  return null;
-}
-
-function isStrictHexColor(raw: string | undefined): boolean {
-  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim());
-}
 
 /**
  * Strictly parses SPG-Wire v2 with fail-closed validation and line-level
@@ -1104,21 +1061,7 @@ export function parseSpgWireStrict(
     field: string,
     raw: string | undefined,
     allowed: readonly T[]
-  ): T | null => {
-    const trimmed = (raw ?? '').trim();
-    if ((allowed as readonly string[]).includes(trimmed)) {
-      return trimmed as T;
-    }
-    errors.push({
-      line,
-      section,
-      field,
-      received: trimmed,
-      allowedValues: allowed,
-      message: `invalid value '${trimmed}'. Allowed: ${allowed.join(', ')}.`,
-    });
-    return null;
-  };
+  ): T | null => validateWireEnum(errors, line, section, field, raw, allowed);
 
   const pushNumberError = (
     line: number,
@@ -1127,48 +1070,14 @@ export function parseSpgWireStrict(
     raw: string | undefined,
     min: number,
     max: number
-  ): number | null => {
-    const parsed = parseStrictFiniteNumber(raw);
-    if (parsed === null) {
-      errors.push({
-        line,
-        section,
-        field,
-        received: (raw ?? '').trim(),
-        message: `expected finite number in [${min}, ${max}], got '${(raw ?? '').trim()}'.`,
-      });
-      return null;
-    }
-    if (parsed < min || parsed > max) {
-      errors.push({
-        line,
-        section,
-        field,
-        received: String(parsed),
-        message: `value ${parsed} out of range [${min}, ${max}].`,
-      });
-      return null;
-    }
-    return parsed;
-  };
+  ): number | null => validateWireNumberRange(errors, line, section, field, raw, min, max);
 
   const pushHexError = (
     line: number,
     section: string,
     field: string,
     raw: string | undefined
-  ): string | null => {
-    const trimmed = (raw ?? '').trim();
-    if (isStrictHexColor(trimmed)) return trimmed;
-    errors.push({
-      line,
-      section,
-      field,
-      received: trimmed,
-      message: `invalid hex color '${trimmed}'. Expected #RRGGBB.`,
-    });
-    return null;
-  };
+  ): string | null => validateWireHexColor(errors, line, section, field, raw);
 
   let name = fallbackName.trim().slice(0, 44) || 'Synthesized Physics Game';
   let genre = 'Physics Game';

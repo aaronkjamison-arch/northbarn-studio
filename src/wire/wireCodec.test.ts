@@ -3,15 +3,23 @@ import test from 'node:test';
 import {
   escapeWireField,
   fmtWireNumber,
+  isStrictHexColor,
   parseStrictFiniteNumber,
+  parseStrictWireBoolean,
   parseWireBoolean,
+  splitIndexedWireLines,
   splitWireLines,
   stripWireCodeFences,
   unescapeWireField,
+  validateWireBoolean,
+  validateWireEnum,
+  validateWireHexColor,
+  validateWireNumberRange,
+  type WireValidationError,
 } from './wireCodecCore';
 import { SEED_ARCHETYPES } from '../engine/archetypes';
 import { sanitizeGenome } from '../engine/semanticGenome';
-import { encodeSmgWire, parseSmgWire } from '../engine/smgWire';
+import { encodeSmgWire, parseSmgWire, parseSmgWireStrict } from '../engine/smgWire';
 import { WORLD_ARCHETYPES } from '../world/worldArchetypes';
 import {
   ACTOR_ARCHETYPE_ALIASES,
@@ -19,7 +27,7 @@ import {
   resolveActorArchetypeId,
   sanitizeWorldGenome,
 } from '../world/worldGenome';
-import { encodeSwgWire, parseSwgWire } from '../world/swgWire';
+import { encodeSwgWire, parseSwgWire, parseSwgWireStrict } from '../world/swgWire';
 import {
   GAME_TEMPLATES,
   encodeSpgWire,
@@ -1004,6 +1012,240 @@ test('parseEcsWireStrict round-trips all ECS_GAME_CARTRIDGES and rejects empty i
   if (!badNumRes.ok) {
     assert.ok(badNumRes.errors.some((e) => e.line === 2 && e.field === 'boundY'));
     assert.ok(badNumRes.errors.some((e) => e.line === 3 && e.field === 'hp'));
+  }
+});
+
+test('wireCodecCore strict validation helpers preserve line numbers and reject invalid booleans, hex colors, enums, and ranges', () => {
+  const indexed = splitIndexedWireLines('\n```smg-wire\n#Header|Cat|0,0|Desc\n\nP:core|Core|core|0|S|0.1|#112233,.4,.2,.1|0,0,0,.3,1,C;0,1,0,.2,1,C\n```\n');
+  assert.deepEqual(indexed, [
+    { lineNumber: 3, text: '#Header|Cat|0,0|Desc' },
+    { lineNumber: 5, text: 'P:core|Core|core|0|S|0.1|#112233,.4,.2,.1|0,0,0,.3,1,C;0,1,0,.2,1,C' },
+  ]);
+
+  assert.equal(parseStrictWireBoolean('0'), false);
+  assert.equal(parseStrictWireBoolean('false'), false);
+  assert.equal(parseStrictWireBoolean('NO'), false);
+  assert.equal(parseStrictWireBoolean('off'), false);
+  assert.equal(parseStrictWireBoolean('1'), true);
+  assert.equal(parseStrictWireBoolean('TRUE'), true);
+  assert.equal(parseStrictWireBoolean('yes'), true);
+  assert.equal(parseStrictWireBoolean('on'), true);
+  assert.equal(parseStrictWireBoolean('maybe'), null);
+  assert.equal(parseStrictWireBoolean(''), null);
+  assert.equal(parseStrictWireBoolean(undefined), null);
+
+  assert.equal(isStrictHexColor('#a1B2c3'), true);
+  assert.equal(isStrictHexColor('#fff'), false);
+  assert.equal(isStrictHexColor('112233'), false);
+  assert.equal(isStrictHexColor('#gggggg'), false);
+
+  const errors: WireValidationError[] = [];
+  assert.equal(validateWireEnum(errors, 2, 'P', 'role', 'core', ['core', 'limb'] as const), 'core');
+  assert.equal(validateWireEnum(errors, 2, 'P', 'role', 'invalid', ['core', 'limb'] as const), null);
+  assert.equal(validateWireNumberRange(errors, 3, 'T', 'elevation', '18', 6, 34), 18);
+  assert.equal(validateWireNumberRange(errors, 3, 'T', 'elevation', '99', 6, 34), null);
+  assert.equal(validateWireNumberRange(errors, 3, 'T', 'elevation', 'NaN', 6, 34), null);
+  assert.equal(validateWireHexColor(errors, 4, 'A', 'fogColor', '#123456'), '#123456');
+  assert.equal(validateWireHexColor(errors, 4, 'A', 'fogColor', '#123'), null);
+  assert.equal(validateWireBoolean(errors, 5, 'P', 'mirrorX', '1'), true);
+  assert.equal(validateWireBoolean(errors, 5, 'P', 'mirrorX', 'yep'), null);
+  assert.equal(errors.length, 5);
+});
+
+test('parseSmgWireStrict round-trips all SEED_ARCHETYPES and fails closed on empty, unknown prefix, malformed columns/nodes, invalid enums/booleans/hex/numbers, and zero-part documents', () => {
+  // 1. All built-in SEED_ARCHETYPES round-trip cleanly (raw and fenced)
+  for (const arch of SEED_ARCHETYPES) {
+    const expected = sanitizeGenome(arch, arch.name);
+    const wire = encodeSmgWire(arch);
+    for (const candidate of [wire, `\`\`\`smg-wire\n${wire}\n\`\`\``]) {
+      const res = parseSmgWireStrict(candidate, arch.name);
+      assert.equal(
+        res.ok,
+        true,
+        `Expected ${arch.id} to pass parseSmgWireStrict: ${!res.ok ? JSON.stringify(res.errors) : ''}`
+      );
+      if (res.ok) {
+        assert.equal(res.genome.name, expected.name);
+        assert.equal(res.genome.category, expected.category);
+        assert.equal(res.genome.description, expected.description);
+        assert.deepEqual(res.genome.latentCoords, expected.latentCoords);
+        assert.equal(res.genome.parts.length, expected.parts.length);
+      }
+    }
+  }
+
+  // 2. Empty / whitespace / empty fence fails closed
+  for (const empty of ['', '  \n\t ', '```smg-wire\n```']) {
+    const res = parseSmgWireStrict(empty);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.errors[0].section, 'document');
+    }
+  }
+
+  // 3. Zero-part document fails closed without fabricating Central Core
+  const headerOnly = parseSmgWireStrict('#Ghost|Prop|0,0|No parts here');
+  assert.equal(headerOnly.ok, false);
+  if (!headerOnly.ok) {
+    assert.ok(headerOnly.errors.some((e) => e.section === 'document' && e.field === 'parts'));
+  }
+
+  const validPart =
+    'P:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H';
+
+  // 4. Unknown prefix
+  const unknownPrefix = parseSmgWireStrict(`#Test|Prop|0,0|Desc\nX:bogus|line\n${validPart}`);
+  assert.equal(unknownPrefix.ok, false);
+  if (!unknownPrefix.ok) {
+    assert.ok(unknownPrefix.errors.some((e) => e.line === 2 && e.field === 'prefix'));
+  }
+
+  // 5. Fewer than 8 columns on P: and P-:
+  for (const shortLine of ['P:body|Body|core|0|S', 'P-:cut|Cut|armor|0']) {
+    const res = parseSmgWireStrict(`#Test|Prop|0,0|Desc\n${shortLine}`);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.errors.some((e) => e.line === 2 && e.field === 'columns'));
+    }
+  }
+
+  // 6. Fewer than 2 valid nodes
+  const singleNode = parseSmgWireStrict(
+    '#Test|Prop|0,0|Desc\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H'
+  );
+  assert.equal(singleNode.ok, false);
+  if (!singleNode.ok) {
+    assert.ok(singleNode.errors.some((e) => e.line === 2 && e.field === 'nodes'));
+  }
+
+  // 7. Unknown profile, unknown role, invalid topology, invalid boolean, invalid hex, non-finite & out-of-range numbers
+  const badFields = parseSmgWireStrict(
+    '#Test|Prop|2.5,0|Desc\nP:body|Body|wingman|maybe|Q|9.9|nothex,2.0,-0.5,NaN|0,0.2,0,0.35,1,Z;0,99,0,0,1,H'
+  );
+  assert.equal(badFields.ok, false);
+  if (!badFields.ok) {
+    const fields = new Set(badFields.errors.map((e) => e.field));
+    assert.ok(fields.has('latentCoords.x'));
+    assert.ok(fields.has('role'));
+    assert.ok(fields.has('mirrorX'));
+    assert.ok(fields.has('topology'));
+    assert.ok(fields.has('blendSmoothness'));
+    assert.ok(fields.has('material.color'));
+    assert.ok(fields.has('material.roughness'));
+    assert.ok(fields.has('material.metalness'));
+    assert.ok(fields.has('material.clearcoat'));
+    assert.ok(fields.has('nodes[0].profile'));
+    assert.ok(fields.has('nodes[1].y'));
+    assert.ok(fields.has('nodes[1].radius'));
+  }
+});
+
+test('parseSwgWireStrict round-trips all WORLD_ARCHETYPES, resolves actor aliases, allows zero E: lines, and fails closed on missing sections or invalid tokens', () => {
+  // 1. All built-in WORLD_ARCHETYPES round-trip cleanly (raw and fenced)
+  for (const world of WORLD_ARCHETYPES) {
+    const expected = sanitizeWorldGenome(world, world.name);
+    const wire = encodeSwgWire(world);
+    for (const candidate of [wire, `\`\`\`swg-wire\n${wire}\n\`\`\``]) {
+      const res = parseSwgWireStrict(candidate, world.name);
+      assert.equal(
+        res.ok,
+        true,
+        `Expected ${world.id} to pass parseSwgWireStrict: ${!res.ok ? JSON.stringify(res.errors) : ''}`
+      );
+      if (res.ok) {
+        assert.equal(res.genome.name, expected.name);
+        assert.deepEqual(res.genome.terrain, expected.terrain);
+        assert.deepEqual(res.genome.atmosphere, expected.atmosphere);
+        assert.deepEqual(res.genome.biome, expected.biome);
+        assert.deepEqual(res.genome.landmarks, expected.landmarks);
+        assert.deepEqual(res.genome.actors, expected.actors);
+      }
+    }
+  }
+
+  // 2. Empty / whitespace / empty fence fails closed
+  for (const empty of ['', '   \n ', '```swg-wire\n```']) {
+    const res = parseSwgWireStrict(empty);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.errors[0].section, 'document');
+    }
+  }
+
+  const validLines = [
+    '#Starlight Basin|Alpine Fantasy|-0.2,0.5|Alpine basin under indigo stars',
+    'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+    'A:22.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+    'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+    'L:arch_1|Mirror Arch|MA|0,-16,1.3,0',
+    'E:act_1|kestrel_mech|walk|1,18,0,1.2',
+    'E:act_2|monolith_sentinel|flight|2,24,10,1.4',
+  ];
+
+  // 3. Resolves legacy actor aliases kestrel_mech -> kestrel_walker and monolith_sentinel -> monolith_vessel
+  const aliasRes = parseSwgWireStrict(validLines.join('\n'));
+  assert.equal(aliasRes.ok, true);
+  if (aliasRes.ok) {
+    assert.deepEqual(
+      aliasRes.genome.actors.map((a) => a.archetypeId),
+      ['kestrel_walker', 'monolith_vessel']
+    );
+  }
+
+  // 4. Zero E: actor lines is valid and does NOT fabricate valkyrie_vtol
+  const noActorsRes = parseSwgWireStrict(validLines.filter((l) => !l.startsWith('E:')).join('\n'));
+  assert.equal(noActorsRes.ok, true);
+  if (noActorsRes.ok) {
+    assert.deepEqual(noActorsRes.genome.actors, []);
+  }
+
+  // 5. Missing required sections T:, A:, B:, L:
+  for (const prefix of ['T:', 'A:', 'B:', 'L:']) {
+    const truncated = validLines.filter((l) => !l.startsWith(prefix)).join('\n');
+    const res = parseSwgWireStrict(truncated);
+    assert.equal(res.ok, false, `Expected missing ${prefix} to fail`);
+    if (!res.ok) {
+      assert.ok(
+        res.errors.some((e) => e.field === 'section' && e.message.includes(prefix)),
+        `Expected missing section error for ${prefix}, got ${JSON.stringify(res.errors)}`
+      );
+    }
+  }
+
+  // 6. Unknown prefix
+  const badPrefix = parseSwgWireStrict([...validLines, 'Z:unexpected|line'].join('\n'));
+  assert.equal(badPrefix.ok, false);
+  if (!badPrefix.ok) {
+    assert.ok(badPrefix.errors.some((e) => e.line === 8 && e.field === 'prefix'));
+  }
+
+  // 7. Unknown water, flora, landmark, motion, actor tokens, invalid hex, and out-of-range numbers
+  const swgMutations: Array<{
+    label: string;
+    lineIdx: number;
+    from: string;
+    to: string;
+    field: string;
+  }> = [
+    { label: 'WaterStyle', lineIdx: 2, from: ',OC,', to: ',XX,', field: 'waterStyle' },
+    { label: 'FloraStyle', lineIdx: 3, from: ',PN,', to: ',ZZ,', field: 'floraStyle' },
+    { label: 'LandmarkKind', lineIdx: 4, from: '|MA|', to: '|QQ|', field: 'kind' },
+    { label: 'MotionMode', lineIdx: 5, from: '|walk|', to: '|teleport|', field: 'motionMode' },
+    { label: 'ActorArchetype', lineIdx: 5, from: '|kestrel_mech|', to: '|dragon_boss|', field: 'archetypeId' },
+    { label: 'HexColor', lineIdx: 2, from: '#0b132b', to: '#123', field: 'skyZenith' },
+    { label: 'OutOfRangeElevation', lineIdx: 1, from: ',22,', to: ',999,', field: 'elevation' },
+  ];
+
+  for (const m of swgMutations) {
+    const mutated = [...validLines];
+    mutated[m.lineIdx] = mutated[m.lineIdx].replace(m.from, m.to);
+    const res = parseSwgWireStrict(mutated.join('\n'));
+    assert.equal(res.ok, false, `Expected invalid ${m.label} to fail`);
+    if (!res.ok) {
+      const err = res.errors.find((e) => e.field === m.field);
+      assert.ok(err, `Expected error on field ${m.field}, got ${JSON.stringify(res.errors)}`);
+      assert.equal(err.line, m.lineIdx + 1);
+    }
   }
 });
 

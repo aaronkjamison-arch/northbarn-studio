@@ -4,7 +4,9 @@ import { ToggleButton } from './ui/ToggleButton';
 import { IconButton } from './ui/IconButton';
 import { CompactPillButton } from './ui/CompactPillButton';
 import { ColorSwatchButton } from './ui/ColorSwatchButton';
+import { StatusRegion } from './ui/StatusRegion';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -47,7 +49,8 @@ import {
 import {
   computeTokenEconomy,
   encodeSmgWire,
-  parseSmgWire,
+  parseSmgWireStrict,
+  type SmgWireValidationError,
 } from '../engine/smgWire';
 import { LatentManifoldPad } from './LatentManifoldPad';
 import type { CameraPreset } from './StudioViewport';
@@ -204,6 +207,7 @@ export function StudioDock({
   const [anatomySubView, setAnatomySubView] = useState<'nodes' | 'wire'>('nodes');
   const [physicsSubView, setPhysicsSubView] = useState<'physics' | 'rig'>('physics');
   const [wireDraft, setWireDraft] = useState('');
+  const [wireCompileErrors, setWireCompileErrors] = useState<SmgWireValidationError[]>([]);
   const [wireCopied, setWireCopied] = useState(false);
   const [relaxNote, setRelaxNote] = useState<string | null>(null);
 
@@ -218,6 +222,7 @@ export function StudioDock({
   // Sync wire editor draft when genome changes
   useEffect(() => {
     setWireDraft(encodeSmgWire(genome));
+    setWireCompileErrors([]);
   }, [genome]);
 
   const activePart: SemanticPart | undefined =
@@ -360,8 +365,13 @@ export function StudioDock({
   };
 
   const handleApplyWire = () => {
-    const parsed = parseSmgWire(wireDraft, genome.name);
-    onReplaceGenome(parsed);
+    const parsed = parseSmgWireStrict(wireDraft, genome.name);
+    if (!parsed.ok) {
+      setWireCompileErrors(parsed.errors);
+      return;
+    }
+    setWireCompileErrors([]);
+    onReplaceGenome(parsed.genome);
   };
 
   const handleCopyWire = async () => {
@@ -1353,10 +1363,15 @@ export function StudioDock({
                 <div className="flex flex-col gap-2">
                   <textarea
                     aria-label="SMG-Wire symbolic mesh genome code"
+                    aria-invalid={wireCompileErrors.length > 0}
                     value={wireDraft}
                     onChange={(e) => setWireDraft(e.target.value)}
                     rows={5}
-                    className={`w-full rounded-xl border border-border-control p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                    className={`w-full rounded-xl border p-2.5 text-xs font-mono-tabular resize-none ${
+                      wireCompileErrors.length > 0
+                        ? 'border-rose-500/70 focus-visible:outline-2 focus-visible:outline-rose-500'
+                        : 'border-border-control focus-visible:outline-2 focus-visible:outline-blue-600'
+                    } ${
                       isDark
                         ? 'bg-[#12151b] text-slate-200'
                         : 'bg-slate-50 text-slate-800'
@@ -1391,6 +1406,59 @@ export function StudioDock({
                   </div>
                 </div>
               )}
+
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {wireCompileErrors.length > 0 && (
+                  <div
+                    data-testid="smg-wire-validation-errors"
+                    className={`rounded-lg border p-3 flex flex-col gap-2 ${
+                      isDark
+                        ? 'bg-rose-950/40 border-rose-500/30'
+                        : 'bg-rose-50 border-rose-300'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-2 text-xs font-semibold ${
+                        isDark ? 'text-rose-300' : 'text-rose-700'
+                      }`}
+                    >
+                      <AlertTriangle
+                        className={`w-4 h-4 shrink-0 ${
+                          isDark ? 'text-rose-400' : 'text-rose-600'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Compile blocked: {wireCompileErrors.length} validation{' '}
+                        {wireCompileErrors.length === 1 ? 'error' : 'errors'}
+                      </span>
+                    </div>
+                    <div
+                      className={`flex flex-col gap-1.5 text-[11px] font-mono-tabular leading-snug ${
+                        isDark ? 'text-rose-200/90' : 'text-rose-900'
+                      }`}
+                    >
+                      {wireCompileErrors.map((err, idx) => (
+                        <div
+                          key={`${err.line}-${err.section}-${err.field}-${idx}`}
+                          className={`rounded border px-2 py-1.5 ${
+                            isDark
+                              ? 'bg-rose-950/50 border-rose-500/20'
+                              : 'bg-white/80 border-rose-200'
+                          }`}
+                        >
+                          {err.line > 0
+                            ? `Line ${err.line} (${err.section}: ${err.field}): ${err.message}`
+                            : `(${err.section}: ${err.field}): ${err.message}`}
+                        </div>
+                      ))}
+                    </div>
+                    <p className={`text-[11px] ${mutedText}`}>
+                      Active asset {genome.name} was not changed.
+                    </p>
+                  </div>
+                )}
+              </StatusRegion>
           </TabPanel>
 
           {/* TAB 4: ZERO-TOKEN PHYSICS CO-EVOLUTION & SEMANTIC AUTO-RIG */}

@@ -132,3 +132,192 @@ export function parseStrictFiniteNumber(raw: string | undefined): number | null 
   const n = Number(trimmed);
   return Number.isFinite(n) ? n : null;
 }
+
+/**
+ * Structured line-level validation diagnostic shared across all strict Wire DSL parsers
+ * (SMG, SWG, SPG, ECS).
+ */
+export interface WireValidationError {
+  line: number;
+  section: string;
+  field: string;
+  message: string;
+  received?: string;
+  allowedValues?: readonly string[];
+}
+
+export interface IndexedWireLine {
+  lineNumber: number;
+  text: string;
+}
+
+/**
+ * Strips optional outer blank lines and outer markdown code fence lines while
+ * preserving original 1-based source line numbers for diagnostics.
+ */
+export function splitIndexedWireLines(raw: string): IndexedWireLine[] {
+  const rawLines = raw.split(/\r?\n/);
+  let start = 0;
+  let end = rawLines.length - 1;
+  while (start <= end && rawLines[start].trim().length === 0) start++;
+  while (end >= start && rawLines[end].trim().length === 0) end--;
+  if (start > end) return [];
+
+  if (/^```[a-zA-Z0-9_-]*[ \t]*$/.test(rawLines[start].trim())) {
+    start++;
+  }
+  if (end >= start && /^[ \t]*```[ \t]*$/.test(rawLines[end].trim())) {
+    end--;
+  }
+
+  const out: IndexedWireLine[] = [];
+  for (let i = start; i <= end; i++) {
+    const trimmed = rawLines[i].trim();
+    if (trimmed.length > 0) {
+      out.push({ lineNumber: i + 1, text: trimmed });
+    }
+  }
+  return out;
+}
+
+/**
+ * Strictly parses a Wire DSL boolean token ('0'/'1'/'false'/'true'/'no'/'yes'/'off'/'on'),
+ * returning null for any unrecognized or empty value.
+ */
+export function parseStrictWireBoolean(raw: string | undefined): boolean | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim().toLowerCase();
+  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
+  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
+  return null;
+}
+
+/**
+ * Validates that a Wire DSL color token is a strict 6-digit #RRGGBB hex string.
+ */
+export function isStrictHexColor(raw: string | undefined): boolean {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim());
+}
+
+/**
+ * Validates a Wire DSL enum token against an allowlist, pushing a structured
+ * WireValidationError on mismatch.
+ */
+export function validateWireEnum<T extends string>(
+  errors: WireValidationError[],
+  line: number,
+  section: string,
+  field: string,
+  raw: string | undefined,
+  allowed: readonly T[]
+): T | null {
+  const trimmed = (raw ?? '').trim();
+  if ((allowed as readonly string[]).includes(trimmed)) {
+    return trimmed as T;
+  }
+  errors.push({
+    line,
+    section,
+    field,
+    received: trimmed,
+    allowedValues: allowed,
+    message: `invalid value '${trimmed}'. Allowed: ${allowed.join(', ')}.`,
+  });
+  return null;
+}
+
+/**
+ * Validates a finite numeric Wire DSL field within [min, max], pushing a
+ * structured WireValidationError if non-finite or out of bounds.
+ */
+export function validateWireNumberRange(
+  errors: WireValidationError[],
+  line: number,
+  section: string,
+  field: string,
+  raw: string | undefined,
+  min: number,
+  max: number
+): number | null {
+  const parsed = parseStrictFiniteNumber(raw);
+  if (parsed === null) {
+    errors.push({
+      line,
+      section,
+      field,
+      received: (raw ?? '').trim(),
+      message: `expected finite number in [${min}, ${max}], got '${(raw ?? '').trim()}'.`,
+    });
+    return null;
+  }
+  if (parsed < min || parsed > max) {
+    errors.push({
+      line,
+      section,
+      field,
+      received: String(parsed),
+      message: `value ${parsed} out of range [${min}, ${max}].`,
+    });
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Validates a strict #RRGGBB hex color field, pushing a structured
+ * WireValidationError on mismatch.
+ */
+export function validateWireHexColor(
+  errors: WireValidationError[],
+  line: number,
+  section: string,
+  field: string,
+  raw: string | undefined
+): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (isStrictHexColor(trimmed)) return trimmed;
+  errors.push({
+    line,
+    section,
+    field,
+    received: trimmed,
+    message: `invalid hex color '${trimmed}'. Expected #RRGGBB.`,
+  });
+  return null;
+}
+
+const STRICT_WIRE_BOOLEAN_VALUES = [
+  '0',
+  '1',
+  'false',
+  'true',
+  'no',
+  'yes',
+  'off',
+  'on',
+] as const;
+
+/**
+ * Validates a strict Wire DSL boolean field, pushing a structured
+ * WireValidationError on mismatch.
+ */
+export function validateWireBoolean(
+  errors: WireValidationError[],
+  line: number,
+  section: string,
+  field: string,
+  raw: string | undefined
+): boolean | null {
+  const parsed = parseStrictWireBoolean(raw);
+  if (parsed !== null) return parsed;
+  const trimmed = (raw ?? '').trim();
+  errors.push({
+    line,
+    section,
+    field,
+    received: trimmed,
+    allowedValues: STRICT_WIRE_BOOLEAN_VALUES,
+    message: `invalid boolean '${trimmed}'. Expected 0/1 or false/true.`,
+  });
+  return null;
+}

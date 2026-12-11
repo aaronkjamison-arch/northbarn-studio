@@ -437,3 +437,69 @@ test('fetchLoadedOllamaModels throws LocalAiError and getOllamaStatus returns re
       badPsStatus.error.includes('malformed JSON')
   );
 });
+
+test('assertValidSmgWireOutput and assertValidSwgWireOutput enforce strict enum, hex, and prefix rules via parseSmgWireStrict and parseSwgWireStrict', () => {
+  const is422 = (err: unknown) => err instanceof LocalAiError && err.statusCode === 422;
+
+  // SMG: unknown profile code, unknown role, invalid hex color, and unknown prefix fail closed with 422
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#BadProfile|Prop|0,0|Bad\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,Z;0,1.1,0,0.25,1,H'
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#BadRole|Prop|0,0|Bad\nP:body|Body|unknown_role|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H'
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#BadHex|Prop|0,0|Bad\nP:body|Body|core|0|S|0.12|#fff,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H'
+      ),
+    is422
+  );
+  assert.throws(
+    () =>
+      assertValidSmgWireOutput(
+        '#BadPrefix|Prop|0,0|Bad\nQ:garbage\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H'
+      ),
+    is422
+  );
+
+  // SWG: unknown water/flora/landmark/actor tokens and invalid hex fail closed with 422, while legacy actor aliases pass
+  const baseSwg = [
+    '#Starlight Basin|Alpine Fantasy|-0.2,0.5|Alpine basin',
+    'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+    'A:22.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+    'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+    'L:arch_1|Mirror Arch|MA|0,-16,1.3,0',
+    'E:act_1|kestrel_mech|walk|1,18,0,1.2',
+  ];
+  assert.equal(assertValidSwgWireOutput(baseSwg.join('\n')), baseSwg.join('\n'));
+
+  assert.throws(
+    () => assertValidSwgWireOutput(baseSwg.join('\n').replace(',OC,', ',XX,')),
+    is422
+  );
+  assert.throws(
+    () => assertValidSwgWireOutput(baseSwg.join('\n').replace(',PN,', ',ZZ,')),
+    is422
+  );
+  assert.throws(
+    () => assertValidSwgWireOutput(baseSwg.join('\n').replace('|MA|', '|QQ|')),
+    is422
+  );
+  assert.throws(
+    () => assertValidSwgWireOutput(baseSwg.join('\n').replace('|kestrel_mech|', '|dragon_boss|')),
+    is422
+  );
+  assert.throws(
+    () => assertValidSwgWireOutput(baseSwg.join('\n').replace('#0b132b', 'not-hex')),
+    is422
+  );
+});
