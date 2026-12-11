@@ -601,3 +601,292 @@ test('App.tsx and all four 3D viewports guard GLB export calls with explicit Err
     );
   }
 });
+
+test('exportViewportGroupsToGlbBuffer clones and clamps out-of-range MeshPhysicalMaterial factors with 0 glTF-Validator errors and zero live mutation', async () => {
+  const group = new THREE.Group();
+  group.name = 'OutOfRangePbrGroup';
+
+  const geo = new THREE.SphereGeometry(0.5, 12, 10);
+  const sharedTex = new THREE.DataTexture(
+    new Uint8Array([255, 128, 64, 255]),
+    1,
+    1
+  );
+  sharedTex.needsUpdate = true;
+
+  const invalidPhysical = new THREE.MeshPhysicalMaterial({
+    name: 'InvalidPhysical',
+    color: 0xcc6644,
+    roughness: 1.4,
+    metalness: -0.3,
+    clearcoat: 1.5,
+    clearcoatRoughness: -0.1,
+    transmission: 1.25,
+    specularIntensity: -0.4,
+    sheen: 0.8,
+    sheenRoughness: 1.8,
+    ior: 0.5,
+    emissive: new THREE.Color(0x224466),
+    emissiveIntensity: -2.0,
+    transparent: true,
+    opacity: 1.35,
+  });
+
+  const validPhysical = new THREE.MeshPhysicalMaterial({
+    name: 'ValidPhysical',
+    color: 0x4488cc,
+    roughness: 0.4,
+    metalness: 0.2,
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.25,
+    ior: 2.4,
+    emissive: new THREE.Color(0x112233),
+    emissiveIntensity: 2.5,
+  });
+
+  const meshA = new THREE.Mesh(geo, invalidPhysical);
+  meshA.name = 'InvalidMeshA';
+  const meshB = new THREE.Mesh(geo, invalidPhysical);
+  meshB.name = 'InvalidMeshB';
+  meshB.position.set(1.5, 0, 0);
+  const meshValid = new THREE.Mesh(geo, validPhysical);
+  meshValid.name = 'ValidMesh';
+  meshValid.position.set(-1.5, 0, 0);
+
+  // Also test material array containing both valid and invalid materials
+  const arrayMesh = new THREE.Mesh(geo, [validPhysical, invalidPhysical]);
+  arrayMesh.name = 'MixedArrayMesh';
+  arrayMesh.position.set(0, 1.5, 0);
+
+  group.add(meshA, meshB, meshValid, arrayMesh);
+
+  let liveInvalidDisposed = false;
+  let liveValidDisposed = false;
+  let geoDisposed = false;
+  let texDisposed = false;
+  invalidPhysical.addEventListener('dispose', () => {
+    liveInvalidDisposed = true;
+  });
+  validPhysical.addEventListener('dispose', () => {
+    liveValidDisposed = true;
+  });
+  geo.addEventListener('dispose', () => {
+    geoDisposed = true;
+  });
+  sharedTex.addEventListener('dispose', () => {
+    texDisposed = true;
+  });
+
+  invalidPhysical.map = sharedTex;
+  const built = buildSanitizedGlbExportRoot([group]);
+  assert.equal(built.fallbackMaterialCount, 0);
+  assert.equal(
+    built.clampedMaterialCount,
+    1,
+    'Duplicate invalid source material references should share one clamped clone'
+  );
+
+  const clonedA = built.root.getObjectByName('InvalidMeshA') as THREE.Mesh;
+  const clonedB = built.root.getObjectByName('InvalidMeshB') as THREE.Mesh;
+  const clonedValid = built.root.getObjectByName('ValidMesh') as THREE.Mesh;
+  const clonedArray = built.root.getObjectByName('MixedArrayMesh') as THREE.Mesh;
+
+  assert.notEqual(clonedA.material, invalidPhysical);
+  assert.equal(
+    clonedA.material,
+    clonedB.material,
+    'Shared invalid source material should map to the same cached clone'
+  );
+  assert.equal(
+    clonedValid.material,
+    validPhysical,
+    'Valid in-range material must not be cloned'
+  );
+  assert.ok(Array.isArray(clonedArray.material));
+  assert.equal(clonedArray.material[0], validPhysical);
+  assert.equal(clonedArray.material[1], clonedA.material);
+
+  const clampedMat = clonedA.material as THREE.MeshPhysicalMaterial;
+  assert.equal(clampedMat.map, sharedTex, 'Cloned material preserves shared texture ref');
+  assert.equal(clampedMat.roughness, 1);
+  assert.equal(clampedMat.metalness, 0);
+  assert.equal(clampedMat.clearcoat, 1);
+  assert.equal(clampedMat.clearcoatRoughness, 0);
+  assert.equal(clampedMat.transmission, 1);
+  assert.equal(clampedMat.specularIntensity, 0);
+  assert.equal(clampedMat.sheenRoughness, 1);
+  assert.equal(clampedMat.ior, 1);
+  assert.equal(clampedMat.emissiveIntensity, 0);
+  assert.equal(clampedMat.opacity, 1);
+
+  let cloneDisposed = false;
+  clampedMat.addEventListener('dispose', () => {
+    cloneDisposed = true;
+  });
+  built.dispose();
+  assert.equal(cloneDisposed, true, 'Temporary clamped clone must be disposed');
+  assert.equal(liveInvalidDisposed, false, 'Live invalid material must not be disposed');
+  assert.equal(liveValidDisposed, false, 'Live valid material must not be disposed');
+  assert.equal(geoDisposed, false, 'Shared geometry must not be disposed');
+  assert.equal(texDisposed, false, 'Shared texture must not be disposed');
+
+  // Clear texture before Node GLTFExporter call (no DOM canvas for DataTexture encoding)
+  invalidPhysical.map = null;
+
+  // End-to-end export and Khronos glTF-Validator verification
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([group])
+  );
+  assert.ok(buffer.byteLength > 200, 'GLB buffer should be non-empty');
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Verify zero mutation of the live source material
+  assert.equal(invalidPhysical.roughness, 1.4);
+  assert.equal(invalidPhysical.metalness, -0.3);
+  assert.equal(invalidPhysical.clearcoat, 1.5);
+  assert.equal(invalidPhysical.clearcoatRoughness, -0.1);
+  assert.equal(invalidPhysical.transmission, 1.25);
+  assert.equal(invalidPhysical.specularIntensity, -0.4);
+  assert.equal(invalidPhysical.sheenRoughness, 1.8);
+  assert.equal(invalidPhysical.ior, 0.5);
+  assert.equal(invalidPhysical.emissiveIntensity, -2.0);
+  assert.equal(invalidPhysical.opacity, 1.35);
+
+  geo.dispose();
+  sharedTex.dispose();
+  invalidPhysical.dispose();
+  validPhysical.dispose();
+});
+
+test('exportViewportGroupsToGlbBuffer sanitizes non-finite PBR scalars and out-of-range fallback opacity with 0 glTF-Validator errors', async () => {
+  const group = new THREE.Group();
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+
+  const nanPhysical = new THREE.MeshPhysicalMaterial({
+    color: 0x99aabb,
+    roughness: Number.NaN,
+    metalness: Number.POSITIVE_INFINITY,
+    clearcoat: Number.NEGATIVE_INFINITY,
+    clearcoatRoughness: Number.NaN,
+    ior: Number.NaN,
+    emissiveIntensity: Number.POSITIVE_INFINITY,
+    opacity: Number.NaN,
+  });
+
+  const normalWithBadOpacity = new THREE.MeshNormalMaterial({
+    transparent: true,
+    opacity: 1.75,
+  });
+
+  const meshNan = new THREE.Mesh(geo, nanPhysical);
+  meshNan.name = 'NanPhysicalMesh';
+  const meshFallback = new THREE.Mesh(geo, normalWithBadOpacity);
+  meshFallback.name = 'BadOpacityNormalMesh';
+  meshFallback.position.set(2, 0, 0);
+  group.add(meshNan, meshFallback);
+
+  const built = buildSanitizedGlbExportRoot([group]);
+  assert.equal(built.fallbackMaterialCount, 1);
+  assert.equal(built.clampedMaterialCount, 1);
+
+  const sanitizedNan = (built.root.getObjectByName('NanPhysicalMesh') as THREE.Mesh)
+    .material as THREE.MeshPhysicalMaterial;
+  assert.equal(sanitizedNan.roughness, 1);
+  assert.equal(sanitizedNan.metalness, 0);
+  assert.equal(sanitizedNan.clearcoat, 0);
+  assert.equal(sanitizedNan.clearcoatRoughness, 0);
+  assert.equal(sanitizedNan.ior, 1.5);
+  assert.equal(sanitizedNan.emissiveIntensity, 1);
+  assert.equal(sanitizedNan.opacity, 1);
+
+  const sanitizedFallback = (
+    built.root.getObjectByName('BadOpacityNormalMesh') as THREE.Mesh
+  ).material as THREE.MeshStandardMaterial;
+  assert.equal(sanitizedFallback.opacity, 1);
+
+  built.dispose();
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([group])
+  );
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  // Live materials must remain untouched
+  assert.ok(Number.isNaN(nanPhysical.roughness));
+  assert.equal(normalWithBadOpacity.opacity, 1.75);
+
+  geo.dispose();
+  nanPhysical.dispose();
+  normalWithBadOpacity.dispose();
+});
+
+test('ECS-like scenes with MeshNormalMaterial and ShaderMaterial export with .glb suffix and 0 glTF-Validator errors, and EcsGraphViewport delegates to downloadViewportGlb', async () => {
+  const ecsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/EcsGraphViewport.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    ecsSrc,
+    /GLTFExporter/,
+    'EcsGraphViewport.tsx must not import or instantiate GLTFExporter directly'
+  );
+  assert.match(
+    ecsSrc,
+    /downloadViewportGlb\(\[root\],\s*filename\)/,
+    'EcsGraphViewport.tsx must delegate GLB export to downloadViewportGlb'
+  );
+
+  const ecsWorldRoot = new THREE.Group();
+  ecsWorldRoot.name = 'Loom3D_ECS_World';
+
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const normalMat = new THREE.MeshNormalMaterial({
+    name: 'EcsNormalMat',
+    transparent: true,
+    opacity: 0.8,
+  });
+  const shaderMat = new THREE.ShaderMaterial({
+    name: 'EcsShaderMat',
+    vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
+  });
+
+  const normalMesh = new THREE.Mesh(geo, normalMat);
+  normalMesh.name = 'EcsNormalEntity';
+  const shaderMesh = new THREE.Mesh(geo, shaderMat);
+  shaderMesh.name = 'EcsShaderEntity';
+  shaderMesh.position.set(2, 0, 0);
+  ecsWorldRoot.add(normalMesh, shaderMesh);
+
+  assert.equal(normalizeGlbFilename('ecs_arena_scene'), 'ecs_arena_scene.glb');
+
+  const buffer = await withNodeFileReader(() =>
+    exportViewportGroupsToGlbBuffer([ecsWorldRoot])
+  );
+  assert.ok(buffer.byteLength > 200, 'ECS GLB buffer should be non-empty');
+
+  const validation = await validateGlbBuffer(buffer);
+  assert.equal(
+    validation.numErrors,
+    0,
+    `Expected 0 glTF-Validator errors for ECS scene, got ${validation.numErrors}:\n${validation.messages.join('\n')}`
+  );
+
+  assert.equal(normalMesh.material, normalMat);
+  assert.equal(shaderMesh.material, shaderMat);
+
+  geo.dispose();
+  normalMat.dispose();
+  shaderMat.dispose();
+});

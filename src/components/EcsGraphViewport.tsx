@@ -8,9 +8,9 @@ import {
 } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import type { ImportedGlbAsset } from '../engine/importedGlbStore';
 import type { SemanticGenome } from '../engine/semanticGenome';
+import { downloadViewportGlb } from '../engine/viewportGlbExporter';
 import { EcsAudioEngine } from '../ecs-engine/ecsAudio';
 import {
   buildEcsArchetypeGroup,
@@ -349,22 +349,7 @@ export const EcsGraphViewport = forwardRef<
         if (!root) {
           throw new Error('ECS 3D viewport scene is not initialized.');
         }
-        const exporter = new GLTFExporter();
-        const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
-          exporter.parse(
-            root,
-            (res) => resolve(res as ArrayBuffer),
-            (err) => reject(err),
-            { binary: true }
-          );
-        });
-        const blob = new Blob([glb], { type: 'model/gltf-binary' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        await downloadViewportGlb([root], filename);
       },
     }),
     [runPlayabilityAudit, startOrRestartGame]
