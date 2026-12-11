@@ -157,6 +157,39 @@ export function applyCloudJobPollFailure(
   return next;
 }
 
+export function applyCloudJobBatchPollResults(
+  prev: ActiveCloudJob[],
+  requestedPromptIds: readonly string[],
+  results: readonly unknown[]
+): ActiveCloudJob[] {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const raw of results) {
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      typeof (raw as Record<string, unknown>).promptId === 'string'
+    ) {
+      const rec = raw as Record<string, unknown>;
+      byId.set(rec.promptId as string, rec);
+    }
+  }
+
+  let next = prev;
+  for (const promptId of requestedPromptIds) {
+    const entry = byId.get(promptId);
+    if (!entry || entry.ok === false) {
+      const errDetail =
+        (typeof entry?.error === 'string' && entry.error.trim()) ||
+        'Missing status result from /api/cloud-gpu/status/batch';
+      next = applyCloudJobPollFailure(next, promptId, errDetail);
+    } else {
+      next = applyCloudJobPollSuccess(next, promptId, entry);
+    }
+  }
+  return next;
+}
+
 export async function runWithBoundedConcurrency<T>(
   items: readonly T[],
   maxConcurrency: number,
@@ -177,7 +210,8 @@ export async function runWithBoundedConcurrency<T>(
 
 export interface CloudGpuPollLoopOptions {
   getPendingJobIds: () => string[];
-  pollJob: (promptId: string, signal: AbortSignal) => Promise<void>;
+  pollJob?: (promptId: string, signal: AbortSignal) => Promise<void>;
+  pollBatch?: (promptIds: string[], signal: AbortSignal) => Promise<void>;
   intervalMs?: number;
   maxConcurrency?: number;
 }
@@ -185,6 +219,7 @@ export interface CloudGpuPollLoopOptions {
 export function createCloudGpuPollLoop({
   getPendingJobIds,
   pollJob,
+  pollBatch,
   intervalMs = CLOUD_GPU_POLL_INTERVAL_MS,
   maxConcurrency = CLOUD_GPU_MAX_CONCURRENT_POLLS,
 }: CloudGpuPollLoopOptions): { stop: () => void } {
@@ -210,10 +245,16 @@ export function createCloudGpuPollLoop({
     const controller = new AbortController();
     activeController = controller;
     try {
-      await runWithBoundedConcurrency(pendingIds, maxConcurrency, async (id) => {
-        if (stopped || controller.signal.aborted) return;
-        await pollJob(id, controller.signal);
-      });
+      if (pollBatch) {
+        if (!stopped && !controller.signal.aborted) {
+          await pollBatch(pendingIds, controller.signal);
+        }
+      } else if (pollJob) {
+        await runWithBoundedConcurrency(pendingIds, maxConcurrency, async (id) => {
+          if (stopped || controller.signal.aborted) return;
+          await pollJob(id, controller.signal);
+        });
+      }
     } finally {
       if (activeController === controller) {
         activeController = null;
@@ -595,13 +636,78 @@ function CloudGpuDrawerImpl({
     }
   };
 
+  const pollBatchJobStatuses = async (
+    promptIds: string[],
+    effectiveUrl: string,
+    signal?: AbortSignal
+  ) => {
+    for (let offset = 0; offset < promptIds.length; offset += 32) {
+      if (signal?.aborted) return;
+      const chunkIds = promptIds.slice(offset, offset + 32);
+      try {
+        const res = await fetch('/api/cloud-gpu/status/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpointUrl: effectiveUrl,
+            promptIds: chunkIds,
+          }),
+          signal,
+        });
+        if (signal?.aborted) return;
+        const data = await res.json().catch(() => null);
+        if (signal?.aborted) return;
+        const validPayload =
+          data && typeof data === 'object' && !Array.isArray(data)
+            ? (data as Record<string, unknown>)
+            : null;
+        const validResults = Array.isArray(validPayload?.results)
+          ? (validPayload.results as unknown[])
+          : null;
+
+        if (!res.ok || !validResults) {
+          const errDetail =
+            (typeof validPayload?.error === 'string' && validPayload.error.trim()) ||
+            (!res.ok
+              ? `HTTP ${res.status}`
+              : 'Invalid JSON from /api/cloud-gpu/status/batch');
+          setActiveJobs((prev) => {
+            let next = prev;
+            for (const id of chunkIds) {
+              next = applyCloudJobPollFailure(next, id, errDetail);
+            }
+            return next;
+          });
+          continue;
+        }
+
+        setActiveJobs((prev) =>
+          applyCloudJobBatchPollResults(prev, chunkIds, validResults)
+        );
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
+        const errDetail =
+          err instanceof Error && err.message ? err.message : 'network error';
+        setActiveJobs((prev) => {
+          let next = prev;
+          for (const id of chunkIds) {
+            next = applyCloudJobPollFailure(next, id, errDetail);
+          }
+          return next;
+        });
+      }
+    }
+  };
+
   const activeJobCount = countActiveCloudJobs(activeJobs);
   const hasPendingJobs = activeJobs.some(
     (j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused
   );
   const effectiveEndpoint = endpointUrl.trim() || serverDefaultUrl || '';
 
-  // Poll pending jobs every 2.5 seconds using an overlap-guarded, bounded-parallel setTimeout loop
+  // Poll pending jobs every 2.5 seconds using an overlap-guarded batch status setTimeout loop
   useEffect(() => {
     if (!hasPendingJobs || !effectiveEndpoint) return;
 
@@ -613,8 +719,8 @@ function CloudGpuDrawerImpl({
               (j.state === 'queued' || j.state === 'running') && !j.pollPaused
           )
           .map((j) => j.promptId),
-      pollJob: (promptId, signal) =>
-        pollSingleJobStatus(promptId, effectiveEndpoint, signal),
+      pollBatch: (promptIds, signal) =>
+        pollBatchJobStatuses(promptIds, effectiveEndpoint, signal),
     });
 
     return () => {

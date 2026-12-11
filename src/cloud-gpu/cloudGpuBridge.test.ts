@@ -47,6 +47,7 @@ import {
 } from './pinnedCloudGpuClient';
 import {
   CloudGpuDrawer,
+  applyCloudJobBatchPollResults,
   applyCloudJobPollFailure,
   applyCloudJobPollSuccess,
   areCloudJobArtifactsEqual,
@@ -4414,6 +4415,468 @@ test('GET /api/cloud-gpu/config surfaces defaultEndpointError when CLOUD_GPU_COM
     countActiveCloudJobs(mixedJobs.filter((j) => j.state === 'done' || j.state === 'error')),
     0
   );
+});
+
+test('POST /api/cloud-gpu/status/batch validates inputs, handles /queue failures, resolves 12 queued jobs in 1 call, and isolates /history misses with <= 4 concurrency', async () => {
+  let queueCalls = 0;
+  let historyCalls = 0;
+  let activeHistoryCalls = 0;
+  let peakHistoryConcurrency = 0;
+  let queueMode: 'ok' | 'http_500' | 'invalid_json' | 'invalid_array' = 'ok';
+
+  const queuedIds = Array.from({ length: 12 }, (_, i) =>
+    `prompt_batch_${String(i + 1).padStart(2, '0')}`
+  );
+  let activeQueueRunning: Array<[number, string]> = queuedIds
+    .slice(0, 2)
+    .map((id, idx) => [idx, id]);
+  let activeQueuePending: Array<[number, string]> = queuedIds
+    .slice(2)
+    .map((id, idx) => [idx + 2, id]);
+
+  const { server: mockUpstream, port: upstreamPort } =
+    await bindTrustedLoopbackComfyServer(async (req, res) => {
+      const reqPath = req.url || '/';
+      if (reqPath === '/queue') {
+        queueCalls += 1;
+        if (queueMode === 'http_500') {
+          res.writeHead(500, { 'Content-Type': 'text/plain' });
+          res.end('ComfyUI /queue failure');
+          return;
+        }
+        if (queueMode === 'invalid_json') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('not valid json {{{');
+          return;
+        }
+        if (queueMode === 'invalid_array') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(['unexpected', 'array']));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            queue_running: activeQueueRunning,
+            queue_pending: activeQueuePending,
+          })
+        );
+        return;
+      }
+
+      if (reqPath.startsWith('/history/')) {
+        historyCalls += 1;
+        activeHistoryCalls += 1;
+        peakHistoryConcurrency = Math.max(peakHistoryConcurrency, activeHistoryCalls);
+        const promptId = decodeURIComponent(reqPath.slice('/history/'.length));
+        try {
+          // Small delay so concurrent /history calls overlap and test the <= 4 bound
+          await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
+          if (promptId === 'prompt_batch_01' || promptId.startsWith('prompt_conc_')) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                [promptId]: {
+                  status: { status_str: 'success', completed: true },
+                  outputs: {
+                    '14': {
+                      gifs: [
+                        {
+                          filename: `${promptId}.mp4`,
+                          subfolder: '',
+                          type: 'output',
+                        },
+                      ],
+                    },
+                  },
+                },
+              })
+            );
+            return;
+          }
+
+          if (promptId === 'prompt_batch_02') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                prompt_batch_02: {
+                  status: { status_str: 'error', completed: false },
+                  outputs: {},
+                },
+              })
+            );
+            return;
+          }
+
+          if (promptId === 'prompt_hist_500') {
+            res.writeHead(500, { 'Content-Type': 'text/plain' });
+            res.end('history exploded');
+            return;
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({}));
+        } finally {
+          activeHistoryCalls -= 1;
+        }
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'northbarn-status-batch-')
+  );
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
+
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: upstreamOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // 1. Validation: HTTP 400 on invalid endpointUrl, empty promptIds, >32 IDs, malformed IDs
+    const tooManyIds = Array.from({ length: 33 }, (_, i) => `prompt_over_${String(i).padStart(2, '0')}`);
+    for (const [label, body] of [
+      ['private metadata endpointUrl', { endpointUrl: 'http://169.254.169.254/latest', promptIds: ['prompt_valid_01'] }],
+      ['malformed endpointUrl', { endpointUrl: 'not-a-url', promptIds: ['prompt_valid_01'] }],
+      ['empty promptIds', { endpointUrl: upstreamOrigin, promptIds: [] }],
+      ['non-array promptIds', { endpointUrl: upstreamOrigin, promptIds: 'prompt_valid_01' }],
+      ['>32 promptIds', { endpointUrl: upstreamOrigin, promptIds: tooManyIds }],
+      ['invalid promptId chars', { endpointUrl: upstreamOrigin, promptIds: ['prompt_valid_01', 'bad!id'] }],
+      ['too-short promptId', { endpointUrl: upstreamOrigin, promptIds: ['short'] }],
+    ] as const) {
+      const r = await fetch(`${baseUrl}/api/cloud-gpu/status/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(r.status, 400, `Expected HTTP 400 for ${label}, got ${r.status}`);
+    }
+    assert.equal(queueCalls, 0, 'Validation failures must not hit upstream /queue');
+
+    // 2. 12-job batch where all 12 jobs are in /queue (plus duplicate IDs) -> 1 /queue, 0 /history
+    const batch12Res = await fetch(`${baseUrl}/api/cloud-gpu/status/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptIds: [...queuedIds, queuedIds[0], queuedIds[5]],
+      }),
+    });
+    assert.equal(batch12Res.status, 200);
+    const batch12Json = (await batch12Res.json()) as {
+      results: Array<{ promptId: string; state: string; artifacts: unknown[] }>;
+    };
+    assert.equal(batch12Json.results.length, 12, 'Expected deduplicated 12 results');
+    assert.deepEqual(
+      batch12Json.results.map((r) => r.promptId),
+      queuedIds,
+      'Expected request order to be preserved after deduplication'
+    );
+    assert.equal(batch12Json.results[0].state, 'running');
+    assert.equal(batch12Json.results[1].state, 'running');
+    for (let i = 2; i < 12; i += 1) {
+      assert.equal(batch12Json.results[i].state, 'queued');
+      assert.deepEqual(batch12Json.results[i].artifacts, []);
+    }
+    assert.equal(queueCalls, 1, 'Expected exactly 1 /queue call for 12 active jobs');
+    assert.equal(historyCalls, 0, 'Expected 0 /history calls when all 12 jobs are in /queue');
+
+    // 3. 12-job batch where 2 jobs leave /queue -> 1 /queue + 2 /history calls
+    queueCalls = 0;
+    historyCalls = 0;
+    activeQueueRunning = [[2, queuedIds[2]]];
+    activeQueuePending = queuedIds.slice(3).map((id, idx) => [idx + 3, id]);
+
+    const twoMissRes = await fetch(`${baseUrl}/api/cloud-gpu/status/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptIds: queuedIds,
+      }),
+    });
+    assert.equal(twoMissRes.status, 200);
+    const twoMissJson = (await twoMissRes.json()) as {
+      results: Array<{
+        promptId: string;
+        state?: string;
+        artifacts?: Array<{ filename: string; mediaKind: string }>;
+        error?: string;
+      }>;
+    };
+    assert.equal(queueCalls, 1, 'Expected 1 /queue call for 12 jobs with 2 misses');
+    assert.equal(historyCalls, 2, 'Expected 2 /history calls for the 2 jobs missing from /queue');
+    assert.equal(twoMissJson.results[0].promptId, 'prompt_batch_01');
+    assert.equal(twoMissJson.results[0].state, 'done');
+    assert.equal(twoMissJson.results[0].artifacts?.[0]?.filename, 'prompt_batch_01.mp4');
+    assert.equal(twoMissJson.results[0].artifacts?.[0]?.mediaKind, 'video');
+    assert.equal(twoMissJson.results[1].promptId, 'prompt_batch_02');
+    assert.equal(twoMissJson.results[1].state, 'error');
+    assert.match(twoMissJson.results[1].error ?? '', /node history/i);
+    assert.equal(twoMissJson.results[2].state, 'running');
+    assert.equal(twoMissJson.results[3].state, 'queued');
+
+    // 4. Per-job /history error isolation + bounded concurrency <= 4 across 7 misses
+    queueCalls = 0;
+    historyCalls = 0;
+    peakHistoryConcurrency = 0;
+    const mixedMissIds = [
+      queuedIds[2], // still running in /queue
+      'prompt_hist_500', // /history returns 500 -> ok: false isolated
+      'prompt_dropped_404', // missing from /queue and /history -> state: 'error'
+      'prompt_conc_01',
+      'prompt_conc_02',
+      'prompt_conc_03',
+      'prompt_conc_04',
+      'prompt_conc_05',
+      'prompt_conc_06',
+    ];
+    const isolatedRes = await fetch(`${baseUrl}/api/cloud-gpu/status/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptIds: mixedMissIds,
+      }),
+    });
+    assert.equal(isolatedRes.status, 200);
+    const isolatedJson = (await isolatedRes.json()) as {
+      results: Array<{
+        promptId: string;
+        ok?: boolean;
+        state?: string;
+        error?: string;
+        artifacts?: Array<{ filename: string }>;
+      }>;
+    };
+    assert.equal(queueCalls, 1);
+    assert.equal(historyCalls, 8);
+    assert.ok(
+      peakHistoryConcurrency <= 4,
+      `Expected /history concurrency <= 4, observed ${peakHistoryConcurrency}`
+    );
+    assert.equal(isolatedJson.results[0].state, 'running');
+    assert.equal(isolatedJson.results[1].promptId, 'prompt_hist_500');
+    assert.equal(isolatedJson.results[1].ok, false);
+    assert.match(isolatedJson.results[1].error ?? '', /HTTP 500/);
+    assert.equal(isolatedJson.results[2].promptId, 'prompt_dropped_404');
+    assert.equal(isolatedJson.results[2].state, 'error');
+    assert.match(isolatedJson.results[2].error ?? '', /not found in ComfyUI \/history or \/queue/i);
+    assert.equal(isolatedJson.results[3].state, 'done');
+    assert.equal(isolatedJson.results[3].artifacts?.[0]?.filename, 'prompt_conc_01.mp4');
+
+    // 5. Upstream /queue failures return HTTP 502
+    for (const mode of ['http_500', 'invalid_json', 'invalid_array'] as const) {
+      queueMode = mode;
+      const failRes = await fetch(`${baseUrl}/api/cloud-gpu/status/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointUrl: upstreamOrigin,
+          promptIds: ['prompt_batch_01'],
+        }),
+      });
+      assert.equal(failRes.status, 502, `Expected HTTP 502 for /queue mode=${mode}, got ${failRes.status}`);
+    }
+
+    // 6. Upstream down returns HTTP 502/504
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+    const downRes = await fetch(`${baseUrl}/api/cloud-gpu/status/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: upstreamOrigin,
+        promptIds: ['prompt_batch_01'],
+      }),
+    });
+    assert.ok(
+      downRes.status === 502 || downRes.status === 504,
+      `Expected HTTP 502/504 when upstream is down, got ${downRes.status}`
+    );
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockUpstream.closeAllConnections?.();
+      mockUpstream.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('createCloudGpuPollLoop supports pollBatch with overlap protection, AbortSignal cancellation, and referential-equality batch updates', async () => {
+  let jobsRef: ActiveCloudJob[] = [
+    {
+      promptId: 'prompt_b_01',
+      pipelineId: 'wan22_vace_48gb',
+      title: 'Batch Job 1',
+      submittedAt: 1000,
+      state: 'queued',
+      artifacts: [],
+    },
+    {
+      promptId: 'prompt_b_02',
+      pipelineId: 'wan22_s2v_48gb',
+      title: 'Batch Job 2',
+      submittedAt: 1001,
+      state: 'running',
+      artifacts: [],
+    },
+    {
+      promptId: 'prompt_b_03',
+      pipelineId: 'trellis2_glb_48gb',
+      title: 'Batch Job 3',
+      submittedAt: 1002,
+      state: 'queued',
+      artifacts: [],
+    },
+  ];
+
+  // 1. applyCloudJobBatchPollResults preserves referential equality for unchanged jobs
+  const unchanged = applyCloudJobBatchPollResults(
+    jobsRef,
+    ['prompt_b_01', 'prompt_b_02', 'prompt_b_03'],
+    [
+      { promptId: 'prompt_b_01', state: 'queued', artifacts: [] },
+      { promptId: 'prompt_b_02', state: 'running', artifacts: [] },
+      { promptId: 'prompt_b_03', state: 'queued', artifacts: [] },
+    ]
+  );
+  assert.equal(unchanged, jobsRef, 'Expected identical array reference when no job changed');
+
+  const partialUpdated = applyCloudJobBatchPollResults(
+    jobsRef,
+    ['prompt_b_01', 'prompt_b_02', 'prompt_b_03'],
+    [
+      { promptId: 'prompt_b_01', state: 'done', artifacts: [] },
+      { promptId: 'prompt_b_02', state: 'running', artifacts: [] },
+      { promptId: 'prompt_b_03', ok: false, error: 'ComfyUI /history returned HTTP 500.' },
+    ]
+  );
+  assert.notEqual(partialUpdated, jobsRef);
+  assert.equal(partialUpdated[0].state, 'done');
+  assert.equal(partialUpdated[1], jobsRef[1], 'Unchanged job must preserve object identity');
+  assert.equal(partialUpdated[2].pollFailureCount, 1);
+
+  // 2. createCloudGpuPollLoop with pollBatch executes once per tick without overlap
+  const batchCalls: string[][] = [];
+  let activeTicks = 0;
+  let maxConcurrentTicks = 0;
+  let tick1EndedAt = 0;
+  let tick2StartedAt = 0;
+  let resolveTwoTicks!: () => void;
+  const twoTicksDone = new Promise<void>((resolve) => {
+    resolveTwoTicks = resolve;
+  });
+
+  const loop = createCloudGpuPollLoop({
+    intervalMs: 25,
+    getPendingJobIds: () =>
+      jobsRef
+        .filter((j) => (j.state === 'queued' || j.state === 'running') && !j.pollPaused)
+        .map((j) => j.promptId),
+    pollBatch: async (promptIds, signal) => {
+      const tickNum = batchCalls.length + 1;
+      batchCalls.push([...promptIds]);
+      if (tickNum === 2) {
+        tick2StartedAt = Date.now();
+      }
+      activeTicks += 1;
+      maxConcurrentTicks = Math.max(maxConcurrentTicks, activeTicks);
+
+      // Sleep longer than intervalMs (55ms > 25ms) to verify zero overlap
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, 55);
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(t);
+            resolve();
+          },
+          { once: true }
+        );
+      });
+
+      activeTicks -= 1;
+      if (signal.aborted) return;
+
+      if (tickNum === 1) {
+        tick1EndedAt = Date.now();
+        jobsRef = applyCloudJobBatchPollResults(jobsRef, promptIds, [
+          { promptId: 'prompt_b_01', state: 'done', artifacts: [] },
+          { promptId: 'prompt_b_02', state: 'running', artifacts: [] },
+          { promptId: 'prompt_b_03', state: 'queued', artifacts: [] },
+        ]);
+      } else if (tickNum === 2) {
+        resolveTwoTicks();
+      }
+    },
+  });
+
+  try {
+    await twoTicksDone;
+    assert.equal(batchCalls.length, 2, 'Expected exactly 2 batch calls across 2 ticks');
+    assert.deepEqual(batchCalls[0], ['prompt_b_01', 'prompt_b_02', 'prompt_b_03']);
+    assert.deepEqual(batchCalls[1], ['prompt_b_02', 'prompt_b_03']);
+    assert.equal(maxConcurrentTicks, 1, 'Expected zero overlapping pollBatch ticks');
+    assert.ok(
+      tick2StartedAt >= tick1EndedAt,
+      `Expected tick 2 (${tick2StartedAt}) to start only after tick 1 ended (${tick1EndedAt})`
+    );
+  } finally {
+    loop.stop();
+  }
+
+  // 3. stop() aborts in-flight pollBatch AbortSignal immediately
+  let abortedObserved = false;
+  let resolveStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    resolveStarted = resolve;
+  });
+  const abortLoop = createCloudGpuPollLoop({
+    intervalMs: 10,
+    getPendingJobIds: () => ['prompt_batch_abort_01', 'prompt_batch_abort_02'],
+    pollBatch: async (_promptIds, signal) => {
+      resolveStarted();
+      await new Promise<void>((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            abortedObserved = true;
+            resolve();
+          },
+          { once: true }
+        );
+      });
+    },
+  });
+  await started;
+  abortLoop.stop();
+  assert.equal(abortedObserved, true, 'Expected stop() to abort in-flight pollBatch AbortSignal');
 });
 
 
