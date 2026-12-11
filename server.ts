@@ -1643,6 +1643,235 @@ Return ONLY JSON: { "steps": [ { "tool": "<tool_name>", "args": { ... }, "reason
     }
   });
 
+  app.post('/api/cloud-gpu/status/batch', async (req, res) => {
+    try {
+      const { endpointUrl, promptIds } = req.body ?? {};
+      if (!Array.isArray(promptIds) || promptIds.length === 0 || promptIds.length > 32) {
+        res.status(400).json({
+          error: 'promptIds must be a non-empty array of 1 to 32 valid ComfyUI prompt IDs.',
+        });
+        return;
+      }
+
+      const uniquePromptIds: string[] = [];
+      const seenPromptIds = new Set<string>();
+      for (const rawId of promptIds) {
+        if (typeof rawId !== 'string' || !/^[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+          res.status(400).json({ error: 'Invalid ComfyUI promptId in promptIds.' });
+          return;
+        }
+        if (!seenPromptIds.has(rawId)) {
+          seenPromptIds.add(rawId);
+          uniquePromptIds.push(rawId);
+        }
+      }
+
+      const target = await resolveSafeCloudGpuOrigin(endpointUrl);
+      const origin = target.normalizedOrigin;
+
+      const queueRes = await fetchPinnedCloudGpu(target, '/queue', {
+        method: 'GET',
+        headers: buildCloudGpuHeaders(origin, { Accept: 'application/json' }),
+        timeoutMs: 8000,
+      });
+
+      if (!queueRes.ok) {
+        res.status(502).json({
+          error: `ComfyUI /queue returned HTTP ${queueRes.status}.`,
+        });
+        return;
+      }
+
+      let qRaw: unknown;
+      try {
+        qRaw = await queueRes.json();
+      } catch {
+        res.status(502).json({
+          error: 'ComfyUI /queue returned an invalid payload.',
+        });
+        return;
+      }
+      if (!qRaw || typeof qRaw !== 'object' || Array.isArray(qRaw)) {
+        res.status(502).json({
+          error: 'ComfyUI /queue returned an invalid payload.',
+        });
+        return;
+      }
+
+      const q = qRaw as {
+        queue_running?: unknown[];
+        queue_pending?: unknown[];
+      };
+
+      const runningIds = new Set<string>();
+      if (Array.isArray(q.queue_running)) {
+        for (const row of q.queue_running) {
+          if (Array.isArray(row) && typeof row[1] === 'string') {
+            runningIds.add(row[1]);
+          }
+        }
+      }
+
+      const pendingIds = new Set<string>();
+      if (Array.isArray(q.queue_pending)) {
+        for (const row of q.queue_pending) {
+          if (Array.isArray(row) && typeof row[1] === 'string') {
+            pendingIds.add(row[1]);
+          }
+        }
+      }
+
+      type BatchStatusResult =
+        | {
+            promptId: string;
+            state: 'queued' | 'running' | 'done' | 'error';
+            artifacts: ExtractedComfyArtifact[];
+            error?: string;
+          }
+        | {
+            promptId: string;
+            ok: false;
+            error: string;
+          };
+
+      const resultByPromptId = new Map<string, BatchStatusResult>();
+      const missingPromptIds: string[] = [];
+
+      for (const promptId of uniquePromptIds) {
+        if (runningIds.has(promptId)) {
+          resultByPromptId.set(promptId, {
+            promptId,
+            state: 'running',
+            artifacts: [],
+          });
+        } else if (pendingIds.has(promptId)) {
+          resultByPromptId.set(promptId, {
+            promptId,
+            state: 'queued',
+            artifacts: [],
+          });
+        } else {
+          missingPromptIds.push(promptId);
+        }
+      }
+
+      if (missingPromptIds.length > 0) {
+        const maxHistoryConcurrency = Math.min(4, missingPromptIds.length);
+        let cursor = 0;
+        const historyWorkers = Array.from(
+          { length: maxHistoryConcurrency },
+          async () => {
+            while (cursor < missingPromptIds.length) {
+              const idx = cursor;
+              cursor += 1;
+              const promptId = missingPromptIds[idx];
+              try {
+                const histRes = await fetchPinnedCloudGpu(
+                  target,
+                  `/history/${encodeURIComponent(promptId)}`,
+                  {
+                    method: 'GET',
+                    headers: buildCloudGpuHeaders(origin, {
+                      Accept: 'application/json',
+                    }),
+                    timeoutMs: 8000,
+                  }
+                );
+
+                if (!histRes.ok) {
+                  resultByPromptId.set(promptId, {
+                    promptId,
+                    ok: false,
+                    error: `ComfyUI /history returned HTTP ${histRes.status}.`,
+                  });
+                  continue;
+                }
+
+                const histRaw: unknown = await histRes.json();
+                if (
+                  !histRaw ||
+                  typeof histRaw !== 'object' ||
+                  Array.isArray(histRaw)
+                ) {
+                  resultByPromptId.set(promptId, {
+                    promptId,
+                    ok: false,
+                    error: 'ComfyUI /history returned an invalid payload.',
+                  });
+                  continue;
+                }
+
+                const entry = (histRaw as Record<string, unknown>)[promptId] as
+                  | Record<string, unknown>
+                  | undefined;
+                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+                  resultByPromptId.set(promptId, {
+                    promptId,
+                    state: 'error',
+                    error: `Job ${promptId} was not found in ComfyUI /history or /queue (pod may have restarted or dropped the job). Re-submit the render to recover.`,
+                    artifacts: [],
+                  });
+                  continue;
+                }
+
+                const statusObj =
+                  entry.status && typeof entry.status === 'object'
+                    ? (entry.status as {
+                        status_str?: string;
+                        completed?: boolean;
+                      })
+                    : {};
+                if (statusObj.status_str === 'error') {
+                  resultByPromptId.set(promptId, {
+                    promptId,
+                    state: 'error',
+                    error:
+                      'ComfyUI execution reported an error in node history.',
+                    artifacts: [],
+                  });
+                  continue;
+                }
+
+                const artifacts = extractComfyHistoryArtifacts(entry);
+                resultByPromptId.set(promptId, {
+                  promptId,
+                  state:
+                    statusObj.completed || artifacts.length > 0
+                      ? 'done'
+                      : 'running',
+                  artifacts,
+                });
+              } catch (err: unknown) {
+                const msg =
+                  err instanceof Error && err.message
+                    ? err.message
+                    : 'Failed to poll ComfyUI /history.';
+                resultByPromptId.set(promptId, {
+                  promptId,
+                  ok: false,
+                  error: msg,
+                });
+              }
+            }
+          }
+        );
+        await Promise.all(historyWorkers);
+      }
+
+      const results = uniquePromptIds
+        .map((id) => resultByPromptId.get(id))
+        .filter((item): item is BatchStatusResult => item !== undefined);
+
+      res.json({ results });
+    } catch (err: unknown) {
+      sendCloudGpuRouteError(
+        res,
+        err,
+        'Failed to batch poll 48 GB Cloud GPU job status.'
+      );
+    }
+  });
+
   app.post('/api/cloud-gpu/download-output', async (req, res) => {
     try {
       const {
