@@ -359,15 +359,45 @@ export async function stageAttachmentImages(
   callDir: string,
   images?: AgyImageAttachmentInput[]
 ): Promise<string[]> {
-  if (!Array.isArray(images) || images.length === 0) return [];
+  if (images === undefined) return [];
+  if (!Array.isArray(images)) {
+    throw new AgyCliError(
+      'Invalid attachments: expected an array of up to 3 image attachments.',
+      400
+    );
+  }
+  if (images.length === 0) return [];
+  if (images.length > 3) {
+    throw new AgyCliError(
+      `Too many image attachments (${images.length}). Maximum allowed is 3.`,
+      400
+    );
+  }
   const validated: Array<{ filePath: string; buf: Buffer }> = [];
-  for (let i = 0; i < Math.min(3, images.length); i += 1) {
+  for (let i = 0; i < images.length; i += 1) {
     const img = images[i];
-    if (!img || typeof img.base64Data !== 'string') continue;
-    const ext = ALLOWED_IMAGE_MIMES[String(img.mimeType || '').toLowerCase()];
+    if (!img || typeof img !== 'object' || Array.isArray(img)) {
+      throw new AgyCliError(
+        `Invalid attachment at index ${i}: expected an image attachment object.`,
+        400
+      );
+    }
+    if (typeof img.mimeType !== 'string' || !img.mimeType.trim()) {
+      throw new AgyCliError(
+        `Attachment at index ${i} is missing a valid mimeType. Allowed: PNG, JPEG, WEBP.`,
+        400
+      );
+    }
+    const ext = ALLOWED_IMAGE_MIMES[img.mimeType.trim().toLowerCase()];
     if (!ext) {
       throw new AgyCliError(
         `Unsupported attachment MIME type "${img.mimeType}". Allowed: PNG, JPEG, WEBP.`,
+        400
+      );
+    }
+    if (typeof img.base64Data !== 'string' || img.base64Data.trim().length === 0) {
+      throw new AgyCliError(
+        `Attachment at index ${i} is missing valid base64Data.`,
         400
       );
     }

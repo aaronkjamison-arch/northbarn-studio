@@ -40,8 +40,13 @@ import {
   parseGameRuleFence,
   parseHighestApprovedStage,
   parseIndoorRoomId,
+  parseJarvisCriticSceneOutput,
   parseMemoryKind,
   parseMemoryRole,
+  parseOptionalSceneBeatNumber,
+  parseFiniteNumber,
+  parsePlanVideoBeatNumerics,
+  parsePlanVideoFocalLengthMm,
   parsePngDataUrl,
   parseSingleQueryParam,
   parseStageContext,
@@ -49,6 +54,9 @@ import {
   parseStemEnvelopes,
   parseStoryThoughtDecision,
   parseStoryThoughtKind,
+  parseStrictBoolean,
+  parseStrictString,
+  parseStudioChatAttachments,
   parseStudioId,
   parseStudioScope,
   parseSynthesisMode,
@@ -882,6 +890,615 @@ process.stdout.write(JSON.stringify({
     });
     assert.equal(badMemoryKindRes.status, 422);
     assert.equal(((await badMemoryKindRes.json()) as { field?: string }).field, 'memoryKind');
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('studioValidators Jarvis fail-closed parsers validate plan-video numerics, critic-scene output, studio-chat attachments, and sceneBeatNumber', () => {
+  // Primitive helpers preserve valid zero / empty string and reject non-matching types
+  assert.equal(parseFiniteNumber(0, 'zero', { min: 0, max: 1 }), 0);
+  assert.equal(parseFiniteNumber(42, 'int', { integer: true, min: 1, max: 100 }), 42);
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, '0', null, undefined, true]) {
+    assert.throws(() => parseFiniteNumber(bad, 'num'), DomainValidationError);
+  }
+  assert.throws(() => parseFiniteNumber(1.5, 'int', { integer: true }), DomainValidationError);
+  assert.throws(() => parseFiniteNumber(0, 'pos', { min: 0, exclusiveMin: true }), DomainValidationError);
+  assert.throws(() => parseFiniteNumber(-1, 'nonneg', { min: 0 }), DomainValidationError);
+  assert.throws(() => parseFiniteNumber(2, 'unit', { min: 0, max: 1 }), DomainValidationError);
+
+  assert.equal(parseStrictBoolean(true, 'flag'), true);
+  assert.equal(parseStrictBoolean(false, 'flag'), false);
+  for (const bad of ['true', 0, 1, null, undefined]) {
+    assert.throws(() => parseStrictBoolean(bad, 'flag'), DomainValidationError);
+  }
+
+  assert.equal(parseStrictString('', 'note'), '');
+  assert.equal(parseStrictString('ok', 'note'), 'ok');
+  for (const bad of [null, undefined, 42, {}]) {
+    assert.throws(() => parseStrictString(bad, 'note'), DomainValidationError);
+  }
+
+  // Plan-video focalLengthMm and beat numerics (preserving inSec: 0 and fxIntensity: 0)
+  for (const lens of [24, 35, 50, 85]) {
+    assert.equal(parsePlanVideoFocalLengthMm(lens), lens);
+  }
+  for (const badLens of [0, -35, 12, 35.5, 100, '35', null, undefined, Number.NaN]) {
+    assert.throws(() => parsePlanVideoFocalLengthMm(badLens), DomainValidationError);
+  }
+
+  const validZeroBeat = parsePlanVideoBeatNumerics(
+    {
+      inSec: 0,
+      outSec: 15,
+      focalLengthMm: 24,
+      bpm: 157.89,
+      fxIntensity: 0,
+      vaceStrength: 0.72,
+    },
+    'beats[0]'
+  );
+  assert.equal(validZeroBeat.inSec, 0);
+  assert.equal(validZeroBeat.outSec, 15);
+  assert.equal(validZeroBeat.focalLengthMm, 24);
+  assert.equal(validZeroBeat.bpm, 157.89);
+  assert.equal(validZeroBeat.fxIntensity, 0);
+  assert.equal(validZeroBeat.vaceStrength, 0.72);
+
+  const validBeatBase = {
+    inSec: 0,
+    outSec: 15,
+    focalLengthMm: 35,
+    bpm: 120,
+    fxIntensity: 0.6,
+    vaceStrength: 0.72,
+  };
+  for (const [patch, expectedField] of [
+    [{ inSec: -1 }, 'beats[0].inSec'],
+    [{ inSec: '0' }, 'beats[0].inSec'],
+    [{ outSec: 0 }, 'beats[0].outSec'],
+    [{ inSec: 15, outSec: 15 }, 'beats[0].outSec'],
+    [{ focalLengthMm: 18 }, 'beats[0].focalLengthMm'],
+    [{ bpm: 0 }, 'beats[0].bpm'],
+    [{ bpm: '92' }, 'beats[0].bpm'],
+    [{ fxIntensity: -0.1 }, 'beats[0].fxIntensity'],
+    [{ fxIntensity: 1.5 }, 'beats[0].fxIntensity'],
+    [{ vaceStrength: 0 }, 'beats[0].vaceStrength'],
+    [{ vaceStrength: 1.2 }, 'beats[0].vaceStrength'],
+  ] as const) {
+    assert.throws(
+      () => parsePlanVideoBeatNumerics({ ...validBeatBase, ...patch }, 'beats[0]'),
+      (err: unknown) =>
+        err instanceof DomainValidationError && err.field === expectedField
+    );
+  }
+
+  // Critic-scene output
+  assert.deepEqual(
+    parseJarvisCriticSceneOutput({
+      continuityPass: true,
+      rubricLevel: 3,
+      confidence: 0.95,
+      fixCoachSentence: '',
+    }),
+    {
+      continuityPass: true,
+      rubricLevel: 3,
+      confidence: 0.95,
+      fixCoachSentence: '',
+    }
+  );
+  assert.deepEqual(
+    parseJarvisCriticSceneOutput({
+      continuityPass: false,
+      rubricLevel: 0,
+      confidence: 0,
+      fixCoachSentence: 'Remove torches from Mirror Pond.',
+    }),
+    {
+      continuityPass: false,
+      rubricLevel: 0,
+      confidence: 0,
+      fixCoachSentence: 'Remove torches from Mirror Pond.',
+    }
+  );
+  const validCritic = {
+    continuityPass: true,
+    rubricLevel: 3,
+    confidence: 0.9,
+    fixCoachSentence: '',
+  };
+  for (const [patch, expectedField] of [
+    [{ continuityPass: undefined }, 'continuityPass'],
+    [{ continuityPass: 'true' }, 'continuityPass'],
+    [{ rubricLevel: undefined }, 'rubricLevel'],
+    [{ rubricLevel: 1.5 }, 'rubricLevel'],
+    [{ rubricLevel: 4 }, 'rubricLevel'],
+    [{ rubricLevel: -1 }, 'rubricLevel'],
+    [{ confidence: undefined }, 'confidence'],
+    [{ confidence: -0.1 }, 'confidence'],
+    [{ confidence: 1.1 }, 'confidence'],
+    [{ confidence: Number.NaN }, 'confidence'],
+    [{ fixCoachSentence: undefined }, 'fixCoachSentence'],
+    [{ fixCoachSentence: null }, 'fixCoachSentence'],
+  ] as const) {
+    assert.throws(
+      () => parseJarvisCriticSceneOutput({ ...validCritic, ...patch }),
+      (err: unknown) =>
+        err instanceof DomainValidationError && err.field === expectedField
+    );
+  }
+
+  // Studio-chat attachments
+  const sampleBase64 = 'A'.repeat(24);
+  assert.deepEqual(parseStudioChatAttachments(undefined), []);
+  assert.deepEqual(parseStudioChatAttachments([]), []);
+  assert.deepEqual(
+    parseStudioChatAttachments([
+      { mimeType: 'IMAGE/PNG', base64Data: sampleBase64, name: 'ref.png' },
+    ]),
+    [{ mimeType: 'image/png', base64Data: sampleBase64, name: 'ref.png' }]
+  );
+  for (const bad of [null, 'img', 123, {}]) {
+    assert.throws(
+      () => parseStudioChatAttachments(bad),
+      (err: unknown) =>
+        err instanceof DomainValidationError && err.field === 'attachments'
+    );
+  }
+  assert.throws(
+    () =>
+      parseStudioChatAttachments([
+        { mimeType: 'image/png', base64Data: sampleBase64 },
+        { mimeType: 'image/png', base64Data: sampleBase64 },
+        { mimeType: 'image/png', base64Data: sampleBase64 },
+        { mimeType: 'image/png', base64Data: sampleBase64 },
+      ]),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.field === 'attachments'
+  );
+  assert.throws(
+    () =>
+      parseStudioChatAttachments([
+        { mimeType: 'image/gif', base64Data: sampleBase64 },
+      ]),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.field === 'attachments[0].mimeType'
+  );
+  assert.throws(
+    () =>
+      parseStudioChatAttachments([
+        { mimeType: 'image/png', base64Data: 'short' },
+      ]),
+    (err: unknown) =>
+      err instanceof DomainValidationError && err.field === 'attachments[0].base64Data'
+  );
+
+  // Optional sceneBeatNumber (0 sentinel + 1..96)
+  for (const okBeat of [0, 1, 12, 96]) {
+    assert.equal(parseOptionalSceneBeatNumber(okBeat), okBeat);
+  }
+  for (const badBeat of [-1, 97, 1.5, '0', '1', null, undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => parseOptionalSceneBeatNumber(badBeat),
+      (err: unknown) =>
+        err instanceof DomainValidationError && err.field === 'sceneBeatNumber'
+    );
+  }
+});
+
+test('server.ts Jarvis routes fail closed (400/422) on malformed plan-video numerics, critic-scene rubric fields, studio-chat attachments, and sceneBeatNumber', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-jarvis-failclosed-'));
+  const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+
+  let mockOllamaReplyObj: Record<string, unknown> = {};
+  const mockOllama = http.createServer((req, res) => {
+    if (req.url === '/api/chat' && req.method === 'POST') {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            message: { content: JSON.stringify(mockOllamaReplyObj) },
+            prompt_eval_count: 10,
+            eval_count: 10,
+          })
+        );
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => mockOllama.listen(0, '127.0.0.1', resolve));
+  const mockOllamaAddr = mockOllama.address();
+  assert.ok(mockOllamaAddr && typeof mockOllamaAddr !== 'string');
+  const mockOllamaUrl = `http://127.0.0.1:${mockOllamaAddr.port}`;
+
+  const agyResponseFile = path.join(tmpDir, 'agy-response.json');
+  const agyInvocationsFile = path.join(tmpDir, 'agy-invocations.txt');
+  const mockAgyBin = path.join(tmpDir, 'mock-agy.mjs');
+  fs.writeFileSync(
+    mockAgyBin,
+    `#!${process.execPath}
+import fs from 'node:fs';
+if (process.argv[2] === 'conversations') {
+  process.stdout.write('Deleted 1 conversation.\\n');
+  process.exit(0);
+}
+fs.appendFileSync(${JSON.stringify(agyInvocationsFile)}, 'turn\\n', 'utf8');
+const payload = JSON.parse(fs.readFileSync(${JSON.stringify(agyResponseFile)}, 'utf8'));
+process.stdout.write(JSON.stringify({ event: 'init', conversation_id: 'conv_jarvis_1' }) + '\\n');
+process.stdout.write(JSON.stringify({
+  event: 'result',
+  result: {
+    conversation_id: 'conv_jarvis_1',
+    status: 'SUCCESS',
+    response: JSON.stringify(payload),
+    structured_output: payload,
+    duration_seconds: 0.05,
+    usage: { input_tokens: 10, output_tokens: 10, cache_read_tokens: 0 },
+  },
+}) + '\\n');
+`,
+    { mode: 0o755 }
+  );
+
+  const port = await getFreePort();
+  let logs = '';
+  const child = spawnTsxServer(
+    buildIsolatedServerEnv(tmpDir, {
+      PORT: String(port),
+      NORTHBARN_DB_PATH: dbPath,
+      OLLAMA_BASE_URL: mockOllamaUrl,
+      AGY_BIN: mockAgyBin,
+    })
+  );
+  child.stdout.on('data', (chunk) => {
+    logs += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    logs += chunk.toString();
+  });
+
+  try {
+    await waitForServerReady(port, child, () => logs);
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. POST /api/jarvis/plan-video accepts valid zero values (inSec: 0, fxIntensity: 0)
+    const validBeat = {
+      id: 'b1',
+      sectionLabel: 'Intro',
+      timeRange: '0:00 - 0:15',
+      inSec: 0,
+      outSec: 15,
+      lyricOrCue: 'Intro',
+      plainAction: 'Wide shot on dry mossy bank',
+      stageMode: 'indoor_room',
+      roomId: 'barn_workshop',
+      formationId: 'solo_center',
+      rigMode: 'dolly',
+      focalLengthMm: 24,
+      fxPreset: 'starlight_motes',
+      bpm: 120,
+      fxIntensity: 0,
+      vaceStrength: 0.72,
+      toolMix: ['loom3d_cinema_stage'],
+      continuityLockNote: 'Locked continuity note',
+    };
+    const validPlanBase = {
+      jarvisReply: 'Here is a clean 1-beat plan.',
+      projectTitle: 'Where Starlight Falls',
+      emotionalNorthStar: 'Stillness',
+      bpm: 120,
+      thoughts: [
+        {
+          id: 't1',
+          kind: 'first_trope_throwaway',
+          label: 'Cut Cliche',
+          thought: 'Cut neon rain cliche',
+          decision: 'cut',
+        },
+      ],
+      beats: [validBeat],
+    };
+
+    mockOllamaReplyObj = validPlanBase;
+    const validPlanRes = await fetch(`${baseUrl}/api/jarvis/plan-video`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Plan a beat' }),
+    });
+    assert.equal(validPlanRes.status, 200);
+    const validPlanBody = (await validPlanRes.json()) as {
+      bpm: number;
+      beats: Array<{ inSec: number; fxIntensity: number; focalLengthMm: number }>;
+    };
+    assert.equal(validPlanBody.bpm, 120);
+    assert.equal(validPlanBody.beats[0]?.inSec, 0);
+    // fxIntensity: 0 is validated (not coerced to 0.68), then clamped by sanitizeBeatCards to Ruskin floor 0.15
+    assert.equal(validPlanBody.beats[0]?.fxIntensity, 0.15);
+    assert.equal(validPlanBody.beats[0]?.focalLengthMm, 24);
+
+    // 2. POST /api/jarvis/plan-video returns HTTP 422 with exact field on corrupted numerics or top-level bpm
+    const invalidPlanCases: Array<{
+      payload: Record<string, unknown>;
+      expectedField: string;
+    }> = [
+      { payload: { ...validPlanBase, bpm: undefined }, expectedField: 'bpm' },
+      { payload: { ...validPlanBase, bpm: 0 }, expectedField: 'bpm' },
+      { payload: { ...validPlanBase, bpm: '92' }, expectedField: 'bpm' },
+      {
+        payload: { ...validPlanBase, beats: [{ ...validBeat, inSec: -5 }] },
+        expectedField: 'beats[0].inSec',
+      },
+      {
+        payload: { ...validPlanBase, beats: [{ ...validBeat, outSec: 0 }] },
+        expectedField: 'beats[0].outSec',
+      },
+      {
+        payload: {
+          ...validPlanBase,
+          beats: [{ ...validBeat, focalLengthMm: 12 }],
+        },
+        expectedField: 'beats[0].focalLengthMm',
+      },
+      {
+        payload: { ...validPlanBase, beats: [{ ...validBeat, bpm: 'fast' }] },
+        expectedField: 'beats[0].bpm',
+      },
+      {
+        payload: {
+          ...validPlanBase,
+          beats: [{ ...validBeat, fxIntensity: null }],
+        },
+        expectedField: 'beats[0].fxIntensity',
+      },
+      {
+        payload: {
+          ...validPlanBase,
+          beats: [{ ...validBeat, vaceStrength: 0 }],
+        },
+        expectedField: 'beats[0].vaceStrength',
+      },
+    ];
+    for (const tc of invalidPlanCases) {
+      mockOllamaReplyObj = tc.payload;
+      const res = await fetch(`${baseUrl}/api/jarvis/plan-video`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Plan a beat' }),
+      });
+      assert.equal(
+        res.status,
+        422,
+        `Expected 422 for plan-video ${tc.expectedField}, got ${res.status}`
+      );
+      assert.equal(
+        ((await res.json()) as { field?: string }).field,
+        tc.expectedField
+      );
+    }
+
+    // 3. POST /api/jarvis/critic-scene accepts valid rubric and returns 422 on missing/corrupted fields
+    mockOllamaReplyObj = {
+      continuityPass: true,
+      rubricLevel: 3,
+      confidence: 0.92,
+      fixCoachSentence: '',
+    };
+    const okCriticRes = await fetch(`${baseUrl}/api/jarvis/critic-scene`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        beatNumber: 1,
+        title: 'Mirror Pond',
+        directorPrompt: 'Elven Queen sits on dry mossy stone bank under cool indigo starlight holding Crystal Teardrop, closed lips.',
+        silentActingLocked: true,
+      }),
+    });
+    assert.equal(okCriticRes.status, 200);
+    const okCriticBody = (await okCriticRes.json()) as {
+      passed: boolean;
+      score: number;
+      confidence: number;
+    };
+    assert.equal(okCriticBody.passed, true);
+    assert.equal(okCriticBody.confidence, 0.92);
+
+    const invalidCriticCases: Array<{
+      payload: Record<string, unknown>;
+      expectedField: string;
+    }> = [
+      {
+        payload: { rubricLevel: 2, confidence: 0.8, fixCoachSentence: '' },
+        expectedField: 'continuityPass',
+      },
+      {
+        payload: {
+          continuityPass: true,
+          rubricLevel: 4,
+          confidence: 0.8,
+          fixCoachSentence: '',
+        },
+        expectedField: 'rubricLevel',
+      },
+      {
+        payload: {
+          continuityPass: true,
+          rubricLevel: 2,
+          confidence: 'high',
+          fixCoachSentence: '',
+        },
+        expectedField: 'confidence',
+      },
+      {
+        payload: {
+          continuityPass: false,
+          rubricLevel: 1,
+          confidence: 0.7,
+        },
+        expectedField: 'fixCoachSentence',
+      },
+    ];
+    for (const tc of invalidCriticCases) {
+      mockOllamaReplyObj = tc.payload;
+      const res = await fetch(`${baseUrl}/api/jarvis/critic-scene`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          beatNumber: 1,
+          title: 'Mirror Pond',
+          directorPrompt: 'Dry mossy bank under starlight.',
+          silentActingLocked: true,
+        }),
+      });
+      assert.equal(
+        res.status,
+        422,
+        `Expected 422 for critic-scene ${tc.expectedField}, got ${res.status}`
+      );
+      const body = (await res.json()) as { field?: string; summary?: string };
+      assert.equal(body.field, tc.expectedField);
+      assert.equal(body.summary, undefined);
+    }
+
+    // 4. POST /api/jarvis/studio-chat rejects invalid attachments with HTTP 400 BEFORE invoking agy
+    const sampleB64 = 'A'.repeat(24);
+    const invalidAttachmentCases: Array<{
+      attachments: unknown;
+      expectedField: string;
+    }> = [
+      { attachments: 'not-an-array', expectedField: 'attachments' },
+      { attachments: null, expectedField: 'attachments' },
+      {
+        attachments: [
+          { mimeType: 'image/png', base64Data: sampleB64 },
+          { mimeType: 'image/png', base64Data: sampleB64 },
+          { mimeType: 'image/png', base64Data: sampleB64 },
+          { mimeType: 'image/png', base64Data: sampleB64 },
+        ],
+        expectedField: 'attachments',
+      },
+      {
+        attachments: [{ mimeType: 'image/gif', base64Data: sampleB64 }],
+        expectedField: 'attachments[0].mimeType',
+      },
+      {
+        attachments: [{ mimeType: 'image/png', base64Data: 'short' }],
+        expectedField: 'attachments[0].base64Data',
+      },
+    ];
+    for (const tc of invalidAttachmentCases) {
+      const res = await fetch(`${baseUrl}/api/jarvis/studio-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studioScope: 'film',
+          message: 'Check reference',
+          attachments: tc.attachments,
+        }),
+      });
+      assert.equal(
+        res.status,
+        400,
+        `Expected 400 for studio-chat ${tc.expectedField}, got ${res.status}`
+      );
+      assert.equal(
+        ((await res.json()) as { field?: string }).field,
+        tc.expectedField
+      );
+    }
+    assert.equal(
+      fs.existsSync(agyInvocationsFile),
+      false,
+      'agy CLI must NOT be invoked when attachments fail validation'
+    );
+
+    // 5. POST /api/jarvis/studio-chat preserves sceneBeatNumber: 0 (no patch), accepts 1..96, and rejects invalid with 422
+    const baseFilmChatPayload = {
+      reply: 'Reviewed Beat 1 against World Bible.',
+      updatedConceptText: '',
+      memoryKind: '',
+      memoryTitle: '',
+      memoryText: '',
+      entityKind: '',
+      entityName: '',
+      entityAngle: '',
+      entityDescription: '',
+      entityConnection: '',
+      createMultiAngleSuite: false,
+      sceneBeatNumber: 0,
+      sceneTitle: '',
+      sceneShotScale: '',
+      sceneCameraMove: '',
+      sceneDirectorPrompt: '',
+      quickChoices: [],
+    };
+    fs.writeFileSync(agyResponseFile, JSON.stringify(baseFilmChatPayload), 'utf8');
+    const zeroBeatRes = await fetch(`${baseUrl}/api/jarvis/studio-chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studioScope: 'film',
+        message: 'Just brainstorming Beat 1.',
+      }),
+    });
+    assert.equal(zeroBeatRes.status, 200);
+    assert.equal(((await zeroBeatRes.json()) as { scenePatch: unknown }).scenePatch, null);
+
+    fs.writeFileSync(
+      agyResponseFile,
+      JSON.stringify({
+        ...baseFilmChatPayload,
+        sceneBeatNumber: 1,
+        sceneTitle: 'Mirror Pond',
+        sceneShotScale: 'Wide',
+        sceneCameraMove: 'Slow dolly',
+        sceneDirectorPrompt: 'Elven Queen sits on dry mossy bank holding Crystal Teardrop.',
+      }),
+      'utf8'
+    );
+    const validBeatRes = await fetch(`${baseUrl}/api/jarvis/studio-chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studioScope: 'film',
+        message: 'Tighten Beat 1.',
+      }),
+    });
+    assert.equal(validBeatRes.status, 200);
+    const validBeatBody = (await validBeatRes.json()) as {
+      scenePatch?: { beatNumber?: number } | null;
+    };
+    assert.equal(validBeatBody.scenePatch?.beatNumber, 1);
+
+    for (const badBeatNum of [-1, 97, 1.5, '1', null]) {
+      fs.writeFileSync(
+        agyResponseFile,
+        JSON.stringify({ ...baseFilmChatPayload, sceneBeatNumber: badBeatNum }),
+        'utf8'
+      );
+      const res = await fetch(`${baseUrl}/api/jarvis/studio-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studioScope: 'film',
+          message: 'Tighten a beat.',
+        }),
+      });
+      assert.equal(
+        res.status,
+        422,
+        `Expected 422 for sceneBeatNumber=${JSON.stringify(badBeatNum)}, got ${res.status}`
+      );
+      assert.equal(
+        ((await res.json()) as { field?: string }).field,
+        'sceneBeatNumber'
+      );
+    }
   } finally {
     await stopChild(child);
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
