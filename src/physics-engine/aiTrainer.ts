@@ -5,13 +5,16 @@ import {
   type PlayerInputState,
 } from './physicsEngine';
 import { GAME_TEMPLATES, type PhysicsGameGenome } from './spgWire';
+import { HBHL_CLUBS } from './hbhlData';
 
 export type ExploitViolationKind =
   | 'GOAL_CAMP'
   | 'CORNER_STALL'
   | 'SWARM_CLUMP'
   | 'PHYSICS_PARITY_BREACH'
-  | 'SUPERHUMAN_REFLEX';
+  | 'SUPERHUMAN_REFLEX'
+  | 'UNSUPPORTED_TEMPLATE'
+  | 'INVALID_AGE_TIER';
 
 export interface AntiCheatRulesConfig {
   strictPhysicsParity: boolean; // Locks AI maxSpeed/accel/stamina identically to human (0% rubber-banding)
@@ -444,29 +447,125 @@ export interface DeterministicAntiCheatSweepReport {
   effectiveGlideFriction: number;
   reactionDelayMs: number;
   physicsParityLocked: boolean;
+  auditedTemplateId?: string;
   violations: ExploitAuditRecord[];
   summary: string;
 }
+
+const AGE_TIER_SWEEP_PARAMS: Record<
+  DeterministicAntiCheatSweepInput['ageTier'],
+  { speedScale: number; reactionDelayMs: number }
+> = {
+  U10: { speedScale: 0.82, reactionDelayMs: 240 },
+  U14: { speedScale: 0.96, reactionDelayMs: 205 },
+  U18: { speedScale: 1.08, reactionDelayMs: 185 },
+};
+
+const SUPPORTED_ECS_TEMPLATE_MAP: ReadonlyArray<{
+  templateId: string;
+  exact: ReadonlyArray<string>;
+  substrings: ReadonlyArray<string>;
+}> = [
+  {
+    templateId: 'sumo_knockout',
+    exact: [
+      'iron_crypt_tactics',
+      'iron crypt mechs',
+      'ecs · iron timber mech arena',
+    ],
+    substrings: [
+      'iron_crypt_tactics',
+      'iron crypt',
+      'iron timber mech',
+      'mech arena',
+    ],
+  },
+  {
+    templateId: 'orbital_core_rush',
+    exact: [
+      'nebula_viper_6dof',
+      'nebula viper 6dof',
+      'canyon_hover_raid',
+      'redline canyon raid',
+      'ecs · starfighter canyon run',
+    ],
+    substrings: [
+      'nebula_viper_6dof',
+      'nebula viper',
+      'canyon_hover_raid',
+      'redline canyon',
+      'starfighter canyon',
+    ],
+  },
+];
+
+const GAME_STUDIO_HBHL_ROSTER_PRESETS: ReadonlyArray<{
+  exact: ReadonlyArray<string>;
+  prefixes: ReadonlyArray<string>;
+  substrings: ReadonlyArray<string>;
+}> = [
+  {
+    exact: ['bsm', 'bsm · barnstormers u14'],
+    prefixes: ['bsm ·', 'bsm -', 'bsm:'],
+    substrings: ['barnstormers'],
+  },
+  {
+    exact: ['hbh', 'hbh · harbour huskies u16'],
+    prefixes: ['hbh ·', 'hbh -', 'hbh:'],
+    substrings: ['harbour huskies'],
+  },
+];
 
 function clampSweepNum(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function selectSweepTemplate(cartridgeOrClub: string): PhysicsGameGenome {
-  const lower = cartridgeOrClub.toLowerCase();
-  if (lower.includes('mech') || lower.includes('brawl') || lower.includes('arena')) {
+function selectSweepTemplate(cartridgeOrClub: string): PhysicsGameGenome | null {
+  if (typeof cartridgeOrClub !== 'string') return null;
+  const trimmed = cartridgeOrClub.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+
+  // 1. Exact match against GAME_TEMPLATES IDs and names
+  const directTemplate = GAME_TEMPLATES.find(
+    (t) => t.id.toLowerCase() === lower || t.name.toLowerCase() === lower
+  );
+  if (directTemplate) return directTemplate;
+
+  // 2. Explicit HBHL hockey club identifiers (HBHL_CLUBS + Game Studio HBHL roster presets)
+  const matchesHbhlClub = HBHL_CLUBS.some((club) => {
+    const abbr = club.abbr.toLowerCase();
+    const name = club.name.toLowerCase();
     return (
-      GAME_TEMPLATES.find((t) => t.actor.chassis === 'mech_striker') ??
-      GAME_TEMPLATES[0]
+      lower === abbr ||
+      lower === name ||
+      lower.includes(name) ||
+      lower.startsWith(`${abbr} ·`) ||
+      lower.startsWith(`${abbr} -`) ||
+      lower.startsWith(`${abbr}:`)
     );
+  });
+  const matchesStudioHbhlPreset = GAME_STUDIO_HBHL_ROSTER_PRESETS.some(
+    (preset) =>
+      preset.exact.includes(lower) ||
+      preset.prefixes.some((p) => lower.startsWith(p)) ||
+      preset.substrings.some((s) => lower.includes(s))
+  );
+  if (matchesHbhlClub || matchesStudioHbhlPreset) {
+    return GAME_TEMPLATES.find((t) => t.id === 'pro_ice_hockey') ?? null;
   }
-  if (lower.includes('starfighter') || lower.includes('canyon') || lower.includes('hover')) {
-    return (
-      GAME_TEMPLATES.find((t) => t.actor.chassis === 'hovercraft') ??
-      GAME_TEMPLATES[0]
-    );
+
+  // 3. Explicit supported ECS cartridge mappings (excludes skyspire_ruins & unknown cartridges)
+  for (const mapping of SUPPORTED_ECS_TEMPLATE_MAP) {
+    if (
+      mapping.exact.includes(lower) ||
+      mapping.substrings.some((s) => lower.includes(s))
+    ) {
+      return GAME_TEMPLATES.find((t) => t.id === mapping.templateId) ?? null;
+    }
   }
-  return GAME_TEMPLATES[0];
+
+  return null;
 }
 
 /**
@@ -491,25 +590,73 @@ export function runDeterministicAntiCheatSweep(
   );
   const simTicks = Math.max(30, Math.min(240, Math.round(input.simTicks ?? 90)));
 
-  const tierParams =
-    input.ageTier === 'U10'
-      ? { speedScale: 0.82, reactionDelayMs: 240 }
-      : input.ageTier === 'U18'
-        ? { speedScale: 1.08, reactionDelayMs: 185 }
-        : { speedScale: 0.96, reactionDelayMs: 205 };
-
   const effectiveGlideFriction = Number(
     clampSweepNum((1 - clampedRetention) * 12, 0.08, 2.4).toFixed(3)
   );
+  const physicsParityLocked = clampedAssistPct === 0;
 
   const baseTemplate = selectSweepTemplate(input.cartridgeOrClub);
+  const hasValidAgeTier =
+    typeof input.ageTier === 'string' &&
+    Object.prototype.hasOwnProperty.call(AGE_TIER_SWEEP_PARAMS, input.ageTier);
+  const tierParams = hasValidAgeTier
+    ? AGE_TIER_SWEEP_PARAMS[input.ageTier]
+    : null;
+
+  const precheckViolations: ExploitAuditRecord[] = [];
+  if (!baseTemplate) {
+    const label =
+      typeof input.cartridgeOrClub === 'string' && input.cartridgeOrClub.trim()
+        ? `"${input.cartridgeOrClub.trim()}"`
+        : '(empty)';
+    precheckViolations.push({
+      kind: 'UNSUPPORTED_TEMPLATE',
+      severity: 'rejected',
+      detail: `Cartridge or club ${label} has no supported physics sweep template.`,
+    });
+  }
+  if (!tierParams) {
+    const tierLabel =
+      typeof input.ageTier === 'string' && input.ageTier.trim()
+        ? `"${input.ageTier}"`
+        : '(empty)';
+    precheckViolations.push({
+      kind: 'INVALID_AGE_TIER',
+      severity: 'rejected',
+      detail: `Age tier ${tierLabel} is invalid; expected one of U10, U14, or U18.`,
+    });
+  }
+
+  if (precheckViolations.length > 0 || !baseTemplate || !tierParams) {
+    const cartridgeDisplay =
+      typeof input.cartridgeOrClub === 'string' && input.cartridgeOrClub.trim()
+        ? input.cartridgeOrClub.trim()
+        : '<empty>';
+    const tierDisplay =
+      typeof input.ageTier === 'string' && input.ageTier.trim()
+        ? input.ageTier
+        : '<invalid>';
+    return {
+      passed: false,
+      deterministicVerified: false,
+      fairPlayScore: 0,
+      skillScore: 0,
+      ticksSimulated: 0,
+      effectiveGlideFriction,
+      reactionDelayMs: tierParams ? tierParams.reactionDelayMs : 0,
+      physicsParityLocked,
+      ...(baseTemplate ? { auditedTemplateId: baseTemplate.id } : {}),
+      violations: precheckViolations,
+      summary: `FLAGGED (0/100 Fair-Play · 0 ticks): ${cartridgeDisplay} (${tierDisplay}) rejected before simulation with ${precheckViolations.length} violation(s) — ${precheckViolations.map((v) => `${v.kind}: ${v.detail}`).join(' | ')}`,
+    };
+  }
+
   const genome: PhysicsGameGenome = structuredClone(baseTemplate);
   genome.physics.glideFriction = effectiveGlideFriction;
   genome.actor.maxSpeed = Number(
     clampSweepNum(genome.actor.maxSpeed * tierParams.speedScale, 10, 28).toFixed(2)
   );
 
-  const physicsParityLocked = clampedAssistPct === 0;
   const candidatePolicy: TrainedAiPolicy = {
     ...DEFAULT_TRAINED_POLICY,
     id: `stage3_sweep_${input.ageTier.toLowerCase()}`,
@@ -554,8 +701,8 @@ export function runDeterministicAntiCheatSweep(
     deterministicVerified && !audit.disqualified && audit.violations.length === 0;
 
   const summary = passed
-    ? `PASS (${audit.fairPlayScore}/100 Fair-Play · ${simTicks} ticks): ${input.cartridgeOrClub} (${input.ageTier}, ${input.ruleFence}) passed deterministic rigid-body audit — 0 violations, ${tierParams.reactionDelayMs}ms human reaction floor, glide damping ${effectiveGlideFriction}.`
-    : `FLAGGED (${audit.fairPlayScore}/100 Fair-Play · ${simTicks} ticks): ${input.cartridgeOrClub} (${input.ageTier}) failed anti-cheat sweep with ${audit.violations.length} violation(s)${
+    ? `PASS (${audit.fairPlayScore}/100 Fair-Play · ${simTicks} ticks): ${input.cartridgeOrClub} [template: ${baseTemplate.id}] (${input.ageTier}, ${input.ruleFence}) passed deterministic rigid-body audit — 0 violations, ${tierParams.reactionDelayMs}ms human reaction floor, glide damping ${effectiveGlideFriction}.`
+    : `FLAGGED (${audit.fairPlayScore}/100 Fair-Play · ${simTicks} ticks): ${input.cartridgeOrClub} [template: ${baseTemplate.id}] (${input.ageTier}) failed anti-cheat sweep with ${audit.violations.length} violation(s)${
         !deterministicVerified ? ' + non-deterministic drift' : ''
       } — ${audit.violations.map((v) => `${v.kind}: ${v.detail}`).join(' | ')}`;
 
@@ -568,6 +715,7 @@ export function runDeterministicAntiCheatSweep(
     effectiveGlideFriction,
     reactionDelayMs: tierParams.reactionDelayMs,
     physicsParityLocked,
+    auditedTemplateId: baseTemplate.id,
     violations: audit.violations,
     summary,
   };

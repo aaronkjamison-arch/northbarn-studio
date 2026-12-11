@@ -703,3 +703,319 @@ test('GameStudioWorkspace Stage 2 and bounce-back forms render persistent visibl
     /role="alert"[^>]*aria-live="assertive"[^>]*id="game-bounce-note-input-error"/
   );
 });
+
+test('Unsupported cartridges (skyspire_ruins, unknown, empty) fail sweep and block Stage 6 sign-off while preserving valid sweeps and hbhl_sim fence', () => {
+  let state = createInitialNorthBarnMultiStudioState();
+  for (let stage = 1; stage <= 5; stage += 1) {
+    state = approveStudioStage(state, 'game', stage);
+  }
+  assert.equal(state.studios.game.highestApprovedStage, 5);
+  assert.equal(state.studios.game.activeStage, 6);
+
+  // Unsupported cartridges fail sweep with UNSUPPORTED_TEMPLATE and block Stage 6 sign-off
+  for (const unsupported of ['skyspire_ruins', 'unknown_arena_mod', '', '   ']) {
+    const unsupportedRoom: IsolatedStudioRoomState = {
+      ...state.studios.game,
+      gameRuleFence: 'pure_beef',
+      selectedCartridgeOrClub: unsupported,
+      passSnapAssist: 0,
+      gameAuditReceipt: null,
+    };
+    const receipt = makeReceiptForRoom(unsupportedRoom);
+    assert.equal(receipt.report.passed, false);
+    assert.equal(receipt.report.ticksSimulated, 0);
+    assert.equal(receipt.report.auditedTemplateId, undefined);
+    assert.ok(
+      receipt.report.violations.some(
+        (v) => v.kind === 'UNSUPPORTED_TEMPLATE' && v.severity === 'rejected'
+      )
+    );
+
+    const flaggedRoom: IsolatedStudioRoomState = {
+      ...unsupportedRoom,
+      gameAuditReceipt: receipt,
+    };
+    assert.equal(evaluateGameAuditReceipt(flaggedRoom).status, 'flagged');
+    assert.equal(evaluateGameAuditReceipt(flaggedRoom).isFreshPass, false);
+    assert.equal(canApproveGameStage6(flaggedRoom), false);
+
+    const blockedState = approveStudioStage(
+      {
+        ...state,
+        studios: { ...state.studios, game: flaggedRoom },
+      },
+      'game',
+      6
+    );
+    assert.equal(blockedState.studios.game.highestApprovedStage, 5);
+
+    // Auto-finish also cannot sign off Stage 6 for an unsupported cartridge
+    const autoFinished = autoFinishStudioStages(
+      {
+        ...state,
+        studios: {
+          ...state.studios,
+          game: { ...unsupportedRoom, gameAuditReceipt: null },
+        },
+      },
+      'game'
+    );
+    assert.equal(autoFinished.studios.game.highestApprovedStage, 5);
+    assert.equal(
+      evaluateGameAuditReceipt(autoFinished.studios.game).status,
+      'flagged'
+    );
+
+    // Stage 3 & Stage 6 SSR reflect the UNSUPPORTED_TEMPLATE violation and disabled sign-off button
+    const stage3Html = renderGameWorkspace({ ...flaggedRoom, activeStage: 3 });
+    assert.ok(stage3Html.includes('UNSUPPORTED_TEMPLATE'));
+    const stage6Html = renderGameWorkspace({ ...flaggedRoom, activeStage: 6 });
+    assert.ok(stage6Html.includes('data-anticheat-status="flagged"'));
+    assert.match(
+      stage6Html,
+      /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
+    );
+  }
+
+  // Existing supported studio selections pass with expected auditedTemplateId and preserve hbhl_sim 0% assist fence
+  const supportedStudioSelections: Array<{
+    cartridge: string;
+    fence: 'hbhl_sim' | 'pure_beef';
+    expectedTemplateId: string;
+  }> = [
+    {
+      cartridge: 'BSM · Barnstormers U14',
+      fence: 'hbhl_sim',
+      expectedTemplateId: 'pro_ice_hockey',
+    },
+    {
+      cartridge: 'HBH · Harbour Huskies U16',
+      fence: 'hbhl_sim',
+      expectedTemplateId: 'pro_ice_hockey',
+    },
+    {
+      cartridge: 'ECS · Starfighter Canyon Run',
+      fence: 'pure_beef',
+      expectedTemplateId: 'orbital_core_rush',
+    },
+    {
+      cartridge: 'ECS · Iron Timber Mech Arena',
+      fence: 'pure_beef',
+      expectedTemplateId: 'sumo_knockout',
+    },
+  ];
+  for (const { cartridge, fence, expectedTemplateId } of supportedStudioSelections) {
+    const room: IsolatedStudioRoomState = {
+      ...state.studios.game,
+      gameRuleFence: fence,
+      selectedCartridgeOrClub: cartridge,
+      passSnapAssist: fence === 'hbhl_sim' ? 20 : 0, // hbhl_sim fence must still hard-lock assist to 0%
+    };
+    const receipt = makeReceiptForRoom(room);
+    assert.equal(receipt.report.passed, true);
+    assert.equal(receipt.report.physicsParityLocked, true);
+    assert.equal(receipt.report.auditedTemplateId, expectedTemplateId);
+    assert.ok(receipt.report.summary.includes(expectedTemplateId));
+    assert.equal(
+      canApproveGameStage6({ ...room, gameAuditReceipt: receipt }),
+      true
+    );
+  }
+});
+
+test('SQLite receipt hydration preserves auditedTemplateId, keeps legacy receipts without it valid, and drops malformed auditedTemplateId', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const storedRooms = new Map<string, Record<string, unknown>>();
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : String(input);
+    const method = init?.method ?? 'GET';
+
+    if (method === 'PUT' && url.startsWith('/api/hub/rooms/')) {
+      const studioId = decodeURIComponent(url.split('/').pop() ?? '');
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<
+        string,
+        unknown
+      >;
+      storedRooms.set(studioId, {
+        studioId,
+        ...parsed,
+        roomExtraJson: JSON.stringify(parsed.roomExtra ?? {}),
+        updatedAt: '2026-12-09T12:00:00.000Z',
+      });
+      return new Response(
+        JSON.stringify({ ok: true, status: MOCK_SQLITE_STATUS }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (method === 'GET' && url === '/api/hub/state') {
+      return new Response(
+        JSON.stringify({
+          status: MOCK_SQLITE_STATUS,
+          rooms: Array.from(storedRooms.values()),
+          entities: [],
+          memories: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify({ error: 'Not found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  t.after(() => {
+    setSqliteReadOnlyMode(false);
+    globalThis.fetch = originalFetch;
+  });
+
+  // 1. New receipt with auditedTemplateId round-trips intact
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const ecsRoom: IsolatedStudioRoomState = {
+    ...baseState.studios.game,
+    gameRuleFence: 'pure_beef',
+    selectedCartridgeOrClub: 'ECS · Starfighter Canyon Run',
+    ageTier: 'U14',
+    iceFriction: 0.985,
+    passSnapAssist: 0,
+  };
+  ecsRoom.gameAuditReceipt = makeReceiptForRoom(ecsRoom);
+  assert.equal(
+    ecsRoom.gameAuditReceipt.report.auditedTemplateId,
+    'orbital_core_rush'
+  );
+
+  const saveRes = await saveStudioRoomBlueprintToSqlite(ecsRoom);
+  assert.equal(saveRes.ok, true);
+
+  const hydratedNew = await loadAllPersistedStudioStateFromSqlite(
+    createInitialNorthBarnMultiStudioState()
+  );
+  assert.equal(hydratedNew.ok, true);
+  assert.equal(
+    hydratedNew.hydratedState.studios.game.gameAuditReceipt?.report
+      .auditedTemplateId,
+    'orbital_core_rush'
+  );
+  assert.equal(
+    evaluateGameAuditReceipt(hydratedNew.hydratedState.studios.game).isFreshPass,
+    true
+  );
+
+  // 2. Legacy SQLite receipt stored WITHOUT auditedTemplateId still hydrates cleanly and remains valid
+  const legacyRoomParams = {
+    selectedCartridgeOrClub: 'BSM · Barnstormers U14',
+    gameRuleFence: 'hbhl_sim' as const,
+    ageTier: 'U14' as const,
+    iceFriction: 0.985,
+    passSnapAssist: 0,
+    armedMagicTrickIds: [] as string[],
+  };
+  const legacyFingerprint = computeGameAuditFingerprint(legacyRoomParams);
+  storedRooms.set('game', {
+    studioId: 'game',
+    projectTitle: 'Legacy Audited HBHL Project',
+    kindTag: 'HBHL',
+    activeStage: 6,
+    highestApprovedStage: 6,
+    directorMode: 'co_direct',
+    storyOrConceptText: 'Legacy receipt without auditedTemplateId',
+    lockedStyleId: 'game_timber_barn_pbr',
+    gameRuleFence: 'hbhl_sim',
+    appHeadline: '',
+    appPrimaryCta: '',
+    roomExtraJson: JSON.stringify({
+      selectedCartridgeOrClub: legacyRoomParams.selectedCartridgeOrClub,
+      ageTier: legacyRoomParams.ageTier,
+      iceFriction: legacyRoomParams.iceFriction,
+      passSnapAssist: legacyRoomParams.passSnapAssist,
+      armedMagicTrickIds: legacyRoomParams.armedMagicTrickIds,
+      gameAuditReceipt: {
+        fingerprint: legacyFingerprint,
+        auditedAtIso: '2026-11-01T00:00:00.000Z',
+        report: {
+          passed: true,
+          deterministicVerified: true,
+          fairPlayScore: 100,
+          skillScore: 76,
+          ticksSimulated: 90,
+          effectiveGlideFriction: 0.18,
+          reactionDelayMs: 205,
+          physicsParityLocked: true,
+          violations: [],
+          summary:
+            'PASS (100/100 Fair-Play · 90 ticks): BSM · Barnstormers U14 (U14, hbhl_sim) passed deterministic rigid-body audit.',
+        },
+      },
+    }),
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  });
+
+  const hydratedLegacy = await loadAllPersistedStudioStateFromSqlite(
+    createInitialNorthBarnMultiStudioState()
+  );
+  assert.equal(hydratedLegacy.ok, true);
+  const legacyGame = hydratedLegacy.hydratedState.studios.game;
+  assert.ok(legacyGame.gameAuditReceipt);
+  assert.equal(legacyGame.gameAuditReceipt.report.passed, true);
+  assert.equal(legacyGame.gameAuditReceipt.report.auditedTemplateId, undefined);
+  assert.equal(evaluateGameAuditReceipt(legacyGame).status, 'pass');
+  assert.equal(evaluateGameAuditReceipt(legacyGame).isFreshPass, true);
+  assert.equal(legacyGame.highestApprovedStage, 6);
+
+  // 3. Receipt with malformed (blank) auditedTemplateId is dropped and revokes Stage 6 sign-off
+  storedRooms.set('game', {
+    studioId: 'game',
+    projectTitle: 'Malformed Template ID Project',
+    kindTag: 'HBHL',
+    activeStage: 6,
+    highestApprovedStage: 6,
+    directorMode: 'co_direct',
+    storyOrConceptText: 'Malformed auditedTemplateId',
+    lockedStyleId: 'game_timber_barn_pbr',
+    gameRuleFence: 'hbhl_sim',
+    appHeadline: '',
+    appPrimaryCta: '',
+    roomExtraJson: JSON.stringify({
+      selectedCartridgeOrClub: legacyRoomParams.selectedCartridgeOrClub,
+      ageTier: legacyRoomParams.ageTier,
+      iceFriction: legacyRoomParams.iceFriction,
+      passSnapAssist: legacyRoomParams.passSnapAssist,
+      armedMagicTrickIds: legacyRoomParams.armedMagicTrickIds,
+      gameAuditReceipt: {
+        fingerprint: legacyFingerprint,
+        auditedAtIso: '2026-11-01T00:00:00.000Z',
+        report: {
+          passed: true,
+          deterministicVerified: true,
+          fairPlayScore: 100,
+          skillScore: 76,
+          ticksSimulated: 90,
+          effectiveGlideFriction: 0.18,
+          reactionDelayMs: 205,
+          physicsParityLocked: true,
+          auditedTemplateId: '   ',
+          violations: [],
+          summary: 'Malformed auditedTemplateId',
+        },
+      },
+    }),
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  });
+
+  const hydratedMalformed = await loadAllPersistedStudioStateFromSqlite(
+    createInitialNorthBarnMultiStudioState()
+  );
+  assert.equal(hydratedMalformed.ok, true);
+  assert.equal(
+    hydratedMalformed.hydratedState.studios.game.gameAuditReceipt,
+    null
+  );
+  assert.equal(
+    hydratedMalformed.hydratedState.studios.game.highestApprovedStage,
+    5
+  );
+});

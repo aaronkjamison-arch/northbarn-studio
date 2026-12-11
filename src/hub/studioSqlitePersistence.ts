@@ -711,6 +711,16 @@ function hydrateGameAuditReceipt(
   ) {
     return null;
   }
+  let auditedTemplateId: string | undefined;
+  if (rep.auditedTemplateId !== undefined) {
+    if (
+      typeof rep.auditedTemplateId !== 'string' ||
+      !rep.auditedTemplateId.trim()
+    ) {
+      return null;
+    }
+    auditedTemplateId = rep.auditedTemplateId.trim();
+  }
   return {
     fingerprint: candidate.fingerprint,
     auditedAtIso: candidate.auditedAtIso,
@@ -723,6 +733,7 @@ function hydrateGameAuditReceipt(
       effectiveGlideFriction: rep.effectiveGlideFriction,
       reactionDelayMs: rep.reactionDelayMs,
       physicsParityLocked: rep.physicsParityLocked,
+      ...(auditedTemplateId !== undefined ? { auditedTemplateId } : {}),
       violations: validatedViolations,
       summary: rep.summary,
     },
