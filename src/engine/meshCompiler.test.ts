@@ -9,7 +9,7 @@ import {
 } from './latentSpace';
 import { serializeAssemblyToOBJ, serializeAssemblyToSTL } from './exporters';
 import { DEFAULT_LATENT_MODULATORS, sanitizeGenome } from './semanticGenome';
-import { computeTokenEconomy, encodeSmgWire, parseSmgWire } from './smgWire';
+import { computeTokenEconomy, encodeSmgWire, parseSmgWire, parseSmgWireStrict } from './smgWire';
 
 test('all 6 seed archetypes compile cleanly in hybrid mode and ground flush at y = 0', () => {
   for (const arch of SEED_ARCHETYPES) {
@@ -623,6 +623,31 @@ test('compileSemanticGenome fails closed when boolean CSG subtraction produces 0
     () => compileSemanticGenome(envelopedGenome, DEFAULT_LATENT_MODULATORS, 'hybrid'),
     /Boolean CSG subtraction for part "core_solid" produced 0 triangles/i
   );
+});
+
+test('parseSmgWireStrict round-trips all SEED_ARCHETYPES into compilable meshes and rejects malformed wires without Central Core fallback', () => {
+  for (const arch of SEED_ARCHETYPES) {
+    const wire = encodeSmgWire(arch);
+    const parsed = parseSmgWireStrict(wire, arch.name);
+    assert.equal(parsed.ok, true, `${arch.id} must pass parseSmgWireStrict`);
+    if (parsed.ok) {
+      const compiled = compileSemanticGenome(parsed.genome, DEFAULT_LATENT_MODULATORS, 'hybrid');
+      assert.ok(compiled.totalTriangles > 500, `${arch.id} strict round-trip must compile cleanly`);
+    }
+  }
+
+  // Zero-part document must fail closed rather than fabricating Central Core
+  const emptyParts = parseSmgWireStrict('#OnlyHeader|Prop|0,0|No parts');
+  assert.equal(emptyParts.ok, false);
+
+  // Unknown profile code must fail closed rather than coercing to circle
+  const badProfile = parseSmgWireStrict(
+    '#BadProfile|Prop|0,0|Bad\nP:core|Core|core|0|S|0.12|#8899aa,.4,.3,.1|0,0.2,0,0.3,1,X;0,1.0,0,0.25,1,C'
+  );
+  assert.equal(badProfile.ok, false);
+  if (!badProfile.ok) {
+    assert.ok(badProfile.errors.some((e) => e.line === 2 && e.field === 'nodes[0].profile'));
+  }
 });
 
 

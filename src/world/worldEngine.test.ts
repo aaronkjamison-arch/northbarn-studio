@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WORLD_ARCHETYPES } from './worldArchetypes';
-import { computeWorldTokenEconomy, encodeSwgWire, parseSwgWire } from './swgWire';
+import {
+  computeWorldTokenEconomy,
+  encodeSwgWire,
+  parseSwgWire,
+  parseSwgWireStrict,
+} from './swgWire';
 import {
   buildHeightfield,
   coEvolveWorldGeology,
@@ -117,4 +122,39 @@ test('cinema camera rigs enforce strict terrain & water clearance across all sho
 
   const fov35 = focalLengthToVerticalFov(35);
   assert.ok(fov35 > 35 && fov35 < 42, `35mm vertical FOV should be ~37.8 deg, got ${fov35}`);
+});
+
+test('parseSwgWireStrict round-trips all WORLD_ARCHETYPES into compilable worlds, preserves zero actors, and fails closed on malformed input', () => {
+  for (const world of WORLD_ARCHETYPES) {
+    const wire = encodeSwgWire(world);
+    const parsed = parseSwgWireStrict(wire, world.name);
+    assert.equal(parsed.ok, true, `${world.id} must pass parseSwgWireStrict`);
+    if (parsed.ok) {
+      const compiled = compileWorldScene(parsed.genome);
+      assert.ok(compiled.positions.length > 30000, `${world.id} strict round-trip must compile terrain`);
+      assert.equal(compiled.landmarks.length, world.landmarks.length);
+    }
+  }
+
+  // Zero E: actor lines stays empty without fabricating valkyrie_vtol
+  const withoutActors = encodeSwgWire(WORLD_ARCHETYPES[0])
+    .split('\n')
+    .filter((l) => !l.startsWith('E:'))
+    .join('\n');
+  const zeroActorsParsed = parseSwgWireStrict(withoutActors, 'Empty Actors World');
+  assert.equal(zeroActorsParsed.ok, true);
+  if (zeroActorsParsed.ok) {
+    assert.equal(zeroActorsParsed.genome.actors.length, 0);
+  }
+
+  // Missing required L: section or unknown actor fails closed without Alpine Fantasy fallback
+  const missingLandmarks = encodeSwgWire(WORLD_ARCHETYPES[1])
+    .split('\n')
+    .filter((l) => !l.startsWith('L:'))
+    .join('\n');
+  const missingRes = parseSwgWireStrict(missingLandmarks);
+  assert.equal(missingRes.ok, false);
+  if (!missingRes.ok) {
+    assert.ok(missingRes.errors.some((e) => e.field === 'section' && e.message.includes('L:')));
+  }
 });

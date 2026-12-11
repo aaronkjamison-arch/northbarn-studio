@@ -11,9 +11,35 @@ import {
   fmtWireNumber,
   parseStrictFiniteNumber,
   parseWireBoolean,
+  splitIndexedWireLines,
   splitWireLines,
   unescapeWireField,
+  validateWireBoolean,
+  validateWireEnum,
+  validateWireHexColor,
+  validateWireNumberRange,
+  type WireValidationError,
 } from '../wire/wireCodecCore';
+
+export type SmgWireValidationError = WireValidationError;
+
+export type SmgWireStrictParseResult =
+  | { ok: true; genome: SemanticGenome; errors: [] }
+  | { ok: false; errors: SmgWireValidationError[] };
+
+export const VALID_SMG_PROFILE_CODES = ['C', 'O', 'B', 'H', 'A', 'D', 'R'] as const;
+
+export const VALID_SMG_ROLES: readonly PartRole[] = [
+  'core',
+  'limb',
+  'appendage',
+  'crest',
+  'armor',
+  'engine',
+  'sensor',
+] as const;
+
+export const VALID_SMG_TOPOLOGY_CODES = ['L', 'S', 'C', 'SUB', '-'] as const;
 
 const PROFILE_TO_CODE: Record<CrossSectionType, string> = {
   circle: 'C',
@@ -198,6 +224,347 @@ export function parseSmgWire(wire: string, fallbackName = 'Latent Sculpture'): S
     },
     fallbackName
   );
+}
+
+/**
+ * Strictly parses SMG-Wire with fail-closed validation and line-level diagnostics.
+ * Never fabricates a fallback Central Core capsule on invalid or empty input.
+ */
+export function parseSmgWireStrict(
+  rawWire: string,
+  fallbackName = 'Latent Sculpture'
+): SmgWireStrictParseResult {
+  const errors: SmgWireValidationError[] = [];
+  if (typeof rawWire !== 'string' || rawWire.trim().length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'SMG-Wire input is empty.',
+    });
+    return { ok: false, errors };
+  }
+
+  const lines = splitIndexedWireLines(rawWire);
+  if (lines.length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'SMG-Wire input contains no record lines.',
+    });
+    return { ok: false, errors };
+  }
+
+  let name = fallbackName.trim().slice(0, 48) || 'Latent Sculpture';
+  let category = 'Experimental';
+  let latentCoords: [number, number] = [0, 0];
+  let description = 'Synthesized directly in SMG-Wire latent topology.';
+  const parts: SemanticPart[] = [];
+
+  for (const { lineNumber, text: line } of lines) {
+    if (line.startsWith('#')) {
+      const header = line.slice(1).split('|');
+      if (header[0]?.trim()) name = unescapeWireField(header[0].trim()).slice(0, 48);
+      if (header[1]?.trim()) category = unescapeWireField(header[1].trim()).slice(0, 28);
+      if (header[2] !== undefined && header[2].trim().length > 0) {
+        const coordTokens = header[2].split(',');
+        if (coordTokens.length !== 2) {
+          errors.push({
+            line: lineNumber,
+            section: '#',
+            field: 'latentCoords',
+            received: header[2].trim(),
+            message: `expected 2 comma-separated latent coordinates 'lx,ly', got '${header[2].trim()}'.`,
+          });
+        } else {
+          const lx = validateWireNumberRange(errors, lineNumber, '#', 'latentCoords.x', coordTokens[0], -1, 1);
+          const ly = validateWireNumberRange(errors, lineNumber, '#', 'latentCoords.y', coordTokens[1], -1, 1);
+          if (lx !== null && ly !== null) {
+            latentCoords = [lx, ly];
+          }
+        }
+      }
+      if (header[3]?.trim()) description = unescapeWireField(header[3].trim()).slice(0, 180);
+      continue;
+    }
+
+    const isNegPrefix = line.startsWith('P-:');
+    const isPartPrefix = line.startsWith('P:') || isNegPrefix;
+    if (!isPartPrefix) {
+      errors.push({
+        line: lineNumber,
+        section: 'line',
+        field: 'prefix',
+        received: line.slice(0, 16),
+        message: `unrecognized SMG-Wire prefix '${line.slice(0, 16)}'. Expected '#', 'P:', or 'P-:'.`,
+      });
+      continue;
+    }
+
+    const section = isNegPrefix ? 'P-' : 'P';
+    const cols = line.slice(isNegPrefix ? 3 : 2).split('|');
+    if (cols.length < 8) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'columns',
+        received: String(cols.length),
+        message: `expected at least 8 pipe-delimited columns, got ${cols.length}.`,
+      });
+      continue;
+    }
+
+    const [idRaw, nameRaw, roleRaw, mirrorRaw, topoRaw, blendRaw, matRaw, nodesRaw] = cols;
+    const partId = unescapeWireField(idRaw.trim());
+    if (!partId) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'id',
+        received: idRaw.trim(),
+        message: 'part id must not be empty.',
+      });
+    }
+
+    const partName = unescapeWireField(nameRaw.trim()).slice(0, 40);
+    if (!partName) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'name',
+        received: nameRaw.trim(),
+        message: 'part name must not be empty.',
+      });
+    }
+
+    const role = validateWireEnum(errors, lineNumber, section, 'role', roleRaw, VALID_SMG_ROLES);
+    const mirrorX = validateWireBoolean(errors, lineNumber, section, 'mirrorX', mirrorRaw);
+    const topoCode = validateWireEnum(
+      errors,
+      lineNumber,
+      section,
+      'topology',
+      topoRaw.trim().toUpperCase(),
+      VALID_SMG_TOPOLOGY_CODES
+    );
+    const blendSmoothness = validateWireNumberRange(
+      errors,
+      lineNumber,
+      section,
+      'blendSmoothness',
+      blendRaw,
+      0.03,
+      0.35
+    );
+
+    const matTokens = matRaw.split(',');
+    let matColor: string | null = null;
+    let matRoughness: number | null = null;
+    let matMetalness: number | null = null;
+    let matClearcoat: number | null = 0.15;
+
+    if (matTokens.length < 3 || matTokens.length > 4) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'material',
+        received: matRaw.trim(),
+        message: `expected 3 or 4 comma-separated material tokens (color,roughness,metalness[,clearcoat]), got ${matTokens.length}.`,
+      });
+    } else {
+      matColor = validateWireHexColor(errors, lineNumber, section, 'material.color', matTokens[0]);
+      matRoughness = validateWireNumberRange(
+        errors,
+        lineNumber,
+        section,
+        'material.roughness',
+        matTokens[1],
+        0.08,
+        0.96
+      );
+      matMetalness = validateWireNumberRange(
+        errors,
+        lineNumber,
+        section,
+        'material.metalness',
+        matTokens[2],
+        0,
+        0.98
+      );
+      if (matTokens.length === 4) {
+        matClearcoat = validateWireNumberRange(
+          errors,
+          lineNumber,
+          section,
+          'material.clearcoat',
+          matTokens[3],
+          0,
+          1
+        );
+      }
+    }
+
+    const nodeTokens = nodesRaw
+      .split(';')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+    const nodes: SemanticNode[] = [];
+    if (nodeTokens.length < 2) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'nodes',
+        received: String(nodeTokens.length),
+        message: `part requires at least 2 valid nodes, got ${nodeTokens.length}.`,
+      });
+    }
+
+    for (let idx = 0; idx < nodeTokens.length; idx++) {
+      const f = nodeTokens[idx].split(',').map((s) => s.trim());
+      const nodeField = `nodes[${idx}]`;
+      if (f.length < 4 || f.length > 8) {
+        errors.push({
+          line: lineNumber,
+          section,
+          field: nodeField,
+          received: nodeTokens[idx],
+          message: `expected 4 to 8 comma-separated node fields (x,y,z,r[,aspect[,profile[,sharpness[,roll]]]]), got ${f.length}.`,
+        });
+        continue;
+      }
+
+      const x = validateWireNumberRange(errors, lineNumber, section, `${nodeField}.x`, f[0], -3.5, 3.5);
+      const y = validateWireNumberRange(errors, lineNumber, section, `${nodeField}.y`, f[1], -1.0, 4.5);
+      const z = validateWireNumberRange(errors, lineNumber, section, `${nodeField}.z`, f[2], -3.5, 3.5);
+      const r = validateWireNumberRange(errors, lineNumber, section, `${nodeField}.radius`, f[3], 0.025, 1.35);
+
+      const aspect =
+        f.length >= 5
+          ? validateWireNumberRange(errors, lineNumber, section, `${nodeField}.aspect`, f[4], 0.25, 3.0)
+          : 1;
+
+      const profileCode =
+        f.length >= 6
+          ? validateWireEnum(
+              errors,
+              lineNumber,
+              section,
+              `${nodeField}.profile`,
+              f[5].toUpperCase(),
+              VALID_SMG_PROFILE_CODES
+            )
+          : 'C';
+
+      const sharpness =
+        f.length >= 7
+          ? validateWireNumberRange(errors, lineNumber, section, `${nodeField}.sharpness`, f[6], 0, 1)
+          : 0.15;
+
+      const roll =
+        f.length >= 8
+          ? validateWireNumberRange(
+              errors,
+              lineNumber,
+              section,
+              `${nodeField}.roll`,
+              f[7],
+              -Math.PI * 2,
+              Math.PI * 2
+            )
+          : 0;
+
+      if (
+        x !== null &&
+        y !== null &&
+        z !== null &&
+        r !== null &&
+        aspect !== null &&
+        profileCode !== null &&
+        sharpness !== null &&
+        roll !== null
+      ) {
+        nodes.push({
+          id: `${partId || 'p'}_${idx}`,
+          pos: [x, y, z],
+          radius: r,
+          aspect,
+          profile: CODE_TO_PROFILE[profileCode],
+          sharpness,
+          roll,
+        });
+      }
+    }
+
+    if (nodeTokens.length >= 2 && nodes.length < 2) {
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'nodes',
+        received: String(nodes.length),
+        message: `part requires at least 2 valid nodes, only ${nodes.length} passed validation.`,
+      });
+    }
+
+    if (
+      partId &&
+      partName &&
+      role !== null &&
+      mirrorX !== null &&
+      topoCode !== null &&
+      blendSmoothness !== null &&
+      matColor !== null &&
+      matRoughness !== null &&
+      matMetalness !== null &&
+      matClearcoat !== null &&
+      nodes.length >= 2
+    ) {
+      const isSubtract = isNegPrefix || topoCode === 'C' || topoCode === 'SUB' || topoCode === '-';
+      parts.push({
+        id: partId,
+        name: partName,
+        role,
+        mirrorX,
+        topology: isSubtract || topoCode === 'S' ? 'sdf_smooth' : 'loft',
+        booleanOp: isSubtract ? 'subtract' : 'add',
+        blendSmoothness,
+        material: {
+          color: matColor,
+          roughness: matRoughness,
+          metalness: matMetalness,
+          clearcoat: matClearcoat,
+        },
+        nodes,
+      });
+    }
+  }
+
+  if (parts.length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'parts',
+      message: 'SMG-Wire document requires at least one valid P: or P-: part.',
+    });
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    genome: {
+      id: `wire_${Date.now()}`,
+      name,
+      category,
+      description,
+      latentCoords,
+      parts,
+    },
+    errors: [],
+  };
 }
 
 export interface TokenEconomyMetrics {

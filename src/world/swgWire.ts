@@ -1,7 +1,12 @@
 import {
+  ACTOR_ARCHETYPE_ALIASES,
+  CANONICAL_ACTOR_ARCHETYPES,
   sanitizeWorldGenome,
+  type AtmosphereParams,
+  type BiomePalette,
   type FloraStyle,
   type LandmarkKind,
+  type TerrainParams,
   type WaterStyle,
   type WorldActorSpec,
   type WorldGenre,
@@ -12,9 +17,29 @@ import {
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
+  splitIndexedWireLines,
   splitWireLines,
   unescapeWireField,
+  validateWireEnum,
+  validateWireHexColor,
+  validateWireNumberRange,
+  type WireValidationError,
 } from '../wire/wireCodecCore';
+
+export type SwgWireValidationError = WireValidationError;
+
+export type SwgWireStrictParseResult =
+  | { ok: true; genome: WorldGenome; errors: [] }
+  | { ok: false; errors: SwgWireValidationError[] };
+
+export const VALID_SWG_WATER_CODES = ['OC', 'LV', 'IC', 'CL'] as const;
+export const VALID_SWG_FLORA_CODES = ['PN', 'PM', 'CY', 'CR', 'AP'] as const;
+export const VALID_SWG_LANDMARK_CODES = ['MA', 'CS', 'OD', 'AQ', 'OR', 'BT'] as const;
+export const VALID_SWG_MOTION_MODES = ['walk', 'flight', 'surge'] as const;
+const VALID_SWG_ACTOR_TOKENS: readonly string[] = [
+  ...CANONICAL_ACTOR_ARCHETYPES,
+  ...Object.keys(ACTOR_ARCHETYPE_ALIASES),
+];
 
 const LANDMARK_TO_CODE: Record<LandmarkKind, string> = {
   monolith_arch: 'MA',
@@ -204,6 +229,498 @@ export function parseSwgWire(wire: string, fallbackName = 'Synthesized World'): 
   }
 
   return sanitizeWorldGenome(partial, fallbackName);
+}
+
+/**
+ * Strictly parses SWG-Wire with fail-closed validation and line-level diagnostics.
+ * Requires T:, A:, B:, and >=1 L: section; allows zero E: actor lines without
+ * fabricating a default valkyrie_vtol actor or Alpine Fantasy world.
+ */
+export function parseSwgWireStrict(
+  rawWire: string,
+  fallbackName = 'Synthesized World'
+): SwgWireStrictParseResult {
+  const errors: SwgWireValidationError[] = [];
+  if (typeof rawWire !== 'string' || rawWire.trim().length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'SWG-Wire input is empty.',
+    });
+    return { ok: false, errors };
+  }
+
+  const lines = splitIndexedWireLines(rawWire);
+  if (lines.length === 0) {
+    errors.push({
+      line: 0,
+      section: 'document',
+      field: 'wire',
+      message: 'SWG-Wire input contains no record lines.',
+    });
+    return { ok: false, errors };
+  }
+
+  let name = fallbackName.trim().slice(0, 42) || 'Synthesized World';
+  let genre: WorldGenre = 'Alpine Fantasy';
+  let description = 'Procedural 3D world compiled from symbolic latent topology.';
+  let latentCoords: [number, number] = [0, 0];
+
+  let terrain: TerrainParams | null = null;
+  let atmosphere: AtmosphereParams | null = null;
+  let biome: BiomePalette | null = null;
+  const landmarks: WorldLandmark[] = [];
+  const actors: WorldActorSpec[] = [];
+  const seenSections = new Set<string>();
+
+  for (const { lineNumber, text: line } of lines) {
+    if (line.startsWith('#')) {
+      const segs = line.slice(1).split('|');
+      if (segs[0]?.trim()) name = unescapeWireField(segs[0].trim()).slice(0, 42);
+      if (segs[1]?.trim()) genre = unescapeWireField(segs[1].trim()) as WorldGenre;
+      if (segs[2] !== undefined && segs[2].trim().length > 0) {
+        const coordTokens = segs[2].split(',');
+        if (coordTokens.length !== 2) {
+          errors.push({
+            line: lineNumber,
+            section: '#',
+            field: 'latentCoords',
+            received: segs[2].trim(),
+            message: `expected 2 comma-separated latent coordinates 'lx,ly', got '${segs[2].trim()}'.`,
+          });
+        } else {
+          const lx = validateWireNumberRange(errors, lineNumber, '#', 'latentCoords.x', coordTokens[0], -1, 1);
+          const ly = validateWireNumberRange(errors, lineNumber, '#', 'latentCoords.y', coordTokens[1], -1, 1);
+          if (lx !== null && ly !== null) {
+            latentCoords = [lx, ly];
+          }
+        }
+      }
+      if (segs[3]?.trim()) description = unescapeWireField(segs[3].trim()).slice(0, 180);
+    } else if (line.startsWith('T:')) {
+      seenSections.add('T:');
+      const vals = line.slice(2).split(',');
+      if (vals.length < 10) {
+        errors.push({
+          line: lineNumber,
+          section: 'T',
+          field: 'columns',
+          received: String(vals.length),
+          message: `expected 10 comma-separated terrain values, got ${vals.length}.`,
+        });
+        continue;
+      }
+
+      const seed = validateWireNumberRange(errors, lineNumber, 'T', 'seed', vals[0], 1, 99999);
+      const elevation = validateWireNumberRange(errors, lineNumber, 'T', 'elevation', vals[1], 6, 34);
+      const roughness = validateWireNumberRange(errors, lineNumber, 'T', 'roughness', vals[2], 0.25, 0.85);
+      const frequency = validateWireNumberRange(errors, lineNumber, 'T', 'frequency', vals[3], 0.011, 0.038);
+      const ridgeWeight = validateWireNumberRange(errors, lineNumber, 'T', 'ridgeWeight', vals[4], 0, 1);
+      const terraceSteps = validateWireNumberRange(errors, lineNumber, 'T', 'terraceSteps', vals[5], 0, 12);
+      const basinDepth = validateWireNumberRange(errors, lineNumber, 'T', 'basinDepth', vals[6], 0, 1);
+      const waterLevel = validateWireNumberRange(errors, lineNumber, 'T', 'waterLevel', vals[7], -3, 12);
+      const erosionPasses = validateWireNumberRange(errors, lineNumber, 'T', 'erosionPasses', vals[8], 0, 12);
+      const pathCarveStrength = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'T',
+        'pathCarveStrength',
+        vals[9],
+        0,
+        1
+      );
+
+      if (
+        seed !== null &&
+        elevation !== null &&
+        roughness !== null &&
+        frequency !== null &&
+        ridgeWeight !== null &&
+        terraceSteps !== null &&
+        basinDepth !== null &&
+        waterLevel !== null &&
+        erosionPasses !== null &&
+        pathCarveStrength !== null
+      ) {
+        terrain = {
+          seed: Math.round(seed),
+          elevation,
+          roughness,
+          frequency,
+          ridgeWeight,
+          terraceSteps: Math.round(terraceSteps),
+          basinDepth,
+          waterLevel,
+          erosionPasses: Math.round(erosionPasses),
+          pathCarveStrength,
+        };
+      }
+    } else if (line.startsWith('A:')) {
+      seenSections.add('A:');
+      const vals = line.slice(2).split(',').map((s) => s.trim());
+      if (vals.length < 10) {
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'columns',
+          received: String(vals.length),
+          message: `expected 10 comma-separated atmosphere values, got ${vals.length}.`,
+        });
+        continue;
+      }
+
+      const timeOfDay = validateWireNumberRange(errors, lineNumber, 'A', 'timeOfDay', vals[0], 0, 24);
+      const sunAzimuth = validateWireNumberRange(errors, lineNumber, 'A', 'sunAzimuth', vals[1], 0, 360);
+      const fogDensity = validateWireNumberRange(errors, lineNumber, 'A', 'fogDensity', vals[2], 0.002, 0.02);
+      const skyZenith = validateWireHexColor(errors, lineNumber, 'A', 'skyZenith', vals[3]);
+      const skyHorizon = validateWireHexColor(errors, lineNumber, 'A', 'skyHorizon', vals[4]);
+      const fogColor = validateWireHexColor(errors, lineNumber, 'A', 'fogColor', vals[5]);
+      const sunColor = validateWireHexColor(errors, lineNumber, 'A', 'sunColor', vals[6]);
+      const waterColor = validateWireHexColor(errors, lineNumber, 'A', 'waterColor', vals[7]);
+      const waterCode = validateWireEnum(
+        errors,
+        lineNumber,
+        'A',
+        'waterStyle',
+        vals[8],
+        VALID_SWG_WATER_CODES
+      );
+      const moteColor = validateWireHexColor(errors, lineNumber, 'A', 'moteColor', vals[9]);
+
+      if (
+        timeOfDay !== null &&
+        sunAzimuth !== null &&
+        fogDensity !== null &&
+        skyZenith !== null &&
+        skyHorizon !== null &&
+        fogColor !== null &&
+        sunColor !== null &&
+        waterColor !== null &&
+        waterCode !== null &&
+        moteColor !== null
+      ) {
+        atmosphere = {
+          timeOfDay,
+          sunAzimuth,
+          fogDensity,
+          skyZenith,
+          skyHorizon,
+          fogColor,
+          sunColor,
+          waterColor,
+          waterStyle: CODE_TO_WATER[waterCode],
+          moteColor,
+        };
+      }
+    } else if (line.startsWith('B:')) {
+      seenSections.add('B:');
+      const vals = line.slice(2).split(',').map((s) => s.trim());
+      if (vals.length < 11) {
+        errors.push({
+          line: lineNumber,
+          section: 'B',
+          field: 'columns',
+          received: String(vals.length),
+          message: `expected 11 comma-separated biome values, got ${vals.length}.`,
+        });
+        continue;
+      }
+
+      const lowland = validateWireHexColor(errors, lineNumber, 'B', 'lowland', vals[0]);
+      const midland = validateWireHexColor(errors, lineNumber, 'B', 'midland', vals[1]);
+      const highland = validateWireHexColor(errors, lineNumber, 'B', 'highland', vals[2]);
+      const peak = validateWireHexColor(errors, lineNumber, 'B', 'peak', vals[3]);
+      const floraPrimary = validateWireHexColor(errors, lineNumber, 'B', 'floraPrimary', vals[4]);
+      const floraAccent = validateWireHexColor(errors, lineNumber, 'B', 'floraAccent', vals[5]);
+      const floraCode = validateWireEnum(
+        errors,
+        lineNumber,
+        'B',
+        'floraStyle',
+        vals[6],
+        VALID_SWG_FLORA_CODES
+      );
+      const floraDensity = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'B',
+        'floraDensity',
+        vals[7],
+        0.08,
+        1
+      );
+      const rockColor = validateWireHexColor(errors, lineNumber, 'B', 'rockColor', vals[8]);
+      const landmarkPrimary = validateWireHexColor(errors, lineNumber, 'B', 'landmarkPrimary', vals[9]);
+      const landmarkAccent = validateWireHexColor(errors, lineNumber, 'B', 'landmarkAccent', vals[10]);
+
+      if (
+        lowland !== null &&
+        midland !== null &&
+        highland !== null &&
+        peak !== null &&
+        floraPrimary !== null &&
+        floraAccent !== null &&
+        floraCode !== null &&
+        floraDensity !== null &&
+        rockColor !== null &&
+        landmarkPrimary !== null &&
+        landmarkAccent !== null
+      ) {
+        biome = {
+          lowland,
+          midland,
+          highland,
+          peak,
+          floraPrimary,
+          floraAccent,
+          floraStyle: CODE_TO_FLORA[floraCode],
+          floraDensity,
+          rockColor,
+          landmarkPrimary,
+          landmarkAccent,
+        };
+      }
+    } else if (line.startsWith('L:')) {
+      seenSections.add('L:');
+      const segs = line.slice(2).split('|');
+      if (segs.length < 4) {
+        errors.push({
+          line: lineNumber,
+          section: 'L',
+          field: 'columns',
+          received: String(segs.length),
+          message: `expected 4 pipe-delimited landmark columns, got ${segs.length}.`,
+        });
+        continue;
+      }
+
+      const id = unescapeWireField(segs[0].trim());
+      if (!id) {
+        errors.push({
+          line: lineNumber,
+          section: 'L',
+          field: 'id',
+          received: segs[0].trim(),
+          message: 'landmark id must not be empty.',
+        });
+      }
+
+      const lmName = unescapeWireField(segs[1].trim()).slice(0, 36);
+      if (!lmName) {
+        errors.push({
+          line: lineNumber,
+          section: 'L',
+          field: 'name',
+          received: segs[1].trim(),
+          message: 'landmark name must not be empty.',
+        });
+      }
+
+      const kindCode = validateWireEnum(
+        errors,
+        lineNumber,
+        'L',
+        'kind',
+        segs[2],
+        VALID_SWG_LANDMARK_CODES
+      );
+
+      const coords = segs[3].split(',');
+      if (coords.length < 4) {
+        errors.push({
+          line: lineNumber,
+          section: 'L',
+          field: 'coords',
+          received: segs[3].trim(),
+          message: `expected 4 comma-separated landmark coordinates (x,z,scale,rotationY), got ${coords.length}.`,
+        });
+        continue;
+      }
+
+      const x = validateWireNumberRange(errors, lineNumber, 'L', 'x', coords[0], -48, 48);
+      const z = validateWireNumberRange(errors, lineNumber, 'L', 'z', coords[1], -48, 48);
+      const scale = validateWireNumberRange(errors, lineNumber, 'L', 'scale', coords[2], 0.65, 2.3);
+      const rotationY = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'L',
+        'rotationY',
+        coords[3],
+        -Math.PI * 2,
+        Math.PI * 2
+      );
+
+      if (
+        id &&
+        lmName &&
+        kindCode !== null &&
+        x !== null &&
+        z !== null &&
+        scale !== null &&
+        rotationY !== null
+      ) {
+        landmarks.push({
+          id,
+          name: lmName,
+          kind: CODE_TO_LANDMARK[kindCode],
+          x,
+          z,
+          scale,
+          rotationY,
+        });
+      }
+    } else if (line.startsWith('E:')) {
+      const segs = line.slice(2).split('|');
+      if (segs.length < 4) {
+        errors.push({
+          line: lineNumber,
+          section: 'E',
+          field: 'columns',
+          received: String(segs.length),
+          message: `expected 4 pipe-delimited actor columns, got ${segs.length}.`,
+        });
+        continue;
+      }
+
+      const id = unescapeWireField(segs[0].trim());
+      if (!id) {
+        errors.push({
+          line: lineNumber,
+          section: 'E',
+          field: 'id',
+          received: segs[0].trim(),
+          message: 'actor id must not be empty.',
+        });
+      }
+
+      const rawArchetype = unescapeWireField(segs[1].trim());
+      const resolvedArchetype = ACTOR_ARCHETYPE_ALIASES[rawArchetype] ?? rawArchetype;
+      let validArchetype: string | null = null;
+      if (rawArchetype && CANONICAL_ACTOR_ARCHETYPES.has(resolvedArchetype)) {
+        validArchetype = resolvedArchetype;
+      } else {
+        errors.push({
+          line: lineNumber,
+          section: 'E',
+          field: 'archetypeId',
+          received: rawArchetype,
+          allowedValues: VALID_SWG_ACTOR_TOKENS,
+          message: `unknown actor archetype '${rawArchetype}'. Allowed: ${VALID_SWG_ACTOR_TOKENS.join(', ')}.`,
+        });
+      }
+
+      const motionMode = validateWireEnum(
+        errors,
+        lineNumber,
+        'E',
+        'motionMode',
+        segs[2],
+        VALID_SWG_MOTION_MODES
+      );
+
+      const params = segs[3].split(',');
+      if (params.length < 4) {
+        errors.push({
+          line: lineNumber,
+          section: 'E',
+          field: 'params',
+          received: segs[3].trim(),
+          message: `expected 4 comma-separated actor parameters (count,patrolRadius,altitudeOffset,scale), got ${params.length}.`,
+        });
+        continue;
+      }
+
+      const count = validateWireNumberRange(errors, lineNumber, 'E', 'count', params[0], 1, 4);
+      const patrolRadius = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'E',
+        'patrolRadius',
+        params[1],
+        8,
+        44
+      );
+      const altitudeOffset = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'E',
+        'altitudeOffset',
+        params[2],
+        0,
+        22
+      );
+      const scale = validateWireNumberRange(errors, lineNumber, 'E', 'scale', params[3], 0.65, 2.0);
+
+      if (
+        id &&
+        validArchetype !== null &&
+        motionMode !== null &&
+        count !== null &&
+        patrolRadius !== null &&
+        altitudeOffset !== null &&
+        scale !== null
+      ) {
+        actors.push({
+          id,
+          archetypeId: validArchetype,
+          motionMode,
+          count: Math.round(count),
+          patrolRadius,
+          altitudeOffset,
+          scale,
+        });
+      }
+    } else {
+      errors.push({
+        line: lineNumber,
+        section: 'line',
+        field: 'prefix',
+        received: line.slice(0, 16),
+        message: `unrecognized SWG-Wire prefix '${line.slice(0, 16)}'. Expected '#', 'T:', 'A:', 'B:', 'L:', or 'E:'.`,
+      });
+    }
+  }
+
+  for (const required of ['T:', 'A:', 'B:', 'L:'] as const) {
+    if (!seenSections.has(required)) {
+      errors.push({
+        line: 0,
+        section: 'document',
+        field: 'section',
+        message: `missing required '${required}' section.`,
+      });
+    }
+  }
+
+  if (errors.length > 0 || !terrain || !atmosphere || !biome || landmarks.length === 0) {
+    if (errors.length === 0) {
+      errors.push({
+        line: 0,
+        section: 'document',
+        field: 'wire',
+        message: 'SWG-Wire document is incomplete.',
+      });
+    }
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    genome: {
+      id: `world_${Date.now()}`,
+      name,
+      genre,
+      description,
+      latentCoords,
+      terrain,
+      atmosphere,
+      biome,
+      landmarks,
+      actors,
+    },
+    errors: [],
+  };
 }
 
 export interface WorldTokenEconomy {

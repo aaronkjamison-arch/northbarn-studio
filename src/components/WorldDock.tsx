@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import { ToggleButton } from './ui/ToggleButton';
 import { CompactPillButton } from './ui/CompactPillButton';
+import { StatusRegion } from './ui/StatusRegion';
 import {
+  AlertTriangle,
   ArrowRight,
   Camera,
   Check,
@@ -39,7 +41,8 @@ import {
 import {
   computeWorldTokenEconomy,
   encodeSwgWire,
-  parseSwgWire,
+  parseSwgWireStrict,
+  type SwgWireValidationError,
 } from '../world/swgWire';
 import type {
   CompiledWorld,
@@ -185,6 +188,7 @@ export function WorldDock({
     activeTab === 'geology' ? 'geology' : 'manifold'
   );
   const [wireDraft, setWireDraft] = useState('');
+  const [wireCompileErrors, setWireCompileErrors] = useState<SwgWireValidationError[]>([]);
   const [wireCopied, setWireCopied] = useState(false);
   const [busyMarkGlbId, setBusyMarkGlbId] = useState<string | null>(null);
   const markGlbInputRef = useRef<HTMLInputElement | null>(null);
@@ -193,6 +197,7 @@ export function WorldDock({
 
   useEffect(() => {
     setWireDraft(encodeSwgWire(world));
+    setWireCompileErrors([]);
   }, [world]);
 
   useEffect(() => {
@@ -1776,10 +1781,15 @@ export function WorldDock({
                 <div className="flex flex-col gap-2">
                   <textarea
                     aria-label="SWG-Wire symbolic world genome"
+                    aria-invalid={wireCompileErrors.length > 0}
                     value={wireDraft}
                     onChange={(e) => setWireDraft(e.target.value)}
                     rows={4}
-                    className={`w-full rounded-xl border border-border-control p-2.5 text-xs font-mono-tabular resize-none focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                    className={`w-full rounded-xl border p-2.5 text-xs font-mono-tabular resize-none ${
+                      wireCompileErrors.length > 0
+                        ? 'border-rose-500/70 focus-visible:outline-2 focus-visible:outline-rose-500'
+                        : 'border-border-control focus-visible:outline-2 focus-visible:outline-blue-600'
+                    } ${
                       isDarkSky
                         ? 'bg-[#11141b] text-slate-200'
                         : 'bg-slate-50 text-slate-800'
@@ -1805,8 +1815,14 @@ export function WorldDock({
                       <button
                         type="button"
                         onClick={() => {
+                          const parsed = parseSwgWireStrict(wireDraft, world.name);
+                          if (!parsed.ok) {
+                            setWireCompileErrors(parsed.errors);
+                            return;
+                          }
+                          setWireCompileErrors([]);
                           onChangeStageConfig({ ...stageConfig, mode: 'outdoor_world' });
-                          onReplaceWorld(parseSwgWire(wireDraft, world.name));
+                          onReplaceWorld(parsed.genome);
                         }}
                         className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 cursor-pointer whitespace-nowrap"
                       >
@@ -1816,6 +1832,59 @@ export function WorldDock({
                   </div>
                 </div>
               )}
+
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {wireCompileErrors.length > 0 && (
+                  <div
+                    data-testid="swg-wire-validation-errors"
+                    className={`rounded-lg border p-3 flex flex-col gap-2 ${
+                      isDarkSky
+                        ? 'bg-rose-950/40 border-rose-500/30'
+                        : 'bg-rose-50 border-rose-300'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-2 text-xs font-semibold ${
+                        isDarkSky ? 'text-rose-300' : 'text-rose-700'
+                      }`}
+                    >
+                      <AlertTriangle
+                        className={`w-4 h-4 shrink-0 ${
+                          isDarkSky ? 'text-rose-400' : 'text-rose-600'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Compile blocked: {wireCompileErrors.length} validation{' '}
+                        {wireCompileErrors.length === 1 ? 'error' : 'errors'}
+                      </span>
+                    </div>
+                    <div
+                      className={`flex flex-col gap-1.5 text-[11px] font-mono-tabular leading-snug ${
+                        isDarkSky ? 'text-rose-200/90' : 'text-rose-900'
+                      }`}
+                    >
+                      {wireCompileErrors.map((err, idx) => (
+                        <div
+                          key={`${err.line}-${err.section}-${err.field}-${idx}`}
+                          className={`rounded border px-2 py-1.5 ${
+                            isDarkSky
+                              ? 'bg-rose-950/50 border-rose-500/20'
+                              : 'bg-white/80 border-rose-200'
+                          }`}
+                        >
+                          {err.line > 0
+                            ? `Line ${err.line} (${err.section}: ${err.field}): ${err.message}`
+                            : `(${err.section}: ${err.field}): ${err.message}`}
+                        </div>
+                      ))}
+                    </div>
+                    <p className={`text-[11px] ${mutedText}`}>
+                      Active world {world.name} was not changed.
+                    </p>
+                  </div>
+                )}
+              </StatusRegion>
           </TabPanel>
 
           {/* TAB 4: GAME PLAYTEST WALKTHROUGH */}

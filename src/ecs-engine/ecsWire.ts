@@ -2,9 +2,15 @@ import {
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
+  parseStrictWireBoolean,
   parseWireBoolean,
+  splitIndexedWireLines,
   splitWireLines,
   unescapeWireField,
+  validateWireEnum,
+  validateWireHexColor,
+  validateWireNumberRange,
+  type WireValidationError,
 } from '../wire/wireCodecCore';
 
 export type EcsSpaceType =
@@ -1420,60 +1426,11 @@ export const VALID_ECS_SPAWN_PATTERNS: readonly EcsSpawnPattern[] = VALID_PATTER
 export const VALID_ECS_TRIGGER_KINDS: readonly EcsTriggerKind[] = VALID_TRIGGER;
 export const VALID_ECS_EFFECT_KINDS: readonly EcsEffectKind[] = VALID_EFFECT;
 
-export interface EcsWireValidationError {
-  line: number;
-  section: string;
-  field: string;
-  message: string;
-  received?: string;
-  allowedValues?: readonly string[];
-}
+export type EcsWireValidationError = WireValidationError;
 
 export type EcsWireStrictParseResult =
   | { ok: true; genome: EcsGameGenome; errors: [] }
   | { ok: false; errors: EcsWireValidationError[] };
-
-interface IndexedEcsWireLine {
-  lineNumber: number;
-  text: string;
-}
-
-function splitIndexedEcsWireLines(raw: string): IndexedEcsWireLine[] {
-  const rawLines = raw.split(/\r?\n/);
-  let start = 0;
-  let end = rawLines.length - 1;
-  while (start <= end && rawLines[start].trim().length === 0) start++;
-  while (end >= start && rawLines[end].trim().length === 0) end--;
-  if (start > end) return [];
-
-  if (/^```[a-zA-Z0-9_-]*[ \t]*$/.test(rawLines[start].trim())) {
-    start++;
-  }
-  if (end >= start && /^[ \t]*```[ \t]*$/.test(rawLines[end].trim())) {
-    end--;
-  }
-
-  const out: IndexedEcsWireLine[] = [];
-  for (let i = start; i <= end; i++) {
-    const trimmed = rawLines[i].trim();
-    if (trimmed.length > 0) {
-      out.push({ lineNumber: i + 1, text: trimmed });
-    }
-  }
-  return out;
-}
-
-function parseStrictEcsBoolean(raw: string | undefined): boolean | null {
-  if (typeof raw !== 'string') return null;
-  const v = raw.trim().toLowerCase();
-  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
-  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
-  return null;
-}
-
-function isStrictEcsHexColor(raw: string | undefined): boolean {
-  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim());
-}
 
 /**
  * Strictly parses ECS-Wire v1 with fail-closed validation and line-level
@@ -1494,7 +1451,7 @@ export function parseEcsWireStrict(
     return { ok: false, errors };
   }
 
-  const lines = splitIndexedEcsWireLines(rawWire);
+  const lines = splitIndexedWireLines(rawWire);
   if (lines.length === 0) {
     errors.push({
       line: 0,
@@ -1511,21 +1468,7 @@ export function parseEcsWireStrict(
     field: string,
     raw: string | undefined,
     allowed: readonly T[]
-  ): T | null => {
-    const trimmed = (raw ?? '').trim();
-    if ((allowed as readonly string[]).includes(trimmed)) {
-      return trimmed as T;
-    }
-    errors.push({
-      line,
-      section,
-      field,
-      received: trimmed,
-      allowedValues: allowed,
-      message: `invalid value '${trimmed}'. Allowed: ${allowed.join(', ')}.`,
-    });
-    return null;
-  };
+  ): T | null => validateWireEnum(errors, line, section, field, raw, allowed);
 
   const pushNumberError = (
     line: number,
@@ -1534,48 +1477,14 @@ export function parseEcsWireStrict(
     raw: string | undefined,
     min: number,
     max: number
-  ): number | null => {
-    const parsed = parseStrictFiniteNumber(raw);
-    if (parsed === null) {
-      errors.push({
-        line,
-        section,
-        field,
-        received: (raw ?? '').trim(),
-        message: `expected finite number in [${min}, ${max}], got '${(raw ?? '').trim()}'.`,
-      });
-      return null;
-    }
-    if (parsed < min || parsed > max) {
-      errors.push({
-        line,
-        section,
-        field,
-        received: String(parsed),
-        message: `value ${parsed} out of range [${min}, ${max}].`,
-      });
-      return null;
-    }
-    return parsed;
-  };
+  ): number | null => validateWireNumberRange(errors, line, section, field, raw, min, max);
 
   const pushHexError = (
     line: number,
     section: string,
     field: string,
     raw: string | undefined
-  ): string | null => {
-    const trimmed = (raw ?? '').trim();
-    if (isStrictEcsHexColor(trimmed)) return trimmed;
-    errors.push({
-      line,
-      section,
-      field,
-      received: trimmed,
-      message: `invalid hex color '${trimmed}'. Expected #RRGGBB.`,
-    });
-    return null;
-  };
+  ): string | null => validateWireHexColor(errors, line, section, field, raw);
 
   let name = fallbackName.trim().slice(0, 44) || 'Synthesized ECS Game';
   let genre = 'Universal 3D ECS Game';
@@ -1766,7 +1675,7 @@ export function parseEcsWireStrict(
           ? pushNumberError(lineNumber, 'A', 'restitution', physParts[4], 0, 1.2)
           : null;
       const useGravity =
-        physParts.length === 6 ? parseStrictEcsBoolean(physParts[5]) : null;
+        physParts.length === 6 ? parseStrictWireBoolean(physParts[5]) : null;
       if (physParts.length === 6 && useGravity === null) {
         errors.push({
           line: lineNumber,
@@ -2001,7 +1910,7 @@ export function parseEcsWireStrict(
       const spawnArchetypeId = unescapeWireField(f[6].trim()) || 'none';
       let enabled = true;
       if (f[7] !== undefined && f[7].trim().length > 0) {
-        const parsedEnabled = parseStrictEcsBoolean(f[7]);
+        const parsedEnabled = parseStrictWireBoolean(f[7]);
         if (parsedEnabled === null) {
           errors.push({
             line: lineNumber,
