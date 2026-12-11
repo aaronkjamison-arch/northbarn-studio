@@ -230,6 +230,10 @@ interface HeadlessExportHarness {
   getBodyState: () => string;
   getHudValues: () => { hp: string; score: string; time: string };
   getResourceStats: () => ResourceStats;
+  getCameraState: () => {
+    position: { x: number; y: number; z: number };
+    lookAt: { x: number; y: number; z: number };
+  };
 }
 
 function createHeadlessExportRuntime(
@@ -369,6 +373,8 @@ function createHeadlessExportRuntime(
     cancelAnimationFrameCalls: 0,
   };
   let activeScene: MockObject3D | null = null;
+  let activeCamera: MockObject3D | null = null;
+  const lastCameraLookAt = new MockVec3();
 
   class MockGeometry {
     constructor() {
@@ -471,6 +477,18 @@ function createHeadlessExportRuntime(
     PerspectiveCamera: class extends MockObject3D {
       aspect = 1;
       fov = 68;
+      constructor() {
+        super();
+        activeCamera = this;
+      }
+      override lookAt(x: unknown, y?: number, z?: number) {
+        if (x && typeof x === 'object' && 'x' in x && 'y' in x && 'z' in x) {
+          const v = x as MockVec3;
+          lastCameraLookAt.set(v.x, v.y, v.z);
+        } else if (typeof x === 'number' && typeof y === 'number' && typeof z === 'number') {
+          lastCameraLookAt.set(x, y, z);
+        }
+      }
       updateProjectionMatrix() {}
     },
     PlaneGeometry: class extends MockGeometry {},
@@ -624,6 +642,18 @@ function createHeadlessExportRuntime(
     getResourceStats: () => ({
       ...stats,
       sceneChildrenCount: activeScene?.children.length ?? 0,
+    }),
+    getCameraState: () => ({
+      position: {
+        x: activeCamera?.position.x ?? 0,
+        y: activeCamera?.position.y ?? 0,
+        z: activeCamera?.position.z ?? 0,
+      },
+      lookAt: {
+        x: lastCameraLookAt.x,
+        y: lastCameraLookAt.y,
+        z: lastCameraLookAt.z,
+      },
     }),
   };
 }
@@ -1808,6 +1838,115 @@ test('Exported standalone runtime matches studio ecsSimCore for survive_timer wi
   const dupState = dupExp.getState();
   assert.ok(dupState.entities.some((e) => e.team === 'player'), 'Exported runtime must spawn player for deduplicated hero-1 vs hero1');
   assert.equal(dupState.entities.filter((e) => e.team === 'enemy').length, 2);
+});
+
+test('Exported runtime step and advanceFrame guard against NaN, Infinity, -Infinity, and negative dt/timeScale without poisoning state or camera vectors', () => {
+  const invalidValues = [NaN, Infinity, -Infinity, 0, -0.05, -1];
+
+  // 1. Title phase: advanceFrame must not poison titleOrbitAngle or camera vectors
+  const titleCartridge = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const titleHarness = createHeadlessExportRuntime(titleCartridge, { autostart: false });
+  titleHarness.runtime.advanceFrame(1 / 60);
+  const titleCamBefore = titleHarness.getCameraState();
+  for (const v of [
+    titleCamBefore.position.x,
+    titleCamBefore.position.y,
+    titleCamBefore.position.z,
+    titleCamBefore.lookAt.x,
+    titleCamBefore.lookAt.y,
+    titleCamBefore.lookAt.z,
+  ]) {
+    assert.ok(Number.isFinite(v), 'Title camera vector must be finite before invalid calls');
+  }
+
+  for (const badDt of invalidValues) {
+    titleHarness.runtime.advanceFrame(badDt);
+    assert.deepEqual(
+      titleHarness.getCameraState(),
+      titleCamBefore,
+      `Title advanceFrame(${String(badDt)}) must preserve camera vectors`
+    );
+  }
+
+  titleHarness.runtime.advanceFrame(1 / 60);
+  const titleCamAfter = titleHarness.getCameraState();
+  for (const v of [
+    titleCamAfter.position.x,
+    titleCamAfter.position.y,
+    titleCamAfter.position.z,
+    titleCamAfter.lookAt.x,
+    titleCamAfter.lookAt.y,
+    titleCamAfter.lookAt.z,
+  ]) {
+    assert.ok(Number.isFinite(v), 'Title camera vector must remain finite after recovery tick');
+  }
+
+  // 2. Playing phase: step and advanceFrame must preserve sim state and camera vectors on invalid inputs
+  const playCartridge = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const playHarness = createHeadlessExportRuntime(playCartridge, { autostart: true });
+  const sim = playHarness.runtime.getState();
+
+  // Warm up one valid frame so camera and simulation have non-trivial finite state
+  playHarness.runtime.advanceFrame(1 / 60, { ...IDLE_ECS_INPUT, moveZ: 1 });
+  sim.trauma = 0.5;
+  sim.hitstop = 0;
+
+  const snapshot = () => ({
+    trauma: sim.trauma,
+    hitstop: sim.hitstop,
+    elapsed: sim.elapsed,
+    timeRemaining: sim.timeRemaining,
+    entities: sim.entities.map((e) => ({ uid: e.uid, x: e.x, y: e.y, z: e.z })),
+    camera: playHarness.getCameraState(),
+  });
+
+  const beforeInvalid = snapshot();
+
+  for (const badDt of invalidValues) {
+    playHarness.runtime.step(badDt, IDLE_ECS_INPUT, 1.0);
+    assert.deepEqual(snapshot(), beforeInvalid, `runtime.step(${String(badDt)}) must be a no-op`);
+  }
+
+  for (const badScale of invalidValues) {
+    playHarness.runtime.step(1 / 60, IDLE_ECS_INPUT, badScale);
+    assert.deepEqual(
+      snapshot(),
+      beforeInvalid,
+      `runtime.step(1/60, input, ${String(badScale)}) must be a no-op`
+    );
+  }
+
+  for (const badDt of invalidValues) {
+    playHarness.runtime.advanceFrame(badDt, IDLE_ECS_INPUT);
+    assert.deepEqual(
+      snapshot(),
+      beforeInvalid,
+      `runtime.advanceFrame(${String(badDt)}) must preserve sim state and camera vectors`
+    );
+  }
+
+  // Subsequent valid ticks advance both simulation and camera cleanly
+  playHarness.runtime.advanceFrame(1 / 60, { ...IDLE_ECS_INPUT, moveZ: 1 });
+  const afterValid = snapshot();
+  assert.ok(Number.isFinite(afterValid.elapsed) && afterValid.elapsed > beforeInvalid.elapsed);
+  assert.ok(
+    Number.isFinite(afterValid.timeRemaining) &&
+      afterValid.timeRemaining < beforeInvalid.timeRemaining
+  );
+  assert.ok(Number.isFinite(afterValid.trauma) && afterValid.trauma < beforeInvalid.trauma);
+  for (const entity of afterValid.entities) {
+    assert.ok(Number.isFinite(entity.x) && Number.isFinite(entity.y) && Number.isFinite(entity.z));
+  }
+  for (const v of [
+    afterValid.camera.position.x,
+    afterValid.camera.position.y,
+    afterValid.camera.position.z,
+    afterValid.camera.lookAt.x,
+    afterValid.camera.lookAt.y,
+    afterValid.camera.lookAt.z,
+  ]) {
+    assert.ok(Number.isFinite(v), 'Playing camera vector must remain finite after valid tick');
+  }
 });
 
 
