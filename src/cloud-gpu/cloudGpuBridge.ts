@@ -1768,12 +1768,22 @@ export interface CompileShotPack48GbOptions {
   vramTotalMiB?: number;
 }
 
+export interface ShotPackTrimRange {
+  startFrame: number;
+  endFrame: number;
+}
+
 export interface ShotPackCompiledSegment {
   segmentIndex: number;
   totalSegments: number;
   startFrame: number;
   endFrame: number;
   frameCount: number;
+  requestedFrameCount: number;
+  renderedFrameCount: number;
+  paddedFrames: number;
+  trimRequired: boolean;
+  trimRange: ShotPackTrimRange;
   overlapWithPreviousFrames: number;
   overlapWithNextFrames: number;
   workflow: CompiledComfyWorkflowBundle;
@@ -1785,6 +1795,11 @@ export interface CompiledShotPack48GbPlan {
   beatNumber: number;
   sceneTitle: string;
   totalFrames: number;
+  requestedFrameCount: number;
+  renderedFrameCount: number;
+  paddedFrames: number;
+  trimRequired: boolean;
+  trimRange: ShotPackTrimRange;
   fps: typeof SHOT_PACK_FPS;
   maxSegmentFrames: typeof MAX_48GB_VACE_SEGMENT_FRAMES;
   overlapFrames: number;
@@ -1800,9 +1815,10 @@ export interface CompiledShotPack48GbPlan {
  * Deterministic 48 GB ComfyUI workflow compiler consuming a canonical
  * `northbarn.shotpack.v3` manifest (or normalizing supported legacy packs
  * fail-closed). Wires `controlVideoName` into `LoadVideo` + `WanVaceToVideo`,
- * splits scenes > 121 frames into deterministic overlapping segments (<= 121
- * frames each), enforces >= 44,000 MiB VRAM floor, never passes `--highvram`,
- * and stays <= 36.4 GB peak VRAM.
+ * pads short single-segment scenes below the pipeline minimum frame floor with
+ * explicit trim metadata, splits scenes > 121 frames into deterministic
+ * overlapping segments (<= 121 frames each), enforces >= 44,000 MiB VRAM floor,
+ * never passes `--highvram`, and stays <= 36.4 GB peak VRAM.
  */
 export function compileShotPackTo48GbWorkflows(
   shotPackInput: NorthBarnShotPackV3 | unknown,
@@ -1904,8 +1920,31 @@ export function compileShotPackTo48GbWorkflows(
     .join(' · ');
 
   const totalSegments = rawRanges.length;
+  const isShortSingleSegment =
+    totalSegments === 1 && totalFrames < minSegmentFrames;
+  const planRequestedFrameCount = totalFrames;
+  const planRenderedFrameCount = isShortSingleSegment
+    ? Math.max(totalFrames, minSegmentFrames)
+    : totalFrames;
+  const planPaddedFrames = planRenderedFrameCount - planRequestedFrameCount;
+  const planTrimRequired = planPaddedFrames > 0;
+  const planTrimRange: ShotPackTrimRange = {
+    startFrame: 0,
+    endFrame: totalFrames - 1,
+  };
+
   const segments: ShotPackCompiledSegment[] = rawRanges.map((range, idx) => {
-    const frameCount = range.endFrame - range.startFrame + 1;
+    const requestedFrameCount = range.endFrame - range.startFrame + 1;
+    const renderFrameCount =
+      totalSegments === 1
+        ? Math.max(requestedFrameCount, minSegmentFrames)
+        : requestedFrameCount;
+    const paddedFrames = renderFrameCount - requestedFrameCount;
+    const trimRequired = paddedFrames > 0;
+    const trimRange: ShotPackTrimRange = {
+      startFrame: 0,
+      endFrame: requestedFrameCount - 1,
+    };
     const prev = idx > 0 ? rawRanges[idx - 1] : null;
     const next = idx + 1 < totalSegments ? rawRanges[idx + 1] : null;
     const overlapWithPreviousFrames = prev
@@ -1929,7 +1968,7 @@ export function compileShotPackTo48GbWorkflows(
       vocalAudioName: opts.vocalAudioName,
       vacePresetId: inferredPreset,
       vaceStrengthOverride: vaceStrength,
-      frameCount,
+      frameCount: renderFrameCount,
       slug: segSlug,
       enableTorchCompile: opts.enableTorchCompile,
     });
@@ -1939,7 +1978,12 @@ export function compileShotPackTo48GbWorkflows(
       totalSegments,
       startFrame: range.startFrame,
       endFrame: range.endFrame,
-      frameCount,
+      frameCount: renderFrameCount,
+      requestedFrameCount,
+      renderedFrameCount: renderFrameCount,
+      paddedFrames,
+      trimRequired,
+      trimRange,
       overlapWithPreviousFrames,
       overlapWithNextFrames,
       workflow,
@@ -1955,6 +1999,11 @@ export function compileShotPackTo48GbWorkflows(
     beatNumber: pack.beatNumber,
     sceneTitle: pack.sceneTitle,
     totalFrames,
+    requestedFrameCount: planRequestedFrameCount,
+    renderedFrameCount: planRenderedFrameCount,
+    paddedFrames: planPaddedFrames,
+    trimRequired: planTrimRequired,
+    trimRange: planTrimRange,
     fps: SHOT_PACK_FPS,
     maxSegmentFrames: MAX_48GB_VACE_SEGMENT_FRAMES,
     overlapFrames,
