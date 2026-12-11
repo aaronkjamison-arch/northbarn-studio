@@ -31,6 +31,7 @@ import {
 import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
 import { StatusRegion } from '../ui/StatusRegion';
 import { ControlVideoPreview } from '../ui/ControlVideoPreview';
+import { VaultImage } from './VaultImage';
 
 export interface TeaRide3DStageCardsProps {
   room: IsolatedStudioRoomState;
@@ -1305,29 +1306,40 @@ export function TeaRide3DStageCards({
               </div>
 
               {/* Step 2 Target: Painted Concept Frame + Inline 15s 3D Preview Trigger */}
-              <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530] bg-[#09090B]">
-                <img
-                  src={scene.paintedPreviewUrl}
-                  alt={`Beat ${scene.beatNumber} ${scene.title} painted concept frame`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent" />
-                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#09090B]/90 border border-[#252530] text-[10px] font-bold text-[#FEF3C7] tabular-nums">
-                  Painted Target · {lockedStyleTitle}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleStageSeek(scene.startSec + 0.2);
-                    setStagePlaying(true);
-                  }}
-                  className="absolute bottom-2.5 right-2.5 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors studio-focus-ring"
-                >
-                  ▶ Preview {scene.startSec.toFixed(0)}s–
-                  {scene.endSec.toFixed(0)}s in 3D Stage
-                </button>
-              </div>
+              {(() => {
+                const hasPaintedPreview = Boolean(
+                  scene.paintedPreviewUrl?.trim()
+                );
+                return (
+                  <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530] bg-[#09090B]">
+                    <VaultImage
+                      src={scene.paintedPreviewUrl}
+                      alt={`Beat ${scene.beatNumber} ${scene.title} painted concept frame`}
+                      className="w-full h-full object-cover"
+                      placeholderClassName="w-full h-full pb-12"
+                    />
+                    {hasPaintedPreview && (
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent pointer-events-none" />
+                    )}
+                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#09090B]/90 border border-[#252530] text-[10px] font-bold text-[#FEF3C7] tabular-nums">
+                      {hasPaintedPreview
+                        ? `Painted Target · ${lockedStyleTitle}`
+                        : `Unrendered Beat · ${lockedStyleTitle}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleStageSeek(scene.startSec + 0.2);
+                        setStagePlaying(true);
+                      }}
+                      className="absolute bottom-2.5 right-2.5 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors studio-focus-ring"
+                    >
+                      ▶ Preview {scene.startSec.toFixed(0)}s–
+                      {scene.endSec.toFixed(0)}s in 3D Stage
+                    </button>
+                  </div>
+                );
+              })()}
 
               {/* Real Three.js 3D Viewport Camera Snaps: Start (t=0.02) | End (t=0.98) | Depth+Normal AOV */}
               <div className="space-y-2">

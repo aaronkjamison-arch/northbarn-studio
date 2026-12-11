@@ -6,6 +6,7 @@ import {
   sanitizeGameArmedMagicTricks,
   type AppConnectedScreen,
   type AppPrototypeTask,
+  type ArtStylePackCard,
   type FilmSceneBlockCard,
   type GameDivisionRuleFence,
   type GameStudioAgeTier,
@@ -551,6 +552,7 @@ interface PersistedRoomExtra {
   armedMagicTrickIds?: string[];
   teaMix?: TeaStemMixLevels;
   filmScenes?: FilmSceneBlockCard[];
+  customStylePacks?: ArtStylePackCard[];
   filmColorLook?: string;
   stitchedMasters?: {
     master16x9?: StitchedMasterReceipt | null;
@@ -566,6 +568,52 @@ interface PersistedRoomExtra {
   appSvgBadgeText?: string;
   appPrototypeTasks?: AppPrototypeTask[];
   appConnectedScreens?: AppConnectedScreen[];
+}
+
+function sanitizeHydratedCustomStylePacks(
+  val: unknown
+): ArtStylePackCard[] {
+  if (!Array.isArray(val)) return [];
+  const packs: ArtStylePackCard[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const candidate = item as Partial<ArtStylePackCard>;
+    if (
+      typeof candidate.id !== 'string' ||
+      candidate.id.trim().length === 0 ||
+      typeof candidate.title !== 'string' ||
+      candidate.title.trim().length === 0
+    ) {
+      continue;
+    }
+    const id = candidate.id.trim();
+    const title = candidate.title.trim();
+    packs.push({
+      id,
+      title,
+      subtitle:
+        typeof candidate.subtitle === 'string' ? candidate.subtitle : '',
+      mediumPrompt:
+        typeof candidate.mediumPrompt === 'string' &&
+        candidate.mediumPrompt.trim().length > 0
+          ? candidate.mediumPrompt
+          : title,
+      previewUrl:
+        typeof candidate.previewUrl === 'string' ? candidate.previewUrl : '',
+      ...(typeof candidate.categoryBadge === 'string'
+        ? { categoryBadge: candidate.categoryBadge }
+        : {}),
+      ...(typeof candidate.sourceBadge === 'string'
+        ? { sourceBadge: candidate.sourceBadge }
+        : {}),
+      ...(typeof candidate.curatedBadge === 'string'
+        ? { curatedBadge: candidate.curatedBadge }
+        : {}),
+      isCustom: true,
+      ...(candidate.isDraft === true ? { isDraft: true } : {}),
+    });
+  }
+  return packs;
 }
 
 function sanitizeHydratedAppPrototypeTasks(
@@ -881,11 +929,16 @@ export async function saveStudioRoomBlueprintToSqlite(
     ? sanitizeGameArmedMagicTricks(room.gameRuleFence, room.armedMagicTrickIds)
     : room.armedMagicTrickIds;
 
+  const customStylePacks = Array.isArray(room.stylePacks)
+    ? room.stylePacks.filter((pack) => Boolean(pack && pack.isCustom))
+    : [];
+
   const roomExtra: PersistedRoomExtra = {
     guideVisible: room.guideVisible,
     armedMagicTrickIds: sanitizedMagicIds,
     teaMix: room.teaMix,
     filmScenes: room.filmScenes,
+    ...(customStylePacks.length > 0 ? { customStylePacks } : {}),
     ...(typeof room.filmColorLook === 'string'
       ? { filmColorLook: room.filmColorLook }
       : {}),
@@ -1425,8 +1478,23 @@ export async function loadAllPersistedStudioStateFromSqlite(
         ? r.gameRuleFence
         : 'standard';
 
+    const baseStylePacks = nextStudios[sId].stylePacks;
+    const seenStylePackIds = new Set(baseStylePacks.map((pack) => pack.id));
+    const hydratedCustomStylePacks = sanitizeHydratedCustomStylePacks(
+      extra.customStylePacks
+    ).filter((pack) => {
+      if (seenStylePackIds.has(pack.id)) return false;
+      seenStylePackIds.add(pack.id);
+      return true;
+    });
+    const hydratedStylePacks =
+      hydratedCustomStylePacks.length > 0
+        ? [...baseStylePacks, ...hydratedCustomStylePacks]
+        : baseStylePacks;
+
     const rawHydratedRoom: IsolatedStudioRoomState = {
       ...nextStudios[sId],
+      stylePacks: hydratedStylePacks,
       projectTitle: r.projectTitle ?? nextStudios[sId].projectTitle,
       kindTag: r.kindTag ?? nextStudios[sId].kindTag,
       activeStage:

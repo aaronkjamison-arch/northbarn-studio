@@ -118,6 +118,49 @@ function isWhereStarlightFallsProject(projectId: string): boolean {
   );
 }
 
+export interface SaveStyleDraftResult {
+  ok: boolean;
+  message: string;
+  draftPack?: ArtStylePackCard;
+  nextStylePacks?: ArtStylePackCard[];
+}
+
+export function buildCustomStyleDraftUpdate(params: {
+  existingStylePacks: ArtStylePackCard[];
+  name: string;
+  prompt: string;
+  nowMs?: number;
+}): SaveStyleDraftResult {
+  const cleanName = params.name.trim();
+  const cleanPrompt = params.prompt.trim();
+  if (!cleanName && !cleanPrompt) {
+    return {
+      ok: false,
+      message:
+        'Describe brushwork, medium, or lighting above first to save a custom style draft.',
+    };
+  }
+  const title = cleanName || 'Custom Studio Look';
+  const draftPack: ArtStylePackCard = {
+    id: `style_draft_${params.nowMs ?? Date.now()}`,
+    title,
+    subtitle: cleanPrompt || 'Custom Director Look-Dev Draft',
+    categoryBadge: 'Draft',
+    sourceBadge: 'Director Draft',
+    curatedBadge: 'Unrendered Style Draft',
+    mediumPrompt: cleanPrompt || title,
+    previewUrl: '',
+    isCustom: true,
+    isDraft: true,
+  };
+  return {
+    ok: true,
+    draftPack,
+    nextStylePacks: [...params.existingStylePacks, draftPack],
+    message: `Saved style draft "${title}" to the style pack grid without changing the locked look.`,
+  };
+}
+
 function isAudioTrackDescriptor(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false;
@@ -1198,6 +1241,10 @@ export function FilmStudioWorkspace({
   const currentBeatFromPlayhead =
     room.filmScenes.find((sc) => sc.beatNumber === activeBeatNumber) ??
     room.filmScenes[0];
+  const isStarlightProject = isWhereStarlightFallsProject(room.activeProjectId);
+  const monitorPreviewUrl =
+    currentBeatFromPlayhead?.paintedPreviewUrl?.trim() ||
+    (isStarlightProject ? activeScene.imageUrl : '');
 
   // Check RunPod state (not_configured / unreachable / connected) with the real reason.
   // No secret keys are exposed to the client.
@@ -1538,6 +1585,9 @@ export function FilmStudioWorkspace({
               projectTitle: room.projectTitle,
               silentActingLocked: room.teaMix.silentActingLocked,
               preserveExistingPrompts: false,
+              useStarlightPresetPreviews: isWhereStarlightFallsProject(
+                room.activeProjectId
+              ),
             })
           : null;
       setPlayheadSec(0);
@@ -1711,6 +1761,9 @@ export function FilmStudioWorkspace({
       silentActingLocked: room.teaMix.silentActingLocked,
       existingScenes: room.filmScenes,
       preserveExistingPrompts: false,
+      useStarlightPresetPreviews: isWhereStarlightFallsProject(
+        room.activeProjectId
+      ),
     });
     onUpdateRoom({
       filmScenes: built,
@@ -2341,17 +2394,21 @@ export function FilmStudioWorkspace({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!customStylePrompt.trim() && !customStyleName.trim()) {
-                        setCustomStyleSampleMsg(
-                          'Describe brushwork, medium, or lighting above first to save a custom style draft.'
-                        );
+                      const result = buildCustomStyleDraftUpdate({
+                        existingStylePacks: room.stylePacks,
+                        name: customStyleName,
+                        prompt: customStylePrompt,
+                      });
+                      if (!result.ok || !result.nextStylePacks) {
+                        setCustomStyleSampleMsg(result.message);
                         return;
                       }
-                      setCustomStyleSampleMsg(
-                        `Saved local style draft for "${
-                          customStyleName.trim() || 'Custom Studio Look'
-                        }" — style notes recorded locally (no sample image rendered).`
-                      );
+                      onUpdateRoom({
+                        stylePacks: result.nextStylePacks,
+                      });
+                      setCustomStyleName('');
+                      setCustomStylePrompt('');
+                      setCustomStyleSampleMsg(result.message);
                     }}
                     className="min-h-[44px] px-4 rounded-xl bg-[var(--color-accent-amber-bg)] border border-[#F59E0B] text-[var(--color-accent-amber-ink)] text-xs font-extrabold hover:bg-[#F59E0B]/30 studio-focus-ring"
                   >
@@ -2727,14 +2784,11 @@ export function FilmStudioWorkspace({
                     data-theme="dark"
                     className="relative aspect-video bg-[#09090B] overflow-hidden"
                   >
-                    <img
-                      src={
-                        currentBeatFromPlayhead?.paintedPreviewUrl ??
-                        activeScene.imageUrl
-                      }
+                    <VaultImage
+                      src={monitorPreviewUrl}
                       alt={currentBeatFromPlayhead?.title ?? activeScene.title}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
+                      placeholderClassName="w-full h-full"
                     />
 
                     {showDraftWipeOverlay && (
@@ -3229,11 +3283,15 @@ export function FilmStudioWorkspace({
                               </div>
                             )}
                             <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/45 to-transparent" />
-                            {selected && (
+                            {selected ? (
                               <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-[#F59E0B] text-[#09090B] text-[9px] font-extrabold">
                                 ✓ LOCKED
                               </span>
-                            )}
+                            ) : pack.isDraft ? (
+                              <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-[#09090B]/90 border border-[#3F3F46] text-[#E5E1E4] text-[9px] font-bold">
+                                DRAFT
+                              </span>
+                            ) : null}
                             <div className="absolute bottom-1.5 inset-x-2.5">
                               <strong className="block text-xs font-bold text-[#F4F4F5] truncate">
                                 {pack.title}
@@ -4255,14 +4313,11 @@ export function FilmStudioWorkspace({
                   liveAnnouncement={annotationLiveMessage || undefined}
                   padClassName="relative aspect-video w-full rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[#09090B] cursor-crosshair select-none touch-none"
                 >
-                  <img
-                    src={
-                      currentBeatFromPlayhead?.paintedPreviewUrl ??
-                      activeScene.imageUrl
-                    }
+                  <VaultImage
+                    src={monitorPreviewUrl}
                     alt="Stage 3 Draw-Over-Frame Blocking Canvas"
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover pointer-events-none"
+                    placeholderClassName="w-full h-full pointer-events-none"
                   />
                   <canvas
                     ref={drawCanvasRef}
