@@ -230,11 +230,15 @@ import {
   type WorldViewportHandle,
 } from './components/WorldViewport';
 import {
-  createDefaultMusicVideoFilmProject,
   evaluateFilmProjectAtTime,
   getTotalFilmDurationSec,
   type FilmDirectorProject,
 } from './world/filmDirectorStudio';
+import {
+  loadFilmDirectorProject,
+  saveFilmDirectorProject,
+  type FilmDirectorLoadResult,
+} from './world/filmDirectorStorage';
 import {
   getCinemaPlayheadSec,
   setCinemaPlayheadSec,
@@ -569,20 +573,22 @@ export default function App() {
     structuredClone(WORLD_ARCHETYPES[0])
   );
   const [worldTab, setWorldTab] = useState<WorldDockTab>('director');
-  const [filmProject, setFilmProject] = useState<FilmDirectorProject>(() => {
-    try {
-      const saved = window.localStorage.getItem('loom3d_film_director_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved) as FilmDirectorProject;
-        if (parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fallback to default music video base
-    }
-    return createDefaultMusicVideoFilmProject();
-  });
+  const [initialFilmStorage] = useState<FilmDirectorLoadResult>(() =>
+    loadFilmDirectorProject()
+  );
+  const [filmProject, setFilmProject] = useState<FilmDirectorProject>(
+    () => initialFilmStorage.project
+  );
+  const [filmPersistenceBlocked, setFilmPersistenceBlocked] = useState<boolean>(
+    () => initialFilmStorage.persistenceBlocked
+  );
+  const [filmStorageError, setFilmStorageError] = useState<string | null>(
+    () => initialFilmStorage.errorMessage
+  );
+  const [filmRawCorruptPayload, setFilmRawCorruptPayload] = useState<string | null>(
+    () => initialFilmStorage.rawCorruptPayload
+  );
+  const lastPersistedFilmProjectRef = useRef<FilmDirectorProject>(filmProject);
   const [filmPlaying, setFilmPlaying] = useState(false);
   const [recordingControlVideo, setRecordingControlVideo] = useState(false);
   const [controlVideoPct, setControlVideoPct] = useState(0);
@@ -775,13 +781,47 @@ export default function App() {
   }, [filmProject]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        'loom3d_film_director_v1',
-        JSON.stringify(filmProject)
-      );
-    } catch {
-      // Ignore storage quota / private mode
+    if (filmPersistenceBlocked) {
+      return;
+    }
+    if (lastPersistedFilmProjectRef.current === filmProject) {
+      return;
+    }
+    lastPersistedFilmProjectRef.current = filmProject;
+    const result = saveFilmDirectorProject(filmProject);
+    if (!result.ok) {
+      setFilmStorageError(result.errorMessage);
+    } else {
+      setFilmStorageError(null);
+    }
+  }, [filmProject, filmPersistenceBlocked]);
+
+  const handleExportCorruptFilmBackup = useCallback(() => {
+    if (filmRawCorruptPayload === null) {
+      return;
+    }
+    const blob = new Blob([filmRawCorruptPayload], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `loom3d-film-director-corrupt-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [filmRawCorruptPayload]);
+
+  const handleConfirmOverwriteFilmStorage = useCallback(() => {
+    const result = saveFilmDirectorProject(filmProject);
+    if (result.ok) {
+      lastPersistedFilmProjectRef.current = filmProject;
+      setFilmPersistenceBlocked(false);
+      setFilmRawCorruptPayload(null);
+      setFilmStorageError(null);
+    } else {
+      setFilmStorageError(result.errorMessage);
     }
   }, [filmProject]);
 
@@ -5777,6 +5817,11 @@ export default function App() {
           }}
           onBakeSceneToRealismOverlay={handleBakeSceneToRealismOverlay}
           onExportDirectedMovie={handleExportDirectedMovie}
+          filmStorageError={filmStorageError}
+          filmPersistenceBlocked={filmPersistenceBlocked}
+          hasCorruptFilmBackup={filmRawCorruptPayload !== null}
+          onExportCorruptFilmBackup={handleExportCorruptFilmBackup}
+          onConfirmOverwriteFilmStorage={handleConfirmOverwriteFilmStorage}
         />
         ) : null}
         </div>
