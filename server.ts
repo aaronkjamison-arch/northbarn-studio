@@ -7,20 +7,21 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { encodeSmgWire, parseSmgWire } from './src/engine/smgWire';
+import { encodeSmgWire, parseSmgWireStrict } from './src/engine/smgWire';
 import { sanitizeGenome } from './src/engine/semanticGenome';
-import { encodeSwgWire, parseSwgWire } from './src/world/swgWire';
+import { encodeSwgWire, parseSwgWireStrict } from './src/world/swgWire';
 import { sanitizeWorldGenome } from './src/world/worldGenome';
 import {
   encodeSpgWire,
-  parseSpgWire,
+  parseSpgWireStrict,
   sanitizeGameGenome,
 } from './src/physics-engine/spgWire';
 import {
   encodeEcsWire,
-  parseEcsWire,
+  parseEcsWireStrict,
   sanitizeEcsGenome,
 } from './src/ecs-engine/ecsWire';
+import type { WireValidationError } from './src/wire/wireCodecCore';
 import { auditEcsWorldPlayability } from './src/ecs-engine/ecsSim';
 import {
   LIVE_TOOL_SPECS,
@@ -194,7 +195,11 @@ function sendAiRouteError(
       ? err.statusCode
       : 500;
   console.error(`[Loom3D ${routeLabel} error]`, err);
-  res.status(status).json({ error: msg });
+  const body: { error: string; errors?: WireValidationError[] } = { error: msg };
+  if (err instanceof LocalAiError && err.errors && err.errors.length > 0) {
+    body.errors = err.errors;
+  }
+  res.status(status).json(body);
 }
 
 function getConfiguredComfyUrl(): string | undefined {
@@ -628,7 +633,15 @@ ${encodeSmgWire(sanitizeGenome(currentGenome))}`
       const fallbackTitle = trimmedPrompt
         ? trimmedPrompt.slice(0, 38)
         : 'Traced Reference Form';
-      const genome = parseSmgWire(validWire, fallbackTitle);
+      const parsed = parseSmgWireStrict(validWire, fallbackTitle);
+      if (!parsed.ok) {
+        throw new LocalAiError(
+          422,
+          'Synthesized SMG-Wire failed strict validation. Stopped without fallback.',
+          parsed.errors
+        );
+      }
+      const genome = parsed.genome;
 
       res.json({
         genome,
@@ -672,7 +685,15 @@ ${encodeSwgWire(sanitizeWorldGenome(currentWorld))}`
       });
 
       const validWire = assertValidSwgWireOutput(aiRes.text);
-      const world = parseSwgWire(validWire, trimmedPrompt.slice(0, 42));
+      const parsed = parseSwgWireStrict(validWire, trimmedPrompt.slice(0, 42));
+      if (!parsed.ok) {
+        throw new LocalAiError(
+          422,
+          'Synthesized SWG-Wire failed strict validation. Stopped without fallback.',
+          parsed.errors
+        );
+      }
+      const world = parsed.genome;
 
       res.json({
         world,
@@ -716,7 +737,15 @@ ${encodeSpgWire(sanitizeGameGenome(currentGame))}`
       });
 
       const validWire = assertValidSpgWireOutput(aiRes.text);
-      const game = parseSpgWire(validWire, trimmedPrompt.slice(0, 42));
+      const parsed = parseSpgWireStrict(validWire, trimmedPrompt.slice(0, 42));
+      if (!parsed.ok) {
+        throw new LocalAiError(
+          422,
+          'Synthesized SPG-Wire failed strict validation. Stopped without fallback.',
+          parsed.errors
+        );
+      }
+      const game = parsed.genome;
 
       res.json({
         game,
@@ -761,7 +790,15 @@ Choose the best matching spaceType, cameraRig, player controller, >=2 distinct e
       });
 
       const validWire = assertValidEcsWireOutput(aiRes.text);
-      const ecsGenome = parseEcsWire(validWire, trimmedPrompt.slice(0, 42));
+      const parsed = parseEcsWireStrict(validWire, trimmedPrompt.slice(0, 42));
+      if (!parsed.ok) {
+        throw new LocalAiError(
+          422,
+          'Synthesized ECS-Wire failed strict validation. Stopped without fallback.',
+          parsed.errors
+        );
+      }
+      const ecsGenome = parsed.genome;
       const audit = auditEcsWorldPlayability(ecsGenome);
       if (audit.status !== 'PASS') {
         res.status(422).json({

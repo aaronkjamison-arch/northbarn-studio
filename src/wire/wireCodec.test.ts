@@ -1249,3 +1249,91 @@ test('parseSwgWireStrict round-trips all WORLD_ARCHETYPES, resolves actor aliase
   }
 });
 
+test('escapeWireField defensively coerces non-string inputs and sanitizeWorldGenome guards null/non-object/non-string genre for encodeSwgWire', () => {
+  // escapeWireField never throws TypeError on non-string values
+  assert.equal(escapeWireField(null), '');
+  assert.equal(escapeWireField(undefined), '');
+  assert.equal(escapeWireField(123), '123');
+  assert.equal(escapeWireField(0), '0');
+  assert.equal(escapeWireField(false), 'false');
+  assert.equal(escapeWireField({ toString: () => 'a|b,c;d' }), 'a%7Cb%2Cc%3Bd');
+
+  // sanitizeWorldGenome handles { genre: 123 }, null, undefined, and non-object inputs safely
+  const numericGenre = sanitizeWorldGenome(
+    { genre: 123 } as unknown as Parameters<typeof sanitizeWorldGenome>[0]
+  );
+  assert.equal(numericGenre.genre, 'Alpine Fantasy');
+  const numericGenreWire = encodeSwgWire(numericGenre);
+  const parsedNumeric = parseSwgWireStrict(numericGenreWire);
+  assert.equal(parsedNumeric.ok, true);
+
+  const nullWorld = sanitizeWorldGenome(null);
+  assert.equal(nullWorld.genre, 'Alpine Fantasy');
+  const nullWorldWire = encodeSwgWire(nullWorld);
+  const parsedNull = parseSwgWireStrict(nullWorldWire);
+  assert.equal(parsedNull.ok, true);
+
+  const primitiveWorld = sanitizeWorldGenome(
+    'not-an-object' as unknown as Parameters<typeof sanitizeWorldGenome>[0]
+  );
+  assert.equal(primitiveWorld.genre, 'Alpine Fantasy');
+  assert.equal(parseSwgWireStrict(encodeSwgWire(primitiveWorld)).ok, true);
+});
+
+test('all four strict Wire parsers reject duplicate singleton sections and trailing corrupted W:NaN lines', () => {
+  const trailingBadW = 'W:NaN|NaN|NaN|NaN|NaN|NaN';
+
+  // 1. SMG: duplicate # header and trailing W:NaN
+  const smgWire = encodeSmgWire(SEED_ARCHETYPES[0]);
+  const smgDupHeader = parseSmgWireStrict(`${smgWire}\n#Duplicate|Prop|0,0|Extra header`);
+  assert.equal(smgDupHeader.ok, false);
+  if (!smgDupHeader.ok) {
+    assert.ok(smgDupHeader.errors.some((e) => e.section === '#' && e.field === 'section'));
+  }
+  assert.equal(parseSmgWireStrict(`${smgWire}\n${trailingBadW}`).ok, false);
+
+  // 2. SWG: duplicate #, T:, A:, B: and trailing W:NaN
+  const swgLines = encodeSwgWire(WORLD_ARCHETYPES[0]).split('\n');
+  for (const prefix of ['#', 'T:', 'A:', 'B:'] as const) {
+    const dupLine = swgLines.find((l) => l.startsWith(prefix))!;
+    const res = parseSwgWireStrict([...swgLines, dupLine].join('\n'));
+    assert.equal(res.ok, false, `Expected duplicate SWG ${prefix} to fail`);
+    if (!res.ok) {
+      assert.ok(res.errors.some((e) => e.field === 'section' && /duplicate/i.test(e.message)));
+    }
+  }
+  assert.equal(parseSwgWireStrict([...swgLines, trailingBadW].join('\n')).ok, false);
+
+  // 3. SPG: duplicate #, A:, W:, C:, B:, R:, H:, V: and trailing W:NaN
+  const spgLines = encodeSpgWire(GAME_TEMPLATES[0]).split('\n');
+  for (const prefix of ['#', 'A:', 'W:', 'C:', 'B:', 'R:', 'H:', 'V:'] as const) {
+    const dupLine = spgLines.find((l) => l.startsWith(prefix))!;
+    const res = parseSpgWireStrict([...spgLines, dupLine].join('\n'));
+    assert.equal(res.ok, false, `Expected duplicate SPG ${prefix} to fail`);
+    if (!res.ok) {
+      assert.ok(res.errors.some((e) => e.field === 'section' && /duplicate/i.test(e.message)));
+    }
+  }
+  const spgTrailingBadW = parseSpgWireStrict([...spgLines, trailingBadW].join('\n'));
+  assert.equal(spgTrailingBadW.ok, false);
+  if (!spgTrailingBadW.ok) {
+    assert.ok(spgTrailingBadW.errors.some((e) => e.section === 'W' && e.field === 'section'));
+  }
+
+  // 4. ECS: duplicate #, W: and trailing W:NaN
+  const ecsLines = encodeEcsWire(ECS_GAME_CARTRIDGES[0]).split('\n');
+  for (const prefix of ['#', 'W:'] as const) {
+    const dupLine = ecsLines.find((l) => l.startsWith(prefix))!;
+    const res = parseEcsWireStrict([...ecsLines, dupLine].join('\n'));
+    assert.equal(res.ok, false, `Expected duplicate ECS ${prefix} to fail`);
+    if (!res.ok) {
+      assert.ok(res.errors.some((e) => e.field === 'section' && /duplicate/i.test(e.message)));
+    }
+  }
+  const ecsTrailingBadW = parseEcsWireStrict([...ecsLines, trailingBadW].join('\n'));
+  assert.equal(ecsTrailingBadW.ok, false);
+  if (!ecsTrailingBadW.ok) {
+    assert.ok(ecsTrailingBadW.errors.some((e) => e.section === 'W' && e.field === 'section'));
+  }
+});
+

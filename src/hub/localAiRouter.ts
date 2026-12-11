@@ -1,11 +1,12 @@
 import {
-  parseStrictFiniteNumber,
   splitWireLines,
   stripWireCodeFences,
   type WireValidationError,
 } from '../wire/wireCodecCore';
 import { parseSmgWireStrict } from '../engine/smgWire';
 import { parseSwgWireStrict } from '../world/swgWire';
+import { parseSpgWireStrict } from '../physics-engine/spgWire';
+import { parseEcsWireStrict } from '../ecs-engine/ecsWire';
 
 export { stripWireCodeFences };
 
@@ -21,11 +22,19 @@ const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost']);
  */
 export class LocalAiError extends Error {
   public readonly statusCode: number;
+  public readonly errors?: WireValidationError[];
 
-  constructor(statusCode: number, message: string) {
+  constructor(
+    statusCode: number,
+    message: string,
+    errors?: WireValidationError[]
+  ) {
     super(message);
     this.name = 'LocalAiError';
     this.statusCode = statusCode;
+    if (errors && errors.length > 0) {
+      this.errors = errors;
+    }
   }
 }
 
@@ -583,13 +592,6 @@ export async function runLocalOllamaJson<T>(
   };
 }
 
-function hasFiniteNumericFields(
-  values: string[],
-  indices: number[]
-): boolean {
-  return indices.every((idx) => parseStrictFiniteNumber(values[idx]) !== null);
-}
-
 function formatStrictWireErrors(errors: readonly WireValidationError[]): string {
   return errors
     .slice(0, 3)
@@ -610,7 +612,8 @@ export function assertValidSmgWireOutput(raw: string): string {
   if (!parsed.ok) {
     throw new LocalAiError(
       422,
-      `Synthesized SMG-Wire failed structural validation (${formatStrictWireErrors(parsed.errors)}). Stopped without fallback.`
+      `Synthesized SMG-Wire failed structural validation (${formatStrictWireErrors(parsed.errors)}). Stopped without fallback.`,
+      parsed.errors
     );
   }
   return cleaned;
@@ -628,165 +631,57 @@ export function assertValidSwgWireOutput(raw: string): string {
   const parsed = parseSwgWireStrict(cleaned);
 
   if (!hasHeader || !parsed.ok) {
+    const errors: WireValidationError[] = [];
+    if (!hasHeader) {
+      errors.push({
+        line: 0,
+        section: '#',
+        field: 'header',
+        message: 'missing required # header line.',
+      });
+    }
+    if (!parsed.ok) {
+      errors.push(...parsed.errors);
+    }
     const detail = !hasHeader
       ? 'missing required # header line'
-      : formatStrictWireErrors(parsed.errors);
+      : formatStrictWireErrors(errors);
     throw new LocalAiError(
       422,
-      `Synthesized SWG-Wire failed structural validation (${detail}). Stopped without fallback.`
+      `Synthesized SWG-Wire failed structural validation (${detail}). Stopped without fallback.`,
+      errors
     );
   }
   return cleaned;
 }
 
 /**
- * Validates SPG-Wire syntax before parsing so incomplete game specs fail closed.
+ * Validates SPG-Wire syntax before parsing so incomplete or malformed game specs fail closed.
  */
 export function assertValidSpgWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitWireLines(cleaned);
-
-  const hasArena = lines.some((line) => {
-    if (!line.startsWith('A:')) return false;
-    const cols = line.slice(2).split('|');
-    return (
-      cols.length >= 10 &&
-      cols[0].trim().length > 0 &&
-      cols[1].trim().length > 0 &&
-      hasFiniteNumericFields(cols, [2, 3, 4, 5, 6, 7, 8, 9])
-    );
-  });
-  const hasPhysics = lines.some((line) => {
-    if (!line.startsWith('W:')) return false;
-    const cols = line.slice(2).split('|');
-    return cols.length >= 6 && hasFiniteNumericFields(cols, [0, 1, 2, 3, 4, 5]);
-  });
-  const hasChassis = lines.some((line) => {
-    if (!line.startsWith('C:')) return false;
-    const cols = line.slice(2).split('|');
-    return (
-      cols.length >= 9 &&
-      cols[0].trim().length > 0 &&
-      hasFiniteNumericFields(cols, [1, 2, 3, 4, 5, 6, 7, 8])
-    );
-  });
-  const hasBall = lines.some((line) => {
-    if (!line.startsWith('B:')) return false;
-    const cols = line.slice(2).split('|');
-    return (
-      cols.length >= 5 &&
-      cols[0].trim().length > 0 &&
-      hasFiniteNumericFields(cols, [1, 2, 3, 4])
-    );
-  });
-  const hasRules = lines.some((line) => {
-    if (!line.startsWith('R:')) return false;
-    const cols = line.slice(2).split('|');
-    return (
-      cols.length >= 8 &&
-      cols[0].trim().length > 0 &&
-      cols[2].trim().length > 0 &&
-      cols[7].trim().length > 0 &&
-      hasFiniteNumericFields(cols, [1, 3, 4, 5, 6])
-    );
-  });
-
-  if (!hasArena || !hasPhysics || !hasChassis || !hasBall || !hasRules) {
+  const parsed = parseSpgWireStrict(cleaned);
+  if (!parsed.ok) {
     throw new LocalAiError(
       422,
-      'Synthesized SPG-Wire failed structural validation (requires valid A:, W:, C:, B:, and R: sections). Stopped without fallback.'
+      `Synthesized SPG-Wire failed structural validation (${formatStrictWireErrors(parsed.errors)}). Stopped without fallback.`,
+      parsed.errors
     );
   }
   return cleaned;
 }
 
 /**
- * Validates ECS-Wire syntax before parsing so missing player/spawners/rules fail closed.
+ * Validates ECS-Wire syntax before parsing so malformed or incomplete worlds fail closed.
  */
 export function assertValidEcsWireOutput(raw: string): string {
   const cleaned = stripWireCodeFences(raw);
-  const lines = splitWireLines(cleaned);
-
-  const hasWorld = lines.some((line) => {
-    if (!line.startsWith('W:')) return false;
-    const cols = line.slice(2).split('|');
-    if (cols.length < 8) return false;
-    if (
-      !cols[0].trim() ||
-      !cols[3].trim() ||
-      !cols[4].trim() ||
-      !hasFiniteNumericFields(cols, [1, 5, 6])
-    ) {
-      return false;
-    }
-    const bounds = cols[2].split(',');
-    const colors = cols[7].split(',').map((v) => v.trim());
-    return (
-      bounds.length === 3 &&
-      bounds.every((v) => parseStrictFiniteNumber(v) !== null) &&
-      colors.length >= 3 &&
-      colors.slice(0, 3).every(Boolean)
-    );
-  });
-
-  const archetypeCols = lines
-    .filter((line) => line.startsWith('A:'))
-    .map((line) => line.slice(2).split('|').map((v) => v.trim()))
-    .filter((cols) => {
-      if (cols.length < 11 || !cols.slice(0, 11).every(Boolean)) return false;
-      const phys = cols[5].split(',');
-      const ctrl = cols[6].split(',');
-      const wpn = cols[8].split(',');
-      const colors = cols[10].split(',').map((v) => v.trim());
-      return (
-        phys.length >= 6 &&
-        hasFiniteNumericFields(phys, [0, 1, 2, 3, 4]) &&
-        phys[5].trim().length > 0 &&
-        ctrl.length >= 3 &&
-        ctrl[0].trim().length > 0 &&
-        hasFiniteNumericFields(ctrl, [1, 2]) &&
-        wpn.length >= 3 &&
-        wpn[0].trim().length > 0 &&
-        wpn[1].trim().length > 0 &&
-        parseStrictFiniteNumber(wpn[2]) !== null &&
-        parseStrictFiniteNumber(cols[9]) !== null &&
-        colors.length >= 2 &&
-        colors.slice(0, 2).every(Boolean)
-      );
-    });
-
-  const hasPlayerArchetype = archetypeCols.some((cols) => cols[2] === 'player');
-
-  const hasSpawner = lines.some((line) => {
-    if (!line.startsWith('S:')) return false;
-    const cols = line.slice(2).split('|');
-    return (
-      cols.length >= 7 &&
-      cols[0].trim().length > 0 &&
-      cols[1].trim().length > 0 &&
-      cols[2].trim().length > 0 &&
-      hasFiniteNumericFields(cols, [3, 4, 5, 6])
-    );
-  });
-  const hasRule = lines.some((line) => {
-    if (!line.startsWith('G:')) return false;
-    const cols = line.slice(2).split('|');
-    return (
-      cols.length >= 7 &&
-      cols[0].trim().length > 0 &&
-      cols[1].trim().length > 0 &&
-      cols[2].trim().length > 0 &&
-      cols[3].trim().length > 0 &&
-      cols[4].trim().length > 0 &&
-      parseStrictFiniteNumber(cols[5]) !== null &&
-      cols[6].trim().length > 0
-    );
-  });
-
-  if (!hasWorld || archetypeCols.length === 0 || !hasPlayerArchetype || !hasSpawner || !hasRule) {
+  const parsed = parseEcsWireStrict(cleaned);
+  if (!parsed.ok) {
     throw new LocalAiError(
       422,
-      'Synthesized ECS-Wire failed structural validation (requires W:, >=1 A: with team=player, >=1 S:, and >=1 G: rule). Stopped without fallback.'
+      `Synthesized ECS-Wire failed structural validation (${formatStrictWireErrors(parsed.errors)}). Stopped without fallback.`,
+      parsed.errors
     );
   }
   return cleaned;

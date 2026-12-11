@@ -181,81 +181,113 @@ function safeHex(val: unknown, fallback: string): string {
 }
 
 export function sanitizeWorldGenome(
-  raw: Partial<WorldGenome>,
+  raw: Partial<WorldGenome> | null | undefined,
   fallbackName = 'Synthesized World'
 ): WorldGenome {
-  const t = raw.terrain ?? ({} as Partial<TerrainParams>);
-  const a = raw.atmosphere ?? ({} as Partial<AtmosphereParams>);
-  const b = raw.biome ?? ({} as Partial<BiomePalette>);
+  const safeRaw: Partial<WorldGenome> =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const safeFallbackName =
+    typeof fallbackName === 'string' && fallbackName.trim()
+      ? fallbackName.trim().slice(0, 42)
+      : 'Synthesized World';
+  const t =
+    safeRaw.terrain && typeof safeRaw.terrain === 'object' && !Array.isArray(safeRaw.terrain)
+      ? safeRaw.terrain
+      : ({} as Partial<TerrainParams>);
+  const a =
+    safeRaw.atmosphere &&
+    typeof safeRaw.atmosphere === 'object' &&
+    !Array.isArray(safeRaw.atmosphere)
+      ? safeRaw.atmosphere
+      : ({} as Partial<AtmosphereParams>);
+  const b =
+    safeRaw.biome && typeof safeRaw.biome === 'object' && !Array.isArray(safeRaw.biome)
+      ? safeRaw.biome
+      : ({} as Partial<BiomePalette>);
 
-  const landmarks: WorldLandmark[] = Array.isArray(raw.landmarks) && raw.landmarks.length > 0
-    ? raw.landmarks.slice(0, 7).map((lm, i) => ({
-        id: typeof lm?.id === 'string' && lm.id ? lm.id : `lm_${i}`,
-        name: typeof lm?.name === 'string' && lm.name ? lm.name.slice(0, 36) : `Landmark ${i + 1}`,
-        kind: VALID_LANDMARKS.has(lm?.kind as LandmarkKind)
-          ? (lm.kind as LandmarkKind)
-          : 'monolith_arch',
-        x: clamp(Number(lm?.x ?? 0), -46, 46),
-        z: clamp(Number(lm?.z ?? 0), -46, 46),
-        scale: clamp(Number(lm?.scale ?? 1.2), 0.65, 2.3),
-        rotationY: Number.isFinite(Number(lm?.rotationY)) ? Number(lm.rotationY) : i * 1.1,
-      }))
-    : [
-        {
-          id: 'lm_0',
-          name: 'Horizon Gate',
-          kind: 'monolith_arch',
-          x: 0,
-          z: -14,
-          scale: 1.4,
-          rotationY: 0.2,
-        },
-        {
-          id: 'lm_1',
-          name: 'Ridge Spire',
-          kind: 'citadel_spire',
-          x: 22,
-          z: -24,
-          scale: 1.25,
-          rotationY: -0.6,
-        },
-      ];
+  const landmarks: WorldLandmark[] =
+    Array.isArray(safeRaw.landmarks) && safeRaw.landmarks.length > 0
+      ? safeRaw.landmarks.slice(0, 7).map((lm, i) => ({
+          id: typeof lm?.id === 'string' && lm.id ? lm.id : `lm_${i}`,
+          name:
+            typeof lm?.name === 'string' && lm.name
+              ? lm.name.slice(0, 36)
+              : `Landmark ${i + 1}`,
+          kind: VALID_LANDMARKS.has(lm?.kind as LandmarkKind)
+            ? (lm.kind as LandmarkKind)
+            : 'monolith_arch',
+          x: clamp(Number(lm?.x ?? 0), -46, 46),
+          z: clamp(Number(lm?.z ?? 0), -46, 46),
+          scale: clamp(Number(lm?.scale ?? 1.2), 0.65, 2.3),
+          rotationY: Number.isFinite(Number(lm?.rotationY)) ? Number(lm.rotationY) : i * 1.1,
+        }))
+      : [
+          {
+            id: 'lm_0',
+            name: 'Horizon Gate',
+            kind: 'monolith_arch',
+            x: 0,
+            z: -14,
+            scale: 1.4,
+            rotationY: 0.2,
+          },
+          {
+            id: 'lm_1',
+            name: 'Ridge Spire',
+            kind: 'citadel_spire',
+            x: 22,
+            z: -24,
+            scale: 1.25,
+            rotationY: -0.6,
+          },
+        ];
 
-  const actors: WorldActorSpec[] = Array.isArray(raw.actors) && raw.actors.length > 0
-    ? raw.actors.slice(0, 3).map((ac, i) => ({
-        id: typeof ac?.id === 'string' && ac.id ? ac.id : `act_${i}`,
-        archetypeId: resolveActorArchetypeId(ac?.archetypeId, 'valkyrie_vtol'),
-        motionMode:
-          ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
-            ? ac.motionMode
-            : 'flight',
-        count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
-        patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
-        altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
-        scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
-      }))
-    : [
-        {
-          id: 'act_0',
-          archetypeId: 'valkyrie_vtol',
-          motionMode: 'flight',
-          count: 2,
-          patrolRadius: 26,
-          altitudeOffset: 11,
-          scale: 1.25,
-        },
-      ];
+  const actors: WorldActorSpec[] =
+    Array.isArray(safeRaw.actors) && safeRaw.actors.length > 0
+      ? safeRaw.actors.slice(0, 3).map((ac, i) => ({
+          id: typeof ac?.id === 'string' && ac.id ? ac.id : `act_${i}`,
+          archetypeId: resolveActorArchetypeId(ac?.archetypeId, 'valkyrie_vtol'),
+          motionMode:
+            ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
+              ? ac.motionMode
+              : 'flight',
+          count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
+          patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
+          altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
+          scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
+        }))
+      : [
+          {
+            id: 'act_0',
+            archetypeId: 'valkyrie_vtol',
+            motionMode: 'flight',
+            count: 2,
+            patrolRadius: 26,
+            altitudeOffset: 11,
+            scale: 1.25,
+          },
+        ];
 
-  const lx = Array.isArray(raw.latentCoords) ? clamp(Number(raw.latentCoords[0] ?? 0), -1, 1) : 0;
-  const ly = Array.isArray(raw.latentCoords) ? clamp(Number(raw.latentCoords[1] ?? 0), -1, 1) : 0;
+  const lx = Array.isArray(safeRaw.latentCoords)
+    ? clamp(Number(safeRaw.latentCoords[0] ?? 0), -1, 1)
+    : 0;
+  const ly = Array.isArray(safeRaw.latentCoords)
+    ? clamp(Number(safeRaw.latentCoords[1] ?? 0), -1, 1)
+    : 0;
 
   return {
-    id: typeof raw.id === 'string' && raw.id ? raw.id : `world_${Date.now()}`,
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 42) : fallbackName,
-    genre: (raw.genre as WorldGenre) || 'Alpine Fantasy',
+    id: typeof safeRaw.id === 'string' && safeRaw.id ? safeRaw.id : `world_${Date.now()}`,
+    name:
+      typeof safeRaw.name === 'string' && safeRaw.name.trim()
+        ? safeRaw.name.trim().slice(0, 42)
+        : safeFallbackName,
+    genre:
+      typeof safeRaw.genre === 'string' && safeRaw.genre.trim()
+        ? (safeRaw.genre.trim().slice(0, 42) as WorldGenre)
+        : 'Alpine Fantasy',
     description:
-      typeof raw.description === 'string' && raw.description.trim()
-        ? raw.description.trim().slice(0, 180)
+      typeof safeRaw.description === 'string' && safeRaw.description.trim()
+        ? safeRaw.description.trim().slice(0, 180)
         : 'Procedural 3D world compiled from symbolic latent topology.',
     latentCoords: [lx, ly],
     terrain: {

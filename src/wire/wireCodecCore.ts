@@ -27,17 +27,19 @@ const UNESCAPE_MAP: Record<string, string> = {
  * Losslessly percent-escapes reserved Wire DSL delimiters (%, \r, \n, |, ,, ;, `)
  * in a single pass. Plain text without reserved delimiters is returned unchanged.
  */
-export function escapeWireField(value: string): string {
-  if (!value) return '';
-  return value.replace(/[%\r\n|,;`]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
+export function escapeWireField(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const str = typeof value === 'string' ? value : String(value);
+  if (!str) return '';
+  return str.replace(/[%\r\n|,;`]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
 }
 
 /**
  * Losslessly decodes Wire DSL percent-escapes in a single pass.
  * Unescaped plain LLM output (e.g. "100% pure" or raw backticks) is preserved as-is.
  */
-export function unescapeWireField(value: string): string {
-  if (!value) return '';
+export function unescapeWireField(value: unknown): string {
+  if (typeof value !== 'string' || !value) return '';
   return value.replace(
     /%(25|0D|0A|7C|2C|3B|60)/gi,
     (match, hex: string) => UNESCAPE_MAP[hex.toUpperCase()] ?? match

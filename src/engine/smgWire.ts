@@ -261,9 +261,20 @@ export function parseSmgWireStrict(
   let latentCoords: [number, number] = [0, 0];
   let description = 'Synthesized directly in SMG-Wire latent topology.';
   const parts: SemanticPart[] = [];
+  let seenHeaderLine: number | null = null;
 
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
+      if (seenHeaderLine !== null) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'section',
+          message: `duplicate '#' header section (already defined on line ${seenHeaderLine}).`,
+        });
+        continue;
+      }
+      seenHeaderLine = lineNumber;
       const header = line.slice(1).split('|');
       if (header[0]?.trim()) name = unescapeWireField(header[0].trim()).slice(0, 48);
       if (header[1]?.trim()) category = unescapeWireField(header[1].trim()).slice(0, 28);
