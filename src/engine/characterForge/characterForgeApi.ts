@@ -130,6 +130,30 @@ function normalizeSpecText(text: string): string {
   return text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function readOptionalStringField(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function assertOptionalStringField(
+  label: string,
+  fieldName: 'id' | 'name' | 'prompt',
+  value: unknown
+): string {
+  if (value === undefined) return '';
+  if (typeof value !== 'string') {
+    const received =
+      value === null
+        ? 'null'
+        : Array.isArray(value)
+          ? 'array'
+          : typeof value;
+    throw new Error(
+      `Invalid Character Forge spec ("${label}"): "${fieldName}" must be a string (received ${received}).`
+    );
+  }
+  return value.trim();
+}
+
 /**
  * Validates that a CharacterForgeSpec matches the procedural humanoid/elven
  * silk-gown archetype supported by the built-in SDF mesher.
@@ -158,9 +182,23 @@ export function validateCharacterForgeSpec(
     Object.prototype.hasOwnProperty.call(inputSpec, 'prompt') &&
     inputSpec.prompt !== undefined;
 
-  const rawId = inputSpec.id?.trim() ?? '';
-  const rawName = inputSpec.name?.trim() ?? '';
-  const rawPrompt = inputSpec.prompt?.trim() ?? '';
+  const fallbackLabel =
+    readOptionalStringField(inputSpec.name) ||
+    readOptionalStringField(inputSpec.prompt) ||
+    readOptionalStringField(inputSpec.id) ||
+    '(blank spec)';
+
+  const rawId = assertOptionalStringField(fallbackLabel, 'id', inputSpec.id);
+  const rawName = assertOptionalStringField(
+    fallbackLabel,
+    'name',
+    inputSpec.name
+  );
+  const rawPrompt = assertOptionalStringField(
+    fallbackLabel,
+    'prompt',
+    inputSpec.prompt
+  );
 
   const normalizedId = normalizeSpecText(rawId);
   const normalizedName = normalizeSpecText(rawName);
@@ -188,6 +226,17 @@ export function validateCharacterForgeSpec(
     [keyof typeof NUMERIC_SPEC_BOUNDS, readonly [number, number]]
   >) {
     assertBoundedNumericField(label, field, inputSpec[field], min, max);
+  }
+  if (inputSpec.textureSize !== undefined) {
+    const textureSize = inputSpec.textureSize;
+    if (
+      !Number.isInteger(textureSize) ||
+      (textureSize & (textureSize - 1)) !== 0
+    ) {
+      throw new Error(
+        `Invalid Character Forge spec ("${label}"): "textureSize" must be an integer power of two (received ${textureSize}).`
+      );
+    }
   }
   if (inputSpec.sculpt) {
     for (const [field, [min, max]] of Object.entries(
@@ -225,7 +274,16 @@ export function validateCharacterForgeSpec(
     }
     for (let i = 0; i < inputSpec.referenceImages.length; i++) {
       const refImg = inputSpec.referenceImages[i];
-      if (!refImg || typeof refImg !== 'object' || refImg.camera === undefined) {
+      if (
+        refImg === null ||
+        typeof refImg !== 'object' ||
+        Array.isArray(refImg)
+      ) {
+        throw new Error(
+          `Invalid Character Forge spec ("${label}"): "referenceImages[${i}]" must be an object.`
+        );
+      }
+      if (refImg.camera === undefined) {
         continue;
       }
       if (
