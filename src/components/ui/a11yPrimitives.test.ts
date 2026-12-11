@@ -72,6 +72,8 @@ import {
 } from '../a11y/Accessible2DPad';
 import { WorldDock } from '../WorldDock';
 import { shouldAcceptPlaytestKeyDown } from '../WorldViewport';
+import { resolvePhysicsViewportControlKeyDown } from '../PhysicsEngineViewport';
+import { resolveEcsViewportControlKeyDown } from '../EcsGraphViewport';
 import { WORLD_ARCHETYPES } from '../../world/worldArchetypes';
 import { compileWorldScene } from '../../world/terrainSolver';
 import { DEFAULT_CINEMA_STAGE_CONFIG } from '../../world/cinemaStageStudio';
@@ -87,6 +89,7 @@ import { LatentWorldPad } from '../LatentWorldPad';
 import { TopBar } from '../TopBar';
 import {
   formatShortcutBinding,
+  isCharacterShortcutAllowed,
   isEditableTarget,
   isInteractiveControlTarget,
   KEYBOARD_SHORTCUT_MODE_STORAGE_KEY,
@@ -2981,5 +2984,385 @@ test('MasterVideoPlayer attaches native WebVTT track only when verified and rend
     filmSrc,
     /<video\b/,
     'FilmStudioWorkspace must not contain raw <video> elements'
+  );
+});
+
+test('isCharacterShortcutAllowed enforces single-key, alt-shift, and off rules across modifiers and repeat (WCAG 2.1.4)', () => {
+  // single-key mode: bare, Shift, and repeat allowed; Alt, Ctrl, Meta rejected
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW' }, 'single-key'), true);
+  assert.equal(
+    isCharacterShortcutAllowed({ code: 'KeyW', shiftKey: true, repeat: true }, 'single-key'),
+    true
+  );
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW', altKey: true }, 'single-key'), false);
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW', ctrlKey: true }, 'single-key'), false);
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW', metaKey: true }, 'single-key'), false);
+
+  // alt-shift mode: requires Alt+Shift and rejects Ctrl/Meta
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW' }, 'alt-shift'), false);
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW', altKey: true }, 'alt-shift'), false);
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW', shiftKey: true }, 'alt-shift'), false);
+  assert.equal(
+    isCharacterShortcutAllowed({ code: 'KeyW', altKey: true, shiftKey: true }, 'alt-shift'),
+    true
+  );
+  assert.equal(
+    isCharacterShortcutAllowed(
+      { code: 'KeyW', altKey: true, shiftKey: true, repeat: true },
+      'alt-shift'
+    ),
+    true
+  );
+  assert.equal(
+    isCharacterShortcutAllowed(
+      { code: 'KeyW', altKey: true, shiftKey: true, ctrlKey: true },
+      'alt-shift'
+    ),
+    false
+  );
+  assert.equal(
+    isCharacterShortcutAllowed(
+      { code: 'KeyW', altKey: true, shiftKey: true, metaKey: true },
+      'alt-shift'
+    ),
+    false
+  );
+
+  // off mode: always rejected
+  assert.equal(isCharacterShortcutAllowed({ code: 'KeyW' }, 'off'), false);
+  assert.equal(
+    isCharacterShortcutAllowed({ code: 'KeyW', altKey: true, shiftKey: true }, 'off'),
+    false
+  );
+});
+
+test('PhysicsEngineViewport gates KeyE/Q/F and WASD by shortcutMode, preserves non-character keys, ignores editable/interactive targets, and clears held keys on mode change (WCAG 2.1.4)', () => {
+  // single-key mode: KeyE/Q/F actions and WASD movement accepted
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyE', key: 'e' }, 'single-key'),
+    { ram: true, switchPlayer: false, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyQ', key: 'q' }, 'single-key'),
+    { ram: false, switchPlayer: true, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyF', key: 'f' }, 'single-key'),
+    { ram: false, switchPlayer: false, pass: true, holdCode: null }
+  );
+  // One-shot actions ignore key repeat, Ctrl/Meta, and Alt in single-key mode
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyE', key: 'e', repeat: true }, 'single-key'),
+    { ram: false, switchPlayer: false, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyQ', key: 'q', ctrlKey: true }, 'single-key'),
+    { ram: false, switchPlayer: false, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyF', key: 'f', altKey: true }, 'single-key'),
+    { ram: false, switchPlayer: false, pass: false, holdCode: null }
+  );
+  for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) {
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code }, 'single-key').holdCode,
+      code
+    );
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code, shiftKey: true, repeat: true }, 'single-key')
+        .holdCode,
+      code
+    );
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code, altKey: true }, 'single-key').holdCode,
+      null
+    );
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code, metaKey: true }, 'single-key').holdCode,
+      null
+    );
+  }
+
+  // alt-shift mode: bare character keys blocked, Alt+Shift accepted
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyE', key: 'e' }, 'alt-shift'),
+    { ram: false, switchPlayer: false, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown(
+      { code: 'KeyE', key: 'E', altKey: true, shiftKey: true },
+      'alt-shift'
+    ),
+    { ram: true, switchPlayer: false, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown(
+      { code: 'KeyQ', key: 'Q', altKey: true, shiftKey: true },
+      'alt-shift'
+    ),
+    { ram: false, switchPlayer: true, pass: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolvePhysicsViewportControlKeyDown(
+      { code: 'KeyF', key: 'F', altKey: true, shiftKey: true },
+      'alt-shift'
+    ),
+    { ram: false, switchPlayer: false, pass: true, holdCode: null }
+  );
+  assert.equal(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyW' }, 'alt-shift').holdCode,
+    null
+  );
+  assert.equal(
+    resolvePhysicsViewportControlKeyDown({ code: 'KeyW', altKey: true }, 'alt-shift').holdCode,
+    null
+  );
+  assert.equal(
+    resolvePhysicsViewportControlKeyDown(
+      { code: 'KeyD', altKey: true, shiftKey: true },
+      'alt-shift'
+    ).holdCode,
+    'KeyD'
+  );
+
+  // off mode: all character keys blocked even with Alt+Shift
+  for (const [code, key] of [
+    ['KeyE', 'E'],
+    ['KeyQ', 'Q'],
+    ['KeyF', 'F'],
+    ['KeyW', 'W'],
+    ['KeyA', 'A'],
+    ['KeyS', 'S'],
+    ['KeyD', 'D'],
+  ]) {
+    assert.deepEqual(
+      resolvePhysicsViewportControlKeyDown(
+        { code, key, altKey: true, shiftKey: true },
+        'off'
+      ),
+      { ram: false, switchPlayer: false, pass: false, holdCode: null }
+    );
+  }
+
+  // Non-character keys (Arrow*, Space, Shift) stay active in all modes
+  for (const mode of ['single-key', 'alt-shift', 'off'] as const) {
+    for (const code of [
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'Space',
+      'ShiftLeft',
+      'ShiftRight',
+    ]) {
+      assert.equal(
+        resolvePhysicsViewportControlKeyDown({ code }, mode).holdCode,
+        code
+      );
+    }
+  }
+
+  // Editable and interactive targets are always ignored (event.target and activeElement)
+  const editableDiv = {
+    tagName: 'DIV',
+    isContentEditable: true,
+  } as unknown as EventTarget;
+  const inputTarget = { tagName: 'INPUT' } as unknown as EventTarget;
+  const buttonTarget = { tagName: 'BUTTON' } as unknown as EventTarget;
+  const sliderTarget = {
+    tagName: 'DIV',
+    getAttribute: (name: string) => (name === 'role' ? 'slider' : null),
+  } as unknown as EventTarget;
+
+  for (const target of [editableDiv, inputTarget, buttonTarget, sliderTarget]) {
+    assert.deepEqual(
+      resolvePhysicsViewportControlKeyDown({ code: 'KeyE', key: 'e', target }, 'single-key'),
+      { ram: false, switchPlayer: false, pass: false, holdCode: null }
+    );
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code: 'KeyW', target }, 'single-key').holdCode,
+      null
+    );
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code: 'ArrowUp', target }, 'single-key').holdCode,
+      null
+    );
+    assert.equal(
+      resolvePhysicsViewportControlKeyDown({ code: 'KeyW' }, 'single-key', target).holdCode,
+      null
+    );
+  }
+
+  // Source verification for shared helper wiring and held-key cleanup on shortcutMode change
+  const physicsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/PhysicsEngineViewport.tsx'),
+    'utf8'
+  );
+  assert.match(physicsSrc, /isCharacterShortcutAllowed/);
+  assert.match(physicsSrc, /resolvePhysicsViewportControlKeyDown/);
+  assert.match(
+    physicsSrc,
+    /useEffect\(\(\)\s*=>\s*\{\s*keysRef\.current\.clear\(\);\s*\},\s*\[shortcutMode\]\)/
+  );
+});
+
+test('EcsGraphViewport gates KeyE dash and WASD/KeyF held keys by shortcutMode, preserves non-character keys, ignores editable/interactive targets, and clears held keys on mode change (WCAG 2.1.4)', () => {
+  const emptyHeld = new Set<string>();
+  const holdingE = new Set<string>(['KeyE']);
+  const holdingSpace = new Set<string>(['Space']);
+
+  // single-key mode: KeyE dash fires once when not already held; WASD and KeyF held allowed
+  assert.deepEqual(
+    resolveEcsViewportControlKeyDown({ code: 'KeyE', key: 'e' }, 'single-key', emptyHeld),
+    { jumpJustPressed: false, dashJustPressed: true, holdCode: 'KeyE' }
+  );
+  assert.deepEqual(
+    resolveEcsViewportControlKeyDown({ code: 'KeyE', key: 'e' }, 'single-key', holdingE),
+    { jumpJustPressed: false, dashJustPressed: false, holdCode: 'KeyE' }
+  );
+  assert.deepEqual(
+    resolveEcsViewportControlKeyDown(
+      { code: 'KeyE', key: 'e', repeat: true },
+      'single-key',
+      emptyHeld
+    ),
+    { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+  );
+  for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF']) {
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code }, 'single-key', emptyHeld),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: code }
+    );
+    assert.equal(
+      resolveEcsViewportControlKeyDown({ code, altKey: true }, 'single-key', emptyHeld).holdCode,
+      null
+    );
+    assert.equal(
+      resolveEcsViewportControlKeyDown({ code, ctrlKey: true }, 'single-key', emptyHeld).holdCode,
+      null
+    );
+  }
+
+  // alt-shift mode: bare character keys blocked, Alt+Shift accepted
+  assert.deepEqual(
+    resolveEcsViewportControlKeyDown({ code: 'KeyE', key: 'e' }, 'alt-shift', emptyHeld),
+    { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+  );
+  assert.deepEqual(
+    resolveEcsViewportControlKeyDown(
+      { code: 'KeyE', key: 'E', altKey: true, shiftKey: true },
+      'alt-shift',
+      emptyHeld
+    ),
+    { jumpJustPressed: false, dashJustPressed: true, holdCode: 'KeyE' }
+  );
+  assert.deepEqual(
+    resolveEcsViewportControlKeyDown(
+      { code: 'KeyE', key: 'E', altKey: true, shiftKey: true },
+      'alt-shift',
+      holdingE
+    ),
+    { jumpJustPressed: false, dashJustPressed: false, holdCode: 'KeyE' }
+  );
+  for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF']) {
+    assert.equal(
+      resolveEcsViewportControlKeyDown({ code }, 'alt-shift', emptyHeld).holdCode,
+      null
+    );
+    assert.equal(
+      resolveEcsViewportControlKeyDown(
+        { code, altKey: true, shiftKey: true },
+        'alt-shift',
+        emptyHeld
+      ).holdCode,
+      code
+    );
+  }
+
+  // off mode: all character keys blocked even with Alt+Shift
+  for (const [code, key] of [
+    ['KeyE', 'E'],
+    ['KeyW', 'W'],
+    ['KeyA', 'A'],
+    ['KeyS', 'S'],
+    ['KeyD', 'D'],
+    ['KeyF', 'F'],
+  ]) {
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown(
+        { code, key, altKey: true, shiftKey: true },
+        'off',
+        emptyHeld
+      ),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+    );
+  }
+
+  // Non-character keys (Arrow*, Space, Shift) stay active in all modes
+  for (const mode of ['single-key', 'alt-shift', 'off'] as const) {
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code: 'Space' }, mode, emptyHeld),
+      { jumpJustPressed: true, dashJustPressed: false, holdCode: 'Space' }
+    );
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code: 'Space' }, mode, holdingSpace),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: 'Space' }
+    );
+    for (const code of [
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'ShiftLeft',
+      'ShiftRight',
+    ]) {
+      assert.deepEqual(
+        resolveEcsViewportControlKeyDown({ code }, mode, emptyHeld),
+        { jumpJustPressed: false, dashJustPressed: false, holdCode: code }
+      );
+    }
+  }
+
+  // Editable and interactive targets are always ignored (event.target and activeElement)
+  const editableDiv = {
+    tagName: 'DIV',
+    isContentEditable: true,
+  } as unknown as EventTarget;
+  const inputTarget = { tagName: 'INPUT' } as unknown as EventTarget;
+  const buttonTarget = { tagName: 'BUTTON' } as unknown as EventTarget;
+  const sliderTarget = {
+    tagName: 'DIV',
+    getAttribute: (name: string) => (name === 'role' ? 'slider' : null),
+  } as unknown as EventTarget;
+
+  for (const target of [editableDiv, inputTarget, buttonTarget, sliderTarget]) {
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code: 'KeyE', key: 'e', target }, 'single-key', emptyHeld),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+    );
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code: 'KeyF', target }, 'single-key', emptyHeld),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+    );
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code: 'Space', target }, 'single-key', emptyHeld),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+    );
+    assert.deepEqual(
+      resolveEcsViewportControlKeyDown({ code: 'KeyW' }, 'single-key', emptyHeld, target),
+      { jumpJustPressed: false, dashJustPressed: false, holdCode: null }
+    );
+  }
+
+  // Source verification for shared helper wiring and held-key cleanup on shortcutMode change
+  const ecsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/EcsGraphViewport.tsx'),
+    'utf8'
+  );
+  assert.match(ecsSrc, /isCharacterShortcutAllowed/);
+  assert.match(ecsSrc, /resolveEcsViewportControlKeyDown/);
+  assert.match(
+    ecsSrc,
+    /useEffect\(\(\)\s*=>\s*\{\s*keysHeldRef\.current\.clear\(\);\s*\},\s*\[shortcutMode\]\)/
   );
 });

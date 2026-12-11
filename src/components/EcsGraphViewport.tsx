@@ -31,10 +31,13 @@ import type { EcsCameraRig, EcsGameGenome } from '../ecs-engine/ecsWire';
 import { ModalDialog } from './ui/ModalDialog';
 import {
   formatShortcutBinding,
+  isCharacterShortcutAllowed,
   isEditableTarget,
   isInteractiveControlTarget,
   matchesShortcutKey,
   useKeyboardShortcuts,
+  type KeyboardShortcutMode,
+  type ShortcutKeyEventLike,
 } from '../hooks/useKeyboardShortcuts';
 
 export interface EcsGraphViewportHandle {
@@ -91,6 +94,91 @@ const _lookDesired = new THREE.Vector3();
 const _rayPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.8);
 const _rayHit = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
+
+const ECS_CHARACTER_HELD_CODES = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'KeyF',
+]);
+
+const ECS_NON_CHARACTER_CONTROL_CODES = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Space',
+  'ShiftLeft',
+  'ShiftRight',
+]);
+
+export interface EcsViewportControlKeyEventLike extends ShortcutKeyEventLike {
+  code: string;
+  defaultPrevented?: boolean;
+  target?: EventTarget | null;
+}
+
+export interface EcsViewportControlResolution {
+  jumpJustPressed: boolean;
+  dashJustPressed: boolean;
+  holdCode: string | null;
+}
+
+export function resolveEcsViewportControlKeyDown(
+  event: EcsViewportControlKeyEventLike,
+  mode: KeyboardShortcutMode,
+  keysHeld: ReadonlySet<string>,
+  activeElement?: EventTarget | null
+): EcsViewportControlResolution {
+  const empty: EcsViewportControlResolution = {
+    jumpJustPressed: false,
+    dashJustPressed: false,
+    holdCode: null,
+  };
+  if (event.defaultPrevented) return empty;
+  if (
+    isEditableTarget(event.target ?? null) ||
+    isEditableTarget(activeElement ?? null)
+  ) {
+    return empty;
+  }
+  if (
+    isInteractiveControlTarget(event.target ?? null) ||
+    isInteractiveControlTarget(activeElement ?? null)
+  ) {
+    return empty;
+  }
+
+  if (ECS_NON_CHARACTER_CONTROL_CODES.has(event.code)) {
+    return {
+      jumpJustPressed: event.code === 'Space' && !keysHeld.has('Space'),
+      dashJustPressed: false,
+      holdCode: event.code,
+    };
+  }
+
+  if (matchesShortcutKey(event, 'e', mode)) {
+    return {
+      jumpJustPressed: false,
+      dashJustPressed: !keysHeld.has('KeyE'),
+      holdCode: 'KeyE',
+    };
+  }
+
+  if (
+    ECS_CHARACTER_HELD_CODES.has(event.code) &&
+    isCharacterShortcutAllowed(event, mode)
+  ) {
+    return {
+      jumpJustPressed: false,
+      dashJustPressed: false,
+      holdCode: event.code,
+    };
+  }
+
+  return empty;
+}
 
 function GenreEmblemSvg({
   spaceType,
@@ -213,8 +301,11 @@ export const EcsGraphViewport = forwardRef<
     importedGlb,
   };
 
-  // Input state refs (cleared on blur / visibilitychange / phase transitions)
+  // Input state refs (cleared on blur / visibilitychange / phase transitions / shortcutMode changes)
   const keysHeldRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    keysHeldRef.current.clear();
+  }, [shortcutMode]);
   const jumpJustPressedRef = useRef(false);
   const jumpJustReleasedRef = useRef(false);
   const dashJustPressedRef = useRef(false);
@@ -648,12 +739,6 @@ export const EcsGraphViewport = forwardRef<
         return;
       }
 
-      if (e.code === 'Space' && !keysHeldRef.current.has('Space')) {
-        jumpJustPressedRef.current = true;
-      }
-      if (e.code === 'KeyE' && !keysHeldRef.current.has('KeyE')) {
-        dashJustPressedRef.current = true;
-      }
       if (
         e.code === 'Space' ||
         e.code === 'ArrowUp' ||
@@ -663,8 +748,22 @@ export const EcsGraphViewport = forwardRef<
       ) {
         e.preventDefault();
       }
-      keysHeldRef.current.add(e.code);
-      audioRef.current?.unlock();
+      const control = resolveEcsViewportControlKeyDown(
+        e,
+        mode,
+        keysHeldRef.current,
+        document.activeElement
+      );
+      if (control.jumpJustPressed) {
+        jumpJustPressedRef.current = true;
+      }
+      if (control.dashJustPressed) {
+        dashJustPressedRef.current = true;
+      }
+      if (control.holdCode) {
+        keysHeldRef.current.add(control.holdCode);
+        audioRef.current?.unlock();
+      }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
