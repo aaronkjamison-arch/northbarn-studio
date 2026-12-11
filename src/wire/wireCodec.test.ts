@@ -342,28 +342,76 @@ test('SWG actor archetype aliases resolve both canonical SEED_ARCHETYPES IDs and
   assert.equal(resolveActorArchetypeId('kestrel_mech'), 'kestrel_walker');
   assert.equal(resolveActorArchetypeId('monolith_vessel'), 'monolith_vessel');
   assert.equal(resolveActorArchetypeId('monolith_sentinel'), 'monolith_vessel');
-  assert.equal(resolveActorArchetypeId('unknown_actor'), 'valkyrie_vtol');
+  assert.equal(resolveActorArchetypeId('unknown_actor'), null);
+  assert.equal(resolveActorArchetypeId(''), null);
+  assert.equal(resolveActorArchetypeId('   '), null);
+  assert.equal(resolveActorArchetypeId(undefined), null);
 
-  const sanitized = sanitizeWorldGenome({
-    name: 'Alias Test',
-    actors: [
-      { id: 'a1', archetypeId: 'kestrel_walker', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.2 },
-      { id: 'a2', archetypeId: 'kestrel_mech', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.2 },
-      { id: 'a3', archetypeId: 'monolith_sentinel', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 10, scale: 1.4 },
-    ],
-  });
-  assert.deepEqual(
-    sanitized.actors.map((a) => a.archetypeId),
-    ['kestrel_walker', 'kestrel_walker', 'monolith_vessel']
-  );
+  const warnings: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+  try {
+    const sanitized = sanitizeWorldGenome({
+      name: 'Alias Test',
+      actors: [
+        { id: 'a1', archetypeId: 'kestrel_walker', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.2 },
+        { id: 'a2', archetypeId: 'kestrel_mech', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.2 },
+        { id: 'a3', archetypeId: 'monolith_sentinel', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 10, scale: 1.4 },
+      ],
+    });
+    assert.deepEqual(
+      sanitized.actors.map((a) => a.archetypeId),
+      ['kestrel_walker', 'kestrel_walker', 'monolith_vessel']
+    );
 
-  const sanitizedCanonicalVessel = sanitizeWorldGenome({
-    name: 'Canonical Vessel Test',
-    actors: [
-      { id: 'a4', archetypeId: 'monolith_vessel', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 10, scale: 1.4 },
-    ],
-  });
-  assert.equal(sanitizedCanonicalVessel.actors[0].archetypeId, 'monolith_vessel');
+    const sanitizedCanonicalVessel = sanitizeWorldGenome({
+      name: 'Canonical Vessel Test',
+      actors: [
+        { id: 'a4', archetypeId: 'monolith_vessel', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 10, scale: 1.4 },
+      ],
+    });
+    assert.equal(sanitizedCanonicalVessel.actors[0].archetypeId, 'monolith_vessel');
+
+    // Preserves custom_asset and aliases while dropping invalid actors with a warning
+    const sanitizedMixed = sanitizeWorldGenome({
+      name: 'Mixed Actor Test',
+      actors: [
+        { id: 'hero', archetypeId: 'custom_asset', motionMode: 'walk', count: 1, patrolRadius: 12, altitudeOffset: 0, scale: 1.1 },
+        { id: 'bad', archetypeId: 'unknown_actor', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 8, scale: 1.0 },
+        { id: 'alias', archetypeId: 'kestrel_mech', motionMode: 'walk', count: 1, patrolRadius: 16, altitudeOffset: 0, scale: 1.0 },
+      ],
+    });
+    assert.deepEqual(
+      sanitizedMixed.actors.map((a) => ({ id: a.id, archetypeId: a.archetypeId })),
+      [
+        { id: 'hero', archetypeId: 'custom_asset' },
+        { id: 'alias', archetypeId: 'kestrel_walker' },
+      ]
+    );
+    assert.ok(
+      warnings.some((w) => String(w[0]).includes('unknown_actor')),
+      'sanitizeWorldGenome must log a console.warn when dropping an unknown actor'
+    );
+
+    // Explicit actors array with only unknown IDs returns [] rather than injecting valkyrie_vtol
+    const sanitizedOnlyUnknown = sanitizeWorldGenome({
+      name: 'Only Unknown Actors',
+      actors: [
+        { id: 'bad1', archetypeId: 'nonexistent_rig', motionMode: 'flight', count: 1, patrolRadius: 20, altitudeOffset: 8, scale: 1.0 },
+        { id: 'bad2', archetypeId: '   ', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.0 },
+      ],
+    });
+    assert.deepEqual(sanitizedOnlyUnknown.actors, []);
+
+    // Omitted actors still receives default valkyrie_vtol
+    const sanitizedOmitted = sanitizeWorldGenome({ name: 'Omitted Actors' });
+    assert.equal(sanitizedOmitted.actors.length, 1);
+    assert.equal(sanitizedOmitted.actors[0].archetypeId, 'valkyrie_vtol');
+  } finally {
+    console.warn = origWarn;
+  }
 });
 
 test('Deterministic fuzz test: reserved delimiters in string fields never inject records or shift columns across all 4 engines', () => {

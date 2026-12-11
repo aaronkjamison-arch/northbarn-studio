@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { SEED_ARCHETYPES } from '../engine/archetypes';
+import type { ImportedGlbAsset } from '../engine/importedGlbStore';
 import { WORLD_ARCHETYPES } from './worldArchetypes';
 import {
   computeWorldTokenEconomy,
@@ -13,7 +16,12 @@ import {
   compileWorldScene,
   runHydraulicErosion,
   sampleHeightAt,
+  type CompiledActorInstance,
 } from './terrainSolver';
+import {
+  buildLivingWorldActors,
+  type UnresolvedWorldActor,
+} from './worldProps3D';
 import { evolveWorldVariants, sampleLatentWorld } from './worldLatent';
 import { evaluateCinemaShot, focalLengthToVerticalFov } from './cinemaRig';
 
@@ -156,5 +164,95 @@ test('parseSwgWireStrict round-trips all WORLD_ARCHETYPES into compilable worlds
   assert.equal(missingRes.ok, false);
   if (!missingRes.ok) {
     assert.ok(missingRes.errors.some((e) => e.field === 'section' && e.message.includes('L:')));
+  }
+});
+
+test('buildLivingWorldActors skips missing custom_asset and unknown archetypeId without substituting stock meshes', () => {
+  const makeSpec = (id: string, archetypeId: string): CompiledActorInstance => ({
+    id,
+    archetypeId,
+    motionMode: 'walk',
+    centerX: 0,
+    centerZ: 0,
+    patrolRadius: 16,
+    altitudeOffset: 0,
+    phaseOffset: 0,
+    scale: 1.0,
+    speed: 1.0,
+  });
+
+  const warnings: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+  try {
+    const unresolved: UnresolvedWorldActor[] = [];
+    const handles = buildLivingWorldActors(
+      [
+        makeSpec('missing_custom', 'custom_asset'),
+        makeSpec('unknown_actor', 'ghost_creature'),
+        makeSpec('valid_alias', 'kestrel_mech'),
+        makeSpec('valid_canonical', 'alpine_stag'),
+      ],
+      true,
+      null,
+      null,
+      (info) => unresolved.push(info)
+    );
+
+    assert.deepEqual(
+      handles.map((h) => h.spec.id),
+      ['valid_alias', 'valid_canonical'],
+      'only valid resolved world actors compile into handles'
+    );
+    assert.deepEqual(unresolved, [
+      { actorId: 'missing_custom', archetypeId: 'custom_asset', reason: 'missing_custom_asset' },
+      { actorId: 'unknown_actor', archetypeId: 'ghost_creature', reason: 'unknown_archetype' },
+    ]);
+    assert.equal(warnings.length, 2, 'each unresolved world actor logs a console.warn');
+
+    // custom_asset with customActorGenome compiles cleanly without unresolved callback
+    const unresolvedWithGenome: UnresolvedWorldActor[] = [];
+    const genomeHandles = buildLivingWorldActors(
+      [makeSpec('hero_genome', 'custom_asset')],
+      true,
+      SEED_ARCHETYPES[1],
+      null,
+      (info) => unresolvedWithGenome.push(info)
+    );
+    assert.equal(genomeHandles.length, 1);
+    assert.equal(genomeHandles[0]!.rootGroup.name, 'WorldActor_hero_genome');
+    assert.equal(unresolvedWithGenome.length, 0);
+
+    // custom_asset with importedGlb mounts GLB cleanly without unresolved callback
+    const glbObject = new THREE.Group();
+    glbObject.add(new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), new THREE.MeshStandardMaterial()));
+    const mockGlb: ImportedGlbAsset = {
+      id: 'glb_world_hero',
+      name: 'world_hero',
+      filename: 'world_hero.glb',
+      object: glbObject,
+      animations: [],
+      clipNames: [],
+      boneCount: 0,
+      triangleCount: 12,
+      widthM: 1,
+      heightM: 2,
+      depthM: 1,
+    };
+    const unresolvedWithGlb: UnresolvedWorldActor[] = [];
+    const glbHandles = buildLivingWorldActors(
+      [makeSpec('hero_glb', 'custom_asset')],
+      true,
+      null,
+      mockGlb,
+      (info) => unresolvedWithGlb.push(info)
+    );
+    assert.equal(glbHandles.length, 1);
+    assert.equal(glbHandles[0]!.rootGroup.name, 'WorldActor_GLB_hero_glb');
+    assert.equal(unresolvedWithGlb.length, 0);
+  } finally {
+    console.warn = origWarn;
   }
 });
