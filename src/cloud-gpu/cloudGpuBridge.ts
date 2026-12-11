@@ -23,7 +23,9 @@ import {
 } from '../hub/shotPackV3';
 import {
   DomainValidationError,
+  getCloudGpuFrameCountBounds,
   parseCloudGpuCardId,
+  parseCloudGpuFrameCount,
   parseCloudPipelineId,
   parseVaceMotionPresetId,
 } from '../hub/studioValidators';
@@ -1171,6 +1173,10 @@ export function build48GbComfyWorkflow(
 
   if (pipelineId === 'wan22_s2v_48gb') {
     const vocalFile = (opts.vocalAudioName || 'lead_vocal_16k.wav').trim();
+    const frameLength = parseCloudGpuFrameCount(opts.frameCount, 'frameCount', {
+      defaultValue: 81,
+      pipelineId: 'wan22_s2v_48gb',
+    });
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
       '1': {
         class_type: 'CLIPLoader',
@@ -1221,7 +1227,7 @@ export function build48GbComfyWorkflow(
           audio_encoder_output: ['7', 0],
           width: 1280,
           height: 720,
-          length: Math.min(121, Math.max(49, opts.frameCount ?? 81)),
+          length: frameLength,
         },
       },
       '11': {
@@ -1594,7 +1600,10 @@ export function build48GbComfyWorkflow(
       ? opts.vaceStrengthOverride
       : preset.vaceStrength
   );
-  const frameLength = Math.min(121, Math.max(33, opts.frameCount ?? 81));
+  const frameLength = parseCloudGpuFrameCount(opts.frameCount, 'frameCount', {
+    defaultValue: 81,
+    pipelineId: 'wan22_vace_48gb',
+  });
   const controlVideoName = validatedControlVideoName ?? undefined;
 
   const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
@@ -1823,13 +1832,14 @@ export function compileShotPackTo48GbWorkflows(
 
   const pack = normalized.shotPack;
   const totalFrames = pack.timing.frameCount;
+  const minSegmentFrames = getCloudGpuFrameCountBounds(pack.pipelineId).min;
   const rawOverlap =
     typeof opts.overlapFrames === 'number' && Number.isFinite(opts.overlapFrames)
       ? Math.round(opts.overlapFrames)
       : DEFAULT_SEGMENT_OVERLAP_FRAMES;
   const overlapFrames = Math.max(
     1,
-    Math.min(MAX_48GB_VACE_SEGMENT_FRAMES - MIN_48GB_VACE_SEGMENT_FRAMES, rawOverlap)
+    Math.min(MAX_48GB_VACE_SEGMENT_FRAMES - minSegmentFrames, rawOverlap)
   );
 
   // Build deterministic [startFrame, endFrame] windows covering [0 .. totalFrames - 1]
@@ -1850,10 +1860,10 @@ export function compileShotPackTo48GbWorkflows(
       let end = Math.min(totalFrames - 1, start + MAX_48GB_VACE_SEGMENT_FRAMES - 1);
       if (
         end === totalFrames - 1 &&
-        end - start + 1 < MIN_48GB_VACE_SEGMENT_FRAMES &&
-        totalFrames >= MIN_48GB_VACE_SEGMENT_FRAMES
+        end - start + 1 < minSegmentFrames &&
+        totalFrames >= minSegmentFrames
       ) {
-        start = Math.max(0, totalFrames - MIN_48GB_VACE_SEGMENT_FRAMES);
+        start = Math.max(0, totalFrames - minSegmentFrames);
       }
       rawRanges.push({ startFrame: start, endFrame: end });
       if (end >= totalFrames - 1) break;

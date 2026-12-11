@@ -580,6 +580,23 @@ export const MIN_CLOUD_GPU_FRAME_COUNT = 1;
 export const MAX_CLOUD_GPU_FRAME_COUNT = 241;
 export const DEFAULT_CLOUD_GPU_FRAME_COUNT = 81;
 
+export const CLOUD_GPU_PIPELINE_FRAME_COUNT_BOUNDS: Readonly<
+  Partial<Record<ValidCloudPipelineId, { readonly min: number; readonly max: number }>>
+> = {
+  wan22_s2v_48gb: { min: 49, max: 121 },
+  wan22_vace_48gb: { min: 33, max: 121 },
+};
+
+export function getCloudGpuFrameCountBounds(
+  pipelineId?: ValidCloudPipelineId
+): { readonly min: number; readonly max: number } {
+  if (pipelineId) {
+    const pipelineBounds = CLOUD_GPU_PIPELINE_FRAME_COUNT_BOUNDS[pipelineId];
+    if (pipelineBounds) return pipelineBounds;
+  }
+  return { min: MIN_CLOUD_GPU_FRAME_COUNT, max: MAX_CLOUD_GPU_FRAME_COUNT };
+}
+
 export const MAX_PNG_DATA_URL_BYTES = 6 * 1024 * 1024;
 
 export const MIN_TIMELINE_DURATION_SEC = 1;
@@ -724,26 +741,32 @@ export function parseStageContext(
 }
 
 /**
- * Requires an integer Cloud GPU frameCount in [MIN_CLOUD_GPU_FRAME_COUNT, MAX_CLOUD_GPU_FRAME_COUNT].
+ * Requires an integer Cloud GPU frameCount within the applicable bounds
+ * (per-pipeline bounds when `options.pipelineId` is provided, otherwise
+ * [MIN_CLOUD_GPU_FRAME_COUNT, MAX_CLOUD_GPU_FRAME_COUNT]).
  * Defaults ONLY when `raw === undefined` and `options.defaultValue` is provided.
  */
 export function parseCloudGpuFrameCount(
   raw: unknown,
   field = 'frameCount',
-  options?: { defaultValue?: number }
+  options?: { defaultValue?: number; pipelineId?: ValidCloudPipelineId }
 ): number {
+  const { min, max } = getCloudGpuFrameCountBounds(options?.pipelineId);
   if (raw === undefined && options?.defaultValue !== undefined) {
     return options.defaultValue;
   }
   if (
     typeof raw !== 'number' ||
     !Number.isInteger(raw) ||
-    raw < MIN_CLOUD_GPU_FRAME_COUNT ||
-    raw > MAX_CLOUD_GPU_FRAME_COUNT
+    raw < min ||
+    raw > max
   ) {
+    const pipelineSuffix = options?.pipelineId
+      ? ` for pipeline "${options.pipelineId}"`
+      : '';
     throw new DomainValidationError(
       field,
-      `Invalid ${field} (${formatReceived(raw)}). Must be an integer from ${MIN_CLOUD_GPU_FRAME_COUNT} to ${MAX_CLOUD_GPU_FRAME_COUNT}.`,
+      `Invalid ${field} (${formatReceived(raw)}). Must be an integer from ${min} to ${max}${pipelineSuffix}.`,
       { received: raw }
     );
   }
