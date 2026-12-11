@@ -10,6 +10,8 @@ import {
 } from './cinemaStageStudio';
 import {
   buildStageCastMarks3D,
+  computeStageCastStructuralSignature,
+  syncStageCastMarksPose3D,
   updateStageCastActorsFrame,
   type StageMarkActorHandle,
 } from './indoorStage3D';
@@ -643,9 +645,9 @@ function buildRealm3DSet(
  * Adapts the stage's 4 Cast Marks (`mark_lead`, `mark_costar`, `mark_backline`, `mark_prop`)
  * to the narrative blocking of each of the 12 Film Beat Cards while preserving per-actor `.GLB` assignments.
  */
-function buildBeatAdaptedStageConfig(
+export function buildBeatAdaptedStageConfig(
   baseConfig: CinemaStageConfig,
-  scene: FilmSceneBlockCard
+  scene: Pick<FilmSceneBlockCard, 'beatNumber' | 'sceneKey'>
 ): CinemaStageConfig {
   const isSoloPond = scene.beatNumber === 1 || scene.beatNumber === 12;
   const isStormBattle = scene.sceneKey === 'shoreline';
@@ -710,6 +712,107 @@ function disposeObject3DTree(root: THREE.Object3D): void {
       }
     }
   });
+}
+
+export interface BeatCastManagerDeps {
+  scene3D: Pick<THREE.Scene, 'add' | 'remove'>;
+  isSoftwareGl: boolean;
+  buildCast?: typeof buildStageCastMarks3D;
+  syncCast?: typeof syncStageCastMarksPose3D;
+  disposeTree?: (root: THREE.Object3D) => void;
+}
+
+export interface BeatCastManager {
+  ensureForBeat: (
+    beatScene: Pick<FilmSceneBlockCard, 'beatNumber' | 'sceneKey'>,
+    force?: boolean
+  ) => 'rebuilt' | 'synced';
+  updateInputs: (nextInputs: TeaRide3DStageCastInputs) => void;
+  getHandles: () => StageMarkActorHandle[];
+  getActiveGroup: () => THREE.Group | null;
+  getActiveSignature: () => string;
+  dispose: () => void;
+}
+
+/**
+ * Manages structural cast caching vs in-place pose/visibility/clip sync across beat transitions
+ * and stage config updates.
+ */
+export function createBeatCastManager(
+  initialCast: TeaRide3DStageCastInputs,
+  deps: BeatCastManagerDeps
+): BeatCastManager {
+  const buildCast = deps.buildCast ?? buildStageCastMarks3D;
+  const syncCast = deps.syncCast ?? syncStageCastMarksPose3D;
+  const disposeTree = deps.disposeTree ?? disposeObject3DTree;
+
+  let castInputs: TeaRide3DStageCastInputs = { ...initialCast };
+  let activeCastGroup: THREE.Group | null = null;
+  let activeCastHandles: StageMarkActorHandle[] = [];
+  let activeCastSignature = '';
+
+  const ensureForBeat = (
+    beatScene: Pick<FilmSceneBlockCard, 'beatNumber' | 'sceneKey'>,
+    force = false
+  ): 'rebuilt' | 'synced' => {
+    const baseCfg = requireStageConfigForBeat(castInputs.stageConfig, beatScene);
+    const sig = computeStageCastStructuralSignature({
+      marks: baseCfg.marks,
+      customActorGenome: castInputs.customActorGenome,
+      importedGlb: castInputs.importedGlb,
+      markGlbSlots: castInputs.markGlbSlots,
+      isSoftwareGl: deps.isSoftwareGl,
+      requireCharacterGlb: false,
+    });
+    const adaptedCfg = buildBeatAdaptedStageConfig(baseCfg, beatScene);
+
+    if (!force && sig === activeCastSignature && activeCastGroup) {
+      syncCast(activeCastHandles, adaptedCfg, FLAT_STAGE_GRID, -5);
+      return 'synced';
+    }
+    activeCastSignature = sig;
+
+    if (activeCastGroup) {
+      deps.scene3D.remove(activeCastGroup);
+      disposeTree(activeCastGroup);
+      activeCastGroup = null;
+      activeCastHandles = [];
+    }
+
+    const built = buildCast(
+      adaptedCfg,
+      FLAT_STAGE_GRID,
+      -5,
+      deps.isSoftwareGl,
+      castInputs.customActorGenome,
+      castInputs.importedGlb,
+      castInputs.markGlbSlots,
+      true
+    );
+    activeCastGroup = built.group;
+    activeCastHandles = built.handles;
+    deps.scene3D.add(activeCastGroup);
+    return 'rebuilt';
+  };
+
+  return {
+    ensureForBeat,
+    updateInputs: (nextInputs) => {
+      castInputs = { ...nextInputs };
+    },
+    getHandles: () => activeCastHandles,
+    getActiveGroup: () => activeCastGroup,
+    getActiveSignature: () => activeCastSignature,
+    dispose: () => {
+      if (activeCastGroup) {
+        deps.scene3D.remove(activeCastGroup);
+        disposeTree(activeCastGroup);
+        activeCastGroup = null;
+        activeCastHandles = [];
+      }
+      activeCastSignature = '';
+    },
+  };
 }
 
 export interface TeaRide3DStageController {
@@ -825,10 +928,10 @@ export function createTeaRide3DStageController(
   const scratchPos = new THREE.Vector3();
   const scratchTarget = new THREE.Vector3();
 
-  let castInputs: TeaRide3DStageCastInputs = { ...initialCast };
-  let activeCastGroup: THREE.Group | null = null;
-  let activeCastHandles: StageMarkActorHandle[] = [];
-  let activeBeatSignature = '';
+  const beatCastManager = createBeatCastManager(initialCast, {
+    scene3D,
+    isSoftwareGl,
+  });
 
   let latestScene: FilmSceneBlockCard | null = null;
   let latestPlayheadSec = 0;
@@ -841,36 +944,7 @@ export function createTeaRide3DStageController(
   let renderDirty = false;
 
   const ensureCastForBeat = (beatScene: FilmSceneBlockCard, force = false) => {
-    const baseCfg = requireStageConfigForBeat(castInputs.stageConfig, beatScene);
-    const glbKeys = Object.keys(castInputs.markGlbSlots ?? {})
-      .sort()
-      .map((k) => `${k}:${castInputs.markGlbSlots?.[k]?.filename ?? ''}`)
-      .join('|');
-    const sig = `${beatScene.beatNumber}::${beatScene.sceneKey}::${castInputs.customActorGenome?.id ?? 'seed'}::${castInputs.importedGlb?.filename ?? 'none'}::${glbKeys}::${baseCfg.marks.map((m) => `${m.id}-${m.actorSource}-${m.customGlbClipIndex ?? 0}`).join(',')}`;
-
-    if (!force && sig === activeBeatSignature && activeCastGroup) return;
-    activeBeatSignature = sig;
-
-    if (activeCastGroup) {
-      scene3D.remove(activeCastGroup);
-      disposeObject3DTree(activeCastGroup);
-      activeCastGroup = null;
-      activeCastHandles = [];
-    }
-
-    const adaptedCfg = buildBeatAdaptedStageConfig(baseCfg, beatScene);
-    const built = buildStageCastMarks3D(
-      adaptedCfg,
-      FLAT_STAGE_GRID,
-      -5,
-      isSoftwareGl,
-      castInputs.customActorGenome,
-      castInputs.importedGlb,
-      castInputs.markGlbSlots
-    );
-    activeCastGroup = built.group;
-    activeCastHandles = built.handles;
-    scene3D.add(activeCastGroup);
+    beatCastManager.ensureForBeat(beatScene, force);
   };
 
   const applyScenePoseImmediate = (
@@ -890,7 +964,7 @@ export function createTeaRide3DStageController(
     hemiLight.groundColor.setHex(realm.fillGroundHex);
 
     ensureCastForBeat(beatScene);
-    updateStageCastActorsFrame(activeCastHandles, worldTimeSec, bpm);
+    updateStageCastActorsFrame(beatCastManager.getHandles(), worldTimeSec, bpm);
 
     const camMeta = evaluateBeat3DCameraPose(
       beatScene,
@@ -1166,10 +1240,9 @@ export function createTeaRide3DStageController(
   return {
     isSoftwareGl,
     updateCastInputs: (nextInputs) => {
-      castInputs = { ...nextInputs };
-      activeBeatSignature = '';
+      beatCastManager.updateInputs(nextInputs);
       if (latestScene) {
-        ensureCastForBeat(latestScene, true);
+        ensureCastForBeat(latestScene, false);
         requestRender();
       }
     },
@@ -1185,10 +1258,7 @@ export function createTeaRide3DStageController(
       disposed = true;
       cancelAnimationFrame(frameId);
       window.clearTimeout(timerId);
-      if (activeCastGroup) {
-        scene3D.remove(activeCastGroup);
-        disposeObject3DTree(activeCastGroup);
-      }
+      beatCastManager.dispose();
       (Object.keys(realmSets) as Array<FilmSceneBlockCard['sceneKey']>).forEach(
         (k) => {
           disposeObject3DTree(realmSets[k].group);

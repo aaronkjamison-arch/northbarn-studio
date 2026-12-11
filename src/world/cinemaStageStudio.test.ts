@@ -30,6 +30,21 @@ import {
   SHOT_PACK_BPM_MIN,
   validateWan22ShotPackV2,
 } from '../hub/shotPackGuardrails';
+import { WHERE_STARLIGHT_FALLS_12_BEATS } from '../hub/northBarnStudioStore';
+import { SEED_ARCHETYPES } from '../engine/archetypes';
+import type { ImportedGlbAsset } from '../engine/importedGlbStore';
+import {
+  buildStageCastMarks3D,
+  computeStageCastStructuralSignature,
+  sanitizeStageConfigForGlbSlots,
+  syncStageCastMarksPose3D,
+} from './indoorStage3D';
+import {
+  buildBeatAdaptedStageConfig,
+  createBeatCastManager,
+} from './teaRide3DStageBaker';
+import fs from 'node:fs';
+import path from 'node:path';
 
 test('clampMarkToStageBounds keeps indoor actors clear of architectural walls', () => {
   const room = getIndoorRoomPreset('recording_loft');
@@ -477,6 +492,564 @@ test('cinemaStageStudio fails closed on unknown room, formation, excess marks, a
         aovDepthNormalDataUrl: 'data:image/png;base64,AOV',
       }),
     /Unknown Beat FX preset "laser_strobe"/i
+  );
+});
+
+function createMockGlbAsset(filename: string): ImportedGlbAsset {
+  const root = new THREE.Group();
+  root.name = `MockGlb_${filename}`;
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.6, 1.8, 0.4),
+    new THREE.MeshStandardMaterial({ color: 0x99aabb })
+  );
+  mesh.name = 'ActorBody';
+  root.add(mesh);
+
+  const idleTrack = new THREE.NumberKeyframeTrack(
+    'ActorBody.position[y]',
+    [0, 1.0],
+    [0, 0.05]
+  );
+  const walkTrack = new THREE.NumberKeyframeTrack(
+    'ActorBody.position[y]',
+    [0, 1.5],
+    [0, 0.15]
+  );
+  const surgeTrack = new THREE.NumberKeyframeTrack(
+    'ActorBody.position[y]',
+    [0, 2.0],
+    [0, 0.3]
+  );
+
+  const idleClip = new THREE.AnimationClip('Idle_Breathe', 1.0, [idleTrack]);
+  const walkClip = new THREE.AnimationClip('Walk_Forward', 1.5, [walkTrack]);
+  const surgeClip = new THREE.AnimationClip('Surge_Action', 2.0, [surgeTrack]);
+
+  return {
+    id: `glb_${filename}`,
+    name: filename,
+    filename,
+    object: root,
+    animations: [idleClip, walkClip, surgeClip],
+    clipNames: [idleClip.name, walkClip.name, surgeClip.name],
+    boneCount: 0,
+    triangleCount: 12,
+    widthM: 0.6,
+    heightM: 1.8,
+    depthM: 0.4,
+  };
+}
+
+test('computeStageCastStructuralSignature separates structural asset inputs from transient pose and beat state', () => {
+  const baseMarks = DEFAULT_CINEMA_STAGE_CONFIG.marks.map((m) => ({ ...m }));
+  const baseSig = computeStageCastStructuralSignature({
+    marks: baseMarks,
+    customActorGenome: SEED_ARCHETYPES[0],
+    importedGlb: null,
+    markGlbSlots: {},
+    isSoftwareGl: false,
+    requireCharacterGlb: false,
+  });
+
+  // Transient edits MUST NOT change the structural signature
+  const transientMarks = baseMarks.map((m, idx) => ({
+    ...m,
+    enabled: idx % 2 === 0,
+    x: m.x + 2.5,
+    z: m.z - 1.25,
+    yawDeg: (m.yawDeg + 45) % 180,
+    motionMode: (idx === 0 ? 'surge' : 'walk') as 'idle' | 'walk' | 'surge',
+  }));
+  const transientSig = computeStageCastStructuralSignature({
+    marks: transientMarks,
+    customActorGenome: SEED_ARCHETYPES[0],
+    importedGlb: null,
+    markGlbSlots: {},
+    isSoftwareGl: false,
+    requireCharacterGlb: false,
+  });
+  assert.equal(
+    transientSig,
+    baseSig,
+    'Changing enabled, x, z, yawDeg, or motionMode must not alter structural cast signature'
+  );
+
+  // Structural edits MUST change the structural signature
+  const mockGlb = createMockGlbAsset('hero_lead.glb');
+  const structuralVariants: Array<[string, string]> = [
+    [
+      'mark.id',
+      computeStageCastStructuralSignature({
+        marks: baseMarks.map((m, i) => (i === 0 ? { ...m, id: 'mark_alt' } : m)),
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'mark.actorSource',
+      computeStageCastStructuralSignature({
+        marks: baseMarks.map((m, i) =>
+          i === 0 ? { ...m, actorSource: 'alpine_stag' } : m
+        ),
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'mark.scale',
+      computeStageCastStructuralSignature({
+        marks: baseMarks.map((m, i) => (i === 0 ? { ...m, scale: 1.45 } : m)),
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'mark.badgeColorHex',
+      computeStageCastStructuralSignature({
+        marks: baseMarks.map((m, i) =>
+          i === 0 ? { ...m, badgeColorHex: '#ff00aa' } : m
+        ),
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'mark.customGlbClipIndex',
+      computeStageCastStructuralSignature({
+        marks: baseMarks.map((m, i) =>
+          i === 0 ? { ...m, customGlbClipIndex: 0 } : m
+        ),
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'customActorGenome.id',
+      computeStageCastStructuralSignature({
+        marks: baseMarks,
+        customActorGenome: SEED_ARCHETYPES[1],
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'importedGlb.filename',
+      computeStageCastStructuralSignature({
+        marks: baseMarks,
+        customActorGenome: SEED_ARCHETYPES[0],
+        importedGlb: mockGlb,
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'markGlbSlots',
+      computeStageCastStructuralSignature({
+        marks: baseMarks,
+        customActorGenome: SEED_ARCHETYPES[0],
+        markGlbSlots: { mark_lead: mockGlb },
+        isSoftwareGl: false,
+      }),
+    ],
+    [
+      'isSoftwareGl',
+      computeStageCastStructuralSignature({
+        marks: baseMarks,
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: true,
+      }),
+    ],
+    [
+      'requireCharacterGlb',
+      computeStageCastStructuralSignature({
+        marks: baseMarks,
+        customActorGenome: SEED_ARCHETYPES[0],
+        isSoftwareGl: false,
+        requireCharacterGlb: true,
+      }),
+    ],
+  ];
+
+  for (const [label, sig] of structuralVariants) {
+    assert.notEqual(
+      sig,
+      baseSig,
+      `Structural input "${label}" must change cast structural signature`
+    );
+  }
+});
+
+test('syncStageCastMarksPose3D updates pose, visibility, selection ring opacity, and rigged GLB clips in place', () => {
+  const world = WORLD_ARCHETYPES[0]!;
+  const compiled = compileWorldScene(world);
+  const leadGlb = createMockGlbAsset('aiyla_rig.glb');
+
+  const initialStage = {
+    ...DEFAULT_CINEMA_STAGE_CONFIG,
+    mode: 'indoor_room' as const,
+    selectedMarkId: 'mark_lead',
+    marks: DEFAULT_CINEMA_STAGE_CONFIG.marks.map((m) =>
+      m.id === 'mark_lead'
+        ? {
+            ...m,
+            actorSource: 'custom_glb' as const,
+            enabled: true,
+            x: 0,
+            z: 0,
+            yawDeg: 0,
+            motionMode: 'idle' as const,
+            customGlbClipIndex: undefined,
+          }
+        : m.id === 'mark_costar'
+          ? { ...m, enabled: false, x: 1.5, z: 0.5, yawDeg: -15 }
+          : { ...m }
+    ),
+  };
+
+  const built = buildStageCastMarks3D(
+    initialStage,
+    compiled.grid,
+    world.terrain.waterLevel,
+    true,
+    null,
+    null,
+    { mark_lead: leadGlb },
+    true
+  );
+
+  assert.equal(built.handles.length, 4, 'includeAllMarks builds all 4 cast marks');
+  const leadHandle = built.handles.find((h) => h.mark.id === 'mark_lead')!;
+  const costarHandle = built.handles.find((h) => h.mark.id === 'mark_costar')!;
+  assert.ok(leadHandle.ringMat, 'handle retains ringMat reference');
+  assert.equal(leadHandle.ringMat.opacity, 0.92);
+  assert.equal(costarHandle.ringMat?.opacity, 0.58);
+  assert.equal(costarHandle.rootGroup.visible, false);
+  assert.equal(leadHandle.activeClip?.name, 'Idle_Breathe');
+  assert.equal(leadHandle.clipDuration, 1.0);
+
+  const origLeadGroup = leadHandle.rootGroup;
+  const origLeadRingMat = leadHandle.ringMat;
+
+  // Update pose, selection, visibility, mode -> outdoor, and GLB motionMode -> walk
+  const updatedStage = {
+    ...initialStage,
+    mode: 'outdoor_world' as const,
+    selectedMarkId: 'mark_costar',
+    marks: initialStage.marks.map((m) =>
+      m.id === 'mark_lead'
+        ? { ...m, x: 2.25, z: -1.75, yawDeg: 45, motionMode: 'walk' as const }
+        : m.id === 'mark_costar'
+          ? { ...m, enabled: true, x: -1.5, z: 1.25, yawDeg: -30 }
+          : m
+    ),
+  };
+
+  syncStageCastMarksPose3D(
+    built.handles,
+    updatedStage,
+    compiled.grid,
+    world.terrain.waterLevel
+  );
+
+  assert.equal(leadHandle.rootGroup, origLeadGroup, 'sync mutates existing rootGroup in place');
+  assert.equal(leadHandle.ringMat, origLeadRingMat, 'sync mutates existing ringMat in place');
+  assert.equal(leadHandle.rootGroup.position.x, 2.25);
+  assert.equal(leadHandle.rootGroup.position.z, -1.75);
+  assert.ok(Math.abs(leadHandle.rootGroup.rotation.y - (45 * Math.PI) / 180) < 1e-6);
+  assert.equal(leadHandle.ringMat.opacity, 0.58);
+  assert.equal(costarHandle.rootGroup.visible, true);
+  assert.equal(costarHandle.ringMat?.opacity, 0.92);
+  assert.equal(leadHandle.activeClip?.name, 'Walk_Forward');
+  assert.equal(leadHandle.clipDuration, 1.5);
+  assert.equal(
+    leadHandle.mixer?.clipAction(leadGlb.animations[0]!).isRunning(),
+    false,
+    'previous GLB clip action is stopped'
+  );
+  assert.equal(
+    leadHandle.mixer?.clipAction(leadGlb.animations[1]!).isRunning(),
+    true,
+    'new GLB clip action is playing'
+  );
+
+  // Switch again to surge
+  const surgeStage = {
+    ...updatedStage,
+    marks: updatedStage.marks.map((m) =>
+      m.id === 'mark_lead' ? { ...m, motionMode: 'surge' as const } : m
+    ),
+  };
+  syncStageCastMarksPose3D(
+    built.handles,
+    surgeStage,
+    compiled.grid,
+    world.terrain.waterLevel
+  );
+  assert.equal(leadHandle.activeClip?.name, 'Surge_Action');
+  assert.equal(leadHandle.clipDuration, 2.0);
+});
+
+test('createBeatCastManager performs 1 structural build across all 12 WHERE_STARLIGHT_FALLS_12_BEATS transitions and restores, 0 rebuilds on non-structural edits, and clean disposal on structural edits', () => {
+  const scene3D = new THREE.Scene();
+  let buildCount = 0;
+  let syncCount = 0;
+  let disposeCount = 0;
+
+  const manager = createBeatCastManager(
+    {
+      stageConfig: {
+        ...DEFAULT_CINEMA_STAGE_CONFIG,
+        marks: DEFAULT_CINEMA_STAGE_CONFIG.marks.map((m) => ({ ...m })),
+      },
+      customActorGenome: null,
+      importedGlb: null,
+      markGlbSlots: {},
+    },
+    {
+      scene3D,
+      isSoftwareGl: true,
+      buildCast: (...args) => {
+        buildCount += 1;
+        return buildStageCastMarks3D(...args);
+      },
+      syncCast: (...args) => {
+        syncCount += 1;
+        syncStageCastMarksPose3D(...args);
+      },
+      disposeTree: (root) => {
+        disposeCount += 1;
+        root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry?.dispose();
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) m?.dispose();
+          }
+        });
+      },
+    }
+  );
+
+  // Simulate full 12-beat bake (Start, End, AOV + drawMasterNow restore to Beat 1 per beat)
+  const masterBeat = WHERE_STARLIGHT_FALLS_12_BEATS[0]!;
+  for (const beat of WHERE_STARLIGHT_FALLS_12_BEATS) {
+    manager.ensureForBeat(beat); // Start
+    manager.ensureForBeat(beat); // End
+    manager.ensureForBeat(beat); // AOV
+    // Verify visibility & pose parity against buildBeatAdaptedStageConfig
+    const expectedCfg = buildBeatAdaptedStageConfig(DEFAULT_CINEMA_STAGE_CONFIG, beat);
+    for (const expectedMark of expectedCfg.marks) {
+      const handle = manager.getHandles().find((h) => h.mark.id === expectedMark.id);
+      assert.ok(handle, `Beat ${beat.beatNumber} has handle for ${expectedMark.id}`);
+      assert.equal(handle.rootGroup.visible, expectedMark.enabled);
+      assert.equal(handle.rootGroup.position.x, expectedMark.x);
+      assert.equal(handle.rootGroup.position.z, expectedMark.z);
+    }
+    manager.ensureForBeat(masterBeat); // drawMasterNow restore
+  }
+
+  assert.equal(buildCount, 1, '12-beat bake + restores must compile cast exactly once');
+  assert.equal(syncCount, 12 * 4 - 1, 'all subsequent beat transitions and restores sync in place');
+  assert.equal(disposeCount, 0, 'no cast disposal during beat transitions');
+
+  // 10 non-structural edits (selectedMarkId, x, z, yawDeg, enabled, motionMode, beatFx)
+  let stageCfg = {
+    ...DEFAULT_CINEMA_STAGE_CONFIG,
+    marks: DEFAULT_CINEMA_STAGE_CONFIG.marks.map((m) => ({ ...m })),
+  };
+  for (let i = 0; i < 10; i++) {
+    stageCfg = {
+      ...stageCfg,
+      selectedMarkId: i % 2 === 0 ? 'mark_lead' : 'mark_costar',
+      beatFx: {
+        ...stageCfg.beatFx,
+        bpm: 120 + i * 2,
+        intensity: 0.4 + i * 0.03,
+      },
+      marks: stageCfg.marks.map((m, idx) =>
+        idx === 0
+          ? {
+              ...m,
+              x: m.x + 0.1 * i,
+              z: m.z - 0.05 * i,
+              yawDeg: (i * 15) % 180,
+              enabled: i % 3 !== 0,
+              motionMode: (['idle', 'walk', 'surge'] as const)[i % 3]!,
+            }
+          : m
+      ),
+    };
+    manager.updateInputs({ stageConfig: stageCfg });
+    const result = manager.ensureForBeat(masterBeat);
+    assert.equal(result, 'synced');
+  }
+  assert.equal(
+    buildCount,
+    1,
+    '10 non-structural edits must trigger zero additional cast builds'
+  );
+
+  // Structural edits must dispose prior cast group and rebuild cleanly
+  const mockGlbA = createMockGlbAsset('slot_a.glb');
+  const mockGlbB = createMockGlbAsset('slot_b.glb');
+  const structuralEdits: Array<() => void> = [
+    () =>
+      manager.updateInputs({
+        stageConfig: {
+          ...stageCfg,
+          marks: stageCfg.marks.map((m) =>
+            m.id === 'mark_lead' ? { ...m, actorSource: 'alpine_stag' as const } : m
+          ),
+        },
+      }),
+    () =>
+      manager.updateInputs({
+        stageConfig: {
+          ...stageCfg,
+          marks: stageCfg.marks.map((m) =>
+            m.id === 'mark_lead' ? { ...m, scale: 1.35 } : m
+          ),
+        },
+      }),
+    () =>
+      manager.updateInputs({
+        stageConfig: {
+          ...stageCfg,
+          marks: stageCfg.marks.map((m) =>
+            m.id === 'mark_lead' ? { ...m, badgeColorHex: '#22c55e' } : m
+          ),
+        },
+      }),
+    () =>
+      manager.updateInputs({
+        stageConfig: {
+          ...stageCfg,
+          marks: stageCfg.marks.map((m) =>
+            m.id === 'mark_lead' ? { ...m, customGlbClipIndex: 1 } : m
+          ),
+        },
+      }),
+    () =>
+      manager.updateInputs({
+        stageConfig: stageCfg,
+        customActorGenome: SEED_ARCHETYPES[1],
+      }),
+    () =>
+      manager.updateInputs({
+        stageConfig: stageCfg,
+        importedGlb: mockGlbA,
+      }),
+    () =>
+      manager.updateInputs({
+        stageConfig: stageCfg,
+        markGlbSlots: { mark_lead: mockGlbB },
+      }),
+  ];
+
+  for (let i = 0; i < structuralEdits.length; i++) {
+    const prevGroup = manager.getActiveGroup();
+    structuralEdits[i]!();
+    const res = manager.ensureForBeat(masterBeat);
+    assert.equal(res, 'rebuilt');
+    assert.notEqual(manager.getActiveGroup(), prevGroup);
+    assert.equal(disposeCount, i + 1, 'prior cast group disposed on structural rebuild');
+    assert.equal(scene3D.children.length, 1, 'scene retains only the active cast group');
+  }
+
+  manager.dispose();
+  assert.equal(scene3D.children.length, 0);
+  assert.equal(disposeCount, structuralEdits.length + 1);
+});
+
+test('missing-slot suppression keeps custom_glb and requireCharacterGlb marks hidden across both build and in-place pose sync', () => {
+  const world = WORLD_ARCHETYPES[0]!;
+  const compiled = compileWorldScene(world);
+
+  // Case 1: actorSource === 'custom_glb' without assigned slot
+  const customGlbStage = {
+    ...DEFAULT_CINEMA_STAGE_CONFIG,
+    marks: DEFAULT_CINEMA_STAGE_CONFIG.marks.map((m) =>
+      m.id === 'mark_lead'
+        ? { ...m, actorSource: 'custom_glb' as const, enabled: true }
+        : { ...m, enabled: true }
+    ),
+  };
+  const sanitizedCustom = sanitizeStageConfigForGlbSlots(customGlbStage, {}, false);
+  const builtCustom = buildStageCastMarks3D(
+    sanitizedCustom,
+    compiled.grid,
+    world.terrain.waterLevel,
+    true,
+    null,
+    null,
+    {},
+    true
+  );
+  const leadCustom = builtCustom.handles.find((h) => h.mark.id === 'mark_lead')!;
+  assert.equal(leadCustom.rootGroup.visible, false, 'missing custom_glb hidden after initial build');
+
+  // Re-sync with moved position & enabled: true in unsanitized config
+  const movedCustom = {
+    ...customGlbStage,
+    marks: customGlbStage.marks.map((m) =>
+      m.id === 'mark_lead' ? { ...m, enabled: true, x: 3.0, z: -2.0 } : m
+    ),
+  };
+  syncStageCastMarksPose3D(
+    builtCustom.handles,
+    sanitizeStageConfigForGlbSlots(movedCustom, {}, false),
+    compiled.grid,
+    world.terrain.waterLevel
+  );
+  assert.equal(leadCustom.rootGroup.visible, false, 'missing custom_glb stays hidden after pose sync');
+
+  // Case 2: requireCharacterGlb === true with no assigned slot GLB
+  const sanitizedStrict = sanitizeStageConfigForGlbSlots(
+    DEFAULT_CINEMA_STAGE_CONFIG,
+    {},
+    true
+  );
+  const builtStrict = buildStageCastMarks3D(
+    sanitizedStrict,
+    compiled.grid,
+    world.terrain.waterLevel,
+    true,
+    null,
+    null,
+    {},
+    true
+  );
+  for (const h of builtStrict.handles) {
+    assert.equal(h.rootGroup.visible, false, `strict GLB mark ${h.mark.id} hidden after initial build`);
+  }
+  syncStageCastMarksPose3D(
+    builtStrict.handles,
+    sanitizeStageConfigForGlbSlots(DEFAULT_CINEMA_STAGE_CONFIG, {}, true),
+    compiled.grid,
+    world.terrain.waterLevel
+  );
+  for (const h of builtStrict.handles) {
+    assert.equal(h.rootGroup.visible, false, `strict GLB mark ${h.mark.id} stays hidden after pose sync`);
+  }
+});
+
+test('WorldViewport splits structural cast build from lightweight pose sync and excludes beatFx from cast effects', () => {
+  const src = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/WorldViewport.tsx'),
+    'utf8'
+  );
+  assert.ok(src.includes('computeStageCastStructuralSignature('));
+  assert.ok(src.includes('sanitizeStageConfigForGlbSlots('));
+  assert.ok(src.includes('syncStageCastMarksPose3D('));
+  assert.ok(
+    src.includes('}, [activeBackendState, castStructuralSignature]);'),
+    'Structural cast build effect must depend only on activeBackendState and castStructuralSignature'
+  );
+  const poseEffectIdx = src.indexOf('syncStageCastMarksPose3D(');
+  const fxEffectIdx = src.indexOf('buildBeatFxRig3D(');
+  assert.ok(poseEffectIdx > 0 && fxEffectIdx > poseEffectIdx);
+  const poseEffectSlice = src.slice(poseEffectIdx, fxEffectIdx);
+  assert.ok(
+    !poseEffectSlice.includes('stageConfig.beatFx') &&
+      !poseEffectSlice.includes('effectiveBeatFx.preset'),
+    'Cast pose sync effect must not depend on beatFx changes'
   );
 });
 
