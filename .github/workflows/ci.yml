@@ -108,6 +108,16 @@ jobs:
 
           echo "World Bible diff protection gate PASSED."
 
+      - name: AI Engine Boundary Gate (No Ollama on Jarvis/Synthesis)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -nE '\b(runLocalOllamaChat|runLocalOllamaJson|getOllamaStatus)\b' server.ts; then
+            echo "::error::AI Engine Boundary Gate FAILED: server.ts must never import or call runLocalOllamaChat, runLocalOllamaJson, or getOllamaStatus. Route all Jarvis, Pair-Driver, Synthesis, and AI status endpoints through src/hub/agyCliRouter.ts."
+            exit 1
+          fi
+          echo "AI Engine Boundary Gate PASSED."
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
