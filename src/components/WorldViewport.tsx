@@ -1,6 +1,8 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -87,6 +89,12 @@ import {
   useKeyboardShortcuts,
   type KeyboardShortcutMode,
 } from '../hooks/useKeyboardShortcuts';
+import {
+  applyOrbitUpdate,
+  useOrbitCameraKeyboard,
+  type SelectableViewportItem,
+} from '../hooks/useOrbitCameraKeyboard';
+import { ViewportCameraControls } from './a11y/ViewportCameraControls';
 
 const PLAYTEST_LETTER_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 const PLAYTEST_ARROW_CODES = new Set([
@@ -371,6 +379,11 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       Record<string, ImportedGlbAsset>
     >({});
     const [manualGlbError, setManualGlbError] = useState<string | null>(null);
+    const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(
+      null
+    );
+    const manualInspectOverrideRef = useRef(false);
+    const cameraHelpId = useId();
 
     const effectiveMarkGlbSlots = useMemo(
       () => ({
@@ -553,8 +566,9 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       beatFxHandle: BeatFxRigHandle | null;
       landmarkPickables: THREE.Object3D[];
       requestRender: () => void;
-      resetOverviewCamera: () => void;
-      focusLandmark: (landmarkId: string) => void;
+      resetOverviewCamera: (snapImmediate?: boolean) => void;
+      focusLandmark: (landmarkId: string, snapImmediate?: boolean) => void;
+      enterManualInspect: () => void;
       cinemaProgress: number;
       filmPlayheadSec: number;
       lastHudSyncMs: number;
@@ -916,7 +930,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
               animClockSec
             );
 
-            if (dirFrame && directorProj) {
+            if (dirFrame && directorProj && !manualInspectOverrideRef.current) {
               audioEngineRef.current?.updateFrame(
                 dirFrame,
                 Boolean(filmPlayingRef.current && directorProj.vocalGuideAudio)
@@ -961,7 +975,11 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
                   subtitleBoxRef.current.style.display = 'none';
                 }
               }
-            } else if (mode === 'cinema' && cin.rigMode !== 'free') {
+            } else if (
+              mode === 'cinema' &&
+              cin.rigMode !== 'free' &&
+              !manualInspectOverrideRef.current
+            ) {
               if (cin.playing) {
                 ctx.cinemaProgress = (ctx.cinemaProgress + dt * 0.055) % 1;
                 needsMore = true;
@@ -1104,7 +1122,26 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         });
       }
 
-      function resetOverviewCamera() {
+      function enterManualInspect() {
+        camAnimActive = false;
+        if (
+          (cameraModeRef.current === 'cinema' || filmDirectorActiveRef.current) &&
+          !manualInspectOverrideRef.current
+        ) {
+          manualInspectOverrideRef.current = true;
+          controls.enabled = true;
+          const dist = camera.position.distanceTo(controls.target);
+          if (dist < 0.5 || dist > 120) {
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+              camera.quaternion
+            );
+            controls.target.copy(camera.position).addScaledVector(forward, 8);
+          }
+          controls.update();
+        }
+      }
+
+      function resetOverviewCamera(snapImmediate = false) {
         const stg = stageRef.current;
         if (stg.mode === 'indoor_room') {
           const room = getIndoorRoomPreset(stg.roomId);
@@ -1116,11 +1153,18 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           _camGoalPos.set(hero.x + 28, Math.max(hero.y + 18, 22), hero.z + 46);
           _camGoalTarget.set(hero.x, hero.y + 3.2, hero.z);
         }
-        camAnimActive = true;
+        if (snapImmediate || isSoftwareGl) {
+          camera.position.copy(_camGoalPos);
+          controls.target.copy(_camGoalTarget);
+          camAnimActive = false;
+          applyOrbitUpdate(controls, snapImmediate);
+        } else {
+          camAnimActive = true;
+        }
         requestRender();
       }
 
-      function focusLandmark(landmarkId: string) {
+      function focusLandmark(landmarkId: string, snapImmediate = false) {
         const lm = compiledRef.current.landmarks.find((l) => l.id === landmarkId);
         if (!lm) return;
         _camGoalPos.set(
@@ -1129,7 +1173,14 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           lm.z + 22 * lm.scale
         );
         _camGoalTarget.set(lm.x, lm.y + 4.5 * lm.scale, lm.z);
-        camAnimActive = true;
+        if (snapImmediate || isSoftwareGl) {
+          camera.position.copy(_camGoalPos);
+          controls.target.copy(_camGoalTarget);
+          camAnimActive = false;
+          applyOrbitUpdate(controls, snapImmediate);
+        } else {
+          camAnimActive = true;
+        }
         requestRender();
       }
 
@@ -1137,7 +1188,12 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         camAnimActive = false;
       });
       controls.addEventListener('change', () => {
-        if (cameraModeRef.current === 'orbit') requestRender();
+        if (
+          cameraModeRef.current === 'orbit' ||
+          manualInspectOverrideRef.current
+        ) {
+          requestRender();
+        }
       });
 
       const raycaster = new THREE.Raycaster();
@@ -1187,8 +1243,10 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         const hits = raycaster.intersectObjects(ctx.landmarkPickables, true);
         if (hits.length > 0) {
           const lmId = hits[0].object.userData?.landmarkId as string | undefined;
+          setSelectedLandmarkId(lmId ?? null);
           onSelectLandmarkRef.current(lmId ?? null);
         } else {
+          setSelectedLandmarkId(null);
           onSelectLandmarkRef.current(null);
         }
       };
@@ -1273,6 +1331,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         requestRender,
         resetOverviewCamera,
         focusLandmark,
+        enterManualInspect,
         cinemaProgress: cinemaRef.current.progress,
         filmPlayheadSec: getCinemaPlayheadSec(),
         lastHudSyncMs: 0,
@@ -1873,6 +1932,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       const ctx = ctxRef.current;
       if (!ctx) return;
 
+      manualInspectOverrideRef.current = false;
       ctx.controls.enabled = cameraMode === 'orbit' && !filmDirectorActive;
       const targetFov = activeDirectorScene
         ? focalLengthToVerticalFov(activeDirectorScene.camera.focalLengthMm)
@@ -1887,7 +1947,7 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         ctx.camera.updateProjectionMatrix();
       }
       ctx.requestRender();
-    }, [cameraMode, cinema, liveActors, filmDirectorActive, activeDirectorScene?.camera.focalLengthMm]);
+    }, [cameraMode, cinema, liveActors, filmDirectorActive, filmPlaying, activeDirectorScene?.camera.focalLengthMm]);
 
     useImperativeHandle(
       ref,
@@ -2866,6 +2926,59 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       [activeBackendState]
     );
 
+    const selectableLandmarks = useMemo<SelectableViewportItem[]>(
+      () => compiled.landmarks.map((lm) => ({ id: lm.id, label: lm.name })),
+      [compiled.landmarks]
+    );
+
+    const getWorldCamera = useCallback(
+      () => ctxRef.current?.camera ?? null,
+      []
+    );
+    const getWorldControls = useCallback(
+      () => ctxRef.current?.controls ?? null,
+      []
+    );
+    const requestWorldRender = useCallback(() => {
+      ctxRef.current?.requestRender();
+    }, []);
+    const handleBeforeWorldCameraStep = useCallback(() => {
+      ctxRef.current?.enterManualInspect();
+    }, []);
+    const handleResetWorldView = useCallback(
+      ({ prefersReducedMotion }: { prefersReducedMotion: boolean }) => {
+        ctxRef.current?.enterManualInspect();
+        ctxRef.current?.resetOverviewCamera(prefersReducedMotion);
+      },
+      []
+    );
+    const handleSelectWorldLandmark = useCallback(
+      (item: SelectableViewportItem) => {
+        setSelectedLandmarkId(item.id);
+        onSelectLandmarkRef.current(item.id);
+        ctxRef.current?.enterManualInspect();
+        ctxRef.current?.focusLandmark(item.id, cameraControlsReducedRef.current);
+      },
+      []
+    );
+
+    const cameraControls = useOrbitCameraKeyboard({
+      getCamera: getWorldCamera,
+      getControls: getWorldControls,
+      requestRender: requestWorldRender,
+      enabled: cameraMode !== 'playtest',
+      defaultPosition: [4.6, 2.8, 9.8],
+      defaultTarget: [0, 1.45, -0.4],
+      onBeforeCameraStep: handleBeforeWorldCameraStep,
+      onResetView: handleResetWorldView,
+      items: selectableLandmarks,
+      activeItemId: selectedLandmarkId,
+      itemNoun: 'landmark',
+      onSelectItem: handleSelectWorldLandmark,
+    });
+    const cameraControlsReducedRef = useRef(cameraControls.prefersReducedMotion);
+    cameraControlsReducedRef.current = cameraControls.prefersReducedMotion;
+
     const enabledCastCount = stageConfig.marks.filter((m) => m.enabled).length;
     const mountedGlbSlotCount = Object.keys(effectiveMarkGlbSlots).length;
     const backendLabel =
@@ -2889,7 +3002,29 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         data-cast-count={enabledCastCount}
         data-triangles={compiled.totalTriangles}
       >
-        <div ref={mountRef} className="w-full h-full" />
+        <div
+          ref={mountRef}
+          tabIndex={0}
+          role="region"
+          aria-roledescription="3D viewport"
+          aria-label="3D Cinema and World viewport"
+          aria-describedby={cameraMode !== 'playtest' ? cameraHelpId : undefined}
+          onKeyDown={cameraControls.onKeyDown}
+          className="w-full h-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-400"
+        />
+
+        {cameraMode !== 'playtest' && (
+          <ViewportCameraControls
+            viewportLabel="3D Cinema and World"
+            actions={cameraControls.actions}
+            statusMessage={cameraControls.statusMessage}
+            helpId={cameraHelpId}
+            items={selectableLandmarks}
+            activeItem={cameraControls.activeItem}
+            itemNoun="landmark"
+            isDark={true}
+          />
+        )}
 
         {/* Active 3D Renderer Path Readout */}
         <div
@@ -2984,7 +3119,9 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
                     ? 'flex'
                     : 'none',
               }}
-              className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-20 max-w-[min(680px,calc(100%-40px))] px-4 py-2 rounded-xl bg-slate-950/92 border border-slate-700/85 text-white shadow-xl items-center gap-2.5"
+              className={`pointer-events-none absolute ${
+                cameraMode !== 'playtest' ? 'bottom-28' : 'bottom-12'
+              } left-1/2 -translate-x-1/2 z-20 max-w-[min(680px,calc(100%-40px))] px-4 py-2 rounded-xl bg-slate-950/92 border border-slate-700/85 text-white shadow-xl items-center gap-2.5`}
             >
               <span
                 ref={subtitleSpeakerRef}
