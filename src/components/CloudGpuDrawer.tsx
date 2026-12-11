@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
-import { StatusRegion } from './ui/StatusRegion';
+import { StatusAlertPair, StatusRegion } from './ui/StatusRegion';
 import { FormField } from './ui/FormField';
 import {
   Camera,
@@ -1516,25 +1516,30 @@ export function CloudGpuDrawer({
                 )
               )}
 
-              <StatusRegion
-                variant={submitMessageIsError ? 'alert' : 'status'}
-                className={!submitMessage ? '!m-0' : undefined}
-              >
-                {submitMessage && (
-                  <p
-                    data-testid="cloud-gpu-submit-message"
-                    className={`text-[11px] font-mono-tabular leading-snug ${
-                      submitMessageIsError
-                        ? 'rounded-lg border p-2.5 bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
-                        : isDarkTheme
-                          ? 'text-sky-300'
-                          : 'text-sky-700'
-                    }`}
-                  >
-                    {submitMessage}
-                  </p>
-                )}
-              </StatusRegion>
+              <StatusAlertPair
+                status={
+                  submitMessage && !submitMessageIsError ? (
+                    <p
+                      data-testid="cloud-gpu-submit-message"
+                      className={`text-[11px] font-mono-tabular leading-snug ${
+                        isDarkTheme ? 'text-sky-300' : 'text-sky-700'
+                      }`}
+                    >
+                      {submitMessage}
+                    </p>
+                  ) : null
+                }
+                alert={
+                  submitMessage && submitMessageIsError ? (
+                    <p
+                      data-testid="cloud-gpu-submit-message"
+                      className="text-[11px] font-mono-tabular leading-snug rounded-lg border p-2.5 bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]"
+                    >
+                      {submitMessage}
+                    </p>
+                  ) : null
+                }
+              />
             </div>
 
             {/* Live Queued & Completed Pod Jobs */}
@@ -1916,20 +1921,35 @@ export function CloudGpuDrawer({
                     </div>
                   </div>
                 </div>
-
-                <p
-                  data-testid="vram-tier-summary"
-                  className={`text-[11px] leading-snug ${
-                    telemetry.tierVerdict === 'under_48gb_warning' ||
-                    telemetry.tierVerdict === 'unverified_vram'
-                      ? 'text-[var(--color-accent-primary)]'
-                      : 'text-[var(--color-status-healthy)]'
-                  }`}
-                >
-                  {telemetry.tierSummary}
-                </p>
               </div>
             )}
+
+            <StatusAlertPair
+              status={
+                telemetry &&
+                telemetry.tierVerdict !== 'under_48gb_warning' &&
+                telemetry.tierVerdict !== 'unverified_vram' ? (
+                  <p
+                    data-testid="vram-tier-summary"
+                    className={`p-3 rounded-lg border text-[11px] leading-snug text-[var(--color-status-healthy)] ${surfaceBg}`}
+                  >
+                    {telemetry.tierSummary}
+                  </p>
+                ) : null
+              }
+              alert={
+                telemetry &&
+                (telemetry.tierVerdict === 'under_48gb_warning' ||
+                  telemetry.tierVerdict === 'unverified_vram') ? (
+                  <p
+                    data-testid="vram-tier-summary"
+                    className={`p-3 rounded-lg border text-[11px] leading-snug text-[var(--color-accent-primary)] ${surfaceBg}`}
+                  >
+                    {telemetry.tierSummary}
+                  </p>
+                ) : null
+              }
+            />
         </TabPanel>
 
         <TabPanel value="bootkit" className="space-y-3.5">

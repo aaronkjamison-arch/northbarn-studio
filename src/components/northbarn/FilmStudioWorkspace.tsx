@@ -73,7 +73,7 @@ import { TeaRide3DStageCards } from './TeaRide3DStageCards';
 import { VaultImage } from './VaultImage';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ToggleButton } from '../ui/ToggleButton';
-import { StatusRegion } from '../ui/StatusRegion';
+import { StatusAlertPair, StatusRegion } from '../ui/StatusRegion';
 import { FormField, useFieldValidation } from '../ui/FormField';
 import { CompactPillButton } from '../ui/CompactPillButton';
 import {
@@ -4688,51 +4688,64 @@ export function FilmStudioWorkspace({
                 {podProbeBusy ? 'Checking Pod…' : 'Check Pod (:8188)'}
               </button>
             </div>
-            <StatusRegion variant={podProbeIsError ? 'alert' : 'status'} collapseWhenEmpty>
-              {(podProbeStatus || podBatchProgress) && (
-                <div className="space-y-1.5 text-xs">
-                  {podProbeStatus && (
-                    <p
-                      data-testid="stage5-pod-probe-status"
-                      className={
-                        podProbeIsError
-                          ? 'rounded-lg px-3 py-2 bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]'
-                          : 'text-[var(--color-accent-sky-ink)]'
-                      }
-                    >
-                      {podProbeStatus}
-                    </p>
-                  )}
-                  {podBatchProgress && (
-                    <p
-                      data-testid="stage5-pod-batch-progress"
-                      className="text-[var(--color-accent-sky-ink)]"
-                    >
-                      {podBatchProgress}
-                    </p>
-                  )}
-                </div>
-              )}
-            </StatusRegion>
+            <StatusAlertPair
+              status={
+                (podProbeStatus && !podProbeIsError) || podBatchProgress ? (
+                  <div className="space-y-1.5 text-xs">
+                    {podProbeStatus && !podProbeIsError && (
+                      <p
+                        data-testid="stage5-pod-probe-status"
+                        className="text-[var(--color-accent-sky-ink)]"
+                      >
+                        {podProbeStatus}
+                      </p>
+                    )}
+                    {podBatchProgress && (
+                      <p
+                        data-testid="stage5-pod-batch-progress"
+                        className="text-[var(--color-accent-sky-ink)]"
+                      >
+                        {podBatchProgress}
+                      </p>
+                    )}
+                  </div>
+                ) : null
+              }
+              alert={
+                podProbeStatus && podProbeIsError ? (
+                  <p
+                    data-testid="stage5-pod-probe-status"
+                    className="rounded-lg px-3 py-2 text-xs bg-[var(--color-accent-amber-bg)] border border-[#F59E0B]/60 text-[var(--color-accent-amber-ink)]"
+                  >
+                    {podProbeStatus}
+                  </p>
+                ) : null
+              }
+            />
           </div>
 
-          <StatusRegion
-            variant={stage5NoticeIsError ? 'alert' : 'status'}
-            collapseWhenEmpty
-          >
-            {stage5Notice && (
-              <div
-                data-testid="stage5-dispatch-notice"
-                className={`rounded-lg border px-3.5 py-2.5 text-xs leading-snug ${
-                  stage5NoticeIsError
-                    ? 'bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]'
-                    : 'bg-[var(--color-surface-container)] border-[var(--color-accent-sky)]/60 text-[var(--color-accent-sky-ink)]'
-                }`}
-              >
-                {stage5Notice}
-              </div>
-            )}
-          </StatusRegion>
+          <StatusAlertPair
+            status={
+              stage5Notice && !stage5NoticeIsError ? (
+                <div
+                  data-testid="stage5-dispatch-notice"
+                  className="rounded-lg border px-3.5 py-2.5 text-xs leading-snug bg-[var(--color-surface-container)] border-[var(--color-accent-sky)]/60 text-[var(--color-accent-sky-ink)]"
+                >
+                  {stage5Notice}
+                </div>
+              ) : null
+            }
+            alert={
+              stage5Notice && stage5NoticeIsError ? (
+                <div
+                  data-testid="stage5-dispatch-notice"
+                  className="rounded-lg border px-3.5 py-2.5 text-xs leading-snug bg-[var(--color-status-danger-bg)] border-[var(--color-status-danger)] text-[var(--color-status-danger-ink)]"
+                >
+                  {stage5Notice}
+                </div>
+              ) : null
+            }
+          />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {room.filmScenes.map((sc) => (

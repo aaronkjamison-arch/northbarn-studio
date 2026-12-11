@@ -13,6 +13,7 @@ import * as THREE_WEBGPU from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { downloadViewportGlb } from '../engine/viewportGlbExporter';
+import { StatusRegion } from './ui/StatusRegion';
 import {
   buildBeatFxRig3D,
   createFusedDepthNormalAovMaterial,
@@ -3056,45 +3057,46 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         </div>
 
         {/* Strict CHARACTER_GLB_REQUIRED Alert (zero placeholder / zero seed archetype fallback) */}
-        {characterGlbError && (
-          <div
-            role="alert"
-            data-testid="character-glb-required-error"
-            className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[min(600px,calc(100%-32px))] rounded-xl bg-slate-950/95 border-2 border-red-500/85 px-4 py-3.5 text-slate-100 shadow-xl"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1 min-w-0 flex-1">
-                <p className="text-xs font-mono-tabular font-bold tracking-wide text-red-400">
-                  CHARACTER_GLB_REQUIRED
-                </p>
-                <p className="text-xs text-slate-200 leading-relaxed">
-                  {characterGlbError}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {onOpenCharacterForge && (
-                  <button
-                    type="button"
-                    onClick={onOpenCharacterForge}
-                    className="h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
-                  >
-                    Forge Hero .GLB
-                  </button>
-                )}
-                {manualGlbError && (
-                  <button
-                    type="button"
-                    onClick={() => setManualGlbError(null)}
-                    aria-label="Dismiss CHARACTER_GLB_REQUIRED alert"
-                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                )}
+        <StatusRegion variant="alert" collapseWhenEmpty>
+          {characterGlbError && (
+            <div
+              data-testid="character-glb-required-error"
+              className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[min(600px,calc(100%-32px))] rounded-xl bg-slate-950/95 border-2 border-red-500/85 px-4 py-3.5 text-slate-100 shadow-xl"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <p className="text-xs font-mono-tabular font-bold tracking-wide text-red-400">
+                    CHARACTER_GLB_REQUIRED
+                  </p>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    {characterGlbError}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {onOpenCharacterForge && (
+                    <button
+                      type="button"
+                      onClick={onOpenCharacterForge}
+                      className="h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                    >
+                      Forge Hero .GLB
+                    </button>
+                  )}
+                  {manualGlbError && (
+                    <button
+                      type="button"
+                      onClick={() => setManualGlbError(null)}
+                      aria-label="Dismiss CHARACTER_GLB_REQUIRED alert"
+                      className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </StatusRegion>
 
         {/* Optional 2.39:1 Anamorphic Film Letterbox Mask (Cinema Director & Film Director Mode) */}
         {((cameraMode === 'cinema' && cinema.letterbox) ||
@@ -3183,18 +3185,20 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
           </div>
         )}
 
-        {contextLost && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-900/90 text-white z-30">
-            <div className="max-w-sm text-center px-6 py-5 bg-slate-950 border border-slate-800 rounded-xl">
-              <p className="font-display text-base font-semibold">
-                WebGL Context Paused
-              </p>
-              <p className="mt-1 text-sm text-slate-400">
-                The 3D cinema canvas is recovering its graphics context.
-              </p>
+        <StatusRegion variant="alert" collapseWhenEmpty>
+          {contextLost && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-900/90 text-white z-30">
+              <div className="max-w-sm text-center px-6 py-5 bg-slate-950 border border-slate-800 rounded-xl">
+                <p className="font-display text-base font-semibold">
+                  WebGL Context Paused
+                </p>
+                <p className="mt-1 text-sm text-slate-400">
+                  The 3D cinema canvas is recovering its graphics context.
+                </p>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </StatusRegion>
       </div>
     );
   }

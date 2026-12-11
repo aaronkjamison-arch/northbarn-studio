@@ -1389,11 +1389,13 @@ export function WorldDock({
                 </button>
               </form>
 
-              {(validationMsg || synthError) && (
-                <p className="text-xs font-medium text-[var(--color-status-danger)]" role="alert">
-                  {validationMsg ?? synthError}
-                </p>
-              )}
+              <StatusRegion variant="alert" collapseWhenEmpty>
+                {(validationMsg || synthError) && (
+                  <p className="text-xs font-medium text-[var(--color-status-danger)]">
+                    {validationMsg ?? synthError}
+                  </p>
+                )}
+              </StatusRegion>
 
               {/* Seed Worlds + Zero-Token Mutator */}
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1782,13 +1784,15 @@ export function WorldDock({
                     ))}
                   </div>
 
-                  {lastGeologyResult && (
-                    <p className={`text-xs font-mono-tabular ${mutedText}`}>
-                      Co-evolved ({lastGeologyResult.objective.replace(/_/g, ' ')}): walkable{' '}
-                      {lastGeologyResult.before.walkablePct}% → {lastGeologyResult.after.walkablePct}% in{' '}
-                      {lastGeologyResult.elapsedMs}ms (0 tokens)
-                    </p>
-                  )}
+                  <StatusRegion variant="status" collapseWhenEmpty>
+                    {lastGeologyResult && (
+                      <p className={`text-xs font-mono-tabular ${mutedText}`}>
+                        Co-evolved ({lastGeologyResult.objective.replace(/_/g, ' ')}): walkable{' '}
+                        {lastGeologyResult.before.walkablePct}% → {lastGeologyResult.after.walkablePct}% in{' '}
+                        {lastGeologyResult.elapsedMs}ms (0 tokens)
+                      </p>
+                    )}
+                  </StatusRegion>
                 </div>
               )}
 

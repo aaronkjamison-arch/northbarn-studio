@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Download, Film, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
-import { StatusRegion } from './ui/StatusRegion';
+import { StatusAlertPair } from './ui/StatusRegion';
 import type { CompiledAssembly } from '../engine/meshCompiler';
 import type { SemanticGenome } from '../engine/semanticGenome';
 import {
@@ -345,20 +345,22 @@ export function ExportModal({
           </button>
         </div>
 
-        <StatusRegion variant="status" collapseWhenEmpty>
-          {statusMessage && (
-            <p className="mt-4 text-xs font-medium text-emerald-700 font-mono-tabular">
-              {statusMessage}
-            </p>
-          )}
-        </StatusRegion>
-        <StatusRegion variant="alert" collapseWhenEmpty>
-          {errorMessage && (
-            <p className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
-              {errorMessage}
-            </p>
-          )}
-        </StatusRegion>
+        <StatusAlertPair
+          status={
+            statusMessage ? (
+              <p className="mt-4 text-xs font-medium text-emerald-700 font-mono-tabular">
+                {statusMessage}
+              </p>
+            ) : null
+          }
+          alert={
+            errorMessage ? (
+              <p className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                {errorMessage}
+              </p>
+            ) : null
+          }
+        />
       </div>
     </div>
   );
