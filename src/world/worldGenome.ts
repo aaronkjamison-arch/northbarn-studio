@@ -207,20 +207,21 @@ export function sanitizeWorldGenome(
 
   const landmarks: WorldLandmark[] =
     Array.isArray(safeRaw.landmarks) && safeRaw.landmarks.length > 0
-      ? safeRaw.landmarks.slice(0, 7).map((lm, i) => ({
-          id: typeof lm?.id === 'string' && lm.id ? lm.id : `lm_${i}`,
-          name:
-            typeof lm?.name === 'string' && lm.name
-              ? lm.name.slice(0, 36)
-              : `Landmark ${i + 1}`,
-          kind: VALID_LANDMARKS.has(lm?.kind as LandmarkKind)
-            ? (lm.kind as LandmarkKind)
-            : 'monolith_arch',
-          x: clamp(Number(lm?.x ?? 0), -46, 46),
-          z: clamp(Number(lm?.z ?? 0), -46, 46),
-          scale: clamp(Number(lm?.scale ?? 1.2), 0.65, 2.3),
-          rotationY: Number.isFinite(Number(lm?.rotationY)) ? Number(lm.rotationY) : i * 1.1,
-        }))
+      ? safeRaw.landmarks.slice(0, 7).map((lm, i) => {
+          const lmId = typeof lm?.id === 'string' ? lm.id.trim() : '';
+          const lmName = typeof lm?.name === 'string' ? lm.name.trim() : '';
+          return {
+            id: lmId || `lm_${i}`,
+            name: lmName ? lmName.slice(0, 36) : `Landmark ${i + 1}`,
+            kind: VALID_LANDMARKS.has(lm?.kind as LandmarkKind)
+              ? (lm.kind as LandmarkKind)
+              : 'monolith_arch',
+            x: clamp(Number(lm?.x ?? 0), -46, 46),
+            z: clamp(Number(lm?.z ?? 0), -46, 46),
+            scale: clamp(Number(lm?.scale ?? 1.2), 0.65, 2.3),
+            rotationY: Number.isFinite(Number(lm?.rotationY)) ? Number(lm.rotationY) : i * 1.1,
+          };
+        })
       : [
           {
             id: 'lm_0',
@@ -244,18 +245,21 @@ export function sanitizeWorldGenome(
 
   const actors: WorldActorSpec[] =
     Array.isArray(safeRaw.actors) && safeRaw.actors.length > 0
-      ? safeRaw.actors.slice(0, 3).map((ac, i) => ({
-          id: typeof ac?.id === 'string' && ac.id ? ac.id : `act_${i}`,
-          archetypeId: resolveActorArchetypeId(ac?.archetypeId, 'valkyrie_vtol'),
-          motionMode:
-            ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
-              ? ac.motionMode
-              : 'flight',
-          count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
-          patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
-          altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
-          scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
-        }))
+      ? safeRaw.actors.slice(0, 3).map((ac, i) => {
+          const acId = typeof ac?.id === 'string' ? ac.id.trim() : '';
+          return {
+            id: acId || `act_${i}`,
+            archetypeId: resolveActorArchetypeId(ac?.archetypeId, 'valkyrie_vtol'),
+            motionMode:
+              ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
+                ? ac.motionMode
+                : 'flight',
+            count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
+            patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
+            altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
+            scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
+          };
+        })
       : [
           {
             id: 'act_0',
@@ -276,7 +280,10 @@ export function sanitizeWorldGenome(
     : 0;
 
   return {
-    id: typeof safeRaw.id === 'string' && safeRaw.id ? safeRaw.id : `world_${Date.now()}`,
+    id:
+      typeof safeRaw.id === 'string' && safeRaw.id.trim()
+        ? safeRaw.id.trim()
+        : `world_${Date.now()}`,
     name:
       typeof safeRaw.name === 'string' && safeRaw.name.trim()
         ? safeRaw.name.trim().slice(0, 42)

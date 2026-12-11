@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
   isStrictHexColor,
@@ -1335,5 +1336,514 @@ test('all four strict Wire parsers reject duplicate singleton sections and trail
   if (!ecsTrailingBadW.ok) {
     assert.ok(ecsTrailingBadW.errors.some((e) => e.section === 'W' && e.field === 'section'));
   }
+});
+
+test('wireCodecCore hardens numeric parsing (decimal-only, -0 -> 0), non-string stripWireCodeFences, and decodeTrimmedWireField', () => {
+  // Reject non-decimal radix literals
+  for (const nonDecimal of ['0x10', '0X1F', '0o10', '0O77', '0b101', '0B11', ' 0x10 ', '-0x10']) {
+    assert.equal(
+      parseStrictFiniteNumber(nonDecimal),
+      null,
+      `Expected non-decimal literal '${nonDecimal}' to be rejected`
+    );
+  }
+
+  // Normalize -0 to +0
+  for (const negZero of ['-0', '-0.0', '-0.00', '-0e5', ' -0 ']) {
+    const parsed = parseStrictFiniteNumber(negZero);
+    assert.equal(parsed, 0);
+    assert.ok(Object.is(parsed, 0), `Expected '${negZero}' to normalize to +0, not -0`);
+  }
+
+  // Valid decimal and scientific notation still parse
+  assert.equal(parseStrictFiniteNumber('1e-3'), 0.001);
+  assert.equal(parseStrictFiniteNumber('2.5E+2'), 250);
+  assert.equal(parseStrictFiniteNumber('+.25'), 0.25);
+
+  // stripWireCodeFences and splitWireLines/splitIndexedWireLines are null/non-string safe
+  for (const nonStr of [null, undefined, 42, {}, []]) {
+    assert.equal(stripWireCodeFences(nonStr), '');
+    assert.deepEqual(splitWireLines(nonStr), []);
+    assert.deepEqual(splitIndexedWireLines(nonStr), []);
+  }
+
+  // decodeTrimmedWireField unescapes BEFORE trimming so escaped whitespace cannot bypass empty checks
+  assert.equal(decodeTrimmedWireField('%0A'), '');
+  assert.equal(decodeTrimmedWireField('  %0D%0A  '), '');
+  assert.equal(decodeTrimmedWireField('  hello%7Cworld%0A  '), 'hello|world');
+  assert.equal(decodeTrimmedWireField(null), '');
+});
+
+test('SMG-Wire preserves branching SemanticPart.edges and custom SemanticNode.id while omitting defaults and staying backwards-compatible with 8-column P: lines', () => {
+  const branching = structuredClone(SEED_ARCHETYPES[0]);
+  branching.name = 'Branching Coral';
+  branching.parts = [
+    {
+      id: 'trunk',
+      name: 'Forked Trunk',
+      role: 'core',
+      mirrorX: false,
+      topology: 'sdf_smooth',
+      booleanOp: 'add',
+      blendSmoothness: 0.14,
+      material: { color: '#3b5c7d', roughness: 0.35, metalness: 0.5, clearcoat: 0.2 },
+      nodes: [
+        { id: 'root_base', pos: [0, 0.1, 0], radius: 0.28, aspect: 1, profile: 'circle', sharpness: 0.15, roll: 0 },
+        { id: 'fork_hub', pos: [0, 0.8, 0], radius: 0.22, aspect: 1, profile: 'hex', sharpness: 0.25, roll: 0.1 },
+        { id: 'left,tip|1', pos: [-0.45, 1.4, 0], radius: 0.12, aspect: 1, profile: 'diamond', sharpness: 0.4, roll: 0 },
+        { id: 'right_tip', pos: [0.45, 1.4, 0], radius: 0.12, aspect: 1, profile: 'diamond', sharpness: 0.4, roll: 0 },
+      ],
+      edges: [
+        [0, 1],
+        [1, 2],
+        [1, 3],
+      ],
+    },
+    {
+      id: 'simple',
+      name: 'Default Spine',
+      role: 'limb',
+      mirrorX: true,
+      topology: 'loft',
+      booleanOp: 'add',
+      blendSmoothness: 0.1,
+      material: { color: '#aeb7c2', roughness: 0.3, metalness: 0.8, clearcoat: 0.1 },
+      nodes: [
+        { id: 'simple_0', pos: [0.2, 0.2, 0], radius: 0.1, aspect: 1, profile: 'circle', sharpness: 0.15, roll: 0 },
+        { id: 'simple_1', pos: [0.2, 0.9, 0], radius: 0.08, aspect: 1, profile: 'circle', sharpness: 0.15, roll: 0 },
+      ],
+    },
+  ];
+
+  const expected = sanitizeGenome(branching, branching.name);
+  const wire = encodeSmgWire(branching);
+  const wireLines = wire.split('\n');
+
+  // Part 0 has edges (9 pipe columns) and custom node IDs (9 comma fields)
+  assert.equal(wireLines[1].split('|').length, 9);
+  assert.equal(wireLines[1].split('|')[8], '0-1,1-2,1-3');
+
+  // Part 1 matches defaults: omits 9th pipe column and 9th node field for token economy
+  const defaultPartCols = wireLines[2].split('|');
+  assert.equal(defaultPartCols.length, 8);
+  for (const nodeToken of defaultPartCols[7].split(';')) {
+    assert.equal(nodeToken.split(',').length, 6);
+  }
+
+  // Round-trip through lenient, strict, and router validator
+  assert.equal(assertValidSmgWireOutput(wire), wire);
+  const lenient = parseSmgWire(wire, branching.name);
+  const strict = parseSmgWireStrict(wire, branching.name);
+  assert.equal(strict.ok, true);
+
+  assert.deepEqual(lenient.parts[0].edges, expected.parts[0].edges);
+  assert.deepEqual(
+    lenient.parts[0].nodes.map((n) => n.id),
+    expected.parts[0].nodes.map((n) => n.id)
+  );
+  assert.equal(lenient.parts[1].edges, undefined);
+  assert.deepEqual(
+    lenient.parts[1].nodes.map((n) => n.id),
+    ['simple_0', 'simple_1']
+  );
+
+  if (strict.ok) {
+    assert.deepEqual(strict.genome.parts[0].edges, expected.parts[0].edges);
+    assert.deepEqual(
+      strict.genome.parts[0].nodes.map((n) => n.id),
+      expected.parts[0].nodes.map((n) => n.id)
+    );
+    assert.equal(strict.genome.parts[1].edges, undefined);
+  }
+
+  // Backwards compatibility with legacy 8-column SMG-Wire documents
+  const legacy8Col = [
+    '#Legacy Form|Prop|0,0|Eight column document',
+    'P:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H',
+  ].join('\n');
+  const legacyStrict = parseSmgWireStrict(legacy8Col);
+  assert.equal(legacyStrict.ok, true);
+  if (legacyStrict.ok) {
+    assert.deepEqual(
+      legacyStrict.genome.parts[0].nodes.map((n) => n.id),
+      ['body_0', 'body_1']
+    );
+    assert.equal(legacyStrict.genome.parts[0].edges, undefined);
+  }
+
+  // Strict SMG rejections: invalid edges, extra columns, %0A empty fields
+  assert.equal(
+    parseSmgWireStrict(
+      '#BadEdge|Prop|0,0|Desc\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H|0-5'
+    ).ok,
+    false
+  );
+  assert.equal(
+    parseSmgWireStrict(
+      '#SelfLoop|Prop|0,0|Desc\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H|0-0'
+    ).ok,
+    false
+  );
+  assert.equal(
+    parseSmgWireStrict(
+      '#ExtraCol|Prop|0,0|Desc\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H|0-1|extra'
+    ).ok,
+    false
+  );
+  assert.equal(
+    parseSmgWireStrict(
+      '#EscapedEmpty|Prop|0,0|Desc\nP:%0A|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H;0,1.1,0,0.25,1,H'
+    ).ok,
+    false
+  );
+  assert.equal(
+    parseSmgWireStrict(
+      '#EscapedNodeId|Prop|0,0|Desc\nP:body|Body|core|0|S|0.12|#334155,.5,.6,.2|0,0.2,0,0.35,1,H,0.15,0,%0A;0,1.1,0,0.25,1,H'
+    ).ok,
+    false
+  );
+});
+
+test('SWG-Wire is strictly idempotent on whitespace-only landmark, actor, and genre fields and guards null input', () => {
+  const nullWorld = sanitizeWorldGenome(null);
+  assert.equal(nullWorld.genre, 'Alpine Fantasy');
+  assert.ok(nullWorld.landmarks.length >= 1);
+  assert.ok(nullWorld.actors.length >= 1);
+
+  const wsWorld = sanitizeWorldGenome({
+    name: '   ',
+    genre: '   \t\n  ' as unknown as NonNullable<Parameters<typeof sanitizeWorldGenome>[0]>['genre'],
+    description: '   ',
+    landmarks: [
+      { id: '   ', name: '  \t  ', kind: 'monolith_arch', x: 5, z: -10, scale: 1.2, rotationY: 0.5 },
+    ],
+    actors: [
+      { id: '  \n ', archetypeId: 'valkyrie_vtol', motionMode: 'flight', count: 2, patrolRadius: 20, altitudeOffset: 10, scale: 1.1 },
+    ],
+  });
+
+  assert.equal(wsWorld.genre, 'Alpine Fantasy');
+  assert.equal(wsWorld.landmarks[0].id, 'lm_0');
+  assert.equal(wsWorld.landmarks[0].name, 'Landmark 1');
+  assert.equal(wsWorld.actors[0].id, 'act_0');
+
+  const wire1 = encodeSwgWire(wsWorld);
+  const parsed1 = parseSwgWire(wire1, wsWorld.name);
+  const wire2 = encodeSwgWire(parsed1);
+  assert.equal(wire2, wire1);
+  assert.deepEqual(parsed1.landmarks, wsWorld.landmarks);
+  assert.deepEqual(parsed1.actors, wsWorld.actors);
+  assert.equal(parsed1.genre, wsWorld.genre);
+});
+
+test('parseEcsWire("") falls back to playable default rules and all lenient parsers are crash-free on non-string inputs', () => {
+  const emptyEcs = parseEcsWire('');
+  assert.ok(emptyEcs.archetypes.some((a) => a.team === 'player'));
+  assert.ok(emptyEcs.spawners.length >= 1);
+  assert.ok(emptyEcs.rules.length > 0, 'parseEcsWire("") must fall back to non-empty default rules');
+
+  // Lenient parsers never throw on null, undefined, or non-string inputs
+  for (const badInput of [null, undefined, 123, {}] as unknown as string[]) {
+    const smg = parseSmgWire(badInput);
+    assert.ok(smg.parts.length >= 1);
+    const swg = parseSwgWire(badInput);
+    assert.ok(swg.landmarks.length >= 1);
+    const spg = parseSpgWire(badInput);
+    assert.ok(spg.arena.length >= 30);
+    const ecs = parseEcsWire(badInput);
+    assert.ok(ecs.archetypes.some((a) => a.team === 'player'));
+    assert.ok(ecs.rules.length > 0);
+  }
+});
+
+test('parseEcsWireStrict rejects missing player spawner, dangling refs, duplicate IDs, excess records, extra columns, %0A fields, and matches lenient tag canonicalization', () => {
+  const validLines = [
+    '#Strict ECS|Space|Testing hardened strict parser|WASD',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+    'A:bolt|Bolt|projectile|plasma_bolt|dynamic|0.3,0.3,0.2,0,0.2,0|none,40,0|none|none,none,0.2|10|#38bdf8,#ffffff',
+    'A:drone|Drone|enemy|drone_orbiter|dynamic|1.0,1.0,1,0.4,0.3,0|none,10,0|orbiter_kiter|none,none,0.5|40|#f43f5e,#fda4af',
+    'S:s_hero|hero|origin|1|0|0|0',
+    'S:s_drone|drone|ring|4|25|4|3',
+    'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
+  ];
+
+  assert.equal(parseEcsWireStrict(validLines.join('\n')).ok, true);
+
+  const is422 = (err: unknown) => err instanceof LocalAiError && err.statusCode === 422;
+  const assertRejectedWithRouterParity = (wire: string, expectedField: string, label: string) => {
+    const res = parseEcsWireStrict(wire);
+    assert.equal(res.ok, false, `Expected parseEcsWireStrict to reject ${label}`);
+    if (!res.ok) {
+      assert.ok(
+        res.errors.some((e) => e.field === expectedField),
+        `Expected error on field '${expectedField}' for ${label}, got ${JSON.stringify(res.errors)}`
+      );
+    }
+    assert.throws(() => assertValidEcsWireOutput(wire), is422, `Router must also reject ${label}`);
+  };
+
+  // 1. Zero player spawners (only enemy spawner present)
+  assertRejectedWithRouterParity(
+    validLines.filter((l) => !l.startsWith('S:s_hero|')).join('\n'),
+    'archetypeId',
+    'zero player spawners'
+  );
+
+  // 2. Dangling projectileId
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('rapid_blaster,bolt,0.2', 'rapid_blaster,ghost_bolt,0.2'),
+    'projectileId',
+    'dangling projectileId'
+  );
+
+  // 3. Dangling spawnArchetypeId
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('SCORE|50|none', 'SPAWN_BURST|1|ghost_drop'),
+    'spawnArchetypeId',
+    'dangling spawnArchetypeId'
+  );
+
+  // 4. Duplicate spawner ID and duplicate rule ID
+  assertRejectedWithRouterParity(
+    [...validLines, 'S:s_drone|drone|ring|2|20|4|3'].join('\n'),
+    'id',
+    'duplicate spawner id'
+  );
+  assertRejectedWithRouterParity(
+    [...validLines, 'G:g_score|ON_DESTROY|enemy|any|SCORE|25|none'].join('\n'),
+    'id',
+    'duplicate rule id'
+  );
+
+  // 5. Excess records (>12 archetypes, >12 spawners, >14 rules)
+  const excessArchs = [...validLines];
+  for (let i = 0; i < 10; i++) {
+    excessArchs.splice(
+      5,
+      0,
+      `A:extra_${i}|Extra ${i}|enemy|drone_orbiter|dynamic|1,1,1,0.4,0.3,0|none,10,0|orbiter_kiter|none,none,0.5|40|#f43f5e,#fda4af`
+    );
+  }
+  assertRejectedWithRouterParity(excessArchs.join('\n'), 'section', '>12 archetypes');
+
+  const excessSpawners = [...validLines];
+  for (let i = 0; i < 11; i++) {
+    excessSpawners.push(`S:sp_extra_${i}|drone|ring|1|20|4|3`);
+  }
+  assertRejectedWithRouterParity(excessSpawners.join('\n'), 'section', '>12 spawners');
+
+  const excessRules = [...validLines];
+  for (let i = 0; i < 14; i++) {
+    excessRules.push(`G:g_extra_${i}|ON_DESTROY|enemy|any|SCORE|10|none`);
+  }
+  assertRejectedWithRouterParity(excessRules.join('\n'), 'section', '>14 rules');
+
+  // 6. Extra columns on #, W:, A:, S:, G:
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('WASD', 'WASD|extra'),
+    'columns',
+    'extra # column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('#38bdf8', '#38bdf8|extra'),
+    'columns',
+    'extra W: column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('#e0f2fe', '#e0f2fe|extra'),
+    'columns',
+    'extra A: column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('S:s_hero|hero|origin|1|0|0|0', 'S:s_hero|hero|origin|1|0|0|0|extra'),
+    'columns',
+    'extra S: column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('SCORE|50|none', 'SCORE|50|none|1|extra'),
+    'columns',
+    'extra G: column'
+  );
+
+  // 7. Escaped-whitespace (%0A) empty fields
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('A:drone|Drone|', 'A:drone|%0A|'),
+    'name',
+    '%0A archetype name'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('S:s_drone|', 'S:%0A|'),
+    'id',
+    '%0A spawner id'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('G:g_score|ON_DESTROY|enemy|', 'G:g_score|ON_DESTROY|%0A|'),
+    'subjectTag',
+    '%0A rule subjectTag'
+  );
+
+  // 8. Long (>24-char) punctuated archetype ID tag canonicalization matches lenient parser
+  const longRawId = 'hyper-nova---interceptor---mk9!!';
+  const longTagWire = [
+    '#Long Tag Parity|Space|Tag lookup before 24-char slice|WASD',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    `A:${longRawId}|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe`,
+    `S:s_hero|${longRawId}|origin|1|0|0|0`,
+    `G:g_hit|ON_COLLIDE|${longRawId}|enemy|SCORE|50|none`,
+  ].join('\n');
+  const strictLong = parseEcsWireStrict(longTagWire);
+  const lenientLong = parseEcsWire(longTagWire);
+  assert.equal(strictLong.ok, true);
+  if (strictLong.ok) {
+    assert.equal(strictLong.genome.archetypes[0].id, lenientLong.archetypes[0].id);
+    assert.equal(strictLong.genome.rules[0].subjectTag, lenientLong.rules[0].subjectTag);
+    assert.equal(strictLong.genome.rules[0].subjectTag, strictLong.genome.archetypes[0].id);
+  }
+});
+
+test('parseSpgWireStrict rejects %0A fields, duplicate prop IDs, >12 props, extra columns, and cross-field violations with router parity', () => {
+  const validLines = [
+    '#Strict Arena|Sports|Hardened strict SPG',
+    'A:stadium_rink|ice|54|26|6|1.4|4.3|2.65|1.25|1.38|#121a28|#38bdf8',
+    'W:9.81|0.32|7.6|0.22|0.8|0.38',
+    'C:skater|1|15.5|32|1.32|9.4|38|24|16',
+    'B:puck|0.34|0.22|0.86|0.24',
+    'R:goals|3|1|120|5|0.74|0.62|balanced_122',
+    'H:HOM|Home Squad|#1d4ed8|#f8fafc|#38bdf8',
+    'V:AWY|Away Squad|#b91c1c|#fef2f2|#f59e0b',
+    'P:bm1|bumper|0|0|1.5|1.2|0|1.3',
+  ];
+
+  assert.equal(parseSpgWireStrict(validLines.join('\n')).ok, true);
+
+  const is422 = (err: unknown) => err instanceof LocalAiError && err.statusCode === 422;
+  const assertRejectedWithRouterParity = (wire: string, expectedField: string, label: string) => {
+    const res = parseSpgWireStrict(wire);
+    assert.equal(res.ok, false, `Expected parseSpgWireStrict to reject ${label}`);
+    if (!res.ok) {
+      assert.ok(
+        res.errors.some((e) => e.field === expectedField),
+        `Expected error on field '${expectedField}' for ${label}, got ${JSON.stringify(res.errors)}`
+      );
+    }
+    assert.throws(() => assertValidSpgWireOutput(wire), is422, `Router must also reject ${label}`);
+  };
+
+  // 1. Escaped-whitespace (%0A) fields
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('P:bm1|', 'P:%0A|'),
+    'id',
+    '%0A prop id'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('H:HOM|Home Squad|', 'H:%0A|Home Squad|'),
+    'abbr',
+    '%0A home abbr'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('#Strict Arena|', '#%0A|'),
+    'name',
+    '%0A header name'
+  );
+
+  // 2. Duplicate prop IDs
+  assertRejectedWithRouterParity(
+    [...validLines, 'P:bm1|bumper|4|4|1.5|1.2|0|1.3'].join('\n'),
+    'id',
+    'duplicate prop id'
+  );
+
+  // 3. Excess props (>12)
+  const excessProps = [...validLines];
+  for (let i = 2; i <= 13; i++) {
+    excessProps.push(`P:bm${i}|bumper|0|0|1.5|1.2|0|1.3`);
+  }
+  assertRejectedWithRouterParity(excessProps.join('\n'), 'section', '>12 props');
+
+  // 4. Extra columns
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('Hardened strict SPG', 'Hardened strict SPG|extra'),
+    'columns',
+    'extra # column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('#38bdf8', '#38bdf8|extra'),
+    'columns',
+    'extra A: column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('W:9.81|0.32|7.6|0.22|0.8|0.38', 'W:9.81|0.32|7.6|0.22|0.8|0.38|extra'),
+    'columns',
+    'extra W: column'
+  );
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('P:bm1|bumper|0|0|1.5|1.2|0|1.3', 'P:bm1|bumper|0|0|1.5|1.2|0|1.3|extra'),
+    'columns',
+    'extra P: column'
+  );
+
+  // 5. Cross-field violations
+  // ball.kind === 'none' in goals mode
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('B:puck|', 'B:none|'),
+    'kind',
+    "ball.kind='none' in goals mode"
+  );
+  // includeKeepers=true in knockout mode
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('R:goals|3|1|', 'R:knockout|3|1|'),
+    'includeKeepers',
+    'includeKeepers=true in knockout mode'
+  );
+  // wallHeight !== 0 on floating_platform
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('A:stadium_rink|ice|54|26|6|1.4|', 'A:floating_platform|ice|54|26|10|1.4|'),
+    'wallHeight',
+    'non-zero wallHeight on floating_platform'
+  );
+  // wallHeight < 0.5 on walled arena
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('A:stadium_rink|ice|54|26|6|1.4|', 'A:stadium_rink|ice|54|26|6|0.2|'),
+    'wallHeight',
+    'wallHeight < 0.5 on stadium_rink'
+  );
+  // cornerRadius > maxCorner (26 * 0.44 = 11.44)
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('A:stadium_rink|ice|54|26|6|1.4|', 'A:stadium_rink|ice|54|26|14|1.4|'),
+    'cornerRadius',
+    'cornerRadius exceeding arena maxCorner'
+  );
+  // prop x outside ±0.42 * length (54 * 0.42 = 22.68)
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('P:bm1|bumper|0|0|', 'P:bm1|bumper|30|0|'),
+    'x',
+    'prop x outside arena bounds'
+  );
+  // prop z outside ±0.42 * width (26 * 0.42 = 10.92)
+  assertRejectedWithRouterParity(
+    validLines.join('\n').replace('P:bm1|bumper|0|0|', 'P:bm1|bumper|0|18|'),
+    'z',
+    'prop z outside arena bounds'
+  );
+
+  // Router SWG header rejects #%0A escaped-whitespace-only header and non-string input
+  assert.throws(
+    () =>
+      assertValidSwgWireOutput(
+        [
+          '#%0A',
+          'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+          'A:16.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+          'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+          'L:arch_1|Mirror Arch|MA|0,-16,1.3,0',
+        ].join('\n')
+      ),
+    is422
+  );
+  assert.throws(() => assertValidSmgWireOutput(null as unknown as string), is422);
+  assert.throws(() => assertValidSwgWireOutput(null as unknown as string), is422);
+  assert.throws(() => assertValidSpgWireOutput(null as unknown as string), is422);
+  assert.throws(() => assertValidEcsWireOutput(null as unknown as string), is422);
 });
 

@@ -265,7 +265,7 @@ test('Wire structural validators fail closed on invalid payloads and pass valid 
   const validEcs = [
     '#Star Skirmish|Space 6DoF|Dogfight through asteroid belt|WASD + Space',
     'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
-    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe',
     'S:s_hero|hero|origin|1|0|0|0',
     'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
   ].join('\n');
@@ -295,7 +295,7 @@ test('Wire structural validators accept inline and trailing triple backticks bot
   const ecsRaw = [
     '#Star Skirmish|Space 6DoF|Dogfight ```belt```|WASD + Space ```',
     'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
-    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,bolt,0.2|100|#38bdf8,#e0f2fe',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe',
     'S:s_hero|hero|origin|1|0|0|0',
     'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
   ].join('\n');

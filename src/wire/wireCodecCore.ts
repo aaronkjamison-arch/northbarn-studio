@@ -47,6 +47,14 @@ export function unescapeWireField(value: unknown): string {
 }
 
 /**
+ * Decodes Wire DSL percent-escapes BEFORE trimming whitespace so escaped
+ * whitespace tokens (e.g. %0A, %0D) cannot bypass empty-field checks.
+ */
+export function decodeTrimmedWireField(value: unknown): string {
+  return unescapeWireField(value).trim();
+}
+
+/**
  * Decimal-safe numeric formatter for Wire DSLs.
  * - Guards against NaN / Infinity / -Infinity (returns '0').
  * - Strips trailing zeros ONLY after a decimal point (never truncates integer
@@ -99,8 +107,10 @@ export function parseWireBoolean(
 /**
  * Strips optional outer markdown code fence lines around emitted Wire DSL text
  * without altering inline or trailing triple backticks on interior record lines.
+ * Safely returns "" for null, undefined, or non-string inputs without throwing.
  */
-export function stripWireCodeFences(raw: string): string {
+export function stripWireCodeFences(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
   const lines = trimmed.split(/\r?\n/);
@@ -116,23 +126,27 @@ export function stripWireCodeFences(raw: string): string {
 /**
  * Strips markdown fences and splits Wire DSL text into trimmed non-empty lines.
  */
-export function splitWireLines(raw: string): string[] {
+export function splitWireLines(raw: unknown): string[] {
   return stripWireCodeFences(raw)
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 }
 
+const STRICT_DECIMAL_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 /**
- * Strictly parses a finite number from a Wire field, rejecting empty/whitespace
- * strings (unlike JS Number('') === 0), NaN, and Infinity.
+ * Strictly parses a finite decimal number from a Wire field, rejecting empty/whitespace
+ * strings (unlike JS Number('') === 0), NaN, Infinity, and non-decimal radix literals
+ * (0x..., 0o..., 0b...). Normalizes -0 to 0.
  */
 export function parseStrictFiniteNumber(raw: string | undefined): number | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
+  if (trimmed.length === 0 || !STRICT_DECIMAL_NUMBER_RE.test(trimmed)) return null;
   const n = Number(trimmed);
-  return Number.isFinite(n) ? n : null;
+  if (!Number.isFinite(n)) return null;
+  return Object.is(n, -0) ? 0 : n;
 }
 
 /**
@@ -157,7 +171,8 @@ export interface IndexedWireLine {
  * Strips optional outer blank lines and outer markdown code fence lines while
  * preserving original 1-based source line numbers for diagnostics.
  */
-export function splitIndexedWireLines(raw: string): IndexedWireLine[] {
+export function splitIndexedWireLines(raw: unknown): IndexedWireLine[] {
+  if (typeof raw !== 'string') return [];
   const rawLines = raw.split(/\r?\n/);
   let start = 0;
   let end = rawLines.length - 1;
