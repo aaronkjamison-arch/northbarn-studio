@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -21,6 +22,7 @@ import {
   MediaValidationError,
   resolveControlVideoFilePath,
   resolveProjectAudioFilePath,
+  resolveProjectMasterAudioPath,
   resolveProjectMediaRootDir,
   resolveVaultImageFilePath,
   saveUploadedControlVideo,
@@ -850,5 +852,143 @@ test('detectWebmMagicBytes and saveUploadedControlVideo enforce EBML magic bytes
       (err: unknown) =>
         err instanceof MediaValidationError && err.statusCode === 413
     );
+  });
+});
+
+test('resolveProjectMasterAudioPath ignores stems and stem-score.json, selects newest non-empty master, and reuses dirEntries', async () => {
+  await withTempMediaRoot(async (rootDir) => {
+    const projId = 'prj_master_audio_fast';
+    const projDir = path.join(rootDir, projId);
+    fs.mkdirSync(projDir, { recursive: true });
+
+    const oldMasterPath = path.join(projDir, 'older-mix.mp3');
+    const newMasterPath = path.join(projDir, 'newer-mix.wav');
+    const emptyMasterPath = path.join(projDir, 'newest-empty.flac');
+    const dirFakeAudioPath = path.join(projDir, 'folder-fake.mp3');
+    const tmpAudioPath = path.join(projDir, 'pending.mp3.tmp');
+    const stemPaths = [
+      path.join(projDir, 'drums.flac'),
+      path.join(projDir, 'bass.flac'),
+      path.join(projDir, 'melodics.flac'),
+      path.join(projDir, 'vocals.flac'),
+    ];
+    const stemScorePath = path.join(projDir, 'stem-score.json');
+
+    fs.writeFileSync(oldMasterPath, Buffer.from('ID3-old-master'));
+    fs.writeFileSync(newMasterPath, Buffer.from('RIFF0000WAVEfmt new'));
+    fs.writeFileSync(emptyMasterPath, Buffer.alloc(0));
+    fs.mkdirSync(dirFakeAudioPath);
+    fs.writeFileSync(tmpAudioPath, Buffer.from('ID3-tmp'));
+    for (const sp of stemPaths) {
+      fs.writeFileSync(sp, Buffer.from('fLaC-stem'));
+    }
+    fs.writeFileSync(
+      stemScorePath,
+      JSON.stringify({
+        title: 'Ignored',
+        durationSec: 10,
+        bpm: 120,
+        envelopes: { drums: [0.1], bass: [0.2], melodics: [0.3], vocals: [0.4] },
+      })
+    );
+
+    // Give stems & empty file even newer mtimes than newMasterPath to verify they are ignored
+    const t1 = new Date('2026-01-01T00:00:01Z');
+    const t2 = new Date('2026-01-01T00:00:02Z');
+    const t3 = new Date('2026-01-01T00:00:03Z');
+    fs.utimesSync(oldMasterPath, t1, t1);
+    fs.utimesSync(newMasterPath, t2, t2);
+    fs.utimesSync(emptyMasterPath, t3, t3);
+    for (const sp of stemPaths) {
+      fs.utimesSync(sp, t3, t3);
+    }
+
+    const origReaddir = fsPromises.readdir;
+    const origReadFile = fsPromises.readFile;
+    const origStat = fsPromises.stat;
+    let readdirCalls = 0;
+    const readFilePaths: string[] = [];
+    const stattedNames: string[] = [];
+
+    try {
+      fsPromises.readdir = (async (...args: unknown[]) => {
+        readdirCalls += 1;
+        return (origReaddir as (...a: unknown[]) => Promise<unknown>).apply(
+          fsPromises,
+          args
+        );
+      }) as typeof fsPromises.readdir;
+
+      fsPromises.readFile = (async (
+        targetPath: fs.PathLike | fsPromises.FileHandle,
+        ...rest: unknown[]
+      ) => {
+        readFilePaths.push(String(targetPath));
+        return (origReadFile as (...a: unknown[]) => Promise<unknown>).apply(
+          fsPromises,
+          [targetPath, ...rest]
+        );
+      }) as typeof fsPromises.readFile;
+
+      fsPromises.stat = (async (targetPath: fs.PathLike, ...rest: unknown[]) => {
+        stattedNames.push(path.basename(String(targetPath)));
+        return (origStat as (...a: unknown[]) => Promise<unknown>).apply(
+          fsPromises,
+          [targetPath, ...rest]
+        );
+      }) as typeof fsPromises.stat;
+
+      // 1. Without dirEntries: reads dir once, skips stems & stem-score.json
+      const resolved = await resolveProjectMasterAudioPath(projId, rootDir);
+      assert.equal(resolved, newMasterPath);
+      assert.equal(readdirCalls, 1);
+      assert.equal(readFilePaths.length, 0);
+      for (const skipped of [
+        'drums.flac',
+        'bass.flac',
+        'melodics.flac',
+        'vocals.flac',
+        'stem-score.json',
+        'pending.mp3.tmp',
+      ]) {
+        assert.equal(
+          stattedNames.includes(skipped),
+          false,
+          `resolveProjectMasterAudioPath must not stat ${skipped}`
+        );
+      }
+
+      // 2. With pre-scanned dirEntries: 0 readdir calls
+      readdirCalls = 0;
+      const preScanned = fs.readdirSync(projDir);
+      const resolvedReused = await resolveProjectMasterAudioPath(
+        projId,
+        rootDir,
+        preScanned
+      );
+      assert.equal(resolvedReused, newMasterPath);
+      assert.equal(readdirCalls, 0);
+
+      // 3. Missing directory returns null, invalid projectId throws MediaValidationError (400)
+      assert.equal(
+        await resolveProjectMasterAudioPath('prj_does_not_exist', rootDir),
+        null
+      );
+      await assert.rejects(
+        () => resolveProjectMasterAudioPath('../bad', rootDir),
+        (err: unknown) =>
+          err instanceof MediaValidationError && err.statusCode === 400
+      );
+    } finally {
+      fsPromises.readdir = origReaddir;
+      fsPromises.readFile = origReadFile;
+      fsPromises.stat = origStat;
+    }
+
+    // 4. Shared selection rule matches inspectProjectAudioManifest
+    const manifest = await inspectProjectAudioManifest(projId, rootDir);
+    assert.equal(manifest.masterTrack?.fileName, path.basename(newMasterPath));
+    assert.equal(manifest.hasAllFourStems, true);
+    assert.ok(manifest.stemScore);
   });
 });

@@ -293,6 +293,110 @@ export async function resolveProjectAudioFilePath(
   };
 }
 
+interface AudioCandidateFile {
+  entry: string;
+  ext: string;
+  mimeType: string;
+  absPath: string;
+  stemLane: StemLaneId | null;
+}
+
+function isStemLaneId(value: string): value is StemLaneId {
+  return (
+    value === 'drums' ||
+    value === 'bass' ||
+    value === 'melodics' ||
+    value === 'vocals'
+  );
+}
+
+function collectAudioCandidateFiles(
+  projectDir: string,
+  entries: readonly string[],
+  options?: { masterOnly?: boolean }
+): AudioCandidateFile[] {
+  const masterOnly = options?.masterOnly ?? false;
+  return entries.flatMap((entry) => {
+    if (entry.endsWith('.tmp')) return [];
+    const ext = path.extname(entry).toLowerCase();
+    const mimeType = SUPPORTED_AUDIO_EXTENSIONS[ext];
+    if (!mimeType) return [];
+    if (!/^[a-zA-Z0-9._-]{2,140}$/.test(entry)) return [];
+    const baseLower = path.basename(entry, ext).toLowerCase();
+    const stemLane = isStemLaneId(baseLower) ? baseLower : null;
+    if (masterOnly && stemLane !== null) return [];
+    const absPath = assertInsideProjectDir(projectDir, entry);
+    return [{ entry, ext, mimeType, absPath, stemLane }];
+  });
+}
+
+function shouldReplaceAudioCandidate(
+  existingMtimeMs: number | undefined,
+  nextMtimeMs: number
+): boolean {
+  return existingMtimeMs === undefined || nextMtimeMs >= existingMtimeMs;
+}
+
+async function statAudioCandidates(
+  candidates: readonly AudioCandidateFile[]
+): Promise<Array<{ candidate: AudioCandidateFile; stat: Stats } | null>> {
+  return Promise.all(
+    candidates.map(async (candidate) => {
+      try {
+        const stat = await fs.stat(candidate.absPath);
+        return { candidate, stat };
+      } catch {
+        return null;
+      }
+    })
+  );
+}
+
+export async function resolveProjectMasterAudioPath(
+  projectId: string,
+  mediaRootDir: string,
+  dirEntries?: readonly string[]
+): Promise<string | null> {
+  const safeProj = assertSafeProjectId(projectId);
+  const projectDir = path.join(path.resolve(mediaRootDir), safeProj);
+
+  let entries: readonly string[];
+  if (dirEntries !== undefined) {
+    entries = dirEntries;
+  } else {
+    try {
+      entries = await fs.readdir(projectDir);
+    } catch (err: unknown) {
+      if (
+        isErrnoException(err) &&
+        (err.code === 'ENOENT' || err.code === 'ENOTDIR')
+      ) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  const candidates = collectAudioCandidateFiles(projectDir, entries, {
+    masterOnly: true,
+  });
+  if (candidates.length === 0) return null;
+
+  const statResults = await statAudioCandidates(candidates);
+  let masterCandidate: { absPath: string; mtimeMs: number } | null = null;
+
+  for (const result of statResults) {
+    if (!result) continue;
+    const { candidate, stat } = result;
+    if (!stat.isFile() || stat.size <= 0) continue;
+    if (shouldReplaceAudioCandidate(masterCandidate?.mtimeMs, stat.mtimeMs)) {
+      masterCandidate = { absPath: candidate.absPath, mtimeMs: stat.mtimeMs };
+    }
+  }
+
+  return masterCandidate?.absPath ?? null;
+}
+
 export async function inspectProjectAudioManifest(
   projectId: string,
   mediaRootDir: string
@@ -338,26 +442,8 @@ export async function inspectProjectAudioManifest(
     throw err;
   }
 
-  const candidates = entries.flatMap((entry) => {
-    if (entry.endsWith('.tmp')) return [];
-    const ext = path.extname(entry).toLowerCase();
-    const mimeType = SUPPORTED_AUDIO_EXTENSIONS[ext];
-    if (!mimeType) return [];
-    if (!/^[a-zA-Z0-9._-]{2,140}$/.test(entry)) return [];
-    const absPath = assertInsideProjectDir(projectDir, entry);
-    return [{ entry, ext, mimeType, absPath }];
-  });
-
-  const statResults = await Promise.all(
-    candidates.map(async (candidate) => {
-      try {
-        const stat = await fs.stat(candidate.absPath);
-        return { candidate, stat };
-      } catch {
-        return null;
-      }
-    })
-  );
+  const candidates = collectAudioCandidateFiles(projectDir, entries);
+  const statResults = await statAudioCandidates(candidates);
 
   for (const result of statResults) {
     if (!result) continue;
@@ -371,18 +457,14 @@ export async function inspectProjectAudioManifest(
       url: `/api/media/${encodeURIComponent(safeProj)}/file/${encodeURIComponent(candidate.entry)}`,
     };
 
-    const baseLower = path.basename(candidate.entry, candidate.ext).toLowerCase();
-    if (
-      baseLower === 'drums' ||
-      baseLower === 'bass' ||
-      baseLower === 'melodics' ||
-      baseLower === 'vocals'
-    ) {
-      const existing = stems[baseLower];
-      if (!existing || stat.mtimeMs >= existing.mtimeMs) {
-        stems[baseLower] = { desc, mtimeMs: stat.mtimeMs };
+    if (candidate.stemLane !== null) {
+      const existing = stems[candidate.stemLane];
+      if (shouldReplaceAudioCandidate(existing?.mtimeMs, stat.mtimeMs)) {
+        stems[candidate.stemLane] = { desc, mtimeMs: stat.mtimeMs };
       }
-    } else if (!masterCandidate || stat.mtimeMs >= masterCandidate.mtimeMs) {
+    } else if (
+      shouldReplaceAudioCandidate(masterCandidate?.mtimeMs, stat.mtimeMs)
+    ) {
       masterCandidate = { desc, mtimeMs: stat.mtimeMs };
     }
   }

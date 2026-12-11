@@ -7,6 +7,7 @@ import {
 } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PassThrough } from 'node:stream';
 import {
+  CLIP_STAT_CONCURRENCY_LIMIT,
   DEFAULT_MAX_CONCURRENT_STITCHES,
   DEFAULT_MAX_FFMPEG_THREADS,
   FilmStitchConcurrencyLimiter,
@@ -35,6 +37,7 @@ import {
   resolveDefaultFfmpegThreads,
   resolveProjectMediaDir,
   resolveStitchedMasterOrCaptionFilePath,
+  resolveTimelineClipFiles,
   saveMasterCaptionVtt,
   stitchFilmMasterMp4,
   validateWebVttBytes,
@@ -1947,4 +1950,385 @@ test('pipeMasterVideoStream calls res.destroy(err) on mid-stream error after hea
   pipeMasterVideoStream(stream4, res4);
   res4.emit('close');
   assert.equal(stream4DestroyCalled, false);
+});
+
+test('resolveTimelineClipFiles preserves candidate precedence and falls through on 0-byte files and directories', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-precedence-'));
+  try {
+    const baseScenes = makeTwoTestScenes();
+    const scenes: FilmSceneBlockCard[] = [
+      {
+        ...baseScenes[0]!,
+        beatNumber: 1,
+        activeTakeId: 'take-1',
+        takes: [
+          {
+            id: 'take-1',
+            label: 'Take 1',
+            videoFileName: 'take1-empty.mp4',
+            aspect: '16:9',
+          },
+        ],
+        renderedClipFile16x9: 'rendered-dir.mp4',
+      },
+      {
+        ...baseScenes[1]!,
+        beatNumber: 2,
+        renderedClipFile16x9: 'beat2-preferred.mp4',
+      },
+      {
+        ...baseScenes[1]!,
+        id: 'scene-3',
+        beatNumber: 3,
+        startSec: 10,
+        endSec: 15,
+      },
+    ];
+
+    // Beat 1: active take is 0 bytes, renderedClipFile16x9 is a directory, beat-01-16x9.mp4 is 0 bytes -> falls through to beat-01-16x9.webm
+    fs.writeFileSync(path.join(tmpDir, 'take1-empty.mp4'), Buffer.alloc(0));
+    fs.mkdirSync(path.join(tmpDir, 'rendered-dir.mp4'));
+    fs.writeFileSync(path.join(tmpDir, 'beat-01-16x9.mp4'), Buffer.alloc(0));
+    fs.writeFileSync(path.join(tmpDir, 'beat-01-16x9.webm'), Buffer.from('valid-webm-1'));
+
+    // Beat 2: both renderedClipFile16x9 and beat-02-16x9.mp4 exist -> renderedClipFile16x9 wins
+    fs.writeFileSync(path.join(tmpDir, 'beat2-preferred.mp4'), Buffer.from('preferred-2'));
+    fs.writeFileSync(path.join(tmpDir, 'beat-02-16x9.mp4'), Buffer.from('fallback-2'));
+
+    // Beat 3: only a directory exists -> missing
+    fs.mkdirSync(path.join(tmpDir, 'beat-03-16x9.mp4'));
+
+    const result = await resolveTimelineClipFiles({
+      projectDir: tmpDir,
+      scenes,
+      aspect: '16:9',
+    });
+
+    assert.equal(result.resolved.length, 2);
+    assert.equal(
+      result.resolved[0]?.absPath,
+      path.join(tmpDir, 'beat-01-16x9.webm')
+    );
+    assert.equal(
+      result.resolved[1]?.absPath,
+      path.join(tmpDir, 'beat2-preferred.mp4')
+    );
+    assert.deepEqual(result.missingBeats, [3]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveTimelineClipFiles and stitchFilmMasterMp4 reject path traversal with HTTP 400 even when projectDir does not exist', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-traversal-'));
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const missingProjectDir = path.join(tmpDir, 'media', 'prj_nonexistent_dir');
+    const scenes = makeTwoTestScenes().map((sc, idx) =>
+      idx === 1
+        ? {
+            ...sc,
+            renderedClipFile16x9: '../outside-secret.mp4',
+          }
+        : sc
+    );
+
+    await assert.rejects(
+      () =>
+        resolveTimelineClipFiles({
+          projectDir: missingProjectDir,
+          scenes,
+          aspect: '16:9',
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+
+    await assert.rejects(
+      () =>
+        stitchFilmMasterMp4({
+          dbPath,
+          projectId: 'prj_nonexistent_dir',
+          aspect: '16:9',
+          scenes,
+        }),
+      (err: unknown) => err instanceof FilmStitchError && err.statusCode === 400
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveTimelineClipFiles falls back to bounded parallel statNonEmptyFile when fs.readdir fails with non-ENOENT error', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-readdir-err-'));
+  const origReaddir = fsPromises.readdir;
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'beat-01-16x9.mp4'), Buffer.from('clip-1'));
+    fs.writeFileSync(path.join(tmpDir, 'beat-02-16x9.mp4'), Buffer.from('clip-2'));
+
+    fsPromises.readdir = (async () => {
+      const err = new Error('permission denied') as NodeJS.ErrnoException;
+      err.code = 'EACCES';
+      throw err;
+    }) as typeof fsPromises.readdir;
+
+    const result = await resolveTimelineClipFiles({
+      projectDir: tmpDir,
+      scenes: makeTwoTestScenes(),
+      aspect: '16:9',
+    });
+
+    assert.equal(result.missingBeats.length, 0);
+    assert.equal(result.resolved.length, 2);
+    assert.equal(
+      result.resolved[0]?.absPath,
+      path.join(tmpDir, 'beat-01-16x9.mp4')
+    );
+    assert.equal(
+      result.resolved[1]?.absPath,
+      path.join(tmpDir, 'beat-02-16x9.mp4')
+    );
+  } finally {
+    fsPromises.readdir = origReaddir;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveTimelineClipFiles indexes dirEntries case-insensitively on win32 and case-sensitively on POSIX', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-win-case-'));
+  const origPlatformDescriptor = Object.getOwnPropertyDescriptor(
+    process,
+    'platform'
+  );
+  const origStat = fsPromises.stat;
+  try {
+    const scenes = makeTwoTestScenes().slice(0, 1);
+    const stattedPaths: string[] = [];
+
+    fsPromises.stat = (async (targetPath: fs.PathLike) => {
+      stattedPaths.push(String(targetPath));
+      return {
+        isFile: () => true,
+        size: 128,
+      } as unknown as fs.Stats;
+    }) as typeof fsPromises.stat;
+
+    // On win32, uppercase directory entry matches lowercase candidate
+    Object.defineProperty(process, 'platform', {
+      value: 'win32',
+      configurable: true,
+    });
+    const winResult = await resolveTimelineClipFiles({
+      projectDir: tmpDir,
+      scenes,
+      aspect: '16:9',
+      dirEntries: ['BEAT-01-16X9.MP4'],
+    });
+    assert.equal(winResult.missingBeats.length, 0);
+    assert.equal(winResult.resolved.length, 1);
+    assert.equal(stattedPaths.length, 1);
+
+    // On linux, uppercase directory entry does not match lowercase candidate -> 0 stats
+    stattedPaths.length = 0;
+    Object.defineProperty(process, 'platform', {
+      value: 'linux',
+      configurable: true,
+    });
+    const linuxResult = await resolveTimelineClipFiles({
+      projectDir: tmpDir,
+      scenes,
+      aspect: '16:9',
+      dirEntries: ['BEAT-01-16X9.MP4'],
+    });
+    assert.deepEqual(linuxResult.missingBeats, [1]);
+    assert.equal(linuxResult.resolved.length, 0);
+    assert.equal(stattedPaths.length, 0);
+  } finally {
+    fsPromises.stat = origStat;
+    if (origPlatformDescriptor) {
+      Object.defineProperty(process, 'platform', origPlatformDescriptor);
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveTimelineClipFiles deduplicates candidates and bounds parallel fs.stat concurrency to 16', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-concurrency-'));
+  const origStat = fsPromises.stat;
+  try {
+    const template = makeTwoTestScenes()[0]!;
+    const sceneCount = 40;
+    const scenes: FilmSceneBlockCard[] = [];
+    for (let i = 1; i <= sceneCount; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      const fileName = i <= 2 ? 'shared-clip.mp4' : `beat-${padded}-16x9.mp4`;
+      fs.writeFileSync(path.join(tmpDir, fileName), Buffer.from(`clip-${i}`));
+      scenes.push({
+        ...template,
+        id: `scene-${i}`,
+        beatNumber: i,
+        startSec: (i - 1) * 2,
+        endSec: i * 2,
+        renderedClipFile16x9: i <= 2 ? 'shared-clip.mp4' : undefined,
+      });
+    }
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let totalStatCalls = 0;
+
+    fsPromises.stat = (async (...args: Parameters<typeof fsPromises.stat>) => {
+      inFlight += 1;
+      totalStatCalls += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      try {
+        await new Promise((r) => setTimeout(r, 5));
+        return await origStat.apply(fsPromises, args);
+      } finally {
+        inFlight -= 1;
+      }
+    }) as typeof fsPromises.stat;
+
+    const result = await resolveTimelineClipFiles({
+      projectDir: tmpDir,
+      scenes,
+      aspect: '16:9',
+    });
+
+    assert.equal(result.missingBeats.length, 0);
+    assert.equal(result.resolved.length, sceneCount);
+    // 1 shared-clip.mp4 + 38 unique beat-XX-16x9.mp4 = 39 unique existing files (absent candidates skipped, duplicate deduplicated)
+    assert.equal(totalStatCalls, 39);
+    assert.ok(
+      maxInFlight > 1,
+      `Expected parallel fs.stat calls (maxInFlight > 1), got ${maxInFlight}`
+    );
+    assert.ok(
+      maxInFlight <= CLIP_STAT_CONCURRENCY_LIMIT,
+      `Expected bounded fs.stat concurrency <= ${CLIP_STAT_CONCURRENCY_LIMIT}, got ${maxInFlight}`
+    );
+  } finally {
+    fsPromises.stat = origStat;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('stitchFilmMasterMp4 performs a single readdir, skips stems and stem-score.json, and resolves master audio', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-stitch-no-stem-score-'));
+  const origReaddir = fsPromises.readdir;
+  const origReadFile = fsPromises.readFile;
+  const origStat = fsPromises.stat;
+  try {
+    const dbPath = path.join(tmpDir, 'northbarn-hub.db');
+    const projDir = resolveProjectMediaDir(dbPath, 'prj_export_fast');
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'beat-01-16x9.mp4'), Buffer.from('clip-1'));
+    fs.writeFileSync(path.join(projDir, 'beat-02-16x9.mp4'), Buffer.from('clip-2'));
+    fs.writeFileSync(path.join(projDir, 'master-song.mp3'), Buffer.from('ID3-master'));
+    fs.writeFileSync(path.join(projDir, 'drums.flac'), Buffer.from('fLaC-drums'));
+    fs.writeFileSync(path.join(projDir, 'bass.flac'), Buffer.from('fLaC-bass'));
+    fs.writeFileSync(path.join(projDir, 'melodics.flac'), Buffer.from('fLaC-melodics'));
+    fs.writeFileSync(path.join(projDir, 'vocals.flac'), Buffer.from('fLaC-vocals'));
+    fs.writeFileSync(
+      path.join(projDir, 'stem-score.json'),
+      JSON.stringify({
+        title: 'Test',
+        durationSec: 10,
+        bpm: 120,
+        envelopes: { drums: [0.5], bass: [0.5], melodics: [0.5], vocals: [0.5] },
+      })
+    );
+
+    let projReaddirCount = 0;
+    const readFilePaths: string[] = [];
+    const statPaths: string[] = [];
+
+    fsPromises.readdir = (async (
+      targetPath: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (path.resolve(String(targetPath)) === path.resolve(projDir)) {
+        projReaddirCount += 1;
+      }
+      return (origReaddir as (...a: unknown[]) => Promise<unknown>).apply(
+        fsPromises,
+        [targetPath, ...rest]
+      );
+    }) as typeof fsPromises.readdir;
+
+    fsPromises.readFile = (async (
+      targetPath: fs.PathLike | fsPromises.FileHandle,
+      ...rest: unknown[]
+    ) => {
+      readFilePaths.push(String(targetPath));
+      return (origReadFile as (...a: unknown[]) => Promise<unknown>).apply(
+        fsPromises,
+        [targetPath, ...rest]
+      );
+    }) as typeof fsPromises.readFile;
+
+    fsPromises.stat = (async (targetPath: fs.PathLike, ...rest: unknown[]) => {
+      statPaths.push(path.basename(String(targetPath)));
+      return (origStat as (...a: unknown[]) => Promise<unknown>).apply(
+        fsPromises,
+        [targetPath, ...rest]
+      );
+    }) as typeof fsPromises.stat;
+
+    let capturedArgs: readonly string[] = [];
+    const mockSpawn: FfmpegSpawnFn = (_cmd, args) => {
+      capturedArgs = args;
+      const outPath = args[args.length - 1]!;
+      fs.writeFileSync(outPath, Buffer.from('STITCHED-OUT'));
+      const emitter = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => emitter.emit('close', 0));
+      return emitter;
+    };
+
+    const receipt = await stitchFilmMasterMp4({
+      dbPath,
+      projectId: 'prj_export_fast',
+      aspect: '16:9',
+      scenes: makeTwoTestScenes(),
+      spawnFn: mockSpawn,
+    });
+
+    assert.equal(receipt.clipCount, 2);
+    assert.equal(
+      projReaddirCount,
+      1,
+      `Expected exactly 1 readdir of projectDir, got ${projReaddirCount}`
+    );
+    assert.equal(
+      readFilePaths.some((p) => p.endsWith('stem-score.json')),
+      false,
+      'Export path must never read stem-score.json'
+    );
+    for (const ignored of [
+      'stem-score.json',
+      'drums.flac',
+      'bass.flac',
+      'melodics.flac',
+      'vocals.flac',
+    ]) {
+      assert.equal(
+        statPaths.includes(ignored),
+        false,
+        `Export path must not stat ${ignored}`
+      );
+    }
+    assert.equal(
+      statPaths.filter((name) => name === 'master-song.mp3').length,
+      1,
+      'Expected master-song.mp3 to be statted once without redundant trailing stat'
+    );
+    assert.ok(
+      capturedArgs.includes(path.join(projDir, 'master-song.mp3')),
+      'Expected FFmpeg args to include resolved master audio path'
+    );
+  } finally {
+    fsPromises.readdir = origReaddir;
+    fsPromises.readFile = origReadFile;
+    fsPromises.stat = origStat;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
