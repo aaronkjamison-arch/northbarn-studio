@@ -300,3 +300,28 @@ test('runWgslTaubinMeshRelax records fallbackReason on catch and device loss, bu
   }
 });
 
+test('WorldViewport records structured WebGPU fallback reason and reports buildWebGpuFallbackProbeReport to onBackendStatus', () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const worldViewportSrc = fs.readFileSync(
+    path.join(__dirname, '../components/WorldViewport.tsx'),
+    'utf8'
+  );
+
+  assert.match(
+    worldViewportSrc,
+    /const \[webGpuFallback, setWebGpuFallback\] = useState<\{\s*forBackend:\s*RendererBackendPreference;\s*reason:\s*string;\s*\} \| null>\(null\);/
+  );
+  assert.match(
+    worldViewportSrc,
+    /reason:\s*formatWebGpuInitFallbackReason\(err\)/
+  );
+  assert.match(
+    worldViewportSrc,
+    /buildWebGpuFallbackProbeReport\(probe,\s*webGpuFallbackReason\)/
+  );
+  assert.match(
+    worldViewportSrc,
+    /Promise\.resolve\(renderer\.dispose\(\)\)\.catch\(/
+  );
+});
+

@@ -1088,7 +1088,9 @@ export function EngineDock({
                       </div>
                     )}
                     {ecsSynthError && (
-                      <p className="text-xs text-rose-400">{ecsSynthError}</p>
+                      <p role="alert" className="text-xs text-rose-400">
+                        {ecsSynthError}
+                      </p>
                     )}
                   </StatusRegion>
                   <StatusRegion
@@ -1288,7 +1290,9 @@ export function EngineDock({
                       </div>
                     )}
                     {synthError && (
-                      <p className="text-xs text-rose-400">{synthError}</p>
+                      <p role="alert" className="text-xs text-rose-400">
+                        {synthError}
+                      </p>
                     )}
                   </StatusRegion>
                   <StatusRegion

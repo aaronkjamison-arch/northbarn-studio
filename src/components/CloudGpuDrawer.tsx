@@ -34,6 +34,9 @@ import {
 } from '../cloud-gpu/cloudGpuBridge';
 import type { Wan22ShotPack } from '../world/cinemaStageStudio';
 import type { StudioWorkspace } from './TopBar';
+import type { ViewportCaptureResult } from '../utils/workbenchSynthesis';
+
+export type { ViewportCaptureResult };
 
 export type CloudDrawerTab = 'forge' | 'pod' | 'bootkit';
 
@@ -302,7 +305,7 @@ interface CloudGpuDrawerProps {
   defaultPromptSeed: string;
   defaultSlug: string;
   injectedShotPack?: Wan22ShotPack | null;
-  onCaptureViewportPng: () => string | null;
+  onCaptureViewportPng: () => ViewportCaptureResult;
   onMountForgedGlb: (file: File) => Promise<void>;
   docked?: boolean;
 }
@@ -663,12 +666,14 @@ export function CloudGpuDrawer({
   };
 
   const handleCaptureFrame = () => {
-    const png = onCaptureViewportPng();
-    if (png) {
-      setCapturedFrameUrl(png);
+    const capture = onCaptureViewportPng();
+    if (capture.ok) {
+      setCapturedFrameUrl(capture.dataUrl);
+      setSubmitMessageIsError(false);
       setSubmitMessage('Captured live 3D viewport guide frame.');
     } else {
-      setSubmitMessage('3D canvas is still initializing—try again in a moment.');
+      setSubmitMessageIsError(true);
+      setSubmitMessage(capture.message);
     }
   };
 
@@ -773,9 +778,17 @@ export function CloudGpuDrawer({
   };
 
   const handleExportWorkflowBundle = () => {
-    const framePng = capturedFrameUrl ?? onCaptureViewportPng();
-    if (framePng && !capturedFrameUrl) {
-      setCapturedFrameUrl(framePng);
+    let framePng = capturedFrameUrl;
+    let captureFailure: Extract<ViewportCaptureResult, { ok: false }> | null =
+      null;
+    if (!framePng) {
+      const capture = onCaptureViewportPng();
+      if (capture.ok) {
+        framePng = capture.dataUrl;
+        setCapturedFrameUrl(capture.dataUrl);
+      } else {
+        captureFailure = capture;
+      }
     }
     const guideName = `${defaultSlug}_3d_guide.png`;
     const bundle = build48GbComfyWorkflow({
@@ -813,10 +826,17 @@ export function CloudGpuDrawer({
         new Blob([bytes], { type: 'image/png' }),
         guideName
       );
+      setSubmitMessageIsError(false);
       setSubmitMessage(
         `Exported ${pipelineId} ComfyUI API graph + ${guideName} guide frame.`
       );
+    } else if (captureFailure) {
+      setSubmitMessageIsError(true);
+      setSubmitMessage(
+        `Exported ${pipelineId} ComfyUI API workflow JSON, but guide frame capture failed: ${captureFailure.message}`
+      );
     } else {
+      setSubmitMessageIsError(false);
       setSubmitMessage(`Exported ${pipelineId} ComfyUI API workflow JSON.`);
     }
   };
@@ -837,9 +857,17 @@ export function CloudGpuDrawer({
       return;
     }
 
-    const framePng = capturedFrameUrl ?? onCaptureViewportPng();
-    if (framePng && !capturedFrameUrl) {
-      setCapturedFrameUrl(framePng);
+    let framePng = capturedFrameUrl;
+    if (!framePng) {
+      const capture = onCaptureViewportPng();
+      if (capture.ok) {
+        framePng = capture.dataUrl;
+        setCapturedFrameUrl(capture.dataUrl);
+      } else {
+        setSubmitMessageIsError(true);
+        setSubmitMessage(capture.message);
+        return;
+      }
     }
 
     setSubmitting(true);

@@ -78,6 +78,8 @@ import {
 } from '../engine/importedGlbStore';
 import type { SemanticGenome } from '../engine/semanticGenome';
 import {
+  buildWebGpuFallbackProbeReport,
+  formatWebGpuInitFallbackReason,
   probeWebGpuHardware,
   type ActiveRendererBackend,
   type RendererBackendPreference,
@@ -373,8 +375,15 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
       useState<ActiveRendererBackend>('webgl2');
     const [isSoftwareRendererState, setIsSoftwareRendererState] =
       useState<boolean>(false);
-    const [webGpuFallbackForced, setWebGpuFallbackForced] =
-      useState<boolean>(false);
+    const [webGpuFallback, setWebGpuFallback] = useState<{
+      forBackend: RendererBackendPreference;
+      reason: string;
+    } | null>(null);
+    const webGpuFallbackReason =
+      webGpuFallback?.forBackend === rendererBackend
+        ? webGpuFallback.reason
+        : null;
+    const webGpuFallbackForced = webGpuFallbackReason !== null;
     const [localMarkGlbSlots, setLocalMarkGlbSlots] = useState<
       Record<string, ImportedGlbAsset>
     >({});
@@ -1358,14 +1367,23 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
             setActiveBackendState('webgpu');
             onBackendStatusRef.current?.({ activeBackend: 'webgpu', probe });
             requestRender();
-          } catch {
+          } catch (err) {
             if (!disposed) {
-              setWebGpuFallbackForced(true);
+              setWebGpuFallback({
+                forBackend: rendererBackend,
+                reason: formatWebGpuInitFallbackReason(err),
+              });
             }
           }
         } else {
+          const reportedProbe = webGpuFallbackReason
+            ? buildWebGpuFallbackProbeReport(probe, webGpuFallbackReason)
+            : probe;
           setActiveBackendState('webgl2');
-          onBackendStatusRef.current?.({ activeBackend: 'webgl2', probe });
+          onBackendStatusRef.current?.({
+            activeBackend: 'webgl2',
+            probe: reportedProbe,
+          });
         }
       });
 
@@ -1400,13 +1418,13 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         disposeObjectTree(castGroup);
         disposeObjectTree(fxGroup);
         disposeObjectTree(diagGroup);
-        renderer.dispose();
+        void Promise.resolve(renderer.dispose()).catch(() => {});
         if (renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
         }
         ctxRef.current = null;
       };
-    }, [rendererBackend, webGpuFallbackForced]);
+    }, [rendererBackend, webGpuFallbackForced, webGpuFallbackReason]);
 
     // Rebuild 3D Stage Set (Indoor Architectural Room OR Outdoor Terrain World)
     useEffect(() => {
