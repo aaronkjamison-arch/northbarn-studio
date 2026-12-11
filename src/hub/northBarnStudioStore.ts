@@ -4,12 +4,19 @@ import {
   type VideoProjectPlan,
 } from './studioHubPlanner';
 import {
+  FOCAL_LENGTH_MM_DEFAULT,
   RUSKIN_MAX_LUMINANCE,
+  clampFocalLengthMm,
   clampShotPackBpm,
   clampVaceStrength,
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
 } from './shotPackGuardrails';
+import {
+  DEFAULT_RUNNER_TARGETS,
+  parseFocalLengthMmFromText,
+  type ShotPackRunnerTarget,
+} from './shotPackV3';
 import {
   runDeterministicAntiCheatSweep,
   type DeterministicAntiCheatSweepReport,
@@ -1618,9 +1625,7 @@ export interface RunPodAntigravityShotPack {
   projectTitle: string;
   songLabel: string;
   bpm: number;
-  runnerTargets: Array<
-    'runpod_serverless' | 'antigravity_local' | 'google_drive_bridge'
-  >;
+  runnerTargets: ShotPackRunnerTarget[];
   beatNumber: number;
   actLabel: string;
   sceneTitle: string;
@@ -1646,6 +1651,7 @@ export interface RunPodAntigravityShotPack {
     sceneKey: 'clearing' | 'lantern' | 'shoreline' | 'rimlight';
     shotScale: string;
     cameraMove: string;
+    focalLengthMm?: number;
     vaceControlStrength: number;
     startCameraTransform: { fovDeg: number; zMeters: number; yawDeg: number };
     endCameraTransform: { fovDeg: number; zMeters: number; yawDeg: number };
@@ -2979,6 +2985,12 @@ export function buildRunPodAntigravityShotPack(
 
   const baseYaw = ((safeBeatNumber - 1) * 14) % 45 - 18;
   const isClose = clampedVaceStrength <= 0.64;
+  const parsedFocalLengthMm =
+    parseFocalLengthMmFromText(scene.shotScale) ??
+    parseFocalLengthMmFromText(scene.cameraMove);
+  const focalLengthMm = clampFocalLengthMm(
+    parsedFocalLengthMm ?? (isClose ? 50 : FOCAL_LENGTH_MM_DEFAULT)
+  );
 
   const safeControlVideoDurationSec =
     typeof scene.controlVideoDurationSec === 'number' &&
@@ -2999,11 +3011,7 @@ export function buildRunPodAntigravityShotPack(
     projectTitle: room?.projectTitle ?? '',
     songLabel: room?.songLabel ?? '',
     bpm: clampedBpm,
-    runnerTargets: [
-      'runpod_serverless',
-      'antigravity_local',
-      'google_drive_bridge',
-    ],
+    runnerTargets: [...DEFAULT_RUNNER_TARGETS],
     beatNumber: safeBeatNumber,
     actLabel: scene.actLabel,
     sceneTitle: scene.title,
@@ -3028,6 +3036,7 @@ export function buildRunPodAntigravityShotPack(
       sceneKey: scene.sceneKey,
       shotScale: scene.shotScale,
       cameraMove: scene.cameraMove,
+      focalLengthMm,
       vaceControlStrength: clampedVaceStrength,
       startCameraTransform: {
         fovDeg: isClose ? 32 : 35,

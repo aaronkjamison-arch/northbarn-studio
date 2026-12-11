@@ -13,10 +13,12 @@ import {
   resolveSilentActingAllowSinging,
 } from './shotPackGuardrails';
 import {
+  DEFAULT_RUNNER_TARGETS,
   SHOT_PACK_V3_SCHEMA,
   normalizeShotPackToV3,
   type CanonicalShotPackPipelineId,
   type NorthBarnShotPackV3,
+  type ShotPackRunnerTarget,
 } from './shotPackV3';
 
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive'] as const;
@@ -817,11 +819,7 @@ export function buildNorthBarnDriveJobPayload(params: {
       songLabel: '',
       bpm: clampedBpm,
       maxFlashHz: Number(Math.min(MAX_SAFE_FLASH_HZ, clampedBpm / 60).toFixed(2)),
-      runnerTargets: [
-        'runpod_serverless',
-        'antigravity_local',
-        'google_drive_bridge',
-      ],
+      runnerTargets: [...DEFAULT_RUNNER_TARGETS] as ShotPackRunnerTarget[],
       beatNumber: safeBeatNumber,
       actLabel: params.beat.sectionLabel,
       sceneTitle: params.beat.sectionLabel,

@@ -54,9 +54,10 @@ export type SupportedShotPackSchema =
 export type CanonicalShotPackPipelineId = 'wan22_vace_48gb' | 'wan22_s2v_48gb';
 
 export type ShotPackRunnerTarget =
+  | 'runpod_pod_comfyui'
   | 'runpod_serverless'
-  | 'antigravity_local'
-  | 'google_drive_bridge';
+  | 'local_shotpack_v3'
+  | 'antigravity_local';
 
 export type ShotPackSceneKey = 'clearing' | 'lantern' | 'shoreline' | 'rimlight';
 
@@ -167,9 +168,10 @@ const VALID_SCENE_KEYS = new Set<ShotPackSceneKey>([
 ]);
 
 const VALID_RUNNER_TARGETS = new Set<ShotPackRunnerTarget>([
+  'runpod_pod_comfyui',
   'runpod_serverless',
+  'local_shotpack_v3',
   'antigravity_local',
-  'google_drive_bridge',
 ]);
 
 const VALID_RENDERER_ENGINES = new Set<ShotPackV3Anchors['rendererEngine']>([
@@ -190,10 +192,10 @@ const MAX_SHOT_PACK_ID_LENGTH = 160;
 const MAX_SHOT_PACK_ISO_LENGTH = 64;
 const MAX_RUNNER_TARGETS = 16;
 
-const DEFAULT_RUNNER_TARGETS: ShotPackRunnerTarget[] = [
+export const DEFAULT_RUNNER_TARGETS: readonly ShotPackRunnerTarget[] = [
+  'runpod_pod_comfyui',
   'runpod_serverless',
-  'antigravity_local',
-  'google_drive_bridge',
+  'local_shotpack_v3',
 ];
 
 const DEFAULT_DUAL_MASTER_CAMERAS: NorthBarnShotPackV3['dualMasterCameras'] = {
@@ -215,6 +217,14 @@ function asOptionalString(value: unknown): string | null {
 
 function asSafeString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
+}
+
+export function parseFocalLengthMmFromText(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/(\d+(?:\.\d+)?)\s*mm\b/i);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function asSceneKey(value: unknown): ShotPackSceneKey {
@@ -795,6 +805,35 @@ export function adaptNorthBarnV2ToV3(
     });
   }
 
+  let validatedFocalLengthMm: number;
+  if (guide.focalLengthMm !== undefined) {
+    if (
+      typeof guide.focalLengthMm !== 'number' ||
+      !Number.isFinite(guide.focalLengthMm) ||
+      guide.focalLengthMm < FOCAL_LENGTH_MM_MIN ||
+      guide.focalLengthMm > FOCAL_LENGTH_MM_MAX
+    ) {
+      adapterViolations.push({
+        field: 'spatial3DGuide.focalLengthMm',
+        code: 'focal_length_out_of_bounds',
+        message: `spatial3DGuide.focalLengthMm must be a finite number in [${FOCAL_LENGTH_MM_MIN}, ${FOCAL_LENGTH_MM_MAX}].`,
+      });
+      validatedFocalLengthMm = FOCAL_LENGTH_MM_DEFAULT;
+    } else {
+      validatedFocalLengthMm = guide.focalLengthMm;
+    }
+  } else {
+    const parsedFocal =
+      parseFocalLengthMmFromText(guide.shotScale) ??
+      parseFocalLengthMmFromText(guide.cameraMove);
+    validatedFocalLengthMm =
+      parsedFocal !== null
+        ? clampFocalLengthMm(parsedFocal)
+        : startCam.fovDeg <= 32
+          ? 50
+          : FOCAL_LENGTH_MM_DEFAULT;
+  }
+
   let validatedRunnerTargets: ShotPackRunnerTarget[] = [...DEFAULT_RUNNER_TARGETS];
   if (payload.runnerTargets !== undefined) {
     if (
@@ -906,7 +945,7 @@ export function adaptNorthBarnV2ToV3(
       sceneKey: validatedSceneKey,
       shotScale: asSafeString(guide.shotScale, 'Medium Wide'),
       cameraMove: asSafeString(guide.cameraMove, 'Dolly Push'),
-      focalLengthMm: FOCAL_LENGTH_MM_DEFAULT,
+      focalLengthMm: validatedFocalLengthMm,
       vaceControlStrength: guide.vaceControlStrength as number,
       startCameraTransform: {
         fovDeg: startCam.fovDeg,
@@ -1580,6 +1619,13 @@ export function sanitizeLegacyShotPackToV3(
       spatial3DGuide: {
         ...rawGuide,
         sceneKey: asSceneKey(rawGuide.sceneKey),
+        ...(rawGuide.focalLengthMm !== undefined
+          ? {
+              focalLengthMm: clampFocalLengthMm(
+                asFiniteNumberOrDefault(rawGuide.focalLengthMm, Number.NaN)
+              ),
+            }
+          : {}),
         vaceControlStrength: clampVaceStrength(
           asFiniteNumberOrDefault(rawGuide.vaceControlStrength, Number.NaN)
         ),
@@ -1677,6 +1723,7 @@ export function sanitizeLegacyShotPackToV3(
       rawBeat.beatNumber >= 1
         ? Math.round(rawBeat.beatNumber)
         : 1;
+    const sanitizedEmbedded = sanitizeEmbeddedCloud48ShotPack(payload);
     return adaptRunPodCloud48V2ToV3({
       ...payload,
       beat: {
@@ -1692,12 +1739,36 @@ export function sanitizeLegacyShotPackToV3(
           RUSKIN_MAX_LUMINANCE
         ),
       },
-      shotPack: null,
+      shotPack: sanitizedEmbedded,
       shotPackManifest: null,
     });
   }
 
   return normalizeShotPackToV3(payload);
+}
+
+function sanitizeEmbeddedCloud48ShotPack(
+  payload: Record<string, unknown>
+): NorthBarnShotPackV3 | null {
+  for (const candidate of [payload.shotPack, payload.shotPackManifest]) {
+    if (candidate === undefined || candidate === null) continue;
+    let parsed: unknown = candidate;
+    if (typeof candidate === 'string') {
+      try {
+        parsed = JSON.parse(candidate);
+      } catch {
+        continue;
+      }
+    }
+    if (!isPlainRecord(parsed)) continue;
+    // Guard against infinite recursion on nested nbs.runpod-cloud48.v2 payloads.
+    if (parsed.schema === 'nbs.runpod-cloud48.v2') continue;
+    const sanitized = sanitizeLegacyShotPackToV3(parsed);
+    if (sanitized.valid && sanitized.shotPack) {
+      return sanitized.shotPack;
+    }
+  }
+  return null;
 }
 
 /**
