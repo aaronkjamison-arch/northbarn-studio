@@ -1733,7 +1733,9 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         },
         async exportGLB(filename: string) {
           const ctx = sceneCtxRef.current;
-          if (!ctx) return;
+          if (!ctx) {
+            throw new Error('Asset 3D viewport scene is not initialized.');
+          }
           await downloadViewportGlb([ctx.modelGroup], filename);
         },
         async exportAnimatedGLB(filename: string) {

@@ -346,7 +346,9 @@ export const EcsGraphViewport = forwardRef<
       runPlayabilityAudit,
       exportGLB: async (filename: string) => {
         const root = sceneExportGroupRef.current;
-        if (!root) return;
+        if (!root) {
+          throw new Error('ECS 3D viewport scene is not initialized.');
+        }
         const exporter = new GLTFExporter();
         const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
           exporter.parse(

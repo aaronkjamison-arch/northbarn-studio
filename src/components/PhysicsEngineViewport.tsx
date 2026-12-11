@@ -343,9 +343,10 @@ export const PhysicsEngineViewport = forwardRef<
         wakeRenderLoopRef.current?.();
       },
       exportGLB: async (filename: string) => {
-        if (exportSceneRef.current) {
-          await exportSceneRef.current(filename);
+        if (!exportSceneRef.current) {
+          throw new Error('Physics arena 3D viewport scene is not initialized.');
         }
+        await exportSceneRef.current(filename);
       },
       captureLiveBurst: (seconds = 6.0) => {
         const lastSnap = timelineRef.current.seedWithLiveBurst(

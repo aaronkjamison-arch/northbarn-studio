@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { StatusRegion } from './ui/StatusRegion';
 import {
   auditEcsWorldPlayability,
   type EcsPlayabilityAudit,
@@ -58,6 +59,27 @@ function downloadJsonFile(filename: string, payload: unknown): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export async function executeEngineGlbExport(
+  onExportGLB: EngineExportModalProps['onExportGLB'],
+  filename: string
+): Promise<{ statusMessage: string | null; errorMessage: string | null }> {
+  try {
+    await onExportGLB(filename);
+    return {
+      statusMessage: `Exported ${filename}`,
+      errorMessage: null,
+    };
+  } catch (err: unknown) {
+    return {
+      statusMessage: null,
+      errorMessage:
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to pack 3D World GLB.',
+    };
+  }
+}
+
 export function EngineExportModal({
   open,
   onClose,
@@ -73,6 +95,7 @@ export function EngineExportModal({
 }: EngineExportModalProps) {
   const [busy, setBusy] = useState(false);
   const [busyHtml, setBusyHtml] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const canClose = !busy && !busyHtml;
@@ -146,6 +169,7 @@ export function EngineExportModal({
 
   const handleDownloadStandaloneHtmlGame = async () => {
     if (busyHtml) return;
+    setExportStatus(null);
     setExportError(null);
     setBusyHtml(true);
     try {
@@ -173,16 +197,13 @@ export function EngineExportModal({
 
   const handleGlb = async () => {
     if (busy) return;
+    setExportStatus(null);
     setExportError(null);
     setBusy(true);
     try {
-      await onExportGLB(`${slug}_world.glb`);
-    } catch (err: unknown) {
-      setExportError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Failed to pack 3D World GLB.'
-      );
+      const result = await executeEngineGlbExport(onExportGLB, `${slug}_world.glb`);
+      setExportStatus(result.statusMessage);
+      setExportError(result.errorMessage);
     } finally {
       setBusy(false);
     }
@@ -220,14 +241,20 @@ export function EngineExportModal({
           </button>
         </div>
 
-        {exportError && (
-          <div
-            role="alert"
-            className="mt-4 rounded-lg bg-rose-950/80 border border-rose-500/70 px-3.5 py-2.5 text-xs text-rose-200"
-          >
-            {exportError}
-          </div>
-        )}
+        <StatusRegion variant="status" collapseWhenEmpty>
+          {exportStatus && (
+            <p className="mt-4 rounded-lg bg-emerald-950/80 border border-emerald-500/60 px-3.5 py-2.5 text-xs font-mono-tabular text-emerald-200">
+              {exportStatus}
+            </p>
+          )}
+        </StatusRegion>
+        <StatusRegion variant="alert" role="alert" collapseWhenEmpty>
+          {exportError && (
+            <p className="mt-4 rounded-lg bg-rose-950/80 border border-rose-500/70 px-3.5 py-2.5 text-xs text-rose-200">
+              {exportError}
+            </p>
+          )}
+        </StatusRegion>
 
         <div className="mt-5 flex flex-col gap-2.5">
           <button

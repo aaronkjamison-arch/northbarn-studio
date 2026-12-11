@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Download, Film, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { StatusRegion } from './ui/StatusRegion';
 import type { CompiledAssembly } from '../engine/meshCompiler';
 import type { SemanticGenome } from '../engine/semanticGenome';
 import {
@@ -22,6 +23,61 @@ interface ExportModalProps {
   ) => Promise<{ boneCount: number; clipCount: number; byteLength: number } | undefined>;
 }
 
+export interface GlbExportFeedback {
+  statusMessage: string | null;
+  errorMessage: string | null;
+}
+
+export async function executeAssetAnimatedGlbExport(
+  onExportAnimatedGLB: ExportModalProps['onExportAnimatedGLB'],
+  filename: string
+): Promise<GlbExportFeedback> {
+  try {
+    const info = await onExportAnimatedGLB(filename);
+    if (!info) {
+      return {
+        statusMessage: null,
+        errorMessage:
+          'Animated GLB export did not produce a rigged mesh. Ensure the 3D viewport is ready.',
+      };
+    }
+    const kb = Math.max(1, Math.round(info.byteLength / 1024));
+    return {
+      statusMessage: `Exported ${filename} (${info.boneCount} bones · ${info.clipCount} baked loops · ${kb} KB)`,
+      errorMessage: null,
+    };
+  } catch (err: unknown) {
+    return {
+      statusMessage: null,
+      errorMessage:
+        err instanceof Error && err.message
+          ? err.message
+          : 'Animated GLB export failed. Try static GLB or OBJ.',
+    };
+  }
+}
+
+export async function executeAssetGlbExport(
+  onExportGLB: ExportModalProps['onExportGLB'],
+  filename: string
+): Promise<GlbExportFeedback> {
+  try {
+    await onExportGLB(filename);
+    return {
+      statusMessage: `Exported ${filename}`,
+      errorMessage: null,
+    };
+  } catch (err: unknown) {
+    return {
+      statusMessage: null,
+      errorMessage:
+        err instanceof Error && err.message
+          ? err.message
+          : 'GLB export failed. Try OBJ or STL.',
+    };
+  }
+}
+
 export function ExportModal({
   open,
   onClose,
@@ -32,6 +88,7 @@ export function ExportModal({
 }: ExportModalProps) {
   const [busyFormat, setBusyFormat] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useDialogA11y({ open, onClose, containerRef: dialogRef });
@@ -69,6 +126,7 @@ export function ExportModal({
       }),
       `${baseSlug}.lod.json`
     );
+    setErrorMessage(null);
     setStatusMessage(
       `Exported ${baseSlug}.lod.json (LOD0 ${gamePack.lods[0].triangleCount} -> LOD2 ${gamePack.lods[2].triangleCount} tris + ${gamePack.colliders.compoundCapsules.length} colliders)`
     );
@@ -77,18 +135,14 @@ export function ExportModal({
   const handleAnimatedGLB = async () => {
     setBusyFormat('rigged-glb');
     setStatusMessage(null);
+    setErrorMessage(null);
     try {
-      const info = await onExportAnimatedGLB(`${baseSlug}-rigged.glb`);
-      if (info) {
-        const kb = Math.max(1, Math.round(info.byteLength / 1024));
-        setStatusMessage(
-          `Exported ${baseSlug}-rigged.glb (${info.boneCount} bones · ${info.clipCount} baked loops · ${kb} KB)`
-        );
-      } else {
-        setStatusMessage(`Exported ${baseSlug}-rigged.glb`);
-      }
-    } catch {
-      setStatusMessage('Animated GLB export failed. Try static GLB or OBJ.');
+      const result = await executeAssetAnimatedGlbExport(
+        onExportAnimatedGLB,
+        `${baseSlug}-rigged.glb`
+      );
+      setStatusMessage(result.statusMessage);
+      setErrorMessage(result.errorMessage);
     } finally {
       setBusyFormat(null);
     }
@@ -97,11 +151,11 @@ export function ExportModal({
   const handleGLB = async () => {
     setBusyFormat('glb');
     setStatusMessage(null);
+    setErrorMessage(null);
     try {
-      await onExportGLB(`${baseSlug}.glb`);
-      setStatusMessage(`Exported ${baseSlug}.glb`);
-    } catch {
-      setStatusMessage('GLB export failed. Try OBJ or STL.');
+      const result = await executeAssetGlbExport(onExportGLB, `${baseSlug}.glb`);
+      setStatusMessage(result.statusMessage);
+      setErrorMessage(result.errorMessage);
     } finally {
       setBusyFormat(null);
     }
@@ -113,6 +167,7 @@ export function ExportModal({
       new Blob([content], { type: 'text/plain;charset=utf-8' }),
       `${baseSlug}.obj`
     );
+    setErrorMessage(null);
     setStatusMessage(`Exported ${baseSlug}.obj`);
   };
 
@@ -122,6 +177,7 @@ export function ExportModal({
       new Blob([content], { type: 'text/plain;charset=utf-8' }),
       `${baseSlug}.stl`
     );
+    setErrorMessage(null);
     setStatusMessage(`Exported ${baseSlug}.stl`);
   };
 
@@ -131,6 +187,7 @@ export function ExportModal({
       new Blob([content], { type: 'application/json;charset=utf-8' }),
       `${baseSlug}.smg.json`
     );
+    setErrorMessage(null);
     setStatusMessage(`Exported ${baseSlug}.smg.json`);
   };
 
@@ -288,11 +345,20 @@ export function ExportModal({
           </button>
         </div>
 
-        {statusMessage && (
-          <p className="mt-4 text-xs font-medium text-blue-700 font-mono-tabular" role="status">
-            {statusMessage}
-          </p>
-        )}
+        <StatusRegion variant="status" collapseWhenEmpty>
+          {statusMessage && (
+            <p className="mt-4 text-xs font-medium text-emerald-700 font-mono-tabular">
+              {statusMessage}
+            </p>
+          )}
+        </StatusRegion>
+        <StatusRegion variant="alert" collapseWhenEmpty>
+          {errorMessage && (
+            <p className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+              {errorMessage}
+            </p>
+          )}
+        </StatusRegion>
       </div>
     </div>
   );

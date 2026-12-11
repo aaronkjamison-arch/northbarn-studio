@@ -1926,7 +1926,9 @@ export const WorldViewport = forwardRef<WorldViewportHandle, WorldViewportProps>
         },
         async exportGLB(filename: string) {
           const ctx = ctxRef.current;
-          if (!ctx) return;
+          if (!ctx) {
+            throw new Error('Cinema viewport is not initialized.');
+          }
           await downloadViewportGlb([ctx.worldGroup, ctx.castGroup], filename);
         },
         captureWan22ShotPack(sculptLabel: string): Wan22ShotPack {
