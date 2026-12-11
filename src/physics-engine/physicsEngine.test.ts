@@ -269,10 +269,7 @@ test('HBHL Play-Wire round-trips all signature plays and mirrors Y roles accurat
   for (const play of SIGNATURE_HBHL_PLAYS) {
     const wire = encodePlayWire(play);
     const parsed = parsePlayWire(wire);
-    assert.equal(parsed.id, play.id);
-    assert.equal(parsed.name, play.name);
-    assert.equal(parsed.moves.length, play.moves.length);
-    assert.equal(parsed.frames.length, play.frames.length);
+    assert.deepEqual(parsed, play);
   }
 
   const office = SIGNATURE_HBHL_PLAYS[0];
@@ -281,6 +278,113 @@ test('HBHL Play-Wire round-trips all signature plays and mirrors Y roles accurat
   assert.equal(mirrored.frames[0].positions.LW[0], office.frames[0].positions.RW[0]);
   assert.equal(mirrored.frames[0].positions.LW[1], -office.frames[0].positions.RW[1]);
   assert.equal(mirrored.moves[1].role, 'LW'); // RW swapped to LW
+});
+
+test('HBHL Play-Wire escapes delimiters, sanitizes non-finite numbers, blocks prototype leakage, and supports legacy 6-field headers', () => {
+  const basePlay = structuredClone(SIGNATURE_HBHL_PLAYS[0]);
+  basePlay.id = 'office|v2';
+  basePlay.name = 'Office | Line 1\nLine 2';
+  basePlay.category = 'Power play';
+  basePlay.trigger = 'Center | behind net\nO:99|Injected|Always';
+  basePlay.fallback = 'Cycle 100% up wall; reset, `point`';
+  basePlay.minAgeTier = 'u18';
+  basePlay.lessonSummary = 'Read seam | Layer 1\nLayer 2, 100% tape-to-tape';
+  basePlay.options[0].label = 'Slot | Feed\nO:99|Fake|Injected';
+  basePlay.options[0].when = 'RW slips | weak-side\nM:9|H|1|C|0,0>89,0';
+  basePlay.frames[0].label = 'Frame | A\nB;C,D';
+
+  const escapedWire = encodePlayWire(basePlay);
+  const parsedEscaped = parsePlayWire(escapedWire);
+  assert.deepEqual(parsedEscaped, basePlay);
+  assert.equal(parsedEscaped.options.length, basePlay.options.length);
+  assert.equal(parsedEscaped.moves.length, basePlay.moves.length);
+
+  // Non-finite numeric sanitization on encode and parse
+  const nonFinitePlay = structuredClone(SIGNATURE_HBHL_PLAYS[0]);
+  nonFinitePlay.options[0].index = Number.NaN;
+  nonFinitePlay.frames[0].index = Number.POSITIVE_INFINITY;
+  nonFinitePlay.frames[0].puck = [Number.NaN, Number.POSITIVE_INFINITY];
+  nonFinitePlay.frames[0].positions.C = [Number.NEGATIVE_INFINITY, Number.NaN];
+  nonFinitePlay.moves[0].step = Number.NaN;
+  nonFinitePlay.moves[0].option = Number.POSITIVE_INFINITY;
+  nonFinitePlay.moves[0].path = [
+    [Number.NaN, Number.POSITIVE_INFINITY],
+    [Number.NEGATIVE_INFINITY, 12.5],
+  ];
+
+  const sanitizedWire = encodePlayWire(nonFinitePlay);
+  assert.equal(sanitizedWire.includes('NaN'), false);
+  assert.equal(sanitizedWire.includes('Infinity'), false);
+
+  const parsedSanitized = parsePlayWire(sanitizedWire);
+  assert.equal(parsedSanitized.options[0].index, 1);
+  assert.equal(parsedSanitized.frames[0].index, 1);
+  assert.deepEqual(parsedSanitized.frames[0].puck, [0, 0]);
+  assert.deepEqual(parsedSanitized.frames[0].positions.C, [0, 0]);
+  assert.equal(parsedSanitized.moves[0].step, 1);
+  assert.equal(parsedSanitized.moves[0].option, 1);
+  assert.deepEqual(parsedSanitized.moves[0].path, [
+    [0, 0],
+    [0, 12.5],
+  ]);
+
+  // Prototype property names and invalid allowlist values must fall back safely
+  const adversarialWire = [
+    '```playwire',
+    '#adv-play|Adversarial Play|constructor|5v5|Trigger|Fallback|toString|Custom lesson',
+    'O:NaN|Primary Option|Open seam',
+    'F:Infinity|Setup|NaN,Infinity|1,2;NaN,3;4,Infinity;0x10,5;6,7',
+    'M:1|constructor|1|__proto__|10,20>NaN,5>30,40',
+    'M:2|toString|NaN|valueOf|5,6>Infinity,8',
+    '```',
+  ].join('\n');
+
+  const parsedAdversarial = parsePlayWire(adversarialWire);
+  assert.equal(parsedAdversarial.id, 'adv-play');
+  assert.equal(parsedAdversarial.category, 'Offense');
+  assert.equal(parsedAdversarial.minAgeTier, 'u11');
+  assert.equal(parsedAdversarial.lessonSummary, 'Custom lesson');
+  assert.equal(parsedAdversarial.options[0].index, 1);
+  assert.equal(parsedAdversarial.frames[0].index, 1);
+  assert.deepEqual(parsedAdversarial.frames[0].puck, [0, 0]);
+  assert.deepEqual(parsedAdversarial.frames[0].positions.LW, [0, 3]);
+  assert.deepEqual(parsedAdversarial.frames[0].positions.RW, [4, 0]);
+  assert.deepEqual(parsedAdversarial.frames[0].positions.LD, [0, 5]);
+  assert.equal(parsedAdversarial.moves[0].kind, 'Skate');
+  assert.equal(typeof parsedAdversarial.moves[0].kind, 'string');
+  assert.equal(parsedAdversarial.moves[0].role, 'C');
+  assert.deepEqual(parsedAdversarial.moves[0].path, [
+    [10, 20],
+    [30, 40],
+  ]);
+  assert.equal(parsedAdversarial.moves[1].kind, 'Skate');
+  assert.equal(typeof parsedAdversarial.moves[1].kind, 'string');
+  assert.equal(parsedAdversarial.moves[1].option, 1);
+  assert.equal(parsedAdversarial.moves[1].role, 'C');
+  assert.deepEqual(parsedAdversarial.moves[1].path, [[5, 6]]);
+
+  // Legacy 6-field '#' header remains compatible with safe fallbacks
+  const legacyWire = [
+    '#legacy-breakout|Legacy Breakout|Breakout|5v5|LD retrieves rim|Reverse behind net',
+    'O:1|Wall Outlet|Strong side open',
+    'F:1|Retrieval|-80,-20|-50,-4;-58,-34;-34,26;-80,-20;-84,14',
+    'M:1|P|1|LD|-80,-20>-58,-34',
+  ].join('\n');
+
+  const parsedLegacy = parsePlayWire(legacyWire);
+  assert.equal(parsedLegacy.id, 'legacy-breakout');
+  assert.equal(parsedLegacy.name, 'Legacy Breakout');
+  assert.equal(parsedLegacy.category, 'Breakout');
+  assert.equal(parsedLegacy.manpower, '5v5');
+  assert.equal(parsedLegacy.trigger, 'LD retrieves rim');
+  assert.equal(parsedLegacy.fallback, 'Reverse behind net');
+  assert.equal(parsedLegacy.minAgeTier, 'u11');
+  assert.equal(parsedLegacy.lessonSummary, '');
+  assert.equal(parsedLegacy.options.length, 1);
+  assert.equal(parsedLegacy.frames.length, 1);
+  assert.equal(parsedLegacy.moves.length, 1);
+  assert.equal(parsedLegacy.moves[0].kind, 'Pass');
+  assert.equal(parsedLegacy.moves[0].role, 'LD');
 });
 
 test('buildEuhBrainExports emits exact 200x85 ft schema and whistle-only coaching invariants', () => {
