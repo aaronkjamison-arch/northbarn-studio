@@ -183,7 +183,10 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     );
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnv.dispose?.();
     pmrem.dispose();
 
     const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.9);
@@ -195,66 +198,91 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     const camera = new THREE.PerspectiveCamera(68, window.innerWidth / Math.max(1, window.innerHeight), 0.25, 420);
     camera.position.set(0, 14, 24);
 
+    let staticFloor = null;
+    let staticGrid = null;
     if (GENOME.world.spaceType !== 'void_space' && GENOME.world.spaceType !== 'sky_islands') {
-      const floor = new THREE.Mesh(
+      staticFloor = new THREE.Mesh(
         new THREE.PlaneGeometry(GENOME.world.boundX * 3, GENOME.world.boundZ * 3),
         new THREE.MeshStandardMaterial({ color: GENOME.world.groundColor || '#162032', roughness: 0.85, metalness: 0.1 })
       );
-      floor.rotation.x = -Math.PI / 2;
-      scene.add(floor);
-      const grid = new THREE.GridHelper(Math.max(GENOME.world.boundX, GENOME.world.boundZ) * 2, 28, GENOME.world.accentColor, '#1e293b');
-      grid.position.y = 0.03;
-      scene.add(grid);
+      staticFloor.rotation.x = -Math.PI / 2;
+      scene.add(staticFloor);
+      staticGrid = new THREE.GridHelper(Math.max(GENOME.world.boundX, GENOME.world.boundZ) * 2, 28, GENOME.world.accentColor, '#1e293b');
+      staticGrid.position.y = 0.03;
+      scene.add(staticGrid);
+    }
+
+    const archetypeAssetCache = new Map();
+    function getArchetypeAssets(arch) {
+      let cached = archetypeAssetCache.get(arch.id);
+      if (cached) return cached;
+
+      const r = Math.max(0.25, arch.radius);
+      const h = Math.max(0.25, arch.height || r * 1.4);
+      const geometries = [];
+      const materials = [];
+      const parts = [];
+
+      const createPrim = () => {
+        const mat = new THREE.MeshStandardMaterial({ color: arch.primaryColor, roughness: 0.35, metalness: 0.55 });
+        materials.push(mat);
+        return mat;
+      };
+      const createAcc = () => {
+        const mat = new THREE.MeshStandardMaterial({ color: arch.accentColor, emissive: arch.accentColor, emissiveIntensity: 0.4, roughness: 0.2, metalness: 0.35 });
+        materials.push(mat);
+        return mat;
+      };
+      const createMatte = () => {
+        const mat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.78, metalness: 0.2 });
+        materials.push(mat);
+        return mat;
+      };
+      const addPart = (geometry, material, x = 0, y = 0, z = 0) => {
+        geometries.push(geometry);
+        parts.push({ geometry, material, x, y, z });
+      };
+
+      if (arch.silhouette === 'floating_pad') {
+        const prim = createPrim();
+        const acc = createAcc();
+        addPart(new THREE.CylinderGeometry(r, r * 0.92, h, 8), prim);
+        addPart(new THREE.CylinderGeometry(r * 1.02, r * 1.02, h * 0.16, 8), acc, 0, h * 0.44, 0);
+      } else if (arch.silhouette === 'wall_pillar') {
+        const prim = createPrim();
+        const acc = createAcc();
+        addPart(new THREE.BoxGeometry(r * 1.6, h, r * 1.6), prim, 0, h * 0.5, 0);
+        addPart(new THREE.BoxGeometry(r * 1.75, h * 0.12, r * 1.75), acc, 0, h, 0);
+      } else if (arch.silhouette === 'plasma_bolt') {
+        const acc = createAcc();
+        addPart(new THREE.SphereGeometry(r, 8, 8), acc);
+      } else if (arch.silhouette === 'warp_gate') {
+        const acc = createAcc();
+        addPart(new THREE.TorusGeometry(r * 0.85, Math.max(0.18, r * 0.12), 8, 20), acc, 0, h * 0.5, 0);
+      } else {
+        const prim = createPrim();
+        const matte = createMatte();
+        const acc = createAcc();
+        addPart(new THREE.OctahedronGeometry(r, 1), prim, 0, h * 0.5, 0);
+        addPart(new THREE.BoxGeometry(r * 2.1, Math.max(0.18, r * 0.24), r * 0.75), matte, 0, h * 0.5, 0);
+        addPart(new THREE.BoxGeometry(r * 0.75, Math.max(0.2, r * 0.3), r * 0.85), acc, r * 0.35, h * 0.62, 0);
+      }
+
+      cached = { geometries, materials, parts };
+      archetypeAssetCache.set(arch.id, cached);
+      return cached;
     }
 
     function buildCompositeActor(arch) {
+      const assets = getArchetypeAssets(arch);
       const g = new THREE.Group();
-      const prim = new THREE.MeshStandardMaterial({ color: arch.primaryColor, roughness: 0.35, metalness: 0.55 });
-      const acc = new THREE.MeshStandardMaterial({ color: arch.accentColor, emissive: arch.accentColor, emissiveIntensity: 0.4, roughness: 0.2, metalness: 0.35 });
-      const matte = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.78, metalness: 0.2 });
-      const r = Math.max(0.25, arch.radius);
-      const h = Math.max(0.25, arch.height || r * 1.4);
-
-      if (arch.silhouette === 'floating_pad') {
-        const pad = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.92, h, 8), prim);
-        g.add(pad);
-        const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.02, r * 1.02, h * 0.16, 8), acc);
-        rim.position.y = h * 0.44;
-        g.add(rim);
-        return g;
+      for (const part of assets.parts) {
+        const mesh = new THREE.Mesh(part.geometry, part.material);
+        if (part.x !== 0 || part.y !== 0 || part.z !== 0) {
+          mesh.position.set(part.x, part.y, part.z);
+        }
+        g.add(mesh);
       }
-      if (arch.silhouette === 'wall_pillar') {
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(r * 1.6, h, r * 1.6), prim);
-        pillar.position.y = h * 0.5;
-        g.add(pillar);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(r * 1.75, h * 0.12, r * 1.75), acc);
-        cap.position.y = h;
-        g.add(cap);
-        return g;
-      }
-      if (arch.silhouette === 'plasma_bolt') {
-        const bolt = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 8), acc);
-        g.add(bolt);
-        return g;
-      }
-      if (arch.silhouette === 'warp_gate') {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.85, Math.max(0.18, r * 0.12), 8, 20), acc);
-        ring.position.y = h * 0.5;
-        g.add(ring);
-        return g;
-      }
-
-      const core = new THREE.Mesh(new THREE.OctahedronGeometry(r, 1), prim);
-      core.position.y = h * 0.5;
-      g.add(core);
-
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(r * 2.1, Math.max(0.18, r * 0.24), r * 0.75), matte);
-      wing.position.set(0, h * 0.5, 0);
-      g.add(wing);
-
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(r * 0.75, Math.max(0.2, r * 0.3), r * 0.85), acc);
-      visor.position.set(r * 0.35, h * 0.62, 0);
-      g.add(visor);
       return g;
     }
 
@@ -435,34 +463,39 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+      }
       if ((sim.phase === 'title' || sim.phase === 'gameover') && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
+        if (e.repeat) return;
         if (sim.phase === 'gameover') spawnWorld('playing');
         else setPhase('playing');
         return;
       }
       if (sim.phase === 'paused' && e.code === 'Enter') {
         e.preventDefault();
+        if (e.repeat) return;
         setPhase('playing');
         return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (e.repeat) return;
         if (sim.phase === 'playing') setPhase('paused');
         else if (sim.phase === 'paused') setPhase('playing');
         return;
       }
       if (e.code === 'KeyR' && (sim.phase === 'playing' || sim.phase === 'gameover')) {
+        if (e.repeat) return;
         spawnWorld('playing');
         return;
       }
-      if (e.code === 'Space' && !keys.has('Space')) {
+      if (sim.phase !== 'playing') return;
+      if (!e.repeat && e.code === 'Space' && !keys.has('Space')) {
         jumpJustPressed = true;
       }
-      if (e.code === 'KeyE' && !keys.has('KeyE')) {
+      if (!e.repeat && e.code === 'KeyE' && !keys.has('KeyE')) {
         dashJustPressed = true;
-      }
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
-        e.preventDefault();
       }
       keys.add(e.code);
     });
@@ -550,6 +583,7 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       const prevPhase = sim.phase;
       stepEcsSim(sim, dt, input, 1.0);
       if (sim.phase !== prevPhase) {
+        if (sim.phase === 'gameover') clearInputs();
         syncPhaseUi();
       } else {
         updateHud();
@@ -599,10 +633,64 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       renderer.render(scene, camera);
     }
 
+    let rafId = 0;
+    let disposed = false;
+
+    function disposeMaterial(mat) {
+      if (!mat) return;
+      if (Array.isArray(mat)) {
+        for (const item of mat) item?.dispose?.();
+      } else {
+        mat.dispose?.();
+      }
+    }
+
+    function disposeRuntimeResources() {
+      if (disposed) return;
+      disposed = true;
+      if (rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      clearMeshes();
+      for (const cached of archetypeAssetCache.values()) {
+        for (const geo of cached.geometries) geo?.dispose?.();
+        for (const mat of cached.materials) mat?.dispose?.();
+      }
+      archetypeAssetCache.clear();
+      if (staticFloor) {
+        scene.remove(staticFloor);
+        staticFloor.geometry?.dispose?.();
+        disposeMaterial(staticFloor.material);
+        staticFloor = null;
+      }
+      if (staticGrid) {
+        scene.remove(staticGrid);
+        if (typeof staticGrid.dispose === 'function') {
+          staticGrid.dispose();
+        } else {
+          staticGrid.geometry?.dispose?.();
+          disposeMaterial(staticGrid.material);
+        }
+        staticGrid = null;
+      }
+      for (const line of telegraphLines) {
+        scene.remove(line);
+        line.geometry?.dispose?.();
+        disposeMaterial(line.material);
+      }
+      telegraphLines.length = 0;
+      scene.environment = null;
+      envTarget?.dispose?.();
+      renderer.dispose?.();
+    }
+    window.addEventListener('pagehide', disposeRuntimeResources);
+
     function tick() {
+      if (disposed) return;
       const dt = Math.min(clock.getDelta(), 0.05);
       advanceFrame(dt);
-      requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
     }
 
     window.__LOOM_ECS_RUNTIME__ = {
@@ -611,8 +699,10 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       step: (dt, input, timeScale = 1.0) => {
         const prevPhase = sim.phase;
         stepEcsSim(sim, dt, input ?? readLiveInput() ?? IDLE_ECS_INPUT, timeScale);
-        if (sim.phase !== prevPhase) syncPhaseUi();
-        else updateHud();
+        if (sim.phase !== prevPhase) {
+          if (sim.phase === 'gameover') clearInputs();
+          syncPhaseUi();
+        } else updateHud();
         syncMeshes(performance.now());
       },
       advanceFrame,
@@ -623,7 +713,7 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     if (new URLSearchParams(window.location.search).get('autostart') === '1') {
       setPhase('playing');
     }
-    requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(tick);
     }
 
     boot();

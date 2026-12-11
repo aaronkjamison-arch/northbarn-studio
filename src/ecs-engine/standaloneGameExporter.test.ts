@@ -209,12 +209,27 @@ interface ExportedRuntimeHandle {
   setPhase: (nextPhase: EcsSimState['phase']) => void;
 }
 
+interface ResourceStats {
+  geometriesCreated: number;
+  geometriesDisposed: number;
+  materialsCreated: number;
+  materialsDisposed: number;
+  envTargetsCreated: number;
+  envTargetsDisposed: number;
+  roomEnvDisposed: number;
+  gridDisposed: number;
+  rendererDisposed: number;
+  cancelAnimationFrameCalls: number;
+  sceneChildrenCount: number;
+}
+
 interface HeadlessExportHarness {
   runtime: ExportedRuntimeHandle;
   dispatchWindowEvent: (type: string, event?: Record<string, unknown>) => void;
   dispatchCanvasEvent: (type: string, event?: Record<string, unknown>) => void;
   getBodyState: () => string;
   getHudValues: () => { hp: string; score: string; time: string };
+  getResourceStats: () => ResourceStats;
 }
 
 function createHeadlessExportRuntime(
@@ -341,7 +356,39 @@ function createHeadlessExportRuntime(
     lookAt(_x: unknown, _y?: number, _z?: number) {}
   }
 
-  class MockBufferGeometry {
+  const stats = {
+    geometriesCreated: 0,
+    geometriesDisposed: 0,
+    materialsCreated: 0,
+    materialsDisposed: 0,
+    envTargetsCreated: 0,
+    envTargetsDisposed: 0,
+    roomEnvDisposed: 0,
+    gridDisposed: 0,
+    rendererDisposed: 0,
+    cancelAnimationFrameCalls: 0,
+  };
+  let activeScene: MockObject3D | null = null;
+
+  class MockGeometry {
+    constructor() {
+      stats.geometriesCreated++;
+    }
+    dispose() {
+      stats.geometriesDisposed++;
+    }
+  }
+
+  class MockMaterial {
+    constructor() {
+      stats.materialsCreated++;
+    }
+    dispose() {
+      stats.materialsDisposed++;
+    }
+  }
+
+  class MockBufferGeometry extends MockGeometry {
     attrs = new Map<string, { setXYZ: () => void; needsUpdate: boolean }>();
     setFromPoints(_pts: MockVec3[]) {
       this.attrs.set('position', { setXYZ: () => {}, needsUpdate: false });
@@ -388,11 +435,18 @@ function createHeadlessExportRuntime(
       setPixelRatio() {}
       setSize() {}
       render() {}
+      dispose() {
+        stats.rendererDisposed++;
+      }
     },
     Scene: class extends MockObject3D {
       background: unknown = null;
       fog: unknown = null;
       environment: unknown = null;
+      constructor() {
+        super();
+        activeScene = this;
+      }
     },
     Color: class {
       constructor(public value: string) {}
@@ -402,7 +456,13 @@ function createHeadlessExportRuntime(
     },
     PMREMGenerator: class {
       fromScene() {
-        return { texture: {} };
+        stats.envTargetsCreated++;
+        return {
+          texture: {},
+          dispose: () => {
+            stats.envTargetsDisposed++;
+          },
+        };
       }
       dispose() {}
     },
@@ -413,15 +473,15 @@ function createHeadlessExportRuntime(
       fov = 68;
       updateProjectionMatrix() {}
     },
-    PlaneGeometry: class {},
-    CylinderGeometry: class {},
-    BoxGeometry: class {},
-    SphereGeometry: class {},
-    TorusGeometry: class {},
-    OctahedronGeometry: class {},
+    PlaneGeometry: class extends MockGeometry {},
+    CylinderGeometry: class extends MockGeometry {},
+    BoxGeometry: class extends MockGeometry {},
+    SphereGeometry: class extends MockGeometry {},
+    TorusGeometry: class extends MockGeometry {},
+    OctahedronGeometry: class extends MockGeometry {},
     BufferGeometry: MockBufferGeometry,
-    MeshStandardMaterial: class {},
-    LineBasicMaterial: class {},
+    MeshStandardMaterial: class extends MockMaterial {},
+    LineBasicMaterial: class extends MockMaterial {},
     Mesh: class extends MockObject3D {
       constructor(public geometry?: unknown, public material?: unknown) {
         super();
@@ -432,7 +492,11 @@ function createHeadlessExportRuntime(
         super();
       }
     },
-    GridHelper: class extends MockObject3D {},
+    GridHelper: class extends MockObject3D {
+      dispose() {
+        stats.gridDisposed++;
+      }
+    },
     Group: class extends MockObject3D {},
     Clock: class {
       getDelta() {
@@ -441,7 +505,11 @@ function createHeadlessExportRuntime(
     },
   };
 
-  class MockRoomEnvironment {}
+  class MockRoomEnvironment {
+    dispose() {
+      stats.roomEnvDisposed++;
+    }
+  }
 
   function makeElement(id: string) {
     const classes = new Set<string>();
@@ -519,6 +587,9 @@ function createHeadlessExportRuntime(
     URLSearchParams,
     performance: { now: () => (fakeNow += 16.666) },
     requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {
+      stats.cancelAnimationFrameCalls++;
+    },
     console,
     Math,
     Number,
@@ -549,6 +620,10 @@ function createHeadlessExportRuntime(
       hp: elements['hud-hp'].textContent,
       score: elements['hud-score'].textContent,
       time: elements['hud-time'].textContent,
+    }),
+    getResourceStats: () => ({
+      ...stats,
+      sceneChildrenCount: activeScene?.children.length ?? 0,
     }),
   };
 }
@@ -1337,6 +1412,263 @@ test('buildStandalonePlayable3DGameHtml safely exports genomes with null/primiti
   assert.equal(parsedRemapped.rules[0].subjectTag, 'arch_3');
   assert.equal(parsedRemapped.rules[0].targetTag, 'heroship');
   assert.equal(parsedRemapped.rules[0].spawnArchetypeId, 'shieldcell');
+});
+
+test('Exported standalone runtime caches archetype GPU assets across projectile spawns, despawns, and restarts, and avoids unused silhouette materials', () => {
+  // 1. Verify zero new geometries/materials after initial archetype warm-up across firing and 5 restarts
+  const space = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const { runtime, dispatchWindowEvent, getResourceStats } = createHeadlessExportRuntime(space, {
+    autostart: true,
+  });
+
+  // Warm up projectile/hazard/pickup archetypes by firing and stepping
+  dispatchWindowEvent('keydown', { code: 'Space' });
+  for (let i = 0; i < 45; i++) {
+    runtime.advanceFrame(1 / 60);
+  }
+  dispatchWindowEvent('keyup', { code: 'Space' });
+
+  // Warm up any remaining archetypes (e.g. enemy_plasma, shield_cell) by spawning once if not yet seen
+  const warmState = runtime.getState();
+  let nextSyntheticUid = 50_000;
+  for (const arch of space.archetypes) {
+    if (!warmState.entities.some((e) => e.archetypeId === arch.id)) {
+      const base = warmState.entities[0];
+      warmState.entities.push({
+        ...base,
+        uid: nextSyntheticUid++,
+        archetypeId: arch.id,
+        team: arch.team,
+        ttl: 1.0,
+      });
+    }
+  }
+  runtime.advanceFrame(1 / 60);
+
+  const afterWarmup = getResourceStats();
+
+  // Sustained firing + despawns + 5 full world resets must allocate ZERO new geometries or materials
+  dispatchWindowEvent('keydown', { code: 'Space' });
+  for (let i = 0; i < 180; i++) {
+    runtime.advanceFrame(1 / 60);
+  }
+  dispatchWindowEvent('keyup', { code: 'Space' });
+
+  for (let r = 0; r < 5; r++) {
+    runtime.reset('playing');
+    dispatchWindowEvent('keydown', { code: 'Space' });
+    for (let i = 0; i < 30; i++) {
+      runtime.advanceFrame(1 / 60);
+    }
+    dispatchWindowEvent('keyup', { code: 'Space' });
+  }
+
+  const afterSustained = getResourceStats();
+  assert.equal(
+    afterSustained.geometriesCreated,
+    afterWarmup.geometriesCreated,
+    'Sustained firing, despawns, and restarts must allocate zero new geometries after archetype warm-up'
+  );
+  assert.equal(
+    afterSustained.materialsCreated,
+    afterWarmup.materialsCreated,
+    'Sustained firing, despawns, and restarts must allocate zero new materials after archetype warm-up'
+  );
+
+  // 2. Verify silhouette-minimal material allocation (plasma_bolt & warp_gate allocate 1 material; floating_pad & wall_pillar allocate 2)
+  const minimalGenome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const playerTemplate = minimalGenome.archetypes[0];
+  minimalGenome.archetypes = [
+    { ...playerTemplate, id: 'p_bolt', team: 'player', silhouette: 'plasma_bolt' },
+    { ...playerTemplate, id: 'p_gate', team: 'goal', silhouette: 'warp_gate', controller: 'none', aiBrain: 'none' },
+    { ...playerTemplate, id: 'p_pad', team: 'neutral', silhouette: 'floating_pad', controller: 'none', aiBrain: 'none' },
+    { ...playerTemplate, id: 'p_pillar', team: 'neutral', silhouette: 'wall_pillar', controller: 'none', aiBrain: 'none' },
+  ];
+  minimalGenome.spawners = [
+    { id: 's1', archetypeId: 'p_bolt', count: 1, pattern: 'origin', spreadRadius: 0, baseY: 0, respawnSec: 0 },
+    { id: 's2', archetypeId: 'p_gate', count: 1, pattern: 'ring', spreadRadius: 6, baseY: 0, respawnSec: 0 },
+    { id: 's3', archetypeId: 'p_pad', count: 2, pattern: 'ring', spreadRadius: 10, baseY: 0, respawnSec: 0 },
+    { id: 's4', archetypeId: 'p_pillar', count: 2, pattern: 'ring', spreadRadius: 14, baseY: 0, respawnSec: 0 },
+  ];
+  minimalGenome.rules = [];
+
+  const minimalHarness = createHeadlessExportRuntime(minimalGenome, { autostart: true });
+  const minimalStats = minimalHarness.getResourceStats();
+  // Telegraph lines: 4 BufferGeometry + 4 LineBasicMaterial (void_space has no floor/grid)
+  // Silhouettes: plasma_bolt (1 geo, 1 mat) + warp_gate (1 geo, 1 mat) + floating_pad (2 geo, 2 mat) + wall_pillar (2 geo, 2 mat)
+  assert.equal(minimalStats.geometriesCreated, 4 + 1 + 1 + 2 + 2);
+  assert.equal(minimalStats.materialsCreated, 4 + 1 + 1 + 2 + 2);
+});
+
+test('Exported standalone runtime disposes cached archetype assets, static floor/grid, telegraphLines, PMREM envTarget, and renderer on pagehide', () => {
+  // Use iron_crypt_tactics (ground_plane) so static floor and grid are created
+  const crypt = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  const { dispatchWindowEvent, getResourceStats } = createHeadlessExportRuntime(crypt, {
+    autostart: true,
+  });
+
+  const before = getResourceStats();
+  assert.ok(before.geometriesCreated > 5, 'Expected floor, telegraphLines, and archetype geometries');
+  assert.ok(before.materialsCreated > 5, 'Expected floor, telegraphLines, and archetype materials');
+  assert.equal(before.envTargetsCreated, 1);
+  assert.equal(before.roomEnvDisposed, 1, 'RoomEnvironment should be disposed immediately after PMREM bake');
+  assert.equal(before.geometriesDisposed, 0);
+  assert.equal(before.materialsDisposed, 0);
+  assert.equal(before.envTargetsDisposed, 0);
+  assert.equal(before.rendererDisposed, 0);
+
+  dispatchWindowEvent('pagehide');
+  const afterFirst = getResourceStats();
+  assert.equal(
+    afterFirst.geometriesDisposed,
+    before.geometriesCreated,
+    'pagehide must dispose every created geometry (archetype cache, static floor, telegraphLines)'
+  );
+  assert.equal(
+    afterFirst.materialsDisposed,
+    before.materialsCreated,
+    'pagehide must dispose every created material (archetype cache, static floor, telegraphLines)'
+  );
+  assert.equal(afterFirst.gridDisposed, 1, 'pagehide must dispose static GridHelper');
+  assert.equal(afterFirst.envTargetsDisposed, 1, 'pagehide must dispose PMREM envTarget');
+  assert.equal(afterFirst.rendererDisposed, 1, 'pagehide must dispose WebGLRenderer');
+  assert.equal(afterFirst.cancelAnimationFrameCalls, 1, 'pagehide must cancel active animation frame');
+
+  // Repeating pagehide must be idempotent (no double disposal)
+  dispatchWindowEvent('pagehide');
+  const afterSecond = getResourceStats();
+  assert.equal(afterSecond.geometriesDisposed, afterFirst.geometriesDisposed);
+  assert.equal(afterSecond.materialsDisposed, afterFirst.materialsDisposed);
+  assert.equal(afterSecond.envTargetsDisposed, 1);
+  assert.equal(afterSecond.rendererDisposed, 1);
+});
+
+test('Repeat-key events do not dismiss gameover, oscillate pause, re-trigger restart, or fire edge-triggered jump/dash while preserving preventDefault and clearing inputs on gameover', () => {
+  // 1. Space with repeat: true on gameover keeps phase === 'gameover', preserves score, and calls preventDefault()
+  const space = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const { runtime, dispatchWindowEvent, getBodyState } = createHeadlessExportRuntime(space, {
+    autostart: true,
+  });
+  const state = runtime.getState();
+  state.score = 420;
+  state.timeRemaining = 0.01;
+
+  // Hold Space + KeyD before simulation-driven transition to gameover
+  dispatchWindowEvent('keydown', { code: 'Space', repeat: false });
+  dispatchWindowEvent('keydown', { code: 'KeyD', repeat: false });
+  runtime.advanceFrame(0.05);
+
+  assert.equal(state.phase, 'gameover', 'Simulation should transition to gameover when timer expires');
+  assert.equal(getBodyState(), 'gameover');
+  assert.equal(state.score, 420);
+
+  let repeatSpacePrevented = false;
+  dispatchWindowEvent('keydown', {
+    code: 'Space',
+    repeat: true,
+    preventDefault: () => {
+      repeatSpacePrevented = true;
+    },
+  });
+  assert.equal(repeatSpacePrevented, true, 'Repeat Space on gameover must still call preventDefault()');
+  assert.equal(runtime.getState().phase, 'gameover', 'Repeat Space must not dismiss gameover');
+  assert.equal(runtime.getState().score, 420, 'Repeat Space must preserve gameover score');
+
+  let repeatEnterPrevented = false;
+  dispatchWindowEvent('keydown', {
+    code: 'Enter',
+    repeat: true,
+    preventDefault: () => {
+      repeatEnterPrevented = true;
+    },
+  });
+  assert.equal(repeatEnterPrevented, true, 'Repeat Enter on gameover must still call preventDefault()');
+  assert.equal(runtime.getState().phase, 'gameover', 'Repeat Enter must not dismiss gameover');
+
+  // Verify held inputs were cleared on gameover transition (entering playing without pressing keys produces zero fire/movement)
+  runtime.setPhase('playing');
+  const freshState = runtime.getState();
+  const initialProjectiles = freshState.entities.filter((e) => e.team === 'projectile').length;
+  runtime.advanceFrame(1 / 60);
+  assert.equal(
+    freshState.entities.filter((e) => e.team === 'projectile').length,
+    initialProjectiles,
+    'Held Space from prior run must have been cleared on gameover transition'
+  );
+
+  // 2. KeyP and Escape with repeat: true toggle pause once on initial press and hold state on repeats
+  dispatchWindowEvent('keydown', { code: 'KeyP', repeat: false });
+  assert.equal(runtime.getState().phase, 'paused');
+  dispatchWindowEvent('keydown', { code: 'KeyP', repeat: true });
+  dispatchWindowEvent('keydown', { code: 'KeyP', repeat: true });
+  assert.equal(runtime.getState().phase, 'paused', 'Repeat KeyP must hold paused state');
+
+  dispatchWindowEvent('keydown', { code: 'Escape', repeat: false });
+  assert.equal(runtime.getState().phase, 'playing');
+  dispatchWindowEvent('keydown', { code: 'Escape', repeat: true });
+  dispatchWindowEvent('keydown', { code: 'Escape', repeat: true });
+  assert.equal(runtime.getState().phase, 'playing', 'Repeat Escape must hold playing state');
+
+  // 3. KeyR with repeat: true restarts once on initial press and ignores repeats
+  runtime.getState().score = 150;
+  dispatchWindowEvent('keydown', { code: 'KeyR', repeat: false });
+  const restartedState = runtime.getState();
+  assert.equal(restartedState.phase, 'playing');
+  assert.equal(restartedState.score, 0, 'Fresh KeyR should restart world');
+  restartedState.score = 75;
+  dispatchWindowEvent('keydown', { code: 'KeyR', repeat: true });
+  dispatchWindowEvent('keydown', { code: 'KeyR', repeat: true });
+  assert.equal(runtime.getState(), restartedState, 'Repeat KeyR must not respawn world again');
+  assert.equal(runtime.getState().score, 75, 'Repeat KeyR must preserve current run state');
+
+  // 4. Repeat Space and KeyE do not trigger edge-triggered jumpJustPressed / dashJustPressed, while preserving preventDefault for Space/Arrows
+  const sky = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  const skyHarness = createHeadlessExportRuntime(sky, { autostart: true });
+  for (let i = 0; i < 30; i++) {
+    skyHarness.runtime.advanceFrame(1 / 60);
+  }
+  const hero = skyHarness.runtime.getPlayer()!;
+  assert.equal(hero.grounded, true);
+
+  let arrowPrevented = false;
+  skyHarness.dispatchWindowEvent('keydown', {
+    code: 'ArrowUp',
+    repeat: true,
+    preventDefault: () => {
+      arrowPrevented = true;
+    },
+  });
+  assert.equal(arrowPrevented, true, 'Repeat ArrowUp must still call preventDefault()');
+
+  let playSpaceRepeatPrevented = false;
+  skyHarness.dispatchWindowEvent('keydown', {
+    code: 'Space',
+    repeat: true,
+    preventDefault: () => {
+      playSpaceRepeatPrevented = true;
+    },
+  });
+  skyHarness.runtime.advanceFrame(1 / 60);
+  assert.equal(playSpaceRepeatPrevented, true, 'Repeat Space during playing must still call preventDefault()');
+  assert.equal(hero.grounded, true, 'Repeat Space must not trigger jumpJustPressed');
+  assert.ok(hero.vy <= 0.1, `Repeat Space must not impart jump velocity, got vy=${hero.vy}`);
+
+  // Verify repeat KeyE does not trigger dashJustPressed in iron_crypt_tactics
+  const crypt = structuredClone(ECS_GAME_CARTRIDGES[2]);
+  const cryptHarness = createHeadlessExportRuntime(crypt, { autostart: true });
+  const mech = cryptHarness.runtime.getPlayer()!;
+  mech.invulnTimer = 0;
+  mech.dashCooldown = 0;
+  cryptHarness.dispatchWindowEvent('keydown', { code: 'KeyE', repeat: true });
+  cryptHarness.runtime.advanceFrame(1 / 60);
+  assert.equal(mech.dashCooldown, 0, 'Repeat KeyE must not trigger dashJustPressed');
+  assert.equal(mech.invulnTimer, 0, 'Repeat KeyE must not start a dash');
+
+  // Verify fresh KeyE DOES trigger dash
+  cryptHarness.dispatchWindowEvent('keyup', { code: 'KeyE' });
+  cryptHarness.dispatchWindowEvent('keydown', { code: 'KeyE', repeat: false });
+  cryptHarness.runtime.advanceFrame(1 / 60);
+  assert.ok(mech.dashCooldown > 0.8 && mech.invulnTimer > 0.2, 'Fresh KeyE should trigger dash');
 });
 
 
