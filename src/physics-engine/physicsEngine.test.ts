@@ -503,3 +503,178 @@ test('60Hz AI intent preserves anti-cheat parity and allocation-free prop collis
     }
   }
 });
+
+test('runDeterministicAntiCheatSweep explicitly resolves all GAME_TEMPLATES, HBHL clubs, and supported ECS cartridges with auditedTemplateId', () => {
+  // 1. All five GAME_TEMPLATES IDs and names resolve explicitly and pass
+  for (const tmpl of GAME_TEMPLATES) {
+    for (const identifier of [tmpl.id, tmpl.name, `  ${tmpl.id.toUpperCase()}  `]) {
+      const report = runDeterministicAntiCheatSweep({
+        cartridgeOrClub: identifier,
+        ruleFence: 'standard',
+        ageTier: 'U14',
+        iceGlideRetention: 0.985,
+        hiddenAssistPct: 0,
+      });
+      assert.equal(
+        report.passed,
+        true,
+        `Expected ${identifier} to pass sweep, got: ${report.summary}`
+      );
+      assert.equal(report.deterministicVerified, true);
+      assert.equal(report.ticksSimulated, 90);
+      assert.equal(report.auditedTemplateId, tmpl.id);
+      assert.equal(report.violations.length, 0);
+      assert.ok(
+        report.summary.includes(tmpl.id),
+        `Expected PASS summary to include audited template ID "${tmpl.id}": ${report.summary}`
+      );
+    }
+  }
+
+  // 2. All HBHL_CLUBS identifiers and Game Studio HBHL presets resolve to pro_ice_hockey
+  for (const club of HBHL_CLUBS) {
+    for (const clubInput of [
+      club.abbr,
+      club.name,
+      `${club.abbr} · ${club.name} U14`,
+    ]) {
+      const report = runDeterministicAntiCheatSweep({
+        cartridgeOrClub: clubInput,
+        ruleFence: 'hbhl_sim',
+        ageTier: 'U14',
+        iceGlideRetention: 0.985,
+        hiddenAssistPct: 0,
+      });
+      assert.equal(
+        report.passed,
+        true,
+        `Expected HBHL club "${clubInput}" to pass sweep, got: ${report.summary}`
+      );
+      assert.equal(report.auditedTemplateId, 'pro_ice_hockey');
+      assert.ok(report.summary.includes('pro_ice_hockey'));
+    }
+  }
+
+  for (const { studioClub, ageTier, iceGlideRetention } of [
+    { studioClub: 'BSM · Barnstormers U14', ageTier: 'U10' as const, iceGlideRetention: 0.985 },
+    { studioClub: 'BSM · Barnstormers U14', ageTier: 'U14' as const, iceGlideRetention: 0.985 },
+    { studioClub: 'HBH · Harbour Huskies U16', ageTier: 'U18' as const, iceGlideRetention: 0.975 },
+  ]) {
+    const report = runDeterministicAntiCheatSweep({
+      cartridgeOrClub: studioClub,
+      ruleFence: 'hbhl_sim',
+      ageTier,
+      iceGlideRetention,
+      hiddenAssistPct: 0,
+    });
+    assert.equal(
+      report.passed,
+      true,
+      `Expected ${studioClub} (${ageTier}) to pass sweep, got: ${report.summary}`
+    );
+    assert.equal(report.auditedTemplateId, 'pro_ice_hockey');
+    assert.ok(report.summary.includes('pro_ice_hockey'));
+  }
+
+  // 3. Supported ECS cartridges map explicitly to their matching physics templates
+  const supportedEcsCases: Array<{ input: string; expectedTemplateId: string }> = [
+    { input: 'ECS · Starfighter Canyon Run', expectedTemplateId: 'orbital_core_rush' },
+    { input: 'nebula_viper_6dof', expectedTemplateId: 'orbital_core_rush' },
+    { input: 'Nebula Viper 6DoF', expectedTemplateId: 'orbital_core_rush' },
+    { input: 'canyon_hover_raid', expectedTemplateId: 'orbital_core_rush' },
+    { input: 'Redline Canyon Raid', expectedTemplateId: 'orbital_core_rush' },
+    { input: 'ECS · Iron Timber Mech Arena', expectedTemplateId: 'sumo_knockout' },
+    { input: 'iron_crypt_tactics', expectedTemplateId: 'sumo_knockout' },
+    { input: 'Iron Crypt Mechs', expectedTemplateId: 'sumo_knockout' },
+  ];
+  for (const { input, expectedTemplateId } of supportedEcsCases) {
+    const report = runDeterministicAntiCheatSweep({
+      cartridgeOrClub: input,
+      ruleFence: 'pure_beef',
+      ageTier: 'U14',
+      iceGlideRetention: 0.985,
+      hiddenAssistPct: 0,
+    });
+    assert.equal(
+      report.passed,
+      true,
+      `Expected ECS cartridge "${input}" to pass sweep, got: ${report.summary}`
+    );
+    assert.equal(report.auditedTemplateId, expectedTemplateId);
+    assert.ok(report.summary.includes(expectedTemplateId));
+  }
+});
+
+test('runDeterministicAntiCheatSweep rejects skyspire_ruins, unknown/empty cartridges, and invalid ageTier with 0 ticks', () => {
+  // Unsupported / unknown / empty / whitespace cartridges fail closed with UNSUPPORTED_TEMPLATE
+  const unsupportedInputs = [
+    'skyspire_ruins',
+    'Skyspire Ruins',
+    'ECS · Skyspire Ruins',
+    'unknown_cartridge_v99',
+    'mystery_platformer',
+    '',
+    '   ',
+    '\t\n',
+  ];
+  for (const badCartridge of unsupportedInputs) {
+    const report = runDeterministicAntiCheatSweep({
+      cartridgeOrClub: badCartridge,
+      ruleFence: 'pure_beef',
+      ageTier: 'U14',
+      iceGlideRetention: 0.985,
+      hiddenAssistPct: 0,
+      simTicks: 90,
+    });
+    assert.equal(report.passed, false, `Expected "${badCartridge}" to fail`);
+    assert.equal(report.deterministicVerified, false);
+    assert.equal(report.ticksSimulated, 0);
+    assert.equal(report.fairPlayScore, 0);
+    assert.equal(report.skillScore, 0);
+    assert.equal(report.auditedTemplateId, undefined);
+    assert.equal(report.violations.length, 1);
+    assert.equal(report.violations[0].kind, 'UNSUPPORTED_TEMPLATE');
+    assert.equal(report.violations[0].severity, 'rejected');
+  }
+
+  // Invalid ageTier values fail closed with INVALID_AGE_TIER instead of silently falling through to U14
+  const invalidTiers = ['U8', 'U11', 'U12', 'U16', 'PRO', '', '   ', 'toString'];
+  for (const badTier of invalidTiers) {
+    const report = runDeterministicAntiCheatSweep({
+      cartridgeOrClub: 'BSM · Barnstormers U14',
+      ruleFence: 'hbhl_sim',
+      ageTier: badTier as 'U10' | 'U14' | 'U18',
+      iceGlideRetention: 0.985,
+      hiddenAssistPct: 0,
+      simTicks: 90,
+    });
+    assert.equal(report.passed, false, `Expected invalid ageTier "${badTier}" to fail`);
+    assert.equal(report.deterministicVerified, false);
+    assert.equal(report.ticksSimulated, 0);
+    assert.equal(report.fairPlayScore, 0);
+    assert.equal(report.skillScore, 0);
+    assert.equal(report.auditedTemplateId, 'pro_ice_hockey');
+    assert.equal(report.violations.length, 1);
+    assert.equal(report.violations[0].kind, 'INVALID_AGE_TIER');
+    assert.equal(report.violations[0].severity, 'rejected');
+  }
+
+  // Combined invalid template + invalid ageTier reports both rejected violations
+  const bothInvalid = runDeterministicAntiCheatSweep({
+    cartridgeOrClub: 'skyspire_ruins',
+    ruleFence: 'pure_beef',
+    ageTier: 'U99' as 'U10' | 'U14' | 'U18',
+    iceGlideRetention: 0.985,
+    hiddenAssistPct: 0,
+  });
+  assert.equal(bothInvalid.passed, false);
+  assert.equal(bothInvalid.ticksSimulated, 0);
+  assert.equal(bothInvalid.auditedTemplateId, undefined);
+  assert.deepEqual(
+    bothInvalid.violations.map((v) => ({ kind: v.kind, severity: v.severity })),
+    [
+      { kind: 'UNSUPPORTED_TEMPLATE', severity: 'rejected' },
+      { kind: 'INVALID_AGE_TIER', severity: 'rejected' },
+    ]
+  );
+});
