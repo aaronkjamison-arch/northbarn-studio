@@ -1,4 +1,7 @@
 import {
+  SPG_WIRE_LIMITS,
+  allocateUniqueWireId,
+  clampWireNumberInward,
   decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
@@ -8,9 +11,11 @@ import {
   splitWireLines,
   unescapeWireField,
   validateWireBoolean,
+  validateWireColumnCount,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
+  validateWireRecordCap,
   type WireValidationError,
 } from '../wire/wireCodecCore';
 
@@ -622,61 +627,107 @@ export function sanitizeGameGenome(
   const ballKind =
     b.kind && validBalls.includes(b.kind) ? b.kind : base.ball.kind;
 
-  const length = clamp(Number(a.length ?? base.arena.length), 30, 68);
-  const width = clamp(Number(a.width ?? base.arena.width), 20, 44);
-  const maxCorner = Math.min(14.5, Math.min(length, width) * 0.44);
+  const safeFallbackName =
+    typeof fallbackName === 'string' && fallbackName.trim()
+      ? fallbackName.trim().slice(0, SPG_WIRE_LIMITS.maxNameLen)
+      : 'Synthesized Physics Game';
+
+  const length = clamp(
+    Number(a.length ?? base.arena.length),
+    SPG_WIRE_LIMITS.arenaLength[0],
+    SPG_WIRE_LIMITS.arenaLength[1]
+  );
+  const width = clamp(
+    Number(a.width ?? base.arena.width),
+    SPG_WIRE_LIMITS.arenaWidth[0],
+    SPG_WIRE_LIMITS.arenaWidth[1]
+  );
+  const encodedLength = Number(fmt(length, 1));
+  const encodedWidth = Number(fmt(width, 1));
+  const minDimForMax = Math.min(length, width, encodedLength, encodedWidth);
+  const minDimForMin = Math.max(
+    Math.min(length, width),
+    Math.min(encodedLength, encodedWidth)
+  );
+  const maxCorner = Math.min(
+    SPG_WIRE_LIMITS.maxCornerRadius,
+    minDimForMax * SPG_WIRE_LIMITS.maxCornerRatio
+  );
+  const minCorner =
+    shape === 'floating_platform'
+      ? Math.min(maxCorner, minDimForMin * SPG_WIRE_LIMITS.floatingMinCornerRatio)
+      : 0;
+  const maxPropX = Math.min(length, encodedLength) * SPG_WIRE_LIMITS.propCoordRatio;
+  const maxPropZ = Math.min(width, encodedWidth) * SPG_WIRE_LIMITS.propCoordRatio;
 
   const rawProps = Array.isArray(input?.props) ? input.props : [];
+  const usedPropIds = new Set<string>();
   const props: ArenaPropSpec[] = rawProps
-    .slice(0, 12)
+    .slice(0, SPG_WIRE_LIMITS.maxProps)
     .map((pr, idx) => {
       const kind =
         pr?.kind && validProps.includes(pr.kind) ? pr.kind : 'bumper';
+      const rawPropId = typeof pr?.id === 'string' ? pr.id.trim() : '';
+      const id = allocateUniqueWireId(
+        rawPropId || `pr${idx + 1}`,
+        usedPropIds,
+        SPG_WIRE_LIMITS.maxPropIdLen,
+        'pr'
+      );
       return {
-        id:
-          typeof pr?.id === 'string' && pr.id.trim()
-            ? pr.id.trim().slice(0, 16)
-            : `pr${idx + 1}`,
+        id,
         kind,
-        x: clamp(Number(pr?.x ?? 0), -length * 0.42, length * 0.42),
-        z: clamp(Number(pr?.z ?? 0), -width * 0.42, width * 0.42),
+        x: clampWireNumberInward(Number(pr?.x ?? 0), -maxPropX, maxPropX, 1, 0),
+        z: clampWireNumberInward(Number(pr?.z ?? 0), -maxPropZ, maxPropZ, 1, 0),
         radius: clamp(
           Number(pr?.radius ?? (kind === 'spinner' ? 6.5 : 1.6)),
-          0.7,
-          kind === 'spinner' ? 10 : 4.2
+          SPG_WIRE_LIMITS.propRadiusMin,
+          kind === 'spinner'
+            ? SPG_WIRE_LIMITS.propRadiusMaxSpinner
+            : SPG_WIRE_LIMITS.propRadiusMaxDefault
         ),
-        height: clamp(Number(pr?.height ?? 1.2), 0.1, 3.0),
+        height: clamp(
+          Number(pr?.height ?? 1.2),
+          SPG_WIRE_LIMITS.propHeight[0],
+          SPG_WIRE_LIMITS.propHeight[1]
+        ),
         angle: Number.isFinite(Number(pr?.angle)) ? Number(pr?.angle) : 0,
-        strength: clamp(Number(pr?.strength ?? 1.2), 0.2, 24),
+        strength: clamp(
+          Number(pr?.strength ?? 1.2),
+          SPG_WIRE_LIMITS.propStrength[0],
+          SPG_WIRE_LIMITS.propStrength[1]
+        ),
       };
     });
 
   return {
     id:
       typeof input?.id === 'string' && input.id.trim()
-        ? input.id.trim().slice(0, 36)
+        ? input.id.trim().slice(0, SPG_WIRE_LIMITS.maxIdLen)
         : `spg_${mode}_${Math.round(length)}`,
     name:
       typeof input?.name === 'string' && input.name.trim()
-        ? input.name.trim().slice(0, 44)
-        : fallbackName,
+        ? input.name.trim().slice(0, SPG_WIRE_LIMITS.maxNameLen)
+        : safeFallbackName,
     genre:
       typeof input?.genre === 'string' && input.genre.trim()
-        ? input.genre.trim().slice(0, 32)
+        ? input.genre.trim().slice(0, SPG_WIRE_LIMITS.maxGenreLen)
         : 'Physics Game',
     pitch:
       typeof input?.pitch === 'string' && input.pitch.trim()
-        ? input.pitch.trim().slice(0, 220)
+        ? input.pitch.trim().slice(0, SPG_WIRE_LIMITS.maxPitchLen)
         : base.pitch,
     arena: {
       shape,
       surface,
       length,
       width,
-      cornerRadius: clamp(
+      cornerRadius: clampWireNumberInward(
         Number(a.cornerRadius ?? base.arena.cornerRadius),
-        shape === 'floating_platform' ? Math.min(length, width) * 0.35 : 0,
-        maxCorner
+        minCorner,
+        maxCorner,
+        1,
+        minCorner
       ),
       wallHeight:
         shape === 'floating_platform'
@@ -1214,8 +1265,17 @@ export function parseSpgWireStrict(
         skyColor !== null &&
         accentColor !== null
       ) {
-        const minCorner = shape === 'floating_platform' ? Math.min(length, width) * 0.35 : 0;
-        const maxCorner = Math.min(14.5, Math.min(length, width) * 0.44);
+        const maxCorner = Math.min(
+          SPG_WIRE_LIMITS.maxCornerRadius,
+          Math.min(length, width) * SPG_WIRE_LIMITS.maxCornerRatio
+        );
+        const minCorner =
+          shape === 'floating_platform'
+            ? Math.min(
+                maxCorner,
+                Math.min(length, width) * SPG_WIRE_LIMITS.floatingMinCornerRatio
+              )
+            : 0;
         let arenaCrossValid = true;
         if (cornerRadius < minCorner - 1e-6 || cornerRadius > maxCorner + 1e-6) {
           arenaCrossValid = false;
@@ -1477,28 +1537,14 @@ export function parseSpgWireStrict(
       }
     } else if (line.startsWith('P:')) {
       propCount++;
-      if (propCount > 12) {
-        errors.push({
-          line: lineNumber,
-          section: 'P',
-          field: 'section',
-          received: String(propCount),
-          message: 'too many prop records (maximum 12).',
-        });
+      if (!validateWireRecordCap(errors, lineNumber, 'P', propCount, SPG_WIRE_LIMITS.maxProps, 'prop records')) {
         continue;
       }
       const f = line.slice(2).split('|');
-      if (f.length !== 8) {
-        errors.push({
-          line: lineNumber,
-          section: 'P',
-          field: 'columns',
-          received: String(f.length),
-          message: `expected 8 pipe-delimited fields, got ${f.length}.`,
-        });
+      if (!validateWireColumnCount(errors, lineNumber, 'P', f.length, 8)) {
         continue;
       }
-      const id = decodeTrimmedWireField(f[0]).slice(0, 16);
+      const id = decodeTrimmedWireField(f[0]).slice(0, SPG_WIRE_LIMITS.maxPropIdLen);
       let isDuplicatePropId = false;
       if (!id) {
         errors.push({
@@ -1585,8 +1631,8 @@ export function parseSpgWireStrict(
 
   const props: ArenaPropSpec[] = [];
   if (arena) {
-    const maxX = arena.length * 0.42;
-    const maxZ = arena.width * 0.42;
+    const maxX = arena.length * SPG_WIRE_LIMITS.propCoordRatio;
+    const maxZ = arena.width * SPG_WIRE_LIMITS.propCoordRatio;
     for (const entry of rawProps) {
       let withinBounds = true;
       if (entry.prop.x < -maxX - 1e-6 || entry.prop.x > maxX + 1e-6) {

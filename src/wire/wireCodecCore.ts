@@ -338,3 +338,289 @@ export function validateWireBoolean(
   });
   return null;
 }
+
+/**
+ * Clamps a numeric value to [min, max] with bounds snapped inward to `decimals`
+ * decimal places so `fmtWireNumber(result, decimals)` can never round past
+ * strict [min, max] bounds. Non-finite inputs fall back to `fallback` (or `min`).
+ */
+export function clampWireNumberInward(
+  value: number,
+  min: number,
+  max: number,
+  decimals: number,
+  fallback?: number
+): number {
+  const safeMin = Math.min(min, max);
+  const safeMax = Math.max(min, max);
+  const d = Math.max(0, Math.floor(decimals));
+  const scale = 10 ** d;
+  const eps = 1e-9;
+
+  let boundMin = Math.ceil((safeMin - eps) * scale) / scale;
+  let boundMax = Math.floor((safeMax + eps) * scale) / scale;
+  if (boundMin > boundMax) {
+    boundMin = safeMin;
+    boundMax = safeMax;
+  }
+
+  const candidate = Number.isFinite(value)
+    ? value
+    : fallback !== undefined && Number.isFinite(fallback)
+      ? fallback
+      : boundMin;
+
+  const clamped = Math.min(boundMax, Math.max(boundMin, candidate));
+  return Object.is(clamped, -0) ? 0 : clamped;
+}
+
+/**
+ * Allocates a unique Wire identifier not yet present in `usedIds`, appending
+ * `_2`, `_3`, ... on collision while respecting an optional `maxLen`.
+ */
+export function allocateUniqueWireId(
+  baseId: string,
+  usedIds: Set<string>,
+  maxLen?: number,
+  fallbackPrefix = 'id'
+): string {
+  const limit =
+    typeof maxLen === 'number' && Number.isFinite(maxLen) && maxLen > 0
+      ? Math.floor(maxLen)
+      : Number.POSITIVE_INFINITY;
+  const trimmed = typeof baseId === 'string' ? baseId.trim() : '';
+  const fallback = fallbackPrefix.trim() || 'id';
+  const normalizedBase = (trimmed || fallback).slice(0, limit);
+
+  if (!usedIds.has(normalizedBase)) {
+    usedIds.add(normalizedBase);
+    return normalizedBase;
+  }
+
+  for (let suffix = 2; ; suffix += 1) {
+    const suffixStr = `_${suffix}`;
+    const prefixLen = Number.isFinite(limit)
+      ? Math.max(0, limit - suffixStr.length)
+      : normalizedBase.length;
+    const candidate = `${normalizedBase.slice(0, prefixLen)}${suffixStr}`;
+    if (!usedIds.has(candidate)) {
+      usedIds.add(candidate);
+      return candidate;
+    }
+  }
+}
+
+/**
+ * Prepends `item` to `records` while reserving capacity so the resulting array
+ * never exceeds `maxCount` elements. Mutates and returns `records`.
+ */
+export function prependCappedRecord<T>(
+  records: T[],
+  item: T,
+  maxCount: number
+): T[] {
+  const cap = Math.max(0, Math.floor(maxCount));
+  if (cap === 0) {
+    records.length = 0;
+    return records;
+  }
+  if (records.length >= cap) {
+    records.length = cap - 1;
+  }
+  records.unshift(item);
+  return records;
+}
+
+/**
+ * Validates exact or bounded column counts for a Wire DSL record line,
+ * pushing a structured WireValidationError on mismatch.
+ */
+export function validateWireColumnCount(
+  errors: WireValidationError[],
+  line: number,
+  section: string,
+  actual: number,
+  min: number,
+  max = min,
+  field = 'columns',
+  unitLabel = 'pipe-delimited fields'
+): boolean {
+  if (actual >= min && actual <= max) return true;
+  const expectedText =
+    min === max
+      ? `${min} ${unitLabel}`
+      : min === 1
+        ? `at most ${max} ${unitLabel}`
+        : `${min} to ${max} ${unitLabel}`;
+  errors.push({
+    line,
+    section,
+    field,
+    received: String(actual),
+    message: `expected ${expectedText}, got ${actual}.`,
+  });
+  return false;
+}
+
+/**
+ * Validates that a record count does not exceed `maxCount`, pushing a
+ * structured WireValidationError on overflow.
+ */
+export function validateWireRecordCap(
+  errors: WireValidationError[],
+  line: number,
+  section: string,
+  count: number,
+  maxCount: number,
+  recordLabel: string,
+  field = 'section'
+): boolean {
+  if (count <= maxCount) return true;
+  errors.push({
+    line,
+    section,
+    field,
+    received: String(count),
+    message: `too many ${recordLabel} (maximum ${maxCount}).`,
+  });
+  return false;
+}
+
+export const SMG_WIRE_LIMITS = {
+  maxParts: 18,
+  minNodesPerPart: 2,
+  maxNodesPerPart: 12,
+  maxNameLen: 48,
+  maxCategoryLen: 28,
+  maxDescriptionLen: 180,
+  maxPartNameLen: 40,
+  latentCoord: [-1, 1] as const,
+  blendSmoothness: [0.03, 0.35] as const,
+  roughness: [0.08, 0.96] as const,
+  metalness: [0, 0.98] as const,
+  clearcoat: [0, 1] as const,
+  nodeX: [-3.5, 3.5] as const,
+  nodeY: [-1.0, 4.5] as const,
+  nodeZ: [-3.5, 3.5] as const,
+  nodeRadius: [0.025, 1.35] as const,
+  nodeAspect: [0.25, 3.0] as const,
+  nodeSharpness: [0, 1] as const,
+  nodeRoll: [-Math.PI * 2, Math.PI * 2] as const,
+} as const;
+
+export const SWG_WIRE_LIMITS = {
+  maxLandmarks: 7,
+  maxActors: 3,
+  maxNameLen: 42,
+  maxGenreLen: 42,
+  maxDescriptionLen: 180,
+  maxLandmarkNameLen: 36,
+  latentCoord: [-1, 1] as const,
+  seed: [1, 99999] as const,
+  elevation: [6, 34] as const,
+  roughness: [0.25, 0.85] as const,
+  frequency: [0.011, 0.038] as const,
+  ridgeWeight: [0, 1] as const,
+  terraceSteps: [0, 12] as const,
+  basinDepth: [0, 1] as const,
+  waterLevel: [-3, 12] as const,
+  erosionPasses: [0, 12] as const,
+  pathCarveStrength: [0, 1] as const,
+  timeOfDay: [0, 24] as const,
+  sunAzimuth: [0, 360] as const,
+  fogDensity: [0.002, 0.02] as const,
+  floraDensity: [0.08, 1] as const,
+  landmarkCoord: [-46, 46] as const,
+  landmarkScale: [0.65, 2.3] as const,
+  landmarkRotationY: [-Math.PI * 2, Math.PI * 2] as const,
+  actorCount: [1, 4] as const,
+  actorPatrolRadius: [8, 44] as const,
+  actorAltitudeOffset: [0, 22] as const,
+  actorScale: [0.65, 2.0] as const,
+} as const;
+
+export const SPG_WIRE_LIMITS = {
+  maxProps: 12,
+  maxPropIdLen: 16,
+  maxIdLen: 36,
+  maxNameLen: 44,
+  maxGenreLen: 32,
+  maxPitchLen: 220,
+  maxTeamNameLen: 26,
+  maxTeamAbbrLen: 3,
+  arenaLength: [30, 68] as const,
+  arenaWidth: [20, 44] as const,
+  maxCornerRadius: 14.5,
+  floatingMinCornerRatio: 0.35,
+  maxCornerRatio: 0.44,
+  propCoordRatio: 0.42,
+  wallHeight: [0.5, 3.2] as const,
+  goalLineOffset: [0, 6.5] as const,
+  goalWidth: [0, 8.5] as const,
+  goalDepth: [0, 3.2] as const,
+  goalHeight: [0, 3.8] as const,
+  gravity: [1.5, 18] as const,
+  glideFriction: [0.08, 2.4] as const,
+  lateralGrip: [1.2, 16] as const,
+  objectDrag: [0.04, 1.4] as const,
+  wallRestitution: [0.3, 0.98] as const,
+  objectRestitution: [0.1, 0.92] as const,
+  actorMass: [0.6, 2.8] as const,
+  actorMaxSpeed: [10, 28] as const,
+  actorAcceleration: [16, 62] as const,
+  actorBoostMultiplier: [1.15, 1.85] as const,
+  actorTurnRate: [4.0, 14] as const,
+  actorActionImpulse: [12, 54] as const,
+  actorQuickImpulse: [8, 34] as const,
+  actorRamImpulse: [8, 32] as const,
+  ballRadius: [0.28, 1.45] as const,
+  ballMass: [0.15, 1.4] as const,
+  ballMagneticCarry: [0, 0.95] as const,
+  ballLiftFactor: [0, 0.9] as const,
+  teamSize: [1, 3] as const,
+  matchSeconds: [45, 240] as const,
+  scoreTarget: [0, 20] as const,
+  aiSkill: [0.3, 1.0] as const,
+  aiAggression: [0.2, 1.0] as const,
+  propRadiusMin: 0.7,
+  propRadiusMaxDefault: 4.2,
+  propRadiusMaxSpinner: 10,
+  propHeight: [0.1, 3.0] as const,
+  propStrength: [0.2, 24] as const,
+} as const;
+
+export const ECS_WIRE_LIMITS = {
+  maxArchetypes: 12,
+  maxSpawners: 12,
+  maxRules: 14,
+  maxArchetypeIdLen: 24,
+  maxArchetypeNameLen: 28,
+  maxSpawnerIdLen: 20,
+  maxRuleIdLen: 16,
+  maxTagLen: 24,
+  maxIdLen: 36,
+  maxNameLen: 44,
+  maxGenreLen: 34,
+  maxPitchLen: 220,
+  maxControlsHintLen: 120,
+  gravity: [0, 26] as const,
+  boundX: [18, 120] as const,
+  boundY: [12, 70] as const,
+  boundZ: [18, 140] as const,
+  winTarget: [1, 5000] as const,
+  timeLimitSec: [40, 240] as const,
+  radius: [0.25, 8.0] as const,
+  height: [0.25, 8.0] as const,
+  mass: [0.1, 15.0] as const,
+  drag: [0, 8.0] as const,
+  restitution: [0, 1.2] as const,
+  speed: [0, 75] as const,
+  jumpOrBoost: [0, 26] as const,
+  fireCooldown: [0.1, 4.0] as const,
+  hp: [1, 999] as const,
+  spawnCount: [1, 28] as const,
+  spreadRadius: [0, 110] as const,
+  baseY: [-10, 32] as const,
+  respawnSec: [0, 30] as const,
+  ruleAmount: [0, 2000] as const,
+} as const;

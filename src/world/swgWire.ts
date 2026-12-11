@@ -14,15 +14,18 @@ import {
   type WorldLandmark,
 } from './worldGenome';
 import {
+  SWG_WIRE_LIMITS,
+  decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
   splitIndexedWireLines,
   splitWireLines,
-  unescapeWireField,
+  validateWireColumnCount,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
+  validateWireRecordCap,
   type WireValidationError,
 } from '../wire/wireCodecCore';
 
@@ -37,6 +40,7 @@ export const VALID_SWG_FLORA_CODES = ['PN', 'PM', 'CY', 'CR', 'AP'] as const;
 export const VALID_SWG_LANDMARK_CODES = ['MA', 'CS', 'OD', 'AQ', 'OR', 'BT'] as const;
 export const VALID_SWG_MOTION_MODES = ['walk', 'flight', 'surge'] as const;
 const VALID_SWG_ACTOR_TOKENS: readonly string[] = [
+  'custom_asset',
   ...CANONICAL_ACTOR_ARCHETYPES,
   ...Object.keys(ACTOR_ARCHETYPE_ALIASES),
 ];
@@ -143,8 +147,10 @@ export function parseSwgWire(wire: string, fallbackName = 'Synthesized World'): 
   for (const line of lines) {
     if (line.startsWith('#')) {
       const segs = line.slice(1).split('|');
-      if (segs[0]?.trim()) partial.name = unescapeWireField(segs[0].trim());
-      if (segs[1]?.trim()) partial.genre = unescapeWireField(segs[1].trim()) as WorldGenre;
+      const dName = decodeTrimmedWireField(segs[0]);
+      const dGenre = decodeTrimmedWireField(segs[1]);
+      if (dName) partial.name = dName;
+      if (dGenre) partial.genre = dGenre as WorldGenre;
       if (segs[2]) {
         const [lxRaw, lyRaw] = segs[2].split(',');
         const lx = parseStrictFiniteNumber(lxRaw);
@@ -153,7 +159,8 @@ export function parseSwgWire(wire: string, fallbackName = 'Synthesized World'): 
           partial.latentCoords = [lx, ly];
         }
       }
-      if (segs[3]?.trim()) partial.description = unescapeWireField(segs[3].trim());
+      const dDesc = decodeTrimmedWireField(segs[3]);
+      if (dDesc) partial.description = dDesc;
     } else if (line.startsWith('T:')) {
       const vals = line.slice(2).split(',').map(parseStrictFiniteNumber);
       partial.terrain = {
@@ -201,10 +208,8 @@ export function parseSwgWire(wire: string, fallbackName = 'Synthesized World'): 
       const segs = line.slice(2).split('|');
       const coords = (segs[3] ?? '').split(',').map(parseStrictFiniteNumber);
       const lm: WorldLandmark = {
-        id: (segs[0]?.trim() ? unescapeWireField(segs[0].trim()) : '') || `lm_${partial.landmarks!.length}`,
-        name:
-          (segs[1]?.trim() ? unescapeWireField(segs[1].trim()) : '') ||
-          `Landmark ${partial.landmarks!.length + 1}`,
+        id: decodeTrimmedWireField(segs[0]) || `lm_${partial.landmarks!.length}`,
+        name: decodeTrimmedWireField(segs[1]) || `Landmark ${partial.landmarks!.length + 1}`,
         kind: CODE_TO_LANDMARK[segs[2]?.trim() ?? 'MA'] ?? 'monolith_arch',
         x: coords[0] ?? 0,
         z: coords[1] ?? -14,
@@ -216,9 +221,8 @@ export function parseSwgWire(wire: string, fallbackName = 'Synthesized World'): 
       const segs = line.slice(2).split('|');
       const params = (segs[3] ?? '').split(',').map(parseStrictFiniteNumber);
       const ac: WorldActorSpec = {
-        id: (segs[0]?.trim() ? unescapeWireField(segs[0].trim()) : '') || `act_${partial.actors!.length}`,
-        archetypeId:
-          (segs[1]?.trim() ? unescapeWireField(segs[1].trim()) : '') || 'valkyrie_vtol',
+        id: decodeTrimmedWireField(segs[0]) || `act_${partial.actors!.length}`,
+        archetypeId: decodeTrimmedWireField(segs[1]) || 'valkyrie_vtol',
         motionMode:
           segs[2]?.trim() === 'walk' || segs[2]?.trim() === 'surge'
             ? (segs[2].trim() as 'walk' | 'surge')
@@ -276,6 +280,8 @@ export function parseSwgWireStrict(
   let biome: BiomePalette | null = null;
   const landmarks: WorldLandmark[] = [];
   const actors: WorldActorSpec[] = [];
+  let landmarkCount = 0;
+  let actorCount = 0;
   const seenSections = new Set<string>();
   const seenSingletons = new Map<string, number>();
 
@@ -298,8 +304,40 @@ export function parseSwgWireStrict(
     if (line.startsWith('#')) {
       if (!claimSingleton('#', '#', lineNumber)) continue;
       const segs = line.slice(1).split('|');
-      if (segs[0]?.trim()) name = unescapeWireField(segs[0].trim()).slice(0, 42);
-      if (segs[1]?.trim()) genre = unescapeWireField(segs[1].trim()) as WorldGenre;
+      validateWireColumnCount(
+        errors,
+        lineNumber,
+        '#',
+        segs.length,
+        1,
+        4,
+        'columns',
+        'pipe-delimited header fields'
+      );
+      const dName = decodeTrimmedWireField(segs[0]);
+      if (segs[0]?.trim() && !dName) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'name',
+          received: segs[0].trim(),
+          message: 'header name must not be whitespace-only.',
+        });
+      } else if (dName) {
+        name = dName.slice(0, SWG_WIRE_LIMITS.maxNameLen);
+      }
+      const dGenre = decodeTrimmedWireField(segs[1]);
+      if (segs[1]?.trim() && !dGenre) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'genre',
+          received: segs[1].trim(),
+          message: 'header genre must not be whitespace-only.',
+        });
+      } else if (dGenre) {
+        genre = dGenre.slice(0, SWG_WIRE_LIMITS.maxGenreLen) as WorldGenre;
+      }
       if (segs[2] !== undefined && segs[2].trim().length > 0) {
         const coordTokens = segs[2].split(',');
         if (coordTokens.length !== 2) {
@@ -311,26 +349,57 @@ export function parseSwgWireStrict(
             message: `expected 2 comma-separated latent coordinates 'lx,ly', got '${segs[2].trim()}'.`,
           });
         } else {
-          const lx = validateWireNumberRange(errors, lineNumber, '#', 'latentCoords.x', coordTokens[0], -1, 1);
-          const ly = validateWireNumberRange(errors, lineNumber, '#', 'latentCoords.y', coordTokens[1], -1, 1);
+          const lx = validateWireNumberRange(
+            errors,
+            lineNumber,
+            '#',
+            'latentCoords.x',
+            coordTokens[0],
+            SWG_WIRE_LIMITS.latentCoord[0],
+            SWG_WIRE_LIMITS.latentCoord[1]
+          );
+          const ly = validateWireNumberRange(
+            errors,
+            lineNumber,
+            '#',
+            'latentCoords.y',
+            coordTokens[1],
+            SWG_WIRE_LIMITS.latentCoord[0],
+            SWG_WIRE_LIMITS.latentCoord[1]
+          );
           if (lx !== null && ly !== null) {
             latentCoords = [lx, ly];
           }
         }
       }
-      if (segs[3]?.trim()) description = unescapeWireField(segs[3].trim()).slice(0, 180);
+      const dDesc = decodeTrimmedWireField(segs[3]);
+      if (segs[3]?.trim() && !dDesc) {
+        errors.push({
+          line: lineNumber,
+          section: '#',
+          field: 'description',
+          received: segs[3].trim(),
+          message: 'header description must not be whitespace-only.',
+        });
+      } else if (dDesc) {
+        description = dDesc.slice(0, SWG_WIRE_LIMITS.maxDescriptionLen);
+      }
     } else if (line.startsWith('T:')) {
       seenSections.add('T:');
       if (!claimSingleton('T:', 'T', lineNumber)) continue;
       const vals = line.slice(2).split(',');
-      if (vals.length < 10) {
-        errors.push({
-          line: lineNumber,
-          section: 'T',
-          field: 'columns',
-          received: String(vals.length),
-          message: `expected 10 comma-separated terrain values, got ${vals.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'T',
+          vals.length,
+          10,
+          10,
+          'columns',
+          'comma-separated terrain values'
+        )
+      ) {
         continue;
       }
 
@@ -382,14 +451,18 @@ export function parseSwgWireStrict(
       seenSections.add('A:');
       if (!claimSingleton('A:', 'A', lineNumber)) continue;
       const vals = line.slice(2).split(',').map((s) => s.trim());
-      if (vals.length < 10) {
-        errors.push({
-          line: lineNumber,
-          section: 'A',
-          field: 'columns',
-          received: String(vals.length),
-          message: `expected 10 comma-separated atmosphere values, got ${vals.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'A',
+          vals.length,
+          10,
+          10,
+          'columns',
+          'comma-separated atmosphere values'
+        )
+      ) {
         continue;
       }
 
@@ -440,14 +513,18 @@ export function parseSwgWireStrict(
       seenSections.add('B:');
       if (!claimSingleton('B:', 'B', lineNumber)) continue;
       const vals = line.slice(2).split(',').map((s) => s.trim());
-      if (vals.length < 11) {
-        errors.push({
-          line: lineNumber,
-          section: 'B',
-          field: 'columns',
-          received: String(vals.length),
-          message: `expected 11 comma-separated biome values, got ${vals.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'B',
+          vals.length,
+          11,
+          11,
+          'columns',
+          'comma-separated biome values'
+        )
+      ) {
         continue;
       }
 
@@ -507,19 +584,36 @@ export function parseSwgWireStrict(
       }
     } else if (line.startsWith('L:')) {
       seenSections.add('L:');
+      landmarkCount++;
+      if (
+        !validateWireRecordCap(
+          errors,
+          lineNumber,
+          'L',
+          landmarkCount,
+          SWG_WIRE_LIMITS.maxLandmarks,
+          'landmark records'
+        )
+      ) {
+        continue;
+      }
       const segs = line.slice(2).split('|');
-      if (segs.length < 4) {
-        errors.push({
-          line: lineNumber,
-          section: 'L',
-          field: 'columns',
-          received: String(segs.length),
-          message: `expected 4 pipe-delimited landmark columns, got ${segs.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'L',
+          segs.length,
+          4,
+          4,
+          'columns',
+          'pipe-delimited landmark columns'
+        )
+      ) {
         continue;
       }
 
-      const id = unescapeWireField(segs[0].trim());
+      const id = decodeTrimmedWireField(segs[0]);
       if (!id) {
         errors.push({
           line: lineNumber,
@@ -530,7 +624,7 @@ export function parseSwgWireStrict(
         });
       }
 
-      const lmName = unescapeWireField(segs[1].trim()).slice(0, 36);
+      const lmName = decodeTrimmedWireField(segs[1]).slice(0, SWG_WIRE_LIMITS.maxLandmarkNameLen);
       if (!lmName) {
         errors.push({
           line: lineNumber,
@@ -551,28 +645,56 @@ export function parseSwgWireStrict(
       );
 
       const coords = segs[3].split(',');
-      if (coords.length < 4) {
-        errors.push({
-          line: lineNumber,
-          section: 'L',
-          field: 'coords',
-          received: segs[3].trim(),
-          message: `expected 4 comma-separated landmark coordinates (x,z,scale,rotationY), got ${coords.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'L',
+          coords.length,
+          4,
+          4,
+          'coords',
+          'comma-separated landmark coordinates (x,z,scale,rotationY)'
+        )
+      ) {
         continue;
       }
 
-      const x = validateWireNumberRange(errors, lineNumber, 'L', 'x', coords[0], -48, 48);
-      const z = validateWireNumberRange(errors, lineNumber, 'L', 'z', coords[1], -48, 48);
-      const scale = validateWireNumberRange(errors, lineNumber, 'L', 'scale', coords[2], 0.65, 2.3);
+      const x = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'L',
+        'x',
+        coords[0],
+        SWG_WIRE_LIMITS.landmarkCoord[0],
+        SWG_WIRE_LIMITS.landmarkCoord[1]
+      );
+      const z = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'L',
+        'z',
+        coords[1],
+        SWG_WIRE_LIMITS.landmarkCoord[0],
+        SWG_WIRE_LIMITS.landmarkCoord[1]
+      );
+      const scale = validateWireNumberRange(
+        errors,
+        lineNumber,
+        'L',
+        'scale',
+        coords[2],
+        SWG_WIRE_LIMITS.landmarkScale[0],
+        SWG_WIRE_LIMITS.landmarkScale[1]
+      );
       const rotationY = validateWireNumberRange(
         errors,
         lineNumber,
         'L',
         'rotationY',
         coords[3],
-        -Math.PI * 2,
-        Math.PI * 2
+        SWG_WIRE_LIMITS.landmarkRotationY[0],
+        SWG_WIRE_LIMITS.landmarkRotationY[1]
       );
 
       if (
@@ -595,19 +717,36 @@ export function parseSwgWireStrict(
         });
       }
     } else if (line.startsWith('E:')) {
+      actorCount++;
+      if (
+        !validateWireRecordCap(
+          errors,
+          lineNumber,
+          'E',
+          actorCount,
+          SWG_WIRE_LIMITS.maxActors,
+          'actor records'
+        )
+      ) {
+        continue;
+      }
       const segs = line.slice(2).split('|');
-      if (segs.length < 4) {
-        errors.push({
-          line: lineNumber,
-          section: 'E',
-          field: 'columns',
-          received: String(segs.length),
-          message: `expected 4 pipe-delimited actor columns, got ${segs.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'E',
+          segs.length,
+          4,
+          4,
+          'columns',
+          'pipe-delimited actor columns'
+        )
+      ) {
         continue;
       }
 
-      const id = unescapeWireField(segs[0].trim());
+      const id = decodeTrimmedWireField(segs[0]);
       if (!id) {
         errors.push({
           line: lineNumber,
@@ -618,10 +757,16 @@ export function parseSwgWireStrict(
         });
       }
 
-      const rawArchetype = unescapeWireField(segs[1].trim());
-      const resolvedArchetype = ACTOR_ARCHETYPE_ALIASES[rawArchetype] ?? rawArchetype;
+      const rawArchetype = decodeTrimmedWireField(segs[1]);
+      const resolvedArchetype =
+        rawArchetype === 'custom_asset'
+          ? 'custom_asset'
+          : (ACTOR_ARCHETYPE_ALIASES[rawArchetype] ?? rawArchetype);
       let validArchetype: string | null = null;
-      if (rawArchetype && CANONICAL_ACTOR_ARCHETYPES.has(resolvedArchetype)) {
+      if (
+        rawArchetype &&
+        (resolvedArchetype === 'custom_asset' || CANONICAL_ACTOR_ARCHETYPES.has(resolvedArchetype))
+      ) {
         validArchetype = resolvedArchetype;
       } else {
         errors.push({
@@ -644,14 +789,18 @@ export function parseSwgWireStrict(
       );
 
       const params = segs[3].split(',');
-      if (params.length < 4) {
-        errors.push({
-          line: lineNumber,
-          section: 'E',
-          field: 'params',
-          received: segs[3].trim(),
-          message: `expected 4 comma-separated actor parameters (count,patrolRadius,altitudeOffset,scale), got ${params.length}.`,
-        });
+      if (
+        !validateWireColumnCount(
+          errors,
+          lineNumber,
+          'E',
+          params.length,
+          4,
+          4,
+          'params',
+          'comma-separated actor parameters (count,patrolRadius,altitudeOffset,scale)'
+        )
+      ) {
         continue;
       }
 

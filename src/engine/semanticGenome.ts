@@ -1,3 +1,9 @@
+import {
+  SMG_WIRE_LIMITS,
+  allocateUniqueWireId,
+  clampWireNumberInward,
+} from '../wire/wireCodecCore';
+
 export type CrossSectionType =
   | 'circle'
   | 'oval'
@@ -151,32 +157,43 @@ function sanitizeHexColor(v: unknown, fallback = '#9ba5b4'): string {
  */
 export function sanitizeGenome(input: unknown, fallbackName = 'Synthesized Form'): SemanticGenome {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const safeFallbackName =
+    typeof fallbackName === 'string' && fallbackName.trim()
+      ? fallbackName.trim().slice(0, SMG_WIRE_LIMITS.maxNameLen)
+      : 'Synthesized Form';
   const rawParts = Array.isArray(raw.parts) ? raw.parts : [];
+  const usedPartIds = new Set<string>();
 
   const parts: SemanticPart[] = rawParts
-    .slice(0, 18)
+    .slice(0, SMG_WIRE_LIMITS.maxParts)
     .map((pRaw, pIdx): SemanticPart | null => {
       if (!pRaw || typeof pRaw !== 'object') return null;
       const p = pRaw as Record<string, unknown>;
       const rawNodes = Array.isArray(p.nodes) ? p.nodes : [];
-      if (rawNodes.length < 2) return null;
+      if (rawNodes.length < SMG_WIRE_LIMITS.minNodesPerPart) return null;
 
-      const nodes: SemanticNode[] = rawNodes.slice(0, 12).map((nRaw, nIdx) => {
+      const nodes: SemanticNode[] = rawNodes.slice(0, SMG_WIRE_LIMITS.maxNodesPerPart).map((nRaw, nIdx) => {
         const n = (nRaw && typeof nRaw === 'object' ? nRaw : {}) as Record<string, unknown>;
         const posArr = Array.isArray(n.pos) ? n.pos : [0, nIdx * 0.4, 0];
         const profileStr = typeof n.profile === 'string' ? n.profile : 'circle';
         return {
           id: typeof n.id === 'string' && n.id.trim() ? n.id.trim() : `n_${pIdx}_${nIdx}`,
           pos: [
-            clampNum(posArr[0], -3.5, 3.5, 0),
-            clampNum(posArr[1], -1.0, 4.5, nIdx * 0.35),
-            clampNum(posArr[2], -3.5, 3.5, 0),
+            clampNum(posArr[0], SMG_WIRE_LIMITS.nodeX[0], SMG_WIRE_LIMITS.nodeX[1], 0),
+            clampNum(posArr[1], SMG_WIRE_LIMITS.nodeY[0], SMG_WIRE_LIMITS.nodeY[1], nIdx * 0.35),
+            clampNum(posArr[2], SMG_WIRE_LIMITS.nodeZ[0], SMG_WIRE_LIMITS.nodeZ[1], 0),
           ],
-          radius: clampNum(n.radius, 0.025, 1.35, 0.16),
-          aspect: clampNum(n.aspect, 0.25, 3.0, 1.0),
-          roll: clampNum(n.roll, -Math.PI * 2, Math.PI * 2, 0),
+          radius: clampNum(n.radius, SMG_WIRE_LIMITS.nodeRadius[0], SMG_WIRE_LIMITS.nodeRadius[1], 0.16),
+          aspect: clampNum(n.aspect, SMG_WIRE_LIMITS.nodeAspect[0], SMG_WIRE_LIMITS.nodeAspect[1], 1.0),
+          roll: clampWireNumberInward(
+            typeof n.roll === 'number' ? n.roll : Number(n.roll),
+            SMG_WIRE_LIMITS.nodeRoll[0],
+            SMG_WIRE_LIMITS.nodeRoll[1],
+            2,
+            0
+          ),
           profile: (VALID_PROFILES.has(profileStr) ? profileStr : 'circle') as CrossSectionType,
-          sharpness: clampNum(n.sharpness, 0, 1, 0.15),
+          sharpness: clampNum(n.sharpness, SMG_WIRE_LIMITS.nodeSharpness[0], SMG_WIRE_LIMITS.nodeSharpness[1], 0.15),
         };
       });
 
@@ -214,9 +231,15 @@ export function sanitizeGenome(input: unknown, fallbackName = 'Synthesized Form'
           ? 'sdf_smooth'
           : 'loft';
 
+      const rawPartId = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `part_${pIdx}`;
+      const uniquePartId = allocateUniqueWireId(rawPartId, usedPartIds, undefined, `part_${pIdx}`);
+
       return {
-        id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `part_${pIdx}`,
-        name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : `Segment ${pIdx + 1}`,
+        id: uniquePartId,
+        name:
+          typeof p.name === 'string' && p.name.trim()
+            ? p.name.trim().slice(0, SMG_WIRE_LIMITS.maxPartNameLen)
+            : `Segment ${pIdx + 1}`,
         role: (VALID_ROLES.has(roleStr) ? roleStr : 'core') as PartRole,
         mirrorX: Boolean(p.mirrorX),
         topology: topoStr,
@@ -254,7 +277,10 @@ export function sanitizeGenome(input: unknown, fallbackName = 'Synthesized Form'
   const rawCoords = Array.isArray(raw.latentCoords) ? raw.latentCoords : [0, 0];
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `gen_${Date.now()}`,
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 48) : fallbackName,
+    name:
+      typeof raw.name === 'string' && raw.name.trim()
+        ? raw.name.trim().slice(0, SMG_WIRE_LIMITS.maxNameLen)
+        : safeFallbackName,
     category:
       typeof raw.category === 'string' && raw.category.trim()
         ? raw.category.trim().slice(0, 28)

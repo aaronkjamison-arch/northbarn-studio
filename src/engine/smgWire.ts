@@ -7,6 +7,7 @@ import type {
 } from './semanticGenome';
 import { sanitizeGenome } from './semanticGenome';
 import {
+  SMG_WIRE_LIMITS,
   decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
@@ -15,9 +16,11 @@ import {
   splitIndexedWireLines,
   splitWireLines,
   validateWireBoolean,
+  validateWireColumnCount,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
+  validateWireRecordCap,
   type WireValidationError,
 } from '../wire/wireCodecCore';
 
@@ -305,6 +308,8 @@ export function parseSmgWireStrict(
   let latentCoords: [number, number] = [0, 0];
   let description = 'Synthesized directly in SMG-Wire latent topology.';
   const parts: SemanticPart[] = [];
+  let partCount = 0;
+  const seenPartIds = new Map<string, number>();
   let seenHeaderLine: number | null = null;
 
   for (const { lineNumber, text: line } of lines) {
@@ -370,20 +375,38 @@ export function parseSmgWireStrict(
     }
 
     const section = isNegPrefix ? 'P-' : 'P';
-    const cols = line.slice(isNegPrefix ? 3 : 2).split('|');
-    if (cols.length < 8 || cols.length > 9) {
-      errors.push({
-        line: lineNumber,
+    partCount++;
+    if (
+      !validateWireRecordCap(
+        errors,
+        lineNumber,
         section,
-        field: 'columns',
-        received: String(cols.length),
-        message: `expected 8 or 9 pipe-delimited columns, got ${cols.length}.`,
-      });
+        partCount,
+        SMG_WIRE_LIMITS.maxParts,
+        'part records'
+      )
+    ) {
+      continue;
+    }
+    const cols = line.slice(isNegPrefix ? 3 : 2).split('|');
+    if (
+      !validateWireColumnCount(
+        errors,
+        lineNumber,
+        section,
+        cols.length,
+        8,
+        9,
+        'columns',
+        'pipe-delimited columns'
+      )
+    ) {
       continue;
     }
 
     const [idRaw, nameRaw, roleRaw, mirrorRaw, topoRaw, blendRaw, matRaw, nodesRaw, edgesRaw] = cols;
     const partId = decodeTrimmedWireField(idRaw);
+    let isDuplicatePartId = false;
     if (!partId) {
       errors.push({
         line: lineNumber,
@@ -392,6 +415,17 @@ export function parseSmgWireStrict(
         received: idRaw.trim(),
         message: 'part id must not be empty.',
       });
+    } else if (seenPartIds.has(partId)) {
+      isDuplicatePartId = true;
+      errors.push({
+        line: lineNumber,
+        section,
+        field: 'id',
+        received: partId,
+        message: `duplicate part id '${partId}' (already defined on line ${seenPartIds.get(partId)}).`,
+      });
+    } else {
+      seenPartIds.set(partId, lineNumber);
     }
 
     const partName = decodeTrimmedWireField(nameRaw).slice(0, 40);
@@ -478,17 +512,30 @@ export function parseSmgWireStrict(
       .filter((s) => s.length > 0);
 
     const nodes: SemanticNode[] = [];
-    if (nodeTokens.length < 2) {
+    let withinNodeCap = true;
+    if (nodeTokens.length < SMG_WIRE_LIMITS.minNodesPerPart) {
       errors.push({
         line: lineNumber,
         section,
         field: 'nodes',
         received: String(nodeTokens.length),
-        message: `part requires at least 2 valid nodes, got ${nodeTokens.length}.`,
+        message: `part requires at least ${SMG_WIRE_LIMITS.minNodesPerPart} valid nodes, got ${nodeTokens.length}.`,
       });
+    } else if (
+      !validateWireRecordCap(
+        errors,
+        lineNumber,
+        section,
+        nodeTokens.length,
+        SMG_WIRE_LIMITS.maxNodesPerPart,
+        'nodes in part',
+        'nodes'
+      )
+    ) {
+      withinNodeCap = false;
     }
 
-    for (let idx = 0; idx < nodeTokens.length; idx++) {
+    for (let idx = 0; idx < (withinNodeCap ? nodeTokens.length : 0); idx++) {
       const f = nodeTokens[idx].split(',').map((s) => s.trim());
       const nodeField = `nodes[${idx}]`;
       if (f.length < 4 || f.length > 9) {
@@ -582,7 +629,7 @@ export function parseSmgWireStrict(
       }
     }
 
-    if (nodeTokens.length >= 2 && nodes.length < 2) {
+    if (withinNodeCap && nodeTokens.length >= SMG_WIRE_LIMITS.minNodesPerPart && nodes.length < SMG_WIRE_LIMITS.minNodesPerPart) {
       errors.push({
         line: lineNumber,
         section,
@@ -645,6 +692,7 @@ export function parseSmgWireStrict(
 
     if (
       partId &&
+      !isDuplicatePartId &&
       partName &&
       role !== null &&
       mirrorX !== null &&
@@ -654,7 +702,8 @@ export function parseSmgWireStrict(
       matRoughness !== null &&
       matMetalness !== null &&
       matClearcoat !== null &&
-      nodes.length >= 2 &&
+      withinNodeCap &&
+      nodes.length >= SMG_WIRE_LIMITS.minNodesPerPart &&
       edgesValid
     ) {
       const isSubtract = isNegPrefix || topoCode === 'C' || topoCode === 'SUB' || topoCode === '-';
