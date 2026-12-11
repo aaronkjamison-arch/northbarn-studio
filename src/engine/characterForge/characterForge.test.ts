@@ -2549,6 +2549,130 @@ test('validateCharacterForgeSpec and resolveReferenceCamera reject non-finite ca
   });
 });
 
+test('validateCharacterForgeSpec rejects non-string id, name, and prompt with domain Error', () => {
+  const textFields = ['id', 'name', 'prompt'] as const;
+  const nonStringValues: unknown[] = [null, 42, true, { value: 'Elven' }, ['Elven']];
+
+  for (const field of textFields) {
+    for (const badVal of nonStringValues) {
+      assert.throws(
+        () =>
+          validateCharacterForgeSpec({
+            ...ELVEN_QUEEN_SAMPLE_SPEC,
+            [field]: badVal as unknown as string,
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(
+            !(err instanceof TypeError),
+            `Expected domain Error instead of TypeError for ${field}=${JSON.stringify(badVal)}`
+          );
+          assert.match(err.message, /Invalid Character Forge spec/i);
+          assert.ok(
+            err.message.includes(`"${field}"`),
+            `Expected error to mention "${field}", got: ${err.message}`
+          );
+          return true;
+        },
+        `Expected ${field}=${JSON.stringify(badVal)} to be rejected`
+      );
+    }
+  }
+
+  // All three text fields non-string should still compute a safe fallback label and throw domain Error
+  assert.throws(
+    () =>
+      validateCharacterForgeSpec({
+        id: null as unknown as string,
+        name: 123 as unknown as string,
+        prompt: {} as unknown as string,
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.ok(!(err instanceof TypeError));
+      assert.match(err.message, /Invalid Character Forge spec \("\(blank spec\)"\)/i);
+      return true;
+    }
+  );
+});
+
+test('validateCharacterForgeSpec and decodeReferenceImages reject null, array, and primitive referenceImages entries', async () => {
+  const badEntries: unknown[] = [null, [], 42, 'front', true, undefined];
+
+  for (const badEntry of badEntries) {
+    assert.throws(
+      () =>
+        validateCharacterForgeSpec({
+          ...ELVEN_QUEEN_SAMPLE_SPEC,
+          referenceImages: [
+            badEntry as unknown as CharacterReferenceImageInput,
+          ],
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(
+          !(err instanceof TypeError),
+          `Expected domain Error instead of TypeError for referenceImages entry ${JSON.stringify(badEntry)}`
+        );
+        assert.match(err.message, /Invalid Character Forge spec/i);
+        assert.ok(
+          err.message.includes('referenceImages[0]'),
+          `Expected error to mention referenceImages[0], got: ${err.message}`
+        );
+        return true;
+      },
+      `Expected validateCharacterForgeSpec to reject referenceImages entry ${JSON.stringify(badEntry)}`
+    );
+
+    await assert.rejects(
+      () =>
+        decodeReferenceImages([
+          badEntry as unknown as CharacterReferenceImageInput,
+        ]),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.ok(
+          !(err instanceof TypeError),
+          `Expected domain Error instead of TypeError from decodeReferenceImages for ${JSON.stringify(badEntry)}`
+        );
+        assert.match(err.message, /Invalid reference image at index 0/i);
+        return true;
+      },
+      `Expected decodeReferenceImages to reject entry ${JSON.stringify(badEntry)}`
+    );
+  }
+
+  // Valid object entry without camera override must still pass validation
+  const validWithoutCamera = validateCharacterForgeSpec({
+    ...ELVEN_QUEEN_SAMPLE_SPEC,
+    referenceImages: [{ slot: 'front' }],
+  });
+  assert.equal(validWithoutCamera.referenceImages?.length, 1);
+});
+
+test('validateCharacterForgeSpec rejects fractional and non-power-of-two textureSize values', () => {
+  for (const badTextureSize of [2048.5, 2049, 3000, 4095.5]) {
+    assert.throws(
+      () =>
+        validateCharacterForgeSpec({
+          ...ELVEN_QUEEN_SAMPLE_SPEC,
+          textureSize: badTextureSize,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /Invalid Character Forge spec/i);
+        assert.ok(
+          err.message.includes('textureSize'),
+          `Expected error to mention "textureSize", got: ${err.message}`
+        );
+        assert.match(err.message, /power of two/i);
+        return true;
+      },
+      `Expected textureSize=${badTextureSize} to be rejected`
+    );
+  }
+});
+
 test('bakeCharacterAlbedo2048 reports projectedViews only for views with > 0 blended texels without poisoning valid views', async () => {
   const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
   const forged = await forgeHighResOrganicCharacterMesh({

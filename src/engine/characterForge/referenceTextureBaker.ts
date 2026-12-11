@@ -367,7 +367,14 @@ export async function decodeReferenceImages(
   if (!inputs || inputs.length === 0) return [];
   const out: DecodedReferenceImage[] = [];
 
-  for (const item of inputs.slice(0, 4)) {
+  const limitedInputs = inputs.slice(0, 4);
+  for (let i = 0; i < limitedInputs.length; i++) {
+    const item = limitedInputs[i];
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(
+        `Invalid reference image at index ${i}: entry must be an object.`
+      );
+    }
     const resolvedSlot: ReferenceViewSlot = item.slot ?? item.view ?? 'front';
     const imageLabel = item.name
       ? `"${item.name}" (slot: ${resolvedSlot})`
