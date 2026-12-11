@@ -5,15 +5,24 @@ import {
 } from './studioHubPlanner';
 import {
   FOCAL_LENGTH_MM_DEFAULT,
+  MAX_PINNED_REF_FIELD_LENGTH,
+  MAX_SHOT_PACK_FRAMES,
+  MAX_SHOT_PACK_TIMING_SEC,
   RUSKIN_MAX_LUMINANCE,
   clampFocalLengthMm,
   clampShotPackBpm,
   clampVaceStrength,
+  isSafeControlVideoFilename,
+  isValidAnchorImageDataUrl,
+  isValidControlVideoDataUrl,
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
 } from './shotPackGuardrails';
 import {
   DEFAULT_RUNNER_TARGETS,
+  MAX_SHOT_PACK_ID_LENGTH,
+  MAX_SHOT_PACK_PROMPT_LENGTH,
+  MAX_SHOT_PACK_TITLE_LENGTH,
   parseFocalLengthMmFromText,
   type ShotPackRunnerTarget,
 } from './shotPackV3';
@@ -2942,6 +2951,22 @@ export function generateMultiAngleVaultSuite(
   }));
 }
 
+const VALID_SHOT_PACK_SCENE_KEYS = new Set<FilmSceneBlockCard['sceneKey']>([
+  'clearing',
+  'lantern',
+  'shoreline',
+  'rimlight',
+]);
+
+function boundShotPackText(
+  value: unknown,
+  maxLength: number,
+  fallback = ''
+): string {
+  const str = typeof value === 'string' ? value : fallback;
+  return str.length > maxLength ? str.slice(0, maxLength) : str;
+}
+
 /**
  * Builds a portable, self-contained Shot Pack manifest for RunPod Serverless (Wan 2.2 VACE),
  * Google Drive Cloud Queue, or local Antigravity execution.
@@ -2950,6 +2975,8 @@ export function buildRunPodAntigravityShotPack(
   room: IsolatedStudioRoomState,
   scene: FilmSceneBlockCard
 ): RunPodAntigravityShotPack {
+  const safeScene: Partial<FilmSceneBlockCard> =
+    scene && typeof scene === 'object' ? scene : {};
   const safeStylePacks = Array.isArray(room?.stylePacks)
     ? room.stylePacks.filter((s): s is ArtStylePackCard => Boolean(s && typeof s === 'object'))
     : [];
@@ -2957,14 +2984,17 @@ export function buildRunPodAntigravityShotPack(
     safeStylePacks.find((s) => s.id === room?.lockedStyleId) ??
     safeStylePacks[0];
 
-  const timing = normalizeShotPackTiming(scene.startSec, scene.endSec);
+  const timing = normalizeShotPackTiming(
+    safeScene.startSec as number,
+    safeScene.endSec as number
+  );
   const clampedBpm = clampShotPackBpm(room?.bpm);
-  const clampedVaceStrength = clampVaceStrength(scene.vaceStrength);
+  const clampedVaceStrength = clampVaceStrength(safeScene.vaceStrength as number);
   const safeBeatNumber =
-    typeof scene.beatNumber === 'number' &&
-    Number.isFinite(scene.beatNumber) &&
-    scene.beatNumber >= 1
-      ? Math.round(scene.beatNumber)
+    typeof safeScene.beatNumber === 'number' &&
+    Number.isFinite(safeScene.beatNumber) &&
+    safeScene.beatNumber >= 1
+      ? Math.round(safeScene.beatNumber)
       : 1;
 
   const safeVaultEntities = Array.isArray(room?.vaultEntities)
@@ -2974,11 +3004,11 @@ export function buildRunPodAntigravityShotPack(
     .filter((v) => v.pinnedToWorldBible)
     .slice(0, 8)
     .map((v) => ({
-      id: v.id,
-      kind: v.kind,
-      name: v.name,
-      angleLabel: v.angleLabel,
-      continuityNotes: v.description,
+      id: boundShotPackText(v.id, MAX_PINNED_REF_FIELD_LENGTH),
+      kind: boundShotPackText(v.kind, MAX_PINNED_REF_FIELD_LENGTH),
+      name: boundShotPackText(v.name, MAX_PINNED_REF_FIELD_LENGTH),
+      angleLabel: boundShotPackText(v.angleLabel, MAX_PINNED_REF_FIELD_LENGTH),
+      continuityNotes: boundShotPackText(v.description, MAX_PINNED_REF_FIELD_LENGTH),
     }));
 
   const silentActingLocked = Boolean(room?.teaMix?.silentActingLocked ?? true);
@@ -2987,56 +3017,94 @@ export function buildRunPodAntigravityShotPack(
   const baseYaw = ((safeBeatNumber - 1) * 14) % 45 - 18;
   const isClose = clampedVaceStrength <= 0.64;
   const parsedFocalLengthMm =
-    parseFocalLengthMmFromText(scene.shotScale) ??
-    parseFocalLengthMmFromText(scene.cameraMove);
+    parseFocalLengthMmFromText(safeScene.shotScale) ??
+    parseFocalLengthMmFromText(safeScene.cameraMove);
   const focalLengthMm = clampFocalLengthMm(
     parsedFocalLengthMm ?? (isClose ? 50 : FOCAL_LENGTH_MM_DEFAULT)
   );
 
+  const safeSceneKey: FilmSceneBlockCard['sceneKey'] =
+    typeof safeScene.sceneKey === 'string' &&
+    VALID_SHOT_PACK_SCENE_KEYS.has(safeScene.sceneKey as FilmSceneBlockCard['sceneKey'])
+      ? (safeScene.sceneKey as FilmSceneBlockCard['sceneKey'])
+      : 'clearing';
+
   const safeControlVideoDurationSec =
-    typeof scene.controlVideoDurationSec === 'number' &&
-    Number.isFinite(scene.controlVideoDurationSec) &&
-    scene.controlVideoDurationSec > 0
-      ? scene.controlVideoDurationSec
+    typeof safeScene.controlVideoDurationSec === 'number' &&
+    Number.isFinite(safeScene.controlVideoDurationSec) &&
+    safeScene.controlVideoDurationSec > 0
+      ? Math.min(MAX_SHOT_PACK_TIMING_SEC, safeScene.controlVideoDurationSec)
       : null;
   const safeControlVideoFrameCount =
-    typeof scene.controlVideoFrameCount === 'number' &&
-    Number.isFinite(scene.controlVideoFrameCount) &&
-    scene.controlVideoFrameCount > 0
-      ? Math.max(1, Math.round(scene.controlVideoFrameCount))
+    typeof safeScene.controlVideoFrameCount === 'number' &&
+    Number.isFinite(safeScene.controlVideoFrameCount) &&
+    safeScene.controlVideoFrameCount > 0
+      ? Math.min(
+          MAX_SHOT_PACK_FRAMES,
+          Math.max(1, Math.round(safeScene.controlVideoFrameCount))
+        )
       : null;
+
+  const rawStyleId =
+    typeof activeStyle?.id === 'string' ? activeStyle.id.trim() : '';
+  const safeStyleId =
+    rawStyleId.length > 0
+      ? rawStyleId.slice(0, MAX_SHOT_PACK_ID_LENGTH)
+      : 'style_mythic_oil_chiaroscuro';
 
   return {
     schemaVersion: 'northbarn.shotpack.v2',
-    projectId: room?.activeProjectId ?? '',
-    projectTitle: room?.projectTitle ?? '',
-    songLabel: room?.songLabel ?? '',
+    projectId: boundShotPackText(room?.activeProjectId, MAX_SHOT_PACK_ID_LENGTH),
+    projectTitle: boundShotPackText(room?.projectTitle, MAX_SHOT_PACK_TITLE_LENGTH),
+    songLabel: boundShotPackText(room?.songLabel, MAX_SHOT_PACK_TITLE_LENGTH),
     bpm: clampedBpm,
     runnerTargets: [...DEFAULT_RUNNER_TARGETS],
     beatNumber: safeBeatNumber,
-    actLabel: scene.actLabel,
-    sceneTitle: scene.title,
+    actLabel: boundShotPackText(
+      safeScene.actLabel,
+      MAX_SHOT_PACK_ID_LENGTH,
+      'Act I'
+    ),
+    sceneTitle: boundShotPackText(
+      safeScene.title,
+      MAX_SHOT_PACK_TITLE_LENGTH,
+      `Beat ${safeBeatNumber}`
+    ),
     timing,
     lockedStyle: {
-      id:
-        typeof activeStyle?.id === 'string' && activeStyle.id.trim().length > 0
-          ? activeStyle.id
-          : 'style_mythic_oil_chiaroscuro',
-      title: activeStyle?.title ?? 'Mythic Oil & Chiaroscuro',
-      mediumPrompt:
-        activeStyle?.mediumPrompt ??
-        'Mythic oil painting and Rembrandt chiaroscuro cinema (<= 84% Ruskin ceiling).',
+      id: safeStyleId,
+      title: boundShotPackText(
+        activeStyle?.title,
+        MAX_SHOT_PACK_TITLE_LENGTH,
+        'Mythic Oil & Chiaroscuro'
+      ),
+      mediumPrompt: boundShotPackText(
+        activeStyle?.mediumPrompt,
+        MAX_SHOT_PACK_PROMPT_LENGTH,
+        'Mythic oil painting and Rembrandt chiaroscuro cinema (<= 84% Ruskin ceiling).'
+      ),
       ruskinLuminanceCap: RUSKIN_MAX_LUMINANCE,
     },
     performanceRules: {
       silentActingLocked,
       allowSinging,
-      continuityLock: scene.continuityLock,
+      continuityLock: boundShotPackText(
+        safeScene.continuityLock,
+        MAX_SHOT_PACK_PROMPT_LENGTH
+      ),
     },
     spatial3DGuide: {
-      sceneKey: scene.sceneKey,
-      shotScale: scene.shotScale,
-      cameraMove: scene.cameraMove,
+      sceneKey: safeSceneKey,
+      shotScale: boundShotPackText(
+        safeScene.shotScale,
+        MAX_SHOT_PACK_TITLE_LENGTH,
+        'Medium Wide'
+      ),
+      cameraMove: boundShotPackText(
+        safeScene.cameraMove,
+        MAX_SHOT_PACK_TITLE_LENGTH,
+        'Dolly Push'
+      ),
       focalLengthMm,
       vaceControlStrength: clampedVaceStrength,
       startCameraTransform: {
@@ -3060,16 +3128,31 @@ export function buildRunPodAntigravityShotPack(
     },
     vace3DAnchors: {
       rendererEngine: 'threejs_stage_v2',
-      start_image: scene.start3DSnapUrl ?? null,
-      end_image: scene.end3DSnapUrl ?? null,
-      aov_depth_normal: scene.aov3DSnapUrl ?? null,
-      control_video_webm: scene.controlVideoDataUrl ?? null,
-      control_video_filename: scene.controlVideoFilename ?? null,
+      start_image: isValidAnchorImageDataUrl(safeScene.start3DSnapUrl)
+        ? safeScene.start3DSnapUrl
+        : null,
+      end_image: isValidAnchorImageDataUrl(safeScene.end3DSnapUrl)
+        ? safeScene.end3DSnapUrl
+        : null,
+      aov_depth_normal: isValidAnchorImageDataUrl(safeScene.aov3DSnapUrl)
+        ? safeScene.aov3DSnapUrl
+        : null,
+      control_video_webm: isValidControlVideoDataUrl(safeScene.controlVideoDataUrl)
+        ? safeScene.controlVideoDataUrl
+        : null,
+      control_video_filename: isSafeControlVideoFilename(
+        safeScene.controlVideoFilename
+      )
+        ? safeScene.controlVideoFilename
+        : null,
       control_video_duration_sec: safeControlVideoDurationSec,
       control_video_frames: safeControlVideoFrameCount,
     },
     pinnedWorldBibleRefs: pinnedRefs,
-    directorPrompt: scene.directorPrompt,
+    directorPrompt: boundShotPackText(
+      safeScene.directorPrompt,
+      MAX_SHOT_PACK_PROMPT_LENGTH
+    ),
     exportedAtIso: new Date().toISOString(),
   };
 }
