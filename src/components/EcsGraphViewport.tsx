@@ -15,6 +15,10 @@ import { EcsAudioEngine } from '../ecs-engine/ecsAudio';
 import {
   buildEcsArchetypeGroup,
   buildEcsEnvironmentGroup,
+  createEcsArchetypeAssetCache,
+  disposeEcsObject3D,
+  getEcsArchetypeCacheKey,
+  type EcsFlashBinding,
 } from '../ecs-engine/ecsBuilders3D';
 import {
   auditEcsWorldPlayability,
@@ -577,8 +581,10 @@ export const EcsGraphViewport = forwardRef<
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
+    roomEnv.dispose();
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(68, initW / initH, 0.25, 340);
@@ -626,15 +632,27 @@ export const EcsGraphViewport = forwardRef<
     entityRoot.name = 'ECS_Entities';
     worldRoot.add(entityRoot);
 
+    const archetypeAssetCache = createEcsArchetypeAssetCache();
     const entityVisuals = new Map<
       number,
       {
         archKey: string;
         group: THREE.Group;
-        flashMaterials: THREE.MeshStandardMaterial[];
+        flashBindings: EcsFlashBinding[];
+        ownedDisposable: boolean;
         flashing: boolean;
       }
     >();
+
+    const detachEntityVisual = (vis: {
+      group: THREE.Group;
+      ownedDisposable: boolean;
+    }) => {
+      entityRoot.remove(vis.group);
+      if (vis.ownedDisposable) {
+        disposeEcsObject3D(vis.group);
+      }
+    };
 
     // Pre-allocated enemy laser telegraph lines (crowd token cap <= 4)
     const telegraphLines: THREE.Line[] = [];
@@ -708,15 +726,18 @@ export const EcsGraphViewport = forwardRef<
 
       if (envGroup) {
         worldRoot.remove(envGroup);
+        disposeEcsObject3D(envGroup);
+        envGroup = null;
       }
       envGroup = buildEcsEnvironmentGroup(w, maxAniso);
       worldRoot.add(envGroup);
 
       // Clear cached entity visuals so custom hero or updated palette rebuilds cleanly
       for (const vis of entityVisuals.values()) {
-        entityRoot.remove(vis.group);
+        detachEntityVisual(vis);
       }
       entityVisuals.clear();
+      archetypeAssetCache.clear();
     };
 
     sceneRebuildRef.current = () => rebuildEnvironmentIfNeeded(true);
@@ -987,10 +1008,13 @@ export const EcsGraphViewport = forwardRef<
         const arch = sim.archetypeMap.get(ent.archetypeId);
         if (!arch) continue;
 
-        const archKey = `${arch.id}|${arch.silhouette}|${arch.primaryColor}|${arch.accentColor}`;
+        const archKey = getEcsArchetypeCacheKey(
+          arch,
+          sim.genome.world.spaceType
+        );
         let vis = entityVisuals.get(ent.uid);
         if (!vis || vis.archKey !== archKey) {
-          if (vis) entityRoot.remove(vis.group);
+          if (vis) detachEntityVisual(vis);
           const built = buildEcsArchetypeGroup(
             arch,
             sim.genome.world.spaceType,
@@ -998,13 +1022,15 @@ export const EcsGraphViewport = forwardRef<
               mountCustomOnPlayer: customMountRef.current.mountCustomHero,
               customSculpt: customMountRef.current.customHeroGenome,
               importedGlb: customMountRef.current.importedGlb,
+              assetCache: archetypeAssetCache,
             }
           );
           entityRoot.add(built.group);
           vis = {
             archKey,
             group: built.group,
-            flashMaterials: built.flashMaterials,
+            flashBindings: built.flashBindings,
+            ownedDisposable: built.ownedDisposable,
             flashing: false,
           };
           entityVisuals.set(ent.uid, vis);
@@ -1029,20 +1055,14 @@ export const EcsGraphViewport = forwardRef<
         const sxz = (1 / Math.sqrt(Math.max(0.5, ent.squashY))) * koScale;
         vis.group.scale.set(sxz, sy, sxz);
 
-        // Hit flash feedback
+        // Hit flash feedback (per-mesh material swap so shared cached materials stay isolated)
         const shouldFlash = ent.hitFlashTimer > 0;
         if (shouldFlash !== vis.flashing) {
           vis.flashing = shouldFlash;
-          for (const mat of vis.flashMaterials) {
-            if (shouldFlash) {
-              mat.userData.origEmissiveHex = mat.emissive.getHex();
-              mat.userData.origEmissiveInt = mat.emissiveIntensity;
-              mat.emissive.setHex(0xffffff);
-              mat.emissiveIntensity = 1.4;
-            } else {
-              mat.emissive.setHex(mat.userData.origEmissiveHex ?? 0x000000);
-              mat.emissiveIntensity = mat.userData.origEmissiveInt ?? 0.45;
-            }
+          for (const binding of vis.flashBindings) {
+            binding.mesh.material = shouldFlash
+              ? binding.flashMaterial
+              : binding.normalMaterial;
           }
         }
 
@@ -1075,7 +1095,7 @@ export const EcsGraphViewport = forwardRef<
       // Remove despawned entity meshes
       for (const [uid, vis] of entityVisuals.entries()) {
         if (!liveUids.has(uid)) {
-          entityRoot.remove(vis.group);
+          detachEntityVisual(vis);
           entityVisuals.delete(uid);
         }
       }
@@ -1235,6 +1255,25 @@ export const EcsGraphViewport = forwardRef<
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      for (const vis of entityVisuals.values()) {
+        detachEntityVisual(vis);
+      }
+      entityVisuals.clear();
+      archetypeAssetCache.dispose();
+      if (envGroup) {
+        worldRoot.remove(envGroup);
+        disposeEcsObject3D(envGroup);
+        envGroup = null;
+      }
+      for (const line of telegraphLines) {
+        scene.remove(line);
+        disposeEcsObject3D(line);
+      }
+      telegraphLines.length = 0;
+      if (sceneExportGroupRef.current === worldRoot) {
+        sceneExportGroupRef.current = null;
+      }
+      scene.environment = null;
       envRT.dispose();
       partGeo.dispose();
       partMat.dispose();
