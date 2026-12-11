@@ -10,7 +10,7 @@ import type {
 } from './northBarnStudioStore';
 import {
   assertSafeProjectId,
-  inspectProjectAudioManifest,
+  resolveProjectMasterAudioPath,
   withDestinationWriteLock,
 } from './projectMediaStore';
 import { RUSKIN_MAX_LUMINANCE } from './shotPackGuardrails';
@@ -51,6 +51,7 @@ export const DEFAULT_FFMPEG_TIMEOUT_MS = 180_000;
 export const DEFAULT_MAX_CONCURRENT_STITCHES = 2;
 export const DEFAULT_MAX_QUEUED_STITCHES = 4;
 export const DEFAULT_MAX_FFMPEG_THREADS = 4;
+export const CLIP_STAT_CONCURRENCY_LIMIT = 16;
 export const RUSKIN_LUMA_MAX_8BIT = Math.floor(RUSKIN_MAX_LUMINANCE * 255); // 214 (<= 0.84)
 
 /**
@@ -608,42 +609,114 @@ async function renameWithWindowsRetry(
   }
 }
 
+async function mapWithConcurrencyLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const workerCount = Math.max(1, Math.min(Math.floor(limit), items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (true) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx]!);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
 export async function resolveTimelineClipFiles(params: {
   projectDir: string;
   scenes: FilmSceneBlockCard[];
   aspect: ValidMasterAspect;
+  dirEntries?: readonly string[];
 }): Promise<{
   resolved: ResolvedStitchClipInput[];
   missingBeats: number[];
 }> {
+  // Validate every candidate upfront before any filesystem access so path
+  // traversal or unsupported filenames always fail closed with HTTP 400,
+  // even when projectDir does not exist (ENOENT/ENOTDIR).
+  const validatedScenes = params.scenes.map((scene) => {
+    const candidates = getCandidateClipFileNames(scene, params.aspect).map(
+      (candidate) => {
+        const safeName = assertSafeVideoFileName(candidate);
+        const absPath = assertConfinedProjectPath(params.projectDir, safeName);
+        return { safeName, absPath };
+      }
+    );
+    return { scene, candidates };
+  });
+
+  let entries: readonly string[] | null = null;
+  if (params.dirEntries !== undefined) {
+    entries = params.dirEntries;
+  } else {
+    try {
+      entries = await fs.readdir(params.projectDir);
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return {
+          resolved: [],
+          missingBeats: params.scenes.map((scene) => scene.beatNumber),
+        };
+      }
+      // Fall back to bounded parallel statNonEmptyFile checks on non-ENOENT
+      // readdir errors (e.g. permission or symlink quirks) to preserve behavior.
+      entries = null;
+    }
+  }
+
+  const isWin32 = process.platform === 'win32';
+  const normalizeEntryKey = (name: string) =>
+    isWin32 ? name.toLowerCase() : name;
+  const entrySet =
+    entries !== null
+      ? new Set(entries.map((entry) => normalizeEntryKey(entry)))
+      : null;
+
+  const uniquePathsToStat: string[] = [];
+  const seenPaths = new Set<string>();
+  for (const { candidates } of validatedScenes) {
+    for (const { safeName, absPath } of candidates) {
+      if (entrySet !== null && !entrySet.has(normalizeEntryKey(safeName))) {
+        continue;
+      }
+      if (!seenPaths.has(absPath)) {
+        seenPaths.add(absPath);
+        uniquePathsToStat.push(absPath);
+      }
+    }
+  }
+
+  const statSizes = await mapWithConcurrencyLimit(
+    uniquePathsToStat,
+    CLIP_STAT_CONCURRENCY_LIMIT,
+    (absPath) => statNonEmptyFile(absPath)
+  );
+  const statByPath = new Map<string, number | null>();
+  for (let i = 0; i < uniquePathsToStat.length; i += 1) {
+    statByPath.set(uniquePathsToStat[i]!, statSizes[i] ?? null);
+  }
+
   const resolved: ResolvedStitchClipInput[] = [];
   const missingBeats: number[] = [];
 
-  for (const scene of params.scenes) {
-    const candidates = getCandidateClipFileNames(scene, params.aspect);
+  for (const { scene, candidates } of validatedScenes) {
     let foundPath: string | null = null;
-
-    for (const candidate of candidates) {
-      // Explicit user/scene filenames must pass strict path validation (fail closed on traversal)
-      const isExplicit =
-        candidate === scene.renderedClipFile16x9 ||
-        candidate === scene.renderedClipFile9x16 ||
-        scene.takes?.some((t) => t.videoFileName === candidate);
-
-      if (isExplicit) {
-        const safeName = assertSafeVideoFileName(candidate);
-        const abs = assertConfinedProjectPath(params.projectDir, safeName);
-        if ((await statNonEmptyFile(abs)) !== null) {
-          foundPath = abs;
-          break;
-        }
-      } else {
-        const safeName = assertSafeVideoFileName(candidate);
-        const abs = assertConfinedProjectPath(params.projectDir, safeName);
-        if ((await statNonEmptyFile(abs)) !== null) {
-          foundPath = abs;
-          break;
-        }
+    for (const { absPath } of candidates) {
+      const size = statByPath.get(absPath) ?? null;
+      if (size !== null) {
+        foundPath = absPath;
+        break;
       }
     }
 
@@ -837,10 +910,21 @@ export async function stitchFilmMasterMp4(params: {
   const mediaRootDir = resolveProjectMediaRootDir(params.dbPath);
   const projectDir = resolveProjectMediaDir(params.dbPath, safeProj);
 
+  let dirEntries: readonly string[] | undefined;
+  try {
+    dirEntries = await fs.readdir(projectDir);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      dirEntries = [];
+    }
+  }
+
   const { resolved: clips, missingBeats } = await resolveTimelineClipFiles({
     projectDir,
     scenes: params.scenes,
     aspect,
+    dirEntries,
   });
 
   if (missingBeats.length > 0) {
@@ -854,18 +938,12 @@ export async function stitchFilmMasterMp4(params: {
     );
   }
 
-  // Locate real project master audio if present on disk
-  let audioAbsPath: string | null = null;
-  const manifest = await inspectProjectAudioManifest(safeProj, mediaRootDir);
-  if (manifest.masterTrack) {
-    const candidateAudio = assertConfinedProjectPath(
-      projectDir,
-      manifest.masterTrack.fileName
-    );
-    if ((await statNonEmptyFile(candidateAudio)) !== null) {
-      audioAbsPath = candidateAudio;
-    }
-  }
+  // Locate real project master audio if present on disk (reusing directory scan, skipping stems & stem-score.json)
+  const audioAbsPath = await resolveProjectMasterAudioPath(
+    safeProj,
+    mediaRootDir,
+    dirEntries
+  );
 
   const masterFileName = getMasterFileNameForAspect(aspect);
   const finalOutputPath = assertConfinedProjectPath(projectDir, masterFileName);
