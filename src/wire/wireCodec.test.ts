@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ECS_WIRE_LIMITS,
+  SMG_WIRE_LIMITS,
+  SPG_WIRE_LIMITS,
+  SWG_WIRE_LIMITS,
+  allocateUniqueWireId,
+  clampWireNumberInward,
   decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
@@ -8,14 +14,17 @@ import {
   parseStrictFiniteNumber,
   parseStrictWireBoolean,
   parseWireBoolean,
+  prependCappedRecord,
   splitIndexedWireLines,
   splitWireLines,
   stripWireCodeFences,
   unescapeWireField,
   validateWireBoolean,
+  validateWireColumnCount,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
+  validateWireRecordCap,
   type WireValidationError,
 } from './wireCodecCore';
 import { SEED_ARCHETYPES } from '../engine/archetypes';
@@ -991,8 +1000,8 @@ test('parseEcsWireStrict round-trips all ECS_GAME_CARTRIDGES and rejects empty i
     'G:g_score|ON_DESTROY|enemy|any|SCORE|50|none',
   ];
 
-  // 3. Missing required sections W:, A:, S:, G:
-  for (const prefix of ['W:', 'A:', 'S:', 'G:']) {
+  // 3. Missing required sections W:, A:, S: (zero G: rules is valid to match sanitizeEcsGenome)
+  for (const prefix of ['W:', 'A:', 'S:']) {
     const truncated = validLines.filter((l) => !l.startsWith(prefix)).join('\n');
     const res = parseEcsWireStrict(truncated);
     assert.equal(res.ok, false, `Expected missing ${prefix} to fail`);
@@ -1893,5 +1902,652 @@ test('parseSpgWireStrict rejects %0A fields, duplicate prop IDs, >12 props, extr
   assert.throws(() => assertValidSwgWireOutput(null as unknown as string), is422);
   assert.throws(() => assertValidSpgWireOutput(null as unknown as string), is422);
   assert.throws(() => assertValidEcsWireOutput(null as unknown as string), is422);
+});
+
+test('wireCodecCore shared contract helpers (inward clamping, unique IDs, capped prepend, column/cap validators)', () => {
+  // Inward-rounded clamping keeps formatted values strictly inside [min, max]
+  assert.equal(clampWireNumberInward(-22.68, -22.68, 22.68, 1), -22.6);
+  assert.equal(clampWireNumberInward(22.68, -22.68, 22.68, 1), 22.6);
+  assert.equal(clampWireNumberInward(7.35, 7.35, 9.68, 1), 7.4);
+  assert.equal(clampWireNumberInward(9.68, 7.35, 9.68, 1), 9.6);
+  assert.equal(clampWireNumberInward(8.2, 7.35, 9.68, 1), 8.2);
+  assert.equal(clampWireNumberInward(Number.NaN, 1, 5, 1, 2.5), 2.5);
+  assert.equal(Object.is(clampWireNumberInward(-0, -1, 1, 1), -0), false);
+
+  // Unique identifier allocation respects maxLen and resolves collisions deterministically
+  const used = new Set<string>();
+  assert.equal(allocateUniqueWireId('prop', used, 6, 'pr'), 'prop');
+  assert.equal(allocateUniqueWireId('prop', used, 6, 'pr'), 'prop_2');
+  assert.equal(allocateUniqueWireId('prop', used, 6, 'pr'), 'prop_3');
+  assert.equal(allocateUniqueWireId('long_identifier_name', used, 8, 'pr'), 'long_ide');
+  assert.equal(allocateUniqueWireId('long_identifier_name', used, 8, 'pr'), 'long_i_2');
+  assert.equal(allocateUniqueWireId('   ', used, 8, 'pr'), 'pr');
+
+  // Capped record prepend reserves capacity
+  const items = [1, 2, 3];
+  prependCappedRecord(items, 0, 3);
+  assert.deepEqual(items, [0, 1, 2]);
+  prependCappedRecord(items, -1, 5);
+  assert.deepEqual(items, [-1, 0, 1, 2]);
+
+  // Exact column count & record cap validators
+  const errors: WireValidationError[] = [];
+  assert.equal(validateWireColumnCount(errors, 2, 'T', 10, 10), true);
+  assert.equal(validateWireColumnCount(errors, 2, 'T', 11, 10), false);
+  assert.equal(validateWireRecordCap(errors, 3, 'L', 7, 7, 'landmark records'), true);
+  assert.equal(validateWireRecordCap(errors, 4, 'L', 8, 7, 'landmark records'), false);
+  assert.equal(errors.length, 2);
+  assert.equal(errors[0].field, 'columns');
+  assert.equal(errors[1].field, 'section');
+
+  // Shared limit constants match contract bounds
+  assert.equal(SMG_WIRE_LIMITS.maxParts, 18);
+  assert.equal(SMG_WIRE_LIMITS.maxNodesPerPart, 12);
+  assert.equal(SWG_WIRE_LIMITS.maxLandmarks, 7);
+  assert.equal(SWG_WIRE_LIMITS.maxActors, 3);
+  assert.deepEqual(SWG_WIRE_LIMITS.landmarkCoord, [-46, 46]);
+  assert.equal(SPG_WIRE_LIMITS.maxProps, 12);
+  assert.equal(ECS_WIRE_LIMITS.maxArchetypes, 12);
+  assert.equal(ECS_WIRE_LIMITS.maxSpawners, 12);
+  assert.equal(ECS_WIRE_LIMITS.maxRules, 14);
+});
+
+test('canonical templates across SMG, SWG, SPG, and ECS pass strict parsing with idempotent second round-trips', () => {
+  for (const tmpl of SEED_ARCHETYPES) {
+    const w1 = encodeSmgWire(tmpl);
+    const p1 = parseSmgWireStrict(w1, tmpl.name);
+    assert.equal(p1.ok, true, `SMG template ${tmpl.id} failed strict parse`);
+    if (p1.ok) {
+      const w2 = encodeSmgWire(p1.genome);
+      const p2 = parseSmgWireStrict(w2, tmpl.name);
+      assert.equal(p2.ok, true, `SMG template ${tmpl.id} failed 2nd strict parse`);
+      if (p2.ok) {
+        assert.equal(encodeSmgWire(p2.genome), w2, `SMG template ${tmpl.id} not idempotent`);
+      }
+    }
+  }
+
+  for (const tmpl of WORLD_ARCHETYPES) {
+    const w1 = encodeSwgWire(tmpl);
+    const p1 = parseSwgWireStrict(w1, tmpl.name);
+    assert.equal(p1.ok, true, `SWG template ${tmpl.id} failed strict parse`);
+    if (p1.ok) {
+      const w2 = encodeSwgWire(p1.genome);
+      const p2 = parseSwgWireStrict(w2, tmpl.name);
+      assert.equal(p2.ok, true, `SWG template ${tmpl.id} failed 2nd strict parse`);
+      if (p2.ok) {
+        assert.equal(encodeSwgWire(p2.genome), w2, `SWG template ${tmpl.id} not idempotent`);
+      }
+    }
+  }
+
+  for (const tmpl of GAME_TEMPLATES) {
+    const w1 = encodeSpgWire(tmpl);
+    const p1 = parseSpgWireStrict(w1, tmpl.name);
+    assert.equal(p1.ok, true, `SPG template ${tmpl.id} failed strict parse`);
+    if (p1.ok) {
+      const w2 = encodeSpgWire(p1.genome);
+      const p2 = parseSpgWireStrict(w2, tmpl.name);
+      assert.equal(p2.ok, true, `SPG template ${tmpl.id} failed 2nd strict parse`);
+      if (p2.ok) {
+        assert.equal(encodeSpgWire(p2.genome), w2, `SPG template ${tmpl.id} not idempotent`);
+      }
+    }
+  }
+
+  for (const tmpl of ECS_GAME_CARTRIDGES) {
+    const w1 = encodeEcsWire(tmpl);
+    const p1 = parseEcsWireStrict(w1, tmpl.name);
+    assert.equal(p1.ok, true, `ECS template ${tmpl.id} failed strict parse`);
+    if (p1.ok) {
+      const w2 = encodeEcsWire(p1.genome);
+      const p2 = parseEcsWireStrict(w2, tmpl.name);
+      assert.equal(p2.ok, true, `ECS template ${tmpl.id} failed 2nd strict parse`);
+      if (p2.ok) {
+        assert.equal(encodeEcsWire(p2.genome), w2, `ECS template ${tmpl.id} not idempotent`);
+      }
+    }
+  }
+});
+
+test('SPG, ECS, SWG, and SMG unified contract rules: boundary rounding, record caps, deduplication, tag validation, and strict rejections', () => {
+  const is422 = (err: unknown) => err instanceof LocalAiError && err.statusCode === 422;
+
+  // --- 1. SPG: boundary rounding and prop ID deduplication ---
+  const spgBoundary = sanitizeGameGenome({
+    name: 'Boundary Arena',
+    arena: {
+      ...GAME_TEMPLATES[0].arena,
+      shape: 'floating_platform',
+      length: 54.049,
+      width: 21,
+      cornerRadius: 7.35, // 21 * 0.35 = 7.35; 21 * 0.44 = 9.24
+    },
+    props: [
+      { id: 'dup', kind: 'bumper', x: -22.68, z: -8.82, radius: 1.5, height: 1.0, angle: 0, strength: 1.2 },
+      { id: 'dup', kind: 'bumper', x: 22.68, z: 8.82, radius: 1.5, height: 1.0, angle: 0, strength: 1.2 },
+    ],
+  });
+  assert.notEqual(spgBoundary.props[0].id, spgBoundary.props[1].id);
+  const spgBoundaryStrict = parseSpgWireStrict(encodeSpgWire(spgBoundary));
+  assert.equal(
+    spgBoundaryStrict.ok,
+    true,
+    `SPG boundary rounding failed strict parse: ${!spgBoundaryStrict.ok ? JSON.stringify(spgBoundaryStrict.errors) : ''}`
+  );
+
+  // Floating platform with large width (43 * 0.35 = 15.05 > maxCorner 14.5) must still satisfy strict bounds
+  const spgWideFloat = sanitizeGameGenome({
+    name: 'Wide Float',
+    arena: { ...GAME_TEMPLATES[0].arena, shape: 'floating_platform', length: 60, width: 43, cornerRadius: 99 },
+  });
+  const spgWideFloatStrict = parseSpgWireStrict(encodeSpgWire(spgWideFloat));
+  assert.equal(
+    spgWideFloatStrict.ok,
+    true,
+    `SPG wide floating_platform failed strict parse: ${!spgWideFloatStrict.ok ? JSON.stringify(spgWideFloatStrict.errors) : ''}`
+  );
+
+  // --- 2. ECS: 12-cap fallback reservation, spawner/rule ID dedup, empty rules parity, rule tag validation ---
+  const twelveEnemies = Array.from({ length: 12 }, (_, i) => ({
+    ...ECS_GAME_CARTRIDGES[0].archetypes[1],
+    id: `foe_${i}`,
+    team: 'enemy' as const,
+  }));
+  const twelveSpawners = Array.from({ length: 12 }, (_, i) => ({
+    id: i === 0 ? 'sp_player' : 'dup_sp',
+    archetypeId: `foe_${i}`,
+    pattern: 'ring' as const,
+    count: 2,
+    spreadRadius: 20,
+    baseY: 2,
+    respawnSec: 4,
+  }));
+  const dupRules = [
+    { id: 'same_r', enabled: true, trigger: 'ON_COLLIDE' as const, subjectTag: 'ghost_tag', targetTag: 'bogus_target', effect: 'SCORE' as const, amount: 10, spawnArchetypeId: 'none' },
+    { id: 'same_r', enabled: true, trigger: 'ON_DESTROY' as const, subjectTag: 'enemy', targetTag: 'any', effect: 'SCORE' as const, amount: 20, spawnArchetypeId: 'none' },
+  ];
+  const ecsSanitized = sanitizeEcsGenome({
+    name: 'Capped ECS',
+    archetypes: twelveEnemies,
+    spawners: twelveSpawners,
+    rules: dupRules,
+  });
+  assert.equal(ecsSanitized.archetypes.length, 12);
+  assert.ok(ecsSanitized.archetypes.some((a) => a.team === 'player'));
+  assert.equal(ecsSanitized.spawners.length, 12);
+  assert.equal(new Set(ecsSanitized.spawners.map((s) => s.id)).size, 12);
+  assert.equal(new Set(ecsSanitized.rules.map((r) => r.id)).size, 2);
+  assert.equal(ecsSanitized.rules[0].subjectTag, 'player');
+  assert.equal(ecsSanitized.rules[0].targetTag, 'enemy');
+  const ecsSanitizedStrict = parseEcsWireStrict(encodeEcsWire(ecsSanitized));
+  assert.equal(
+    ecsSanitizedStrict.ok,
+    true,
+    `Sanitized ECS failed strict parse: ${!ecsSanitizedStrict.ok ? JSON.stringify(ecsSanitizedStrict.errors) : ''}`
+  );
+
+  // Empty rules pass strict parse
+  const ecsEmptyRules = sanitizeEcsGenome({ ...ECS_GAME_CARTRIDGES[0], rules: [] });
+  assert.equal(ecsEmptyRules.rules.length, 0);
+  assert.equal(parseEcsWireStrict(encodeEcsWire(ecsEmptyRules)).ok, true);
+
+  // Unknown rule tags rejected by parseEcsWireStrict
+  const ecsBaseWire = [
+    '#Tag Check|Space|Rule tag validation|WASD',
+    'W:void_space|0|50,30,50|flight_6dof|score_target|300|90|#0b1020,#1e293b,#38bdf8',
+    'A:hero|Viper|player|starfighter|dynamic|1.1,0.9,2,0.3,0.4,0|flight_3d,18,6|none|rapid_blaster,none,0.2|100|#38bdf8,#e0f2fe',
+    'S:s_hero|hero|origin|1|0|0|0',
+  ];
+  const badSubTag = parseEcsWireStrict([...ecsBaseWire, 'G:r1|ON_COLLIDE|nonexistent_sub|enemy|SCORE|10|none'].join('\n'));
+  assert.equal(badSubTag.ok, false);
+  if (!badSubTag.ok) assert.ok(badSubTag.errors.some((e) => e.field === 'subjectTag'));
+  const badTarTag = parseEcsWireStrict([...ecsBaseWire, 'G:r1|ON_COLLIDE|player|nonexistent_tar|SCORE|10|none'].join('\n'));
+  assert.equal(badTarTag.ok, false);
+  if (!badTarTag.ok) assert.ok(badTarTag.errors.some((e) => e.field === 'targetTag'));
+  const validArchTag = parseEcsWireStrict([...ecsBaseWire, 'G:r1|ON_COLLIDE|hero|any|SCORE|10|none'].join('\n'));
+  assert.equal(validArchTag.ok, true);
+
+  // --- 3. SWG: %0A/%0D rejection, extra columns, record caps, [-46, 46] bounds, rotationY, custom_asset ---
+  const swgValid = [
+    '#Strict World|Alpine Fantasy|0.1,-0.2|Test world description',
+    'T:402,22,0.52,0.021,0.55,2,0.36,2.4,2,0.35',
+    'A:16.5,50,0.006,#0b132b,#1c2541,#1b263b,#cbd5e1,#1e3a5f,OC,#e2e8f0',
+    'B:#3b4d3b,#4d7049,#5b6370,#dbe4ee,#2a4d36,#3f6948,PN,0.68,#6d747e,#d2d5d9,#b48752',
+    'L:lm_0|Horizon Gate|MA|0,-16,1.3,0.5',
+    'E:act_0|custom_asset|walk|1,20,0,1.2',
+  ];
+  assert.equal(parseSwgWireStrict(swgValid.join('\n')).ok, true);
+  assert.ok(assertValidSwgWireOutput(swgValid.join('\n')).startsWith('#'));
+
+  // %0A and %0D whitespace identifiers rejected
+  for (const ws of ['%0A', '%0D']) {
+    assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('L:lm_0|', `L:${ws}|`)).ok, false);
+    assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('E:act_0|', `E:${ws}|`)).ok, false);
+    assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('#Strict World|', `#${ws}|`)).ok, false);
+  }
+  // Extra trailing columns rejected
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('0.35', '0.35,99')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('#e2e8f0', '#e2e8f0,extra')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('#b48752', '#b48752,extra')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('0.5', '0.5|extra')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('0,-16,1.3,0.5', '0,-16,1.3,0.5,9')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('1,20,0,1.2', '1,20,0,1.2,9')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('Test world description', 'Test world description|extra')).ok, false);
+  // >7 landmarks and >3 actors rejected
+  const eightLandmarks = [...swgValid.slice(0, 4), ...Array.from({ length: 8 }, (_, i) => `L:lm_${i}|Gate ${i}|MA|${i},-10,1.2,0`)];
+  assert.equal(parseSwgWireStrict(eightLandmarks.join('\n')).ok, false);
+  assert.throws(() => assertValidSwgWireOutput(eightLandmarks.join('\n')), is422);
+  const fourActors = [...swgValid.slice(0, 5), ...Array.from({ length: 4 }, (_, i) => `E:act_${i}|valkyrie_vtol|flight|1,20,10,1.2`)];
+  assert.equal(parseSwgWireStrict(fourActors.join('\n')).ok, false);
+  assert.throws(() => assertValidSwgWireOutput(fourActors.join('\n')), is422);
+  // Coordinates outside [-46, 46] rejected
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('0,-16,1.3,0.5', '47,-16,1.3,0.5')).ok, false);
+  assert.equal(parseSwgWireStrict(swgValid.join('\n').replace('0,-16,1.3,0.5', '0,-47.5,1.3,0.5')).ok, false);
+  // Sanitizer normalizes rotationY (including unbounded values and 7th landmark default) & keeps custom_asset
+  const swgWild = sanitizeWorldGenome({
+    name: 'Wild World',
+    landmarks: Array.from({ length: 9 }, (_, i) => ({
+      id: `lm_${i}`,
+      name: `L${i}`,
+      kind: 'monolith_arch' as const,
+      x: 99,
+      z: -99,
+      scale: 1.2,
+      rotationY: i === 6 ? Number.NaN : 100 * (i % 2 === 0 ? 1 : -1),
+    })),
+    actors: [
+      { id: 'c1', archetypeId: 'custom_asset', motionMode: 'walk', count: 1, patrolRadius: 15, altitudeOffset: 0, scale: 1.1 },
+    ],
+  });
+  assert.equal(swgWild.landmarks.length, 7);
+  const swgWildStrict = parseSwgWireStrict(encodeSwgWire(swgWild));
+  assert.equal(
+    swgWildStrict.ok,
+    true,
+    `Sanitized SWG failed strict parse: ${!swgWildStrict.ok ? JSON.stringify(swgWildStrict.errors) : ''}`
+  );
+
+  // --- 4. SMG: max 18 parts, max 12 nodes per part, duplicate part IDs ---
+  const smgPart = (id: string, nodeCount = 2) => {
+    const nodes = Array.from({ length: nodeCount }, (_, i) => `0,${(i * 0.2).toFixed(2)},0,0.3,1,C`).join(';');
+    return `P:${id}|Part ${id}|core|0|S|0.12|#334155,.5,.6,.2|${nodes}`;
+  };
+  const nineteenParts = ['#Too Many Parts|Prop|0,0|Desc', ...Array.from({ length: 19 }, (_, i) => smgPart(`p_${i}`))].join('\n');
+  const res19 = parseSmgWireStrict(nineteenParts);
+  assert.equal(res19.ok, false);
+  if (!res19.ok) assert.ok(res19.errors.some((e) => e.field === 'section'));
+  assert.throws(() => assertValidSmgWireOutput(nineteenParts), is422);
+
+  const thirteenNodes = ['#Too Many Nodes|Prop|0,0|Desc', smgPart('p_0', 13)].join('\n');
+  const res13 = parseSmgWireStrict(thirteenNodes);
+  assert.equal(res13.ok, false);
+  if (!res13.ok) assert.ok(res13.errors.some((e) => e.field === 'nodes'));
+  assert.throws(() => assertValidSmgWireOutput(thirteenNodes), is422);
+
+  const dupPartIds = ['#Dup Parts|Prop|0,0|Desc', smgPart('same_p'), smgPart('same_p')].join('\n');
+  const resDup = parseSmgWireStrict(dupPartIds);
+  assert.equal(resDup.ok, false);
+  if (!resDup.ok) assert.ok(resDup.errors.some((e) => e.field === 'id'));
+  assert.throws(() => assertValidSmgWireOutput(dupPartIds), is422);
+
+  // sanitizeGenome deduplicates part IDs and caps parts/nodes so strict parse succeeds
+  const smgSanitized = sanitizeGenome({
+    name: 'Dup SMG',
+    parts: Array.from({ length: 20 }, () => ({
+      id: 'dup_part',
+      name: 'Dup',
+      role: 'core',
+      mirrorX: false,
+      topology: 'sdf_smooth',
+      blendSmoothness: 0.12,
+      material: { color: '#334155', roughness: 0.5, metalness: 0.4, clearcoat: 0.1 },
+      nodes: Array.from({ length: 15 }, (_, ni) => ({
+        id: `n${ni}`,
+        pos: [0, ni * 0.2, 0] as [number, number, number],
+        radius: 0.3,
+        roll: 99,
+      })),
+    })),
+  });
+  assert.equal(smgSanitized.parts.length, 18);
+  assert.equal(new Set(smgSanitized.parts.map((p) => p.id)).size, 18);
+  assert.ok(smgSanitized.parts.every((p) => p.nodes.length === 12));
+  const smgSanitizedStrict = parseSmgWireStrict(encodeSmgWire(smgSanitized));
+  assert.equal(
+    smgSanitizedStrict.ok,
+    true,
+    `Sanitized SMG failed strict parse: ${!smgSanitizedStrict.ok ? JSON.stringify(smgSanitizedStrict.errors) : ''}`
+  );
+});
+
+test('Deterministic 400-trial fuzz and synthesis-route parity across SPG, ECS, SWG, and SMG (zero strict parse failures)', () => {
+  // Deterministic Mulberry32 PRNG
+  let seed = 0x51a7f00d;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randRange = (min: number, max: number) => min + rand() * (max - min);
+  const randInt = (min: number, max: number) => Math.floor(randRange(min, max + 1));
+  const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)];
+  const NOISY_STRINGS = ['', '   ', '%0A', '%0D', 'dup', 'a|b,c;d\nX:1', 'valid_name', 'hero-mk2!!', '```', '   \t\n  '];
+
+  const TRIALS = 400;
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    // 1. SPG (400 trials: sanitize->encode->strict AND parse->encode->strict + route parity)
+    const spgShapes = ['stadium_rink', 'walled_court', 'floating_platform', 'open_circuit', 'bogus'] as const;
+    const spgSurfaces = ['ice', 'turf', 'asphalt', 'lunar_regolith', 'neon_grid', 'bogus'] as const;
+    const spgModes = ['goals', 'knockout', 'collect', 'checkpoints', 'bogus'] as const;
+    const spgBalls = ['puck', 'ball', 'orb', 'none', 'bogus'] as const;
+    const spgPropKinds = ['bumper', 'ramp', 'crate', 'spinner', 'boost_pad', 'bogus'] as const;
+
+    for (let t = 0; t < TRIALS; t++) {
+      const propCount = randInt(0, 16);
+      const rawInput = {
+        name: pick(NOISY_STRINGS),
+        genre: pick(NOISY_STRINGS),
+        pitch: pick(NOISY_STRINGS),
+        arena: {
+          shape: pick(spgShapes),
+          surface: pick(spgSurfaces),
+          length: randRange(10, 90),
+          width: randRange(10, 60),
+          cornerRadius: randRange(-5, 25),
+          wallHeight: randRange(-1, 6),
+          goalLineOffset: randRange(-2, 10),
+          goalWidth: randRange(-1, 12),
+          goalDepth: randRange(-1, 6),
+          goalHeight: randRange(-1, 6),
+          skyColor: rand() < 0.5 ? '#123456' : 'bad',
+          accentColor: rand() < 0.5 ? '#abcdef' : '#fff',
+        },
+        physics: {
+          gravity: randRange(-5, 30),
+          glideFriction: randRange(-1, 5),
+          lateralGrip: randRange(-1, 25),
+          objectDrag: randRange(-1, 3),
+          wallRestitution: randRange(-1, 2),
+          objectRestitution: randRange(-1, 2),
+        },
+        ball: {
+          kind: pick(spgBalls),
+          radius: randRange(-1, 3),
+          mass: randRange(-1, 3),
+          magneticCarry: randRange(-1, 2),
+          liftFactor: randRange(-1, 2),
+        },
+        rules: {
+          mode: pick(spgModes),
+          teamSize: randRange(-2, 6),
+          includeKeepers: rand() < 0.5,
+          matchSeconds: randRange(0, 400),
+          scoreTarget: randRange(-5, 40),
+          aiSkill: randRange(-1, 2),
+          aiAggression: randRange(-1, 2),
+          tactic: 'balanced_122',
+        },
+        props: Array.from({ length: propCount }, () => ({
+          id: pick(['dup', 'p1', '   ', '%0A', 'long_prop_identifier_12345']),
+          kind: pick(spgPropKinds),
+          x: randRange(-50, 50),
+          z: randRange(-40, 40),
+          radius: randRange(-1, 15),
+          height: randRange(-1, 6),
+          angle: rand() < 0.2 ? Number.NaN : randRange(-10, 10),
+          strength: randRange(-2, 40),
+        })),
+      };
+
+      const sanitized = sanitizeGameGenome(rawInput as never);
+      const wire = encodeSpgWire(sanitized);
+      const strict = parseSpgWireStrict(wire);
+      assert.equal(
+        strict.ok,
+        true,
+        `SPG sanitize fuzz trial ${t} failed: ${!strict.ok ? JSON.stringify(strict.errors) : ''}\n${wire}`
+      );
+      if (strict.ok) {
+        const reEncoded = encodeSpgWire(strict.genome);
+        const strict2 = parseSpgWireStrict(reEncoded);
+        assert.equal(strict2.ok, true, `SPG route parity trial ${t} failed`);
+        if (strict2.ok) assert.equal(encodeSpgWire(strict2.genome), reEncoded);
+      }
+
+      // Lenient parse of noisy wire -> encode -> strict
+      const noisyWire = `${wire}\nP:dup|bumper|999|-999|99|99|NaN|99\nGARBAGE|LINE`;
+      const lenient = parseSpgWire(noisyWire);
+      const strictFromLenient = parseSpgWireStrict(encodeSpgWire(lenient));
+      assert.equal(
+        strictFromLenient.ok,
+        true,
+        `SPG lenient fuzz trial ${t} failed: ${!strictFromLenient.ok ? JSON.stringify(strictFromLenient.errors) : ''}`
+      );
+    }
+
+    // 2. ECS (400 trials)
+    const ecsTeams = ['player', 'enemy', 'neutral', 'pickup', 'hazard', 'projectile', 'goal', 'bogus'] as const;
+    const ecsSpaces = ['void_space', 'ground_plane', 'sky_islands', 'dungeon_grid', 'canyon_corridor', 'bogus'] as const;
+    for (let t = 0; t < TRIALS; t++) {
+      const archCount = randInt(0, 16);
+      const spawnerCount = randInt(0, 16);
+      const ruleCount = randInt(0, 18);
+      const rawInput = {
+        name: pick(NOISY_STRINGS),
+        genre: pick(NOISY_STRINGS),
+        pitch: pick(NOISY_STRINGS),
+        controlsHint: pick(NOISY_STRINGS),
+        world: {
+          spaceType: pick(ecsSpaces),
+          gravity: randRange(-5, 40),
+          boundX: randRange(0, 200),
+          boundY: randRange(0, 100),
+          boundZ: randRange(0, 200),
+          winTarget: randRange(-10, 9000),
+          timeLimitSec: randRange(0, 500),
+        },
+        archetypes: Array.from({ length: archCount }, (_, i) => ({
+          id: pick(['dup', 'hero-1', '!!!', '   ', `arch_${i}`]),
+          name: pick(NOISY_STRINGS),
+          team: rand() < 0.15 ? 'player' : pick(ecsTeams),
+          radius: randRange(-1, 12),
+          height: randRange(-1, 12),
+          mass: randRange(-1, 25),
+          drag: randRange(-1, 12),
+          restitution: randRange(-1, 3),
+          useGravity: rand() < 0.5,
+          speed: randRange(-5, 100),
+          jumpOrBoost: randRange(-5, 40),
+          projectileId: pick(['none', 'dup', 'ghost_proj', `arch_${i}`]),
+          fireCooldown: randRange(-1, 10),
+          hp: randRange(-5, 2000),
+        })),
+        spawners: Array.from({ length: spawnerCount }, () => ({
+          id: pick(['sp_player', 'dup_sp', '   ', '%0A', 'sp_long_identifier_123456']),
+          archetypeId: pick(['dup', 'hero-1', 'ghost_arch', 'arch_0', 'arch_1']),
+          count: randRange(-2, 50),
+          spreadRadius: randRange(-5, 150),
+          baseY: randRange(-20, 60),
+          respawnSec: randRange(-5, 50),
+        })),
+        rules: Array.from({ length: ruleCount }, () => ({
+          id: pick(['r_dup', '   ', '%0A', 'very_long_rule_identifier_99']),
+          enabled: rand() < 0.8,
+          subjectTag: pick(['player', 'enemy', 'any', 'dup', 'nonexistent_tag', '   ']),
+          targetTag: pick(['enemy', 'pickup', 'any', 'arch_0', 'nonexistent_target', '   ']),
+          amount: randRange(-50, 5000),
+          spawnArchetypeId: pick(['none', 'dup', 'ghost_spawn']),
+        })),
+      };
+
+      const sanitized = sanitizeEcsGenome(rawInput as never);
+      const wire = encodeEcsWire(sanitized);
+      const strict = parseEcsWireStrict(wire);
+      assert.equal(
+        strict.ok,
+        true,
+        `ECS sanitize fuzz trial ${t} failed: ${!strict.ok ? JSON.stringify(strict.errors) : ''}\n${wire}`
+      );
+      if (strict.ok) {
+        const reEncoded = encodeEcsWire(strict.genome);
+        const strict2 = parseEcsWireStrict(reEncoded);
+        assert.equal(strict2.ok, true, `ECS route parity trial ${t} failed`);
+        if (strict2.ok) assert.equal(encodeEcsWire(strict2.genome), reEncoded);
+      }
+
+      const noisyWire = `${wire}\nS:dup_sp|ghost|ring|99|999|99|99\nG:r_dup|ON_COLLIDE|ghost_a|ghost_b|SCORE|9999|ghost_c\nBOGUS`;
+      const lenient = parseEcsWire(noisyWire);
+      const strictFromLenient = parseEcsWireStrict(encodeEcsWire(lenient));
+      assert.equal(
+        strictFromLenient.ok,
+        true,
+        `ECS lenient fuzz trial ${t} failed: ${!strictFromLenient.ok ? JSON.stringify(strictFromLenient.errors) : ''}`
+      );
+    }
+
+    // 3. SWG (400 trials)
+    const swgArchetypes = ['valkyrie_vtol', 'kestrel_mech', 'monolith_sentinel', 'custom_asset', 'unknown_rig', '   '] as const;
+    for (let t = 0; t < TRIALS; t++) {
+      const lmCount = randInt(0, 11);
+      const actCount = randInt(0, 6);
+      const rawInput = {
+        name: pick(NOISY_STRINGS),
+        genre: pick(NOISY_STRINGS),
+        description: pick(NOISY_STRINGS),
+        latentCoords: [randRange(-3, 3), randRange(-3, 3)] as [number, number],
+        terrain: {
+          seed: randRange(-50, 150000),
+          elevation: randRange(-5, 60),
+          roughness: randRange(-1, 2),
+          frequency: randRange(-0.1, 0.2),
+          ridgeWeight: randRange(-1, 2),
+          terraceSteps: randRange(-2, 25),
+          basinDepth: randRange(-1, 2),
+          waterLevel: randRange(-10, 30),
+          erosionPasses: randRange(-2, 25),
+          pathCarveStrength: randRange(-1, 2),
+        },
+        atmosphere: {
+          timeOfDay: randRange(-5, 35),
+          sunAzimuth: randRange(-50, 450),
+          fogDensity: randRange(-0.01, 0.1),
+        },
+        biome: {
+          floraDensity: randRange(-1, 3),
+        },
+        landmarks: Array.from({ length: lmCount }, () => ({
+          id: pick(NOISY_STRINGS),
+          name: pick(NOISY_STRINGS),
+          x: randRange(-80, 80),
+          z: randRange(-80, 80),
+          scale: randRange(-1, 5),
+          rotationY: rand() < 0.2 ? Number.NaN : randRange(-100, 100),
+        })),
+        actors: Array.from({ length: actCount }, () => ({
+          id: pick(NOISY_STRINGS),
+          archetypeId: pick(swgArchetypes),
+          motionMode: pick(['walk', 'flight', 'surge', 'bogus']),
+          count: randRange(-2, 10),
+          patrolRadius: randRange(-5, 90),
+          altitudeOffset: randRange(-5, 50),
+          scale: randRange(-1, 5),
+        })),
+      };
+
+      const sanitized = sanitizeWorldGenome(rawInput as never);
+      const wire = encodeSwgWire(sanitized);
+      const strict = parseSwgWireStrict(wire);
+      assert.equal(
+        strict.ok,
+        true,
+        `SWG sanitize fuzz trial ${t} failed: ${!strict.ok ? JSON.stringify(strict.errors) : ''}\n${wire}`
+      );
+      if (strict.ok) {
+        const reEncoded = encodeSwgWire(strict.genome);
+        const strict2 = parseSwgWireStrict(reEncoded);
+        assert.equal(strict2.ok, true, `SWG route parity trial ${t} failed`);
+        if (strict2.ok) assert.equal(encodeSwgWire(strict2.genome), reEncoded);
+      }
+
+      const noisyWire = `${wire}\nL:%0A|%0D|MA|99,-99,9,99|extra\nE:%0A|custom_asset|walk|9,99,99,9|extra\nBOGUS`;
+      const lenient = parseSwgWire(noisyWire);
+      const strictFromLenient = parseSwgWireStrict(encodeSwgWire(lenient));
+      assert.equal(
+        strictFromLenient.ok,
+        true,
+        `SWG lenient fuzz trial ${t} failed: ${!strictFromLenient.ok ? JSON.stringify(strictFromLenient.errors) : ''}`
+      );
+    }
+
+    // 4. SMG (400 trials)
+    const smgProfiles = ['circle', 'oval', 'box', 'hex', 'airfoil', 'diamond', 'crescent', 'bogus'] as const;
+    const smgRoles = ['core', 'limb', 'appendage', 'crest', 'armor', 'engine', 'sensor', 'bogus'] as const;
+    for (let t = 0; t < TRIALS; t++) {
+      const partCount = randInt(0, 22);
+      const rawInput = {
+        name: pick(NOISY_STRINGS),
+        category: pick(NOISY_STRINGS),
+        description: pick(NOISY_STRINGS),
+        latentCoords: [randRange(-3, 3), randRange(-3, 3)],
+        parts: Array.from({ length: partCount }, () => {
+          const nodeCount = randInt(0, 15);
+          return {
+            id: pick(['dup_p', '   ', '%0A', 'part|pipe', 'core_a']),
+            name: pick(NOISY_STRINGS),
+            role: pick(smgRoles),
+            mirrorX: rand() < 0.5,
+            topology: rand() < 0.5 ? 'sdf_smooth' : 'loft',
+            booleanOp: rand() < 0.15 ? 'subtract' : 'add',
+            blendSmoothness: randRange(-1, 2),
+            material: {
+              color: rand() < 0.5 ? '#aabbcc' : 'bad',
+              roughness: randRange(-1, 2),
+              metalness: randRange(-1, 2),
+              clearcoat: randRange(-1, 2),
+            },
+            nodes: Array.from({ length: nodeCount }, () => ({
+              id: pick(NOISY_STRINGS),
+              pos: [randRange(-8, 8), randRange(-4, 10), randRange(-8, 8)],
+              radius: randRange(-1, 4),
+              aspect: randRange(-1, 6),
+              profile: pick(smgProfiles),
+              sharpness: randRange(-1, 3),
+              roll: randRange(-30, 30),
+            })),
+          };
+        }),
+      };
+
+      const sanitized = sanitizeGenome(rawInput);
+      const wire = encodeSmgWire(sanitized);
+      const strict = parseSmgWireStrict(wire);
+      assert.equal(
+        strict.ok,
+        true,
+        `SMG sanitize fuzz trial ${t} failed: ${!strict.ok ? JSON.stringify(strict.errors) : ''}\n${wire}`
+      );
+      if (strict.ok) {
+        const reEncoded = encodeSmgWire(strict.genome);
+        const strict2 = parseSmgWireStrict(reEncoded);
+        assert.equal(strict2.ok, true, `SMG route parity trial ${t} failed`);
+        if (strict2.ok) assert.equal(encodeSmgWire(strict2.genome), reEncoded);
+      }
+
+      const noisyWire = `${wire}\nP:dup_p|Dup|core|0|S|9|#fff,9,9,9|9,9,9,9;0,1,0,.3\nBOGUS`;
+      const lenient = parseSmgWire(noisyWire);
+      const strictFromLenient = parseSmgWireStrict(encodeSmgWire(lenient));
+      assert.equal(
+        strictFromLenient.ok,
+        true,
+        `SMG lenient fuzz trial ${t} failed: ${!strictFromLenient.ok ? JSON.stringify(strictFromLenient.errors) : ''}`
+      );
+    }
+  } finally {
+    console.warn = origWarn;
+  }
 });
 

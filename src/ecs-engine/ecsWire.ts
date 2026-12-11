@@ -1,15 +1,20 @@
 import {
+  ECS_WIRE_LIMITS,
+  allocateUniqueWireId,
   decodeTrimmedWireField,
   escapeWireField,
   fmtWireNumber,
   parseStrictFiniteNumber,
   parseWireBoolean,
+  prependCappedRecord,
   splitIndexedWireLines,
   splitWireLines,
   validateWireBoolean,
+  validateWireColumnCount,
   validateWireEnum,
   validateWireHexColor,
   validateWireNumberRange,
+  validateWireRecordCap,
   type WireValidationError,
 } from '../wire/wireCodecCore';
 
@@ -1069,23 +1074,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function normalizeArchetypeId(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24);
+  return raw.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, ECS_WIRE_LIMITS.maxArchetypeIdLen);
 }
 
 function allocateUniqueArchetypeId(baseId: string, usedIds: Set<string>): string {
-  const normalizedBase = baseId.slice(0, 24) || 'arch';
-  if (!usedIds.has(normalizedBase)) {
-    usedIds.add(normalizedBase);
-    return normalizedBase;
-  }
-  for (let suffix = 2; ; suffix += 1) {
-    const suffixStr = `_${suffix}`;
-    const candidate = `${normalizedBase.slice(0, 24 - suffixStr.length)}${suffixStr}`;
-    if (!usedIds.has(candidate)) {
-      usedIds.add(candidate);
-      return candidate;
-    }
-  }
+  return allocateUniqueWireId(baseId, usedIds, ECS_WIRE_LIMITS.maxArchetypeIdLen, 'arch');
 }
 
 export function sanitizeEcsGenome(
@@ -1119,7 +1112,7 @@ export function sanitizeEcsGenome(
 
   const rawToCanonicalId = new Map<string, string>();
   const usedCanonicalIds = new Set<string>();
-  const archetypes: EcsArchetype[] = rawArchs.slice(0, 12).map((a, idx) => {
+  const archetypes: EcsArchetype[] = rawArchs.slice(0, ECS_WIRE_LIMITS.maxArchetypes).map((a, idx) => {
     const team = VALID_TEAM.includes(a.team) ? a.team : 'neutral';
     const silhouette = VALID_SILHOUETTE.includes(a.silhouette)
       ? a.silhouette
@@ -1165,12 +1158,12 @@ export function sanitizeEcsGenome(
     };
   });
 
-  // Guarantee at least one playable player archetype exists
+  // Guarantee at least one playable player archetype exists without exceeding the record cap
   if (!archetypes.some((a) => a.team === 'player')) {
     const fallbackPlayer = structuredClone(base.archetypes[0]);
     const fallbackBaseId = normalizeArchetypeId(fallbackPlayer.id) || 'player_1';
     fallbackPlayer.id = allocateUniqueArchetypeId(fallbackBaseId, usedCanonicalIds);
-    archetypes.unshift(fallbackPlayer);
+    prependCappedRecord(archetypes, fallbackPlayer, ECS_WIRE_LIMITS.maxArchetypes);
   }
 
   const archIds = new Set(archetypes.map((a) => a.id));
@@ -1196,33 +1189,48 @@ export function sanitizeEcsGenome(
   ) as EcsSpawnDirective[];
 
   const spawners: EcsSpawnDirective[] = [];
-  for (const s of rawSpawners.slice(0, 12)) {
+  const usedSpawnerIds = new Set<string>();
+  for (const s of rawSpawners.slice(0, ECS_WIRE_LIMITS.maxSpawners)) {
     const resolvedArchId = resolveArchetypeRef(s.archetypeId);
     if (!resolvedArchId) continue;
+    const rawSpawnerId = typeof s.id === 'string' ? s.id.trim() : '';
+    const spawnerId = allocateUniqueWireId(
+      rawSpawnerId || `sp_${spawners.length + 1}`,
+      usedSpawnerIds,
+      ECS_WIRE_LIMITS.maxSpawnerIdLen,
+      'sp'
+    );
     spawners.push({
-      id:
-        typeof s.id === 'string' && s.id.trim()
-          ? s.id.trim().slice(0, 20)
-          : `sp_${spawners.length + 1}`,
+      id: spawnerId,
       archetypeId: resolvedArchId,
       pattern: VALID_PATTERN.includes(s.pattern) ? s.pattern : 'ring',
-      count: Math.round(clamp(Number(s.count ?? 1), 1, 28)),
-      spreadRadius: clamp(Number(s.spreadRadius ?? 24), 0, 110),
-      baseY: clamp(Number(s.baseY ?? 0), -10, 32),
-      respawnSec: clamp(Number(s.respawnSec ?? 0), 0, 30),
+      count: Math.round(clamp(Number(s.count ?? 1), ECS_WIRE_LIMITS.spawnCount[0], ECS_WIRE_LIMITS.spawnCount[1])),
+      spreadRadius: clamp(Number(s.spreadRadius ?? 24), ECS_WIRE_LIMITS.spreadRadius[0], ECS_WIRE_LIMITS.spreadRadius[1]),
+      baseY: clamp(Number(s.baseY ?? 0), ECS_WIRE_LIMITS.baseY[0], ECS_WIRE_LIMITS.baseY[1]),
+      respawnSec: clamp(Number(s.respawnSec ?? 0), ECS_WIRE_LIMITS.respawnSec[0], ECS_WIRE_LIMITS.respawnSec[1]),
     });
   }
 
   if (!spawners.some((s) => s.archetypeId === playerArch.id)) {
-    spawners.unshift({
-      id: 'sp_player',
-      archetypeId: playerArch.id,
-      pattern: 'origin',
-      count: 1,
-      spreadRadius: 0,
-      baseY: spaceType === 'void_space' ? 4 : 1.5,
-      respawnSec: 0,
-    });
+    const fallbackSpawnerId = allocateUniqueWireId(
+      'sp_player',
+      usedSpawnerIds,
+      ECS_WIRE_LIMITS.maxSpawnerIdLen,
+      'sp'
+    );
+    prependCappedRecord(
+      spawners,
+      {
+        id: fallbackSpawnerId,
+        archetypeId: playerArch.id,
+        pattern: 'origin',
+        count: 1,
+        spreadRadius: 0,
+        baseY: spaceType === 'void_space' ? 4 : 1.5,
+        respawnSec: 0,
+      },
+      ECS_WIRE_LIMITS.maxSpawners
+    );
   }
 
   const rawRules = (
@@ -1233,32 +1241,51 @@ export function sanitizeEcsGenome(
     if (typeof raw !== 'string') return fallback;
     const trimmed = raw.trim();
     if (!trimmed) return fallback;
-    return rawToCanonicalId.get(trimmed) ?? trimmed.slice(0, 24);
+    if (trimmed === 'any' || VALID_TEAM.includes(trimmed as EcsTeamTag)) {
+      return trimmed;
+    }
+    const resolvedArch = resolveArchetypeRef(trimmed);
+    if (resolvedArch) return resolvedArch;
+    return fallback;
   };
 
-  const rules: EcsBehaviorRule[] = rawRules.slice(0, 14).map((r, idx) => ({
-    id:
-      typeof r.id === 'string' && r.id.trim()
-        ? r.id.trim().slice(0, 16)
-        : `r${idx + 1}`,
-    enabled: r.enabled !== false,
-    trigger: VALID_TRIGGER.includes(r.trigger) ? r.trigger : 'ON_COLLIDE',
-    subjectTag: sanitizeRuleTag(r.subjectTag, 'player'),
-    targetTag: sanitizeRuleTag(r.targetTag, 'enemy'),
-    effect: VALID_EFFECT.includes(r.effect) ? r.effect : 'SCORE',
-    amount: clamp(Number(r.amount ?? 25), 0, 2000),
-    spawnArchetypeId: resolveArchetypeRef(r.spawnArchetypeId) ?? 'none',
-  }));
+  const usedRuleIds = new Set<string>();
+  const rules: EcsBehaviorRule[] = rawRules
+    .slice(0, ECS_WIRE_LIMITS.maxRules)
+    .map((r, idx) => {
+      const rawRuleId = typeof r.id === 'string' ? r.id.trim() : '';
+      const ruleId = allocateUniqueWireId(
+        rawRuleId || `r${idx + 1}`,
+        usedRuleIds,
+        ECS_WIRE_LIMITS.maxRuleIdLen,
+        'r'
+      );
+      return {
+        id: ruleId,
+        enabled: r.enabled !== false,
+        trigger: VALID_TRIGGER.includes(r.trigger) ? r.trigger : 'ON_COLLIDE',
+        subjectTag: sanitizeRuleTag(r.subjectTag, 'player'),
+        targetTag: sanitizeRuleTag(r.targetTag, 'enemy'),
+        effect: VALID_EFFECT.includes(r.effect) ? r.effect : 'SCORE',
+        amount: clamp(Number(r.amount ?? 25), ECS_WIRE_LIMITS.ruleAmount[0], ECS_WIRE_LIMITS.ruleAmount[1]),
+        spawnArchetypeId: resolveArchetypeRef(r.spawnArchetypeId) ?? 'none',
+      };
+    });
+
+  const safeFallbackName =
+    typeof fallbackName === 'string' && fallbackName.trim()
+      ? fallbackName.trim().slice(0, ECS_WIRE_LIMITS.maxNameLen)
+      : 'Synthesized ECS World';
 
   return {
     id:
       typeof safeInput?.id === 'string' && safeInput.id.trim()
-        ? safeInput.id.trim().slice(0, 36)
+        ? safeInput.id.trim().slice(0, ECS_WIRE_LIMITS.maxIdLen)
         : `ecs_${spaceType}_${Date.now().toString(36)}`,
     name:
       typeof safeInput?.name === 'string' && safeInput.name.trim()
-        ? safeInput.name.trim().slice(0, 44)
-        : fallbackName,
+        ? safeInput.name.trim().slice(0, ECS_WIRE_LIMITS.maxNameLen)
+        : safeFallbackName,
     genre:
       typeof safeInput?.genre === 'string' && safeInput.genre.trim()
         ? safeInput.genre.trim().slice(0, 34)
@@ -1534,7 +1561,6 @@ export function parseEcsWireStrict(
   let lastALine = 0;
   let seenS = false;
   let lastSLine = 0;
-  let seenG = false;
   let archetypeCount = 0;
   let spawnerCount = 0;
   let ruleCount = 0;
@@ -1728,25 +1754,11 @@ export function parseEcsWireStrict(
       seenA = true;
       lastALine = lineNumber;
       archetypeCount++;
-      if (archetypeCount > 12) {
-        errors.push({
-          line: lineNumber,
-          section: 'A',
-          field: 'section',
-          received: String(archetypeCount),
-          message: 'too many archetype records (maximum 12).',
-        });
+      if (!validateWireRecordCap(errors, lineNumber, 'A', archetypeCount, ECS_WIRE_LIMITS.maxArchetypes, 'archetype records')) {
         continue;
       }
       const f = line.slice(2).split('|');
-      if (f.length !== 11) {
-        errors.push({
-          line: lineNumber,
-          section: 'A',
-          field: 'columns',
-          received: String(f.length),
-          message: `expected 11 pipe-delimited fields, got ${f.length}.`,
-        });
+      if (!validateWireColumnCount(errors, lineNumber, 'A', f.length, 11)) {
         continue;
       }
       const rawId = decodeTrimmedWireField(f[0]);
@@ -1960,28 +1972,14 @@ export function parseEcsWireStrict(
       seenS = true;
       lastSLine = lineNumber;
       spawnerCount++;
-      if (spawnerCount > 12) {
-        errors.push({
-          line: lineNumber,
-          section: 'S',
-          field: 'section',
-          received: String(spawnerCount),
-          message: 'too many spawner records (maximum 12).',
-        });
+      if (!validateWireRecordCap(errors, lineNumber, 'S', spawnerCount, ECS_WIRE_LIMITS.maxSpawners, 'spawner records')) {
         continue;
       }
       const f = line.slice(2).split('|');
-      if (f.length !== 7) {
-        errors.push({
-          line: lineNumber,
-          section: 'S',
-          field: 'columns',
-          received: String(f.length),
-          message: `expected 7 pipe-delimited fields, got ${f.length}.`,
-        });
+      if (!validateWireColumnCount(errors, lineNumber, 'S', f.length, 7)) {
         continue;
       }
-      const id = decodeTrimmedWireField(f[0]).slice(0, 20);
+      const id = decodeTrimmedWireField(f[0]).slice(0, ECS_WIRE_LIMITS.maxSpawnerIdLen);
       let isDuplicateSpawnerId = false;
       if (!id) {
         errors.push({
@@ -2041,30 +2039,15 @@ export function parseEcsWireStrict(
         });
       }
     } else if (line.startsWith('G:')) {
-      seenG = true;
       ruleCount++;
-      if (ruleCount > 14) {
-        errors.push({
-          line: lineNumber,
-          section: 'G',
-          field: 'section',
-          received: String(ruleCount),
-          message: 'too many rule records (maximum 14).',
-        });
+      if (!validateWireRecordCap(errors, lineNumber, 'G', ruleCount, ECS_WIRE_LIMITS.maxRules, 'rule records')) {
         continue;
       }
       const f = line.slice(2).split('|');
-      if (f.length < 7 || f.length > 8) {
-        errors.push({
-          line: lineNumber,
-          section: 'G',
-          field: 'columns',
-          received: String(f.length),
-          message: `expected 7 or 8 pipe-delimited fields, got ${f.length}.`,
-        });
+      if (!validateWireColumnCount(errors, lineNumber, 'G', f.length, 7, 8)) {
         continue;
       }
-      const id = decodeTrimmedWireField(f[0]).slice(0, 16);
+      const id = decodeTrimmedWireField(f[0]).slice(0, ECS_WIRE_LIMITS.maxRuleIdLen);
       let isDuplicateRuleId = false;
       if (!id) {
         errors.push({
@@ -2196,14 +2179,6 @@ export function parseEcsWireStrict(
       message: "missing required 'S:' spawner section.",
     });
   }
-  if (!seenG) {
-    errors.push({
-      line: 0,
-      section: 'G',
-      field: 'section',
-      message: "missing required 'G:' behavior rule section.",
-    });
-  }
 
   const archIds = new Set(archetypes.map((a) => a.id));
   const resolveArchId = (raw: string): string | null => {
@@ -2269,13 +2244,49 @@ export function parseEcsWireStrict(
     resolvedArchetypes.push({ ...a, projectileId: resolvedProj });
   }
 
+  const allowedRuleTags = ['any', ...VALID_ECS_TEAM_TAGS, ...archetypes.map((x) => x.id)];
+  const resolveRuleTag = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed === 'any' || (VALID_ECS_TEAM_TAGS as readonly string[]).includes(trimmed)) {
+      return trimmed;
+    }
+    return resolveArchId(trimmed);
+  };
+
   const resolvedRules: EcsBehaviorRule[] = [];
   for (const entry of rawRules) {
     const r = entry.rule;
+    const resolvedSubject = resolveRuleTag(r.subjectTag);
+    const resolvedTarget = resolveRuleTag(r.targetTag);
+    let ruleRefsValid = true;
+    if (!resolvedSubject) {
+      ruleRefsValid = false;
+      errors.push({
+        line: entry.line,
+        section: 'G',
+        field: 'subjectTag',
+        received: r.subjectTag,
+        allowedValues: allowedRuleTags,
+        message: `unknown subjectTag '${r.subjectTag}'. Expected a team tag, 'any', or a defined archetype id.`,
+      });
+    }
+    if (!resolvedTarget) {
+      ruleRefsValid = false;
+      errors.push({
+        line: entry.line,
+        section: 'G',
+        field: 'targetTag',
+        received: r.targetTag,
+        allowedValues: allowedRuleTags,
+        message: `unknown targetTag '${r.targetTag}'. Expected a team tag, 'any', or a defined archetype id.`,
+      });
+    }
     let resolvedSpawn = 'none';
     if (r.spawnArchetypeId !== 'none') {
       const resolved = resolveArchId(r.spawnArchetypeId);
       if (!resolved) {
+        ruleRefsValid = false;
         errors.push({
           line: entry.line,
           section: 'G',
@@ -2284,16 +2295,18 @@ export function parseEcsWireStrict(
           allowedValues: ['none', ...archetypes.map((x) => x.id)],
           message: `unknown spawnArchetypeId '${r.spawnArchetypeId}'.`,
         });
-        continue;
+      } else {
+        resolvedSpawn = resolved;
       }
-      resolvedSpawn = resolved;
     }
-    resolvedRules.push({
-      ...r,
-      subjectTag: rawToCanonicalId.get(r.subjectTag) ?? r.subjectTag.slice(0, 24),
-      targetTag: rawToCanonicalId.get(r.targetTag) ?? r.targetTag.slice(0, 24),
-      spawnArchetypeId: resolvedSpawn,
-    });
+    if (ruleRefsValid && resolvedSubject && resolvedTarget) {
+      resolvedRules.push({
+        ...r,
+        subjectTag: resolvedSubject,
+        targetTag: resolvedTarget,
+        spawnArchetypeId: resolvedSpawn,
+      });
+    }
   }
 
   if (errors.length > 0 || !world || resolvedArchetypes.length === 0 || spawners.length === 0) {

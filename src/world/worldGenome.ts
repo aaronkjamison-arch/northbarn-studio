@@ -1,3 +1,5 @@
+import { SWG_WIRE_LIMITS, clampWireNumberInward } from '../wire/wireCodecCore';
+
 export type WorldGenre =
   | 'Alpine Fantasy'
   | 'Sci-Fi Desert'
@@ -204,21 +206,53 @@ export function sanitizeWorldGenome(
       ? safeRaw.biome
       : ({} as Partial<BiomePalette>);
 
+  const normalizeRotationY = (rawRot: unknown, fallback: number): number => {
+    const n = Number(rawRot);
+    const base = Number.isFinite(n) ? n : fallback;
+    const wrapped = base % (Math.PI * 2);
+    const zeroSafe = Object.is(wrapped, -0) ? 0 : wrapped;
+    return clampWireNumberInward(
+      zeroSafe,
+      SWG_WIRE_LIMITS.landmarkRotationY[0],
+      SWG_WIRE_LIMITS.landmarkRotationY[1],
+      2,
+      0
+    );
+  };
+
   const landmarks: WorldLandmark[] =
     Array.isArray(safeRaw.landmarks) && safeRaw.landmarks.length > 0
-      ? safeRaw.landmarks.slice(0, 7).map((lm, i) => {
-          const lmId = typeof lm?.id === 'string' ? lm.id.trim() : '';
-          const lmName = typeof lm?.name === 'string' ? lm.name.trim() : '';
+      ? safeRaw.landmarks.slice(0, SWG_WIRE_LIMITS.maxLandmarks).map((lmRaw, i) => {
+          const lm =
+            lmRaw && typeof lmRaw === 'object' && !Array.isArray(lmRaw)
+              ? (lmRaw as Partial<WorldLandmark>)
+              : {};
+          const lmId = typeof lm.id === 'string' ? lm.id.trim() : '';
+          const lmName = typeof lm.name === 'string' ? lm.name.trim() : '';
           return {
             id: lmId || `lm_${i}`,
-            name: lmName ? lmName.slice(0, 36) : `Landmark ${i + 1}`,
-            kind: VALID_LANDMARKS.has(lm?.kind as LandmarkKind)
+            name: lmName
+              ? lmName.slice(0, SWG_WIRE_LIMITS.maxLandmarkNameLen)
+              : `Landmark ${i + 1}`,
+            kind: VALID_LANDMARKS.has(lm.kind as LandmarkKind)
               ? (lm.kind as LandmarkKind)
               : 'monolith_arch',
-            x: clamp(Number(lm?.x ?? 0), -46, 46),
-            z: clamp(Number(lm?.z ?? 0), -46, 46),
-            scale: clamp(Number(lm?.scale ?? 1.2), 0.65, 2.3),
-            rotationY: Number.isFinite(Number(lm?.rotationY)) ? Number(lm.rotationY) : i * 1.1,
+            x: clamp(
+              Number(lm.x ?? 0),
+              SWG_WIRE_LIMITS.landmarkCoord[0],
+              SWG_WIRE_LIMITS.landmarkCoord[1]
+            ),
+            z: clamp(
+              Number(lm.z ?? 0),
+              SWG_WIRE_LIMITS.landmarkCoord[0],
+              SWG_WIRE_LIMITS.landmarkCoord[1]
+            ),
+            scale: clamp(
+              Number(lm.scale ?? 1.2),
+              SWG_WIRE_LIMITS.landmarkScale[0],
+              SWG_WIRE_LIMITS.landmarkScale[1]
+            ),
+            rotationY: normalizeRotationY(lm.rotationY, i * 1.1),
           };
         })
       : [
@@ -245,16 +279,20 @@ export function sanitizeWorldGenome(
   let actors: WorldActorSpec[];
   if (Array.isArray(safeRaw.actors)) {
     actors = [];
-    for (const [i, ac] of safeRaw.actors.slice(0, 3).entries()) {
-      const acId = typeof ac?.id === 'string' ? ac.id.trim() : '';
-      const rawArchetypeId = typeof ac?.archetypeId === 'string' ? ac.archetypeId.trim() : '';
+    for (const [i, acRaw] of safeRaw.actors.slice(0, SWG_WIRE_LIMITS.maxActors).entries()) {
+      const ac =
+        acRaw && typeof acRaw === 'object' && !Array.isArray(acRaw)
+          ? (acRaw as Partial<WorldActorSpec>)
+          : {};
+      const acId = typeof ac.id === 'string' ? ac.id.trim() : '';
+      const rawArchetypeId = typeof ac.archetypeId === 'string' ? ac.archetypeId.trim() : '';
       const resolvedArchetypeId =
         rawArchetypeId === 'custom_asset'
           ? 'custom_asset'
-          : resolveActorArchetypeId(ac?.archetypeId);
+          : resolveActorArchetypeId(ac.archetypeId);
       if (!resolvedArchetypeId) {
         console.warn(
-          `[worldGenome] Dropping actor "${acId || `act_${i}`}" with unknown archetypeId "${String(ac?.archetypeId ?? '')}".`
+          `[worldGenome] Dropping actor "${acId || `act_${i}`}" with unknown archetypeId "${String(ac.archetypeId ?? '')}".`
         );
         continue;
       }
@@ -262,13 +300,27 @@ export function sanitizeWorldGenome(
         id: acId || `act_${i}`,
         archetypeId: resolvedArchetypeId,
         motionMode:
-          ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
+          ac.motionMode === 'walk' || ac.motionMode === 'flight' || ac.motionMode === 'surge'
             ? ac.motionMode
             : 'flight',
-        count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
-        patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
-        altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
-        scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
+        count: Math.round(
+          clamp(Number(ac.count ?? 2), SWG_WIRE_LIMITS.actorCount[0], SWG_WIRE_LIMITS.actorCount[1])
+        ),
+        patrolRadius: clamp(
+          Number(ac.patrolRadius ?? 22),
+          SWG_WIRE_LIMITS.actorPatrolRadius[0],
+          SWG_WIRE_LIMITS.actorPatrolRadius[1]
+        ),
+        altitudeOffset: clamp(
+          Number(ac.altitudeOffset ?? 0),
+          SWG_WIRE_LIMITS.actorAltitudeOffset[0],
+          SWG_WIRE_LIMITS.actorAltitudeOffset[1]
+        ),
+        scale: clamp(
+          Number(ac.scale ?? 1.1),
+          SWG_WIRE_LIMITS.actorScale[0],
+          SWG_WIRE_LIMITS.actorScale[1]
+        ),
       });
     }
   } else {
