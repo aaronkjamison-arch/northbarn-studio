@@ -53,15 +53,33 @@ export function ResponsiveTopBar({
   );
 }
 
-export interface ViewportOverlayFrameProps
-  extends React.HTMLAttributes<HTMLElement> {
-  as?: 'aside' | 'div' | 'section';
+type ViewportOverlayFrameBaseProps = Omit<
+  React.HTMLAttributes<HTMLElement>,
+  'aria-label' | 'aria-labelledby'
+> & {
   children?: React.ReactNode;
-}
+};
+
+type ViewportOverlayFrameLandmarkName =
+  | { 'aria-label': string; 'aria-labelledby'?: never }
+  | { 'aria-labelledby': string; 'aria-label'?: never };
+
+export type ViewportOverlayFrameProps =
+  | (ViewportOverlayFrameBaseProps &
+      ViewportOverlayFrameLandmarkName & {
+        as?: 'aside';
+      })
+  | (ViewportOverlayFrameBaseProps & {
+      as: 'div' | 'section';
+      'aria-label'?: string;
+      'aria-labelledby'?: string;
+    });
 
 /**
  * Viewport-clamped overlay/dock container ensuring panels never exceed
  * viewport width or height at 320px width or 200% zoom.
+ * Enforces an accessible name (`aria-label` or `aria-labelledby`) at compile
+ * time whenever rendered as an `<aside>` landmark (default).
  */
 export function ViewportOverlayFrame({
   as = 'aside',

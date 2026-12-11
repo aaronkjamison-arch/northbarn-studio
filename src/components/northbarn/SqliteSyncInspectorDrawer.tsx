@@ -185,14 +185,16 @@ export function SqliteSyncInspectorDrawer({
 
       {/* Right-side Slide-Over Panel (~440px wide) */}
       <ViewportOverlayFrame
-        as="aside"
+        {...(docked
+          ? { as: 'aside' as const, 'aria-labelledby': 'sqlite-inspector-title' }
+          : { as: 'div' as const })}
         className="relative z-10 w-full sm:w-[440px] h-full max-h-full bg-[var(--color-surface-low)] text-[var(--color-ink-primary)] border-l border-[var(--border-hairline)] overflow-y-auto"
       >
         <div
           ref={drawerRef}
           role={docked ? undefined : 'dialog'}
           aria-modal={docked ? undefined : 'true'}
-          aria-labelledby="sqlite-inspector-title"
+          aria-labelledby={docked ? undefined : 'sqlite-inspector-title'}
           tabIndex={docked ? undefined : -1}
           className="flex flex-col justify-between min-h-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
         >

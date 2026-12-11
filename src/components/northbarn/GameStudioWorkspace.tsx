@@ -1038,6 +1038,7 @@ export function GameStudioWorkspace({
             return (
               <>
                 <div
+                  id="game-stage6-anticheat-banner"
                   data-testid="game-stage6-anticheat-banner"
                   data-anticheat-status={banner.status}
                   className={`text-xs border rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 ${banner.toneClass}`}
@@ -1071,6 +1072,11 @@ export function GameStudioWorkspace({
                     data-testid="game-stage6-signoff-button"
                     disabled={!canSignOffStage6}
                     aria-disabled={!canSignOffStage6}
+                    aria-describedby={
+                      !canSignOffStage6
+                        ? 'game-stage6-anticheat-banner'
+                        : undefined
+                    }
                     onClick={() => {
                       if (!canSignOffStage6) return;
                       onApproveCurrentStage();

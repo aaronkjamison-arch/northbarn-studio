@@ -172,11 +172,12 @@ test('Stage 6 sign-off is gated in store and UI until a fresh passing sweep exis
   assert.equal(blockedUnaudited.studios.game.highestApprovedStage, 5);
 
   const stage6UnauditedHtml = renderGameWorkspace(state.studios.game);
+  assert.ok(stage6UnauditedHtml.includes('id="game-stage6-anticheat-banner"'));
   assert.ok(stage6UnauditedHtml.includes('data-anticheat-status="unaudited"'));
   assert.ok(stage6UnauditedHtml.includes('data-testid="game-stage6-jump-stage3"'));
   assert.match(
     stage6UnauditedHtml,
-    /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
+    /data-testid="game-stage6-signoff-button"[^>]*disabled=""[^>]*aria-describedby="game-stage6-anticheat-banner"/
   );
 
   // With flagged receipt (hidden assist under pure_beef) -> blocked
@@ -220,11 +221,16 @@ test('Stage 6 sign-off is gated in store and UI until a fresh passing sweep exis
   assert.equal(approved.studios.game.highestApprovedStage, 6);
 
   const stage6PassHtml = renderGameWorkspace(passingState.studios.game);
+  assert.ok(stage6PassHtml.includes('id="game-stage6-anticheat-banner"'));
   assert.ok(stage6PassHtml.includes('data-anticheat-status="pass"'));
   assert.ok(!stage6PassHtml.includes('data-testid="game-stage6-jump-stage3"'));
   assert.doesNotMatch(
     stage6PassHtml,
     /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
+  );
+  assert.doesNotMatch(
+    stage6PassHtml,
+    /data-testid="game-stage6-signoff-button"[^>]*aria-describedby=/
   );
 
   // Editing iceFriction AFTER Stage 6 sign-off revokes highestApprovedStage 6 -> 5 while keeping Stage 6 unlocked
@@ -254,12 +260,13 @@ test('Stage 6 sign-off is gated in store and UI until a fresh passing sweep exis
   assert.equal(staleBanner.prefix, 'Audit Stale');
 
   const stage6StaleHtml = renderGameWorkspace(staleState.studios.game);
+  assert.ok(stage6StaleHtml.includes('id="game-stage6-anticheat-banner"'));
   assert.ok(stage6StaleHtml.includes('data-anticheat-status="stale"'));
   assert.ok(stage6StaleHtml.includes('Audit Stale'));
   assert.ok(stage6StaleHtml.includes('data-testid="game-stage6-jump-stage3"'));
   assert.match(
     stage6StaleHtml,
-    /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
+    /data-testid="game-stage6-signoff-button"[^>]*disabled=""[^>]*aria-describedby="game-stage6-anticheat-banner"/
   );
 
   // Auto-Finish runs a real deterministic sweep and blocks Stage 6 sign-off when flagged
@@ -770,10 +777,11 @@ test('Unsupported cartridges (skyspire_ruins, unknown, empty) fail sweep and blo
     const stage3Html = renderGameWorkspace({ ...flaggedRoom, activeStage: 3 });
     assert.ok(stage3Html.includes('UNSUPPORTED_TEMPLATE'));
     const stage6Html = renderGameWorkspace({ ...flaggedRoom, activeStage: 6 });
+    assert.ok(stage6Html.includes('id="game-stage6-anticheat-banner"'));
     assert.ok(stage6Html.includes('data-anticheat-status="flagged"'));
     assert.match(
       stage6Html,
-      /data-testid="game-stage6-signoff-button"[^>]*disabled=""/
+      /data-testid="game-stage6-signoff-button"[^>]*disabled=""[^>]*aria-describedby="game-stage6-anticheat-banner"/
     );
   }
 
