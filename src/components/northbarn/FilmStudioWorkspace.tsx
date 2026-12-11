@@ -2757,6 +2757,7 @@ export function FilmStudioWorkspace({
                                 </span>
                                 <CompactPillButton
                                   onClick={() => handleApplyVisualIdea(idea)}
+                                  srContext={`for ${idea.title}`}
                                   className="rounded bg-[var(--color-surface-container)] hover:bg-[#F59E0B] text-[var(--color-accent-amber-ink)] hover:text-[#09090B] border border-[#F59E0B]/50 text-[10px] font-bold transition-colors"
                                 >
                                   Apply
@@ -3469,6 +3470,7 @@ export function FilmStudioWorkspace({
                             ),
                           })
                         }
+                        srContext={`for ${lk.triggerLabel} beat lock`}
                         className="rounded bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-status-danger-ink)]"
                       >
                         Remove

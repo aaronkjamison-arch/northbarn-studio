@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
+import { CompactPillButton } from './ui/CompactPillButton';
 import { ToggleButton } from './ui/ToggleButton';
 import { StatusRegion } from './ui/StatusRegion';
 import type { EcsPlayabilityAudit } from '../ecs-engine/ecsSim';
@@ -1631,17 +1632,16 @@ export function EngineDock({
                     >
                       Simulate 6s Capture
                     </button>
-                    <button
-                      type="button"
+                    <CompactPillButton
                       disabled={timelineMeta.frameCount === 0}
                       onClick={() =>
                         onScrubFrame(Math.max(0, timelineMeta.currentIndex - 1))
                       }
-                      aria-label="Step backward one frame"
-                      className="px-2 py-1.5 rounded-md bg-slate-800 text-xs font-mono-tabular text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+                      srContext="step backward one frame"
+                      className="rounded-md bg-slate-800 text-xs font-mono-tabular text-slate-200 hover:bg-slate-700"
                     >
                       -1f
-                    </button>
+                    </CompactPillButton>
                     <input
                       type="range"
                       aria-label="Scrub deterministic 60 Hz timeline"
@@ -1652,8 +1652,7 @@ export function EngineDock({
                       onChange={(e) => onScrubFrame(Number(e.target.value))}
                       className="studio-slider flex-1 min-w-[160px]"
                     />
-                    <button
-                      type="button"
+                    <CompactPillButton
                       disabled={timelineMeta.frameCount === 0}
                       onClick={() =>
                         onScrubFrame(
@@ -1663,11 +1662,11 @@ export function EngineDock({
                           )
                         )
                       }
-                      aria-label="Step forward one frame"
-                      className="px-2 py-1.5 rounded-md bg-slate-800 text-xs font-mono-tabular text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+                      srContext="step forward one frame"
+                      className="rounded-md bg-slate-800 text-xs font-mono-tabular text-slate-200 hover:bg-slate-700"
                     >
                       +1f
-                    </button>
+                    </CompactPillButton>
                     <button
                       type="button"
                       onClick={onForkFutures}

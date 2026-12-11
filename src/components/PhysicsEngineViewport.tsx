@@ -1944,7 +1944,6 @@ export const PhysicsEngineViewport = forwardRef<
           >
             <button
               type="button"
-              aria-label="Freeze and open Time-Travel"
               onClick={() => {
                 onRequestTimeTravelRef.current?.();
               }}
@@ -1957,6 +1956,7 @@ export const PhysicsEngineViewport = forwardRef<
                   ? ` [${formatShortcutBinding('t', shortcutMode)}]`
                   : ''}
               </span>
+              <span className="sr-only"> freeze and scrub simulation</span>
             </button>
             <button
               type="button"

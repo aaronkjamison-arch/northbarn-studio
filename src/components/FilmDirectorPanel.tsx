@@ -506,11 +506,10 @@ export function FilmDirectorPanel({
 
         {/* Play / Scrub Master Film Timeline */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <CompactPillButton
             onClick={onTogglePlay}
-            aria-label={playing ? 'Pause directed film' : 'Play directed film'}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
+            srContext="directed film"
+            className={`gap-1.5 px-3 rounded-lg text-xs font-semibold shrink-0 ${
               playing
                 ? 'bg-amber-400 text-slate-950'
                 : isDarkSky
@@ -518,9 +517,13 @@ export function FilmDirectorPanel({
                   : 'bg-slate-900 text-white hover:bg-slate-800'
             }`}
           >
-            {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {playing ? (
+              <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
             <span>{playing ? 'Pause' : 'Play Film'}</span>
-          </button>
+          </CompactPillButton>
 
           <FilmTimelineScrubber
             project={project}
