@@ -48,6 +48,7 @@ import {
   formatStudioDocumentTitle,
   useDocumentTitle,
 } from './hooks/useDocumentTitle';
+import { flushAllBufferedStudioInputs } from './hooks/useBufferedValue';
 import {
   captureViewportCanvasPng,
   postSynthesisJson,
@@ -153,6 +154,7 @@ import {
   type NorthBarnMultiStudioState,
   type PermanentStudioNote,
   type SnapDockTabId,
+  type TeaStemMixLevels,
   type VaultEntitySheet,
 } from './hub/northBarnStudioStore';
 import { ContinuityVaultInspectorModal } from './components/northbarn/ContinuityVaultInspectorModal';
@@ -382,6 +384,8 @@ const EngineExportModal = lazy(() =>
   }))
 );
 
+const EMPTY_DRIVE_FILES: StudioDriveFileItem[] = [];
+
 function LazyWorkspaceFallback({ label }: { label: string }) {
   return (
     <div
@@ -509,9 +513,10 @@ export default function App() {
   const lastFailedSqliteRetryRef = useRef<
     (() => Promise<SqlitePersistenceActionResult | void>) | null
   >(null);
-  const unsavedRoomStudios: IsolatedStudioId[] = (
-    ['film', 'game', 'app'] as const
-  ).filter((id) => unsavedRooms[id]);
+  const unsavedRoomStudios: IsolatedStudioId[] = useMemo(
+    () => (['film', 'game', 'app'] as const).filter((id) => unsavedRooms[id]),
+    [unsavedRooms]
+  );
   const sqlitePersistenceStatus = useMemo(
     () =>
       deriveSqlitePersistenceStatus({
@@ -1727,6 +1732,7 @@ export default function App() {
 
   const handleApproveNbStage = useCallback(
     (studioId: IsolatedStudioId) => {
+      flushAllBufferedStudioInputs();
       const current = nbStateRef.current;
       const room = current.studios[studioId];
       const gate = getStageApprovalGate(room);
@@ -1786,6 +1792,7 @@ export default function App() {
 
   const handleAutoFinishNbStudio = useCallback(
     (studioId: IsolatedStudioId) => {
+      flushAllBufferedStudioInputs();
       const next = autoFinishStudioStages(nbStateRef.current, studioId);
       nbStateRef.current = next;
       setNbState(next);
@@ -1979,6 +1986,7 @@ export default function App() {
 
   const handleSelectProjectPreset = useCallback(
     (studioId: IsolatedStudioId, projectId: string) => {
+      flushAllBufferedStudioInputs();
       const next = selectStudioProjectPreset(
         nbStateRef.current,
         studioId,
@@ -4662,6 +4670,409 @@ export default function App() {
           ? `App & Web Studio (Stage ${nbState.studios.app.activeStage})`
           : 'North Barn Studio Hub';
 
+  // Ref mirrors for stable studio callbacks (read latest state/handlers without breaking React.memo)
+  const videoPlanRef = useRef(videoPlan);
+  videoPlanRef.current = videoPlan;
+  const handleSignInGoogleDriveRef = useRef(handleSignInGoogleDrive);
+  handleSignInGoogleDriveRef.current = handleSignInGoogleDrive;
+  const handleStageBeatIn3DCinemaRef = useRef(handleStageBeatIn3DCinema);
+  handleStageBeatIn3DCinemaRef.current = handleStageBeatIn3DCinema;
+  const handleSendScopedJarvisMessageRef = useRef(
+    handleSendScopedJarvisMessage
+  );
+  handleSendScopedJarvisMessageRef.current = handleSendScopedJarvisMessage;
+  const handleAddPermanentNoteRef = useRef(handleAddPermanentNote);
+  handleAddPermanentNoteRef.current = handleAddPermanentNote;
+  const handleRemoveStudioVaultEntityRef = useRef(
+    handleRemoveStudioVaultEntity
+  );
+  handleRemoveStudioVaultEntityRef.current = handleRemoveStudioVaultEntity;
+
+  // Stable derived props for closed modals/drawers and JarvisSideSnapDock
+  const jarvisDriveFiles = useMemo(
+    () => driveSearchResults ?? driveScan?.recentStudioFiles ?? EMPTY_DRIVE_FILES,
+    [driveSearchResults, driveScan]
+  );
+
+  const lockedFilmStylePack = useMemo(
+    () =>
+      nbState.studios.film.stylePacks.find(
+        (p) => p.id === nbState.studios.film.lockedStyleId
+      ),
+    [nbState.studios.film.stylePacks, nbState.studios.film.lockedStyleId]
+  );
+
+  const inspectedVaultEntity = useMemo(() => {
+    if (!inspectedVaultEntityKey) return null;
+    return (
+      nbState.studios[inspectedVaultEntityKey.studioId]?.vaultEntities.find(
+        (e) => e.id === inspectedVaultEntityKey.entityId
+      ) ?? null
+    );
+  }, [inspectedVaultEntityKey, nbState.studios]);
+
+  const inspectedVaultEntityPersistenceState =
+    useMemo<VaultEntityPersistenceState>(() => {
+      if (!inspectedVaultEntityKey) return 'stock_default';
+      const id = inspectedVaultEntityKey.entityId;
+      if (unsavedEntityIds.has(id)) {
+        return sqliteReadOnlyMode ? 'read_only_unsaved' : 'unsaved';
+      }
+      if (persistedEntityIds.has(id)) {
+        return 'persisted';
+      }
+      return 'stock_default';
+    }, [
+      inspectedVaultEntityKey,
+      unsavedEntityIds,
+      sqliteReadOnlyMode,
+      persistedEntityIds,
+    ]);
+
+  const verifiedProofCount = useMemo(
+    () => nbState.osProofStages.filter((s) => s.status === 'verified').length,
+    [nbState.osProofStages]
+  );
+
+  // Stabilized callbacks for NorthBarnTopBar
+  const handleTopBarNavigateRoute = useCallback(
+    (route: 'hub' | IsolatedStudioId) => {
+      setStageGateAlert(null);
+      setNbState((prev) => ({ ...prev, activeRoute: route }));
+    },
+    []
+  );
+
+  const handleTopBarSelectStage = useCallback(
+    (stage: number) => {
+      const current = nbStateRef.current;
+      const room =
+        current.activeRoute === 'hub'
+          ? null
+          : current.studios[current.activeRoute];
+      if (!room) return;
+      if (isStudioStageUnlocked(room, stage)) {
+        setStageGateAlert(null);
+        handleUpdateStudioRoom(room.studioId, { activeStage: stage });
+      }
+    },
+    [handleUpdateStudioRoom]
+  );
+
+  const handleTopBarApproveCurrentStage = useCallback(() => {
+    const current = nbStateRef.current;
+    if (current.activeRoute !== 'hub') {
+      handleApproveNbStage(current.activeRoute);
+    }
+  }, [handleApproveNbStage]);
+
+  const handleTopBarToggleGuide = useCallback(() => {
+    const current = nbStateRef.current;
+    if (current.activeRoute === 'hub') return;
+    const room = current.studios[current.activeRoute];
+    handleUpdateStudioRoom(room.studioId, {
+      guideVisible: !room.guideVisible,
+    });
+  }, [handleUpdateStudioRoom]);
+
+  const handleTopBarToggleSnapTab = useCallback((tab: SnapDockTabId) => {
+    setNbState((prev) => ({
+      ...prev,
+      snapDockOpen:
+        prev.snapDockOpen && prev.snapDockTab === tab ? false : true,
+      snapDockTab: tab,
+    }));
+  }, []);
+
+  const handleToggleHubJarvis = useCallback(() => {
+    setNbState((prev) => ({
+      ...prev,
+      hubJarvisOpen: !prev.hubJarvisOpen,
+    }));
+  }, []);
+
+  const handleOpenHistoryModal = useCallback(() => {
+    setHistoryModalOpen(true);
+  }, []);
+
+  const handleCloseHistoryModal = useCallback(() => {
+    setHistoryModalOpen(false);
+  }, []);
+
+  const handleOpen3DCinemaStage = useCallback(() => {
+    setWorkspace('world');
+    setWorldTab('director');
+  }, []);
+
+  const handleOpen3DSculptor = useCallback(() => {
+    setWorkspace('asset');
+    setAssetTab('synthesize');
+  }, []);
+
+  const handleOpen3DGameEngine = useCallback(() => {
+    handleLaunchGameStudioEngine();
+  }, [handleLaunchGameStudioEngine]);
+
+  const handleToggleSqliteInspector = useCallback(() => {
+    setSqliteInspectorOpen((v) => !v);
+  }, []);
+
+  const handleCloseSqliteInspector = useCallback(() => {
+    setSqliteInspectorOpen(false);
+  }, []);
+
+  const handleOpenAgentManual = useCallback(() => {
+    setAgentManualOpen(true);
+  }, []);
+
+  const handleCloseAgentManual = useCallback(() => {
+    setAgentManualOpen(false);
+  }, []);
+
+  const handleGoogleSignInClick = useCallback(() => {
+    void handleSignInGoogleDriveRef.current();
+  }, []);
+
+  const handleToggleCloudGpu = useCallback(() => {
+    setCloudGpuOpen((v) => !v);
+  }, []);
+
+  const handleOpenCloudGpu = useCallback(() => {
+    setCloudGpuOpen(true);
+  }, []);
+
+  const handleCloseCloudGpu = useCallback(() => {
+    setCloudGpuOpen(false);
+  }, []);
+
+  const handleCloseCharacterForge = useCallback(() => {
+    setCharacterForgeOpen(false);
+  }, []);
+
+  const handleInspectVaultEntity = useCallback((entity: VaultEntitySheet) => {
+    setInspectedVaultEntityKey({
+      studioId: entity.studioId,
+      entityId: entity.id,
+    });
+  }, []);
+
+  const handleCloseVaultInspector = useCallback(() => {
+    setInspectedVaultEntityKey(null);
+  }, []);
+
+  const handleOpenVaultEntityInStudio = useCallback(
+    (studioId: IsolatedStudioId) => {
+      setInspectedVaultEntityKey(null);
+      setNbState((prev) => ({
+        ...prev,
+        activeRoute: studioId,
+      }));
+    },
+    []
+  );
+
+  const handleOpenSnapTab = useCallback((tab: SnapDockTabId) => {
+    setNbState((prev) => ({
+      ...prev,
+      snapDockOpen: true,
+      snapDockTab: tab,
+    }));
+  }, []);
+
+  // Stabilized callbacks for FilmStudioWorkspace
+  const handleSelectFilmProjectPreset = useCallback(
+    (projectId: string) => handleSelectProjectPreset('film', projectId),
+    [handleSelectProjectPreset]
+  );
+
+  const handleUpdateFilmRoom = useCallback(
+    (patch: Partial<IsolatedStudioRoomState>) =>
+      handleUpdateStudioRoom('film', patch),
+    [handleUpdateStudioRoom]
+  );
+
+  const handleSelectFilmDirectorMode = useCallback(
+    (mode: DirectorMode) =>
+      handleUpdateStudioRoom('film', { directorMode: mode }),
+    [handleUpdateStudioRoom]
+  );
+
+  const handleAskFilmJarvisQuickPrompt = useCallback((prompt: string) => {
+    void handleSendScopedJarvisMessageRef.current('film', prompt, []);
+  }, []);
+
+  const handleAutoFinishFilmStages = useCallback(() => {
+    handleAutoFinishNbStudio('film');
+  }, [handleAutoFinishNbStudio]);
+
+  const handleApproveFilmStage = useCallback(() => {
+    handleApproveNbStage('film');
+  }, [handleApproveNbStage]);
+
+  const handleBounceFilmStage = useCallback(
+    (target: number, note: string) => handleBounceNbStage('film', target, note),
+    [handleBounceNbStage]
+  );
+
+  const handleAddFilmVaultEntity = useCallback(
+    (ent: Omit<VaultEntitySheet, 'id' | 'studioId'>) =>
+      handleAddStudioVaultEntity('film', ent),
+    [handleAddStudioVaultEntity]
+  );
+
+  const handleAddFilmVaultSuite = useCallback(
+    (entities: VaultEntitySheet[]) =>
+      handleAddStudioVaultSuite('film', entities),
+    [handleAddStudioVaultSuite]
+  );
+
+  const handleRemoveFilmVaultEntity = useCallback((id: string) => {
+    handleRemoveStudioVaultEntityRef.current('film', id);
+  }, []);
+
+  const handleToggleFilmPinVaultEntity = useCallback(
+    (id: string) => handleTogglePinVaultEntity('film', id),
+    [handleTogglePinVaultEntity]
+  );
+
+  const handleUpdateBeatVace = useCallback((beatId: string, vace: number) => {
+    setVideoPlan((prev) => ({
+      ...prev,
+      beats: prev.beats.map((b) =>
+        b.id === beatId ? { ...b, vaceStrength: clampSafeVace(vace) } : b
+      ),
+    }));
+  }, []);
+
+  const handleStageBeatIn3D = useCallback(
+    (beat: (typeof videoPlan.beats)[number]) => {
+      handleStageBeatIn3DCinemaRef.current(beat, false);
+    },
+    []
+  );
+
+  const handleOpenLeadCharacterForge = useCallback(() => {
+    handleOpenCharacterForgeForSlot('mark_lead');
+  }, [handleOpenCharacterForgeForSlot]);
+
+  const handleCaptureFilm3DShotPack = useCallback(() => {
+    const firstBeat = videoPlanRef.current.beats[0];
+    if (firstBeat) {
+      handleStageBeatIn3DCinemaRef.current(firstBeat, true);
+    }
+  }, []);
+
+  // Stabilized callbacks for JarvisSideSnapDock
+  const handleSelectSnapDockTab = useCallback((tab: SnapDockTabId) => {
+    setNbState((prev) => ({ ...prev, snapDockTab: tab }));
+  }, []);
+
+  const handleChangeSnapDockWidthPx = useCallback((w: number) => {
+    setNbState((prev) => ({ ...prev, snapDockWidthPx: w }));
+  }, []);
+
+  const handleToggleSnapDockFloating = useCallback(() => {
+    setNbState((prev) => ({
+      ...prev,
+      snapDockFloating: !prev.snapDockFloating,
+    }));
+  }, []);
+
+  const handleCloseSnapDock = useCallback(() => {
+    setNbState((prev) => ({ ...prev, snapDockOpen: false }));
+  }, []);
+
+  const handleSendDockJarvisMessage = useCallback(
+    (txt: string, atts: JarvisAttachment[]) => {
+      const route = nbStateRef.current.activeRoute;
+      if (route === 'hub') return;
+      void handleSendScopedJarvisMessageRef.current(route, txt, atts);
+    },
+    []
+  );
+
+  const handleAddDockPermanentMemory = useCallback(
+    (title: string, text: string, kind: PermanentStudioNote['kind']) => {
+      const route = nbStateRef.current.activeRoute;
+      if (route === 'hub') return;
+      handleAddPermanentNoteRef.current({
+        targetScope: route,
+        kind,
+        title,
+        text,
+        pinned: true,
+      });
+    },
+    []
+  );
+
+  const handleAutoFinishActiveStudio = useCallback(() => {
+    const route = nbStateRef.current.activeRoute;
+    if (route === 'hub') return;
+    handleAutoFinishNbStudio(route);
+  }, [handleAutoFinishNbStudio]);
+
+  const handlePlaceReplyInStoryBox = useCallback(
+    (replyText: string) => {
+      const route = nbStateRef.current.activeRoute;
+      if (route === 'hub') return;
+      handleUpdateStudioRoom(route, { storyOrConceptText: replyText });
+    },
+    [handleUpdateStudioRoom]
+  );
+
+  const handlePopulateCurrentStep = useCallback(() => {
+    const current = nbStateRef.current;
+    if (current.activeRoute === 'hub') return;
+    const room = current.studios[current.activeRoute];
+    void handleSendScopedJarvisMessageRef.current(
+      room.studioId,
+      `Populate Stage ${room.activeStage} for "${room.projectTitle}" with tight visual continuity and propose the exact board update for my review.`,
+      []
+    );
+  }, []);
+
+  const handleImportDockDriveFileToVault = useCallback(
+    (file: StudioDriveFileItem) => {
+      const route = nbStateRef.current.activeRoute;
+      if (route === 'hub') return;
+      handleImportDriveFileToVault(route, file);
+    },
+    [handleImportDriveFileToVault]
+  );
+
+  const handleToggleDockPinVaultEntity = useCallback(
+    (id: string) => {
+      const route = nbStateRef.current.activeRoute;
+      if (route === 'hub') return;
+      handleTogglePinVaultEntity(route, id);
+    },
+    [handleTogglePinVaultEntity]
+  );
+
+  const handleUpdateDockTeaMix = useCallback(
+    (patch: Partial<TeaStemMixLevels>) => {
+      const current = nbStateRef.current;
+      if (current.activeRoute === 'hub') return;
+      const room = current.studios[current.activeRoute];
+      handleUpdateStudioRoom(room.studioId, {
+        teaMix: { ...room.teaMix, ...patch },
+      });
+    },
+    [handleUpdateStudioRoom]
+  );
+
+  const handleOpen3DSculptorWithAngle = useCallback((angle: string) => {
+    const preset = mapRigAngleLabelToCameraPreset(angle);
+    pendingSculptCameraPresetRef.current = preset;
+    setWorkspace('asset');
+    setAssetTab('synthesize');
+    if (assetViewportRef.current) {
+      assetViewportRef.current.setCameraPreset(preset);
+      pendingSculptCameraPresetRef.current = null;
+    }
+  }, []);
+
   if (workspace === 'hub') {
     return (
       <ResponsiveAppShell
@@ -4676,58 +5087,19 @@ export default function App() {
           activeRoute={nbState.activeRoute}
           activeRoom={activeStudioRoom}
           stageGateAlert={stageGateAlert}
-          onNavigateRoute={(route) => {
-            setStageGateAlert(null);
-            setNbState((prev) => ({ ...prev, activeRoute: route }));
-          }}
-          onSelectStage={(stage) => {
-            if (!activeStudioRoom) return;
-            if (isStudioStageUnlocked(activeStudioRoom, stage)) {
-              setStageGateAlert(null);
-              handleUpdateStudioRoom(activeStudioRoom.studioId, {
-                activeStage: stage,
-              });
-            }
-          }}
-          onApproveCurrentStage={() => {
-            if (activeStudioRoom) {
-              handleApproveNbStage(activeStudioRoom.studioId);
-            }
-          }}
-          onToggleGuide={() => {
-            if (activeStudioRoom) {
-              handleUpdateStudioRoom(activeStudioRoom.studioId, {
-                guideVisible: !activeStudioRoom.guideVisible,
-              });
-            }
-          }}
+          onNavigateRoute={handleTopBarNavigateRoute}
+          onSelectStage={handleTopBarSelectStage}
+          onApproveCurrentStage={handleTopBarApproveCurrentStage}
+          onToggleGuide={handleTopBarToggleGuide}
           snapDockOpen={nbState.snapDockOpen}
           snapDockTab={nbState.snapDockTab}
-          onToggleSnapTab={(tab: SnapDockTabId) =>
-            setNbState((prev) => ({
-              ...prev,
-              snapDockOpen:
-                prev.snapDockOpen && prev.snapDockTab === tab ? false : true,
-              snapDockTab: tab,
-            }))
-          }
+          onToggleSnapTab={handleTopBarToggleSnapTab}
           hubJarvisOpen={nbState.hubJarvisOpen}
-          onToggleHubJarvis={() =>
-            setNbState((prev) => ({
-              ...prev,
-              hubJarvisOpen: !prev.hubJarvisOpen,
-            }))
-          }
-          onOpenHistoryModal={() => setHistoryModalOpen(true)}
-          onOpen3DCinemaStage={() => {
-            setWorkspace('world');
-            setWorldTab('director');
-          }}
-          onOpen3DSculptor={() => {
-            setWorkspace('asset');
-            setAssetTab('synthesize');
-          }}
-          onOpen3DGameEngine={() => handleLaunchGameStudioEngine()}
+          onToggleHubJarvis={handleToggleHubJarvis}
+          onOpenHistoryModal={handleOpenHistoryModal}
+          onOpen3DCinemaStage={handleOpen3DCinemaStage}
+          onOpen3DSculptor={handleOpen3DSculptor}
+          onOpen3DGameEngine={handleOpen3DGameEngine}
           driveConnected={driveConnected}
           sqliteSavedCount={sqliteSyncedCount}
           sqliteHydrated={sqliteStatus !== null}
@@ -4736,13 +5108,13 @@ export default function App() {
           unsavedRoomCount={unsavedRoomStudios.length}
           readOnlyMode={sqliteReadOnlyMode}
           sqliteInspectorOpen={sqliteInspectorOpen}
-          onOpenSqliteInspector={() => setSqliteInspectorOpen((v) => !v)}
+          onOpenSqliteInspector={handleToggleSqliteInspector}
           isDarkTheme={isDarkTheme}
           onToggleTheme={handleToggleHubTheme}
-          onOpenAgentManual={() => setAgentManualOpen(true)}
-          onGoogleSignIn={() => void handleSignInGoogleDrive()}
+          onOpenAgentManual={handleOpenAgentManual}
+          onGoogleSignIn={handleGoogleSignInClick}
           runpodOpen={cloudGpuOpen}
-          onOpenRunpodGpu={() => setCloudGpuOpen((v) => !v)}
+          onOpenRunpodGpu={handleToggleCloudGpu}
           backendDriftWarning={
             gitDriftStatus.drifted ? gitDriftStatus.message : null
           }
@@ -5020,75 +5392,29 @@ export default function App() {
                 customActorGenome={stagedAssetGenome ?? genome}
                 importedGlb={importedGlb}
                 markGlbSlots={markGlbSlots}
-                onSelectProjectPreset={(projectId) =>
-                  handleSelectProjectPreset('film', projectId)
-                }
-                onUpdateRoom={(patch) => handleUpdateStudioRoom('film', patch)}
+                onSelectProjectPreset={handleSelectFilmProjectPreset}
+                onUpdateRoom={handleUpdateFilmRoom}
                 onUpdateFilmScene={handleUpdateFilmScene}
-                onSelectDirectorMode={(mode: DirectorMode) =>
-                  handleUpdateStudioRoom('film', { directorMode: mode })
-                }
-                onOpenSnapTab={(tab) =>
-                  setNbState((prev) => ({
-                    ...prev,
-                    snapDockOpen: true,
-                    snapDockTab: tab,
-                  }))
-                }
-                onAskJarvisQuickPrompt={(prompt) =>
-                  void handleSendScopedJarvisMessage('film', prompt, [])
-                }
-                onAutoFinishAllStages={() => handleAutoFinishNbStudio('film')}
-                onApproveCurrentStage={() => handleApproveNbStage('film')}
-                onBounceBackStage={(target, note) =>
-                  handleBounceNbStage('film', target, note)
-                }
-                onAddVaultEntity={(ent) =>
-                  handleAddStudioVaultEntity('film', ent)
-                }
-                onAddVaultSuite={(entities) =>
-                  handleAddStudioVaultSuite('film', entities)
-                }
-                onRemoveVaultEntity={(id) =>
-                  handleRemoveStudioVaultEntity('film', id)
-                }
-                onTogglePinVaultEntity={(id) =>
-                  handleTogglePinVaultEntity('film', id)
-                }
-                onInspectVaultEntity={(entity) =>
-                  setInspectedVaultEntityKey({
-                    studioId: entity.studioId,
-                    entityId: entity.id,
-                  })
-                }
+                onSelectDirectorMode={handleSelectFilmDirectorMode}
+                onOpenSnapTab={handleOpenSnapTab}
+                onAskJarvisQuickPrompt={handleAskFilmJarvisQuickPrompt}
+                onAutoFinishAllStages={handleAutoFinishFilmStages}
+                onApproveCurrentStage={handleApproveFilmStage}
+                onBounceBackStage={handleBounceFilmStage}
+                onAddVaultEntity={handleAddFilmVaultEntity}
+                onAddVaultSuite={handleAddFilmVaultSuite}
+                onRemoveVaultEntity={handleRemoveFilmVaultEntity}
+                onTogglePinVaultEntity={handleToggleFilmPinVaultEntity}
+                onInspectVaultEntity={handleInspectVaultEntity}
                 onUpdateThoughtDecision={handleUpdateThoughtDecision}
                 onToggleBeatToolMix={handleToggleBeatToolMix}
-                onUpdateBeatVace={(beatId, vace) =>
-                  setVideoPlan((prev) => ({
-                    ...prev,
-                    beats: prev.beats.map((b) =>
-                      b.id === beatId
-                        ? { ...b, vaceStrength: clampSafeVace(vace) }
-                        : b
-                    ),
-                  }))
-                }
-                onStageBeatIn3D={(beat) => handleStageBeatIn3DCinema(beat, false)}
-                onOpenLive3DStage={() => {
-                  setWorkspace('world');
-                  setWorldTab('director');
-                }}
-                onOpen3DSculptor={() => {
-                  setWorkspace('asset');
-                  setAssetTab('synthesize');
-                }}
-                onOpenCharacterForge={() =>
-                  handleOpenCharacterForgeForSlot('mark_lead')
-                }
-                onCapture3DShotPack={() => {
-                  handleStageBeatIn3DCinema(videoPlan.beats[0], true);
-                }}
-                onOpenRunpodGpu={() => setCloudGpuOpen(true)}
+                onUpdateBeatVace={handleUpdateBeatVace}
+                onStageBeatIn3D={handleStageBeatIn3D}
+                onOpenLive3DStage={handleOpen3DCinemaStage}
+                onOpen3DSculptor={handleOpen3DSculptor}
+                onOpenCharacterForge={handleOpenLeadCharacterForge}
+                onCapture3DShotPack={handleCaptureFilm3DShotPack}
+                onOpenRunpodGpu={handleOpenCloudGpu}
                 />
               </Suspense>
             )}
@@ -5209,90 +5535,29 @@ export default function App() {
                 widthPx={nbState.snapDockWidthPx}
                 room={activeStudioRoom}
                 permanentNotes={nbState.permanentNotes}
-                driveFiles={
-                  driveSearchResults ?? driveScan?.recentStudioFiles ?? []
-                }
+                driveFiles={jarvisDriveFiles}
                 driveConnected={driveConnected}
                 jarvisBusy={jarvisBusy}
                 jarvisError={jarvisError}
-                onSelectTab={(tab) =>
-                  setNbState((prev) => ({ ...prev, snapDockTab: tab }))
-                }
-                onChangeWidthPx={(w) =>
-                  setNbState((prev) => ({ ...prev, snapDockWidthPx: w }))
-                }
-                onToggleFloating={() =>
-                  setNbState((prev) => ({
-                    ...prev,
-                    snapDockFloating: !prev.snapDockFloating,
-                  }))
-                }
-                onClose={() =>
-                  setNbState((prev) => ({ ...prev, snapDockOpen: false }))
-                }
-                onSendMessage={(txt, atts) =>
-                  void handleSendScopedJarvisMessage(
-                    activeStudioRoom.studioId,
-                    txt,
-                    atts
-                  )
-                }
+                onSelectTab={handleSelectSnapDockTab}
+                onChangeWidthPx={handleChangeSnapDockWidthPx}
+                onToggleFloating={handleToggleSnapDockFloating}
+                onClose={handleCloseSnapDock}
+                onSendMessage={handleSendDockJarvisMessage}
                 onStopJarvis={handleStopScopedJarvis}
-                onAddPermanentMemory={(title, text, kind) =>
-                  handleAddPermanentNote({
-                    targetScope: activeStudioRoom.studioId,
-                    kind,
-                    title,
-                    text,
-                    pinned: true,
-                  })
-                }
-                onAutoFinishAllStages={() =>
-                  handleAutoFinishNbStudio(activeStudioRoom.studioId)
-                }
-                onPlaceReplyInStoryBox={(replyText) =>
-                  handleUpdateStudioRoom(activeStudioRoom.studioId, {
-                    storyOrConceptText: replyText,
-                  })
-                }
-                onPopulateCurrentStep={() =>
-                  void handleSendScopedJarvisMessage(
-                    activeStudioRoom.studioId,
-                    `Populate Stage ${activeStudioRoom.activeStage} for "${activeStudioRoom.projectTitle}" with tight visual continuity and propose the exact board update for my review.`,
-                    []
-                  )
-                }
+                onAddPermanentMemory={handleAddDockPermanentMemory}
+                onAutoFinishAllStages={handleAutoFinishActiveStudio}
+                onPlaceReplyInStoryBox={handlePlaceReplyInStoryBox}
+                onPopulateCurrentStep={handlePopulateCurrentStep}
                 pendingProposals={pendingJarvisProposals}
                 onApplyProposal={handleApplyJarvisProposal}
                 onDismissProposal={handleDismissJarvisProposal}
-                onImportDriveFileToVault={(file) =>
-                  handleImportDriveFileToVault(activeStudioRoom.studioId, file)
-                }
-                onTogglePinVaultEntity={(id) =>
-                  handleTogglePinVaultEntity(activeStudioRoom.studioId, id)
-                }
-                onInspectVaultEntity={(entity) =>
-                  setInspectedVaultEntityKey({
-                    studioId: entity.studioId,
-                    entityId: entity.id,
-                  })
-                }
-                onUpdateTeaMix={(patch) =>
-                  handleUpdateStudioRoom(activeStudioRoom.studioId, {
-                    teaMix: { ...activeStudioRoom.teaMix, ...patch },
-                  })
-                }
-                onOpen3DSculptorWithAngle={(angle) => {
-                  const preset = mapRigAngleLabelToCameraPreset(angle);
-                  pendingSculptCameraPresetRef.current = preset;
-                  setWorkspace('asset');
-                  setAssetTab('synthesize');
-                  if (assetViewportRef.current) {
-                    assetViewportRef.current.setCameraPreset(preset);
-                    pendingSculptCameraPresetRef.current = null;
-                  }
-                }}
-                onGoogleSignIn={() => void handleSignInGoogleDrive()}
+                onImportDriveFileToVault={handleImportDockDriveFileToVault}
+                onTogglePinVaultEntity={handleToggleDockPinVaultEntity}
+                onInspectVaultEntity={handleInspectVaultEntity}
+                onUpdateTeaMix={handleUpdateDockTeaMix}
+                onOpen3DSculptorWithAngle={handleOpen3DSculptorWithAngle}
+                onGoogleSignIn={handleGoogleSignInClick}
                 />
               </Suspense>
             )}
@@ -5302,12 +5567,12 @@ export default function App() {
         {/* Why Things Changed (Stage & Revision Audit Log Modal) */}
         <ModalDialog
           open={Boolean(historyModalOpen && activeStudioRoom)}
-          onClose={() => setHistoryModalOpen(false)}
+          onClose={handleCloseHistoryModal}
           ariaLabelledBy="history-modal-title"
           backdropClassName="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           panelClassName="w-full max-w-lg rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-6 space-y-4 max-h-[80vh] overflow-y-auto"
         >
-          {activeStudioRoom && (
+          {historyModalOpen && activeStudioRoom ? (
             <>
               <div className="flex items-center justify-between gap-3">
                 <h2
@@ -5318,7 +5583,7 @@ export default function App() {
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setHistoryModalOpen(false)}
+                  onClick={handleCloseHistoryModal}
                   className="min-h-[44px] min-w-[44px] px-3.5 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] hover:border-[var(--border-hairline-hover)] studio-focus-ring"
                 >
                   Close
@@ -5341,14 +5606,14 @@ export default function App() {
                 ))}
               </div>
             </>
-          )}
+          ) : null}
         </ModalDialog>
 
         {cloudGpuOpen && (
           <Suspense fallback={null}>
             <CloudGpuDrawer
               open={cloudGpuOpen}
-              onClose={() => setCloudGpuOpen(false)}
+              onClose={handleCloseCloudGpu}
               isDarkTheme={isDarkTheme}
               workspace={workspace}
               defaultPromptSeed={cloudDefaultPromptSeed}
@@ -5363,17 +5628,9 @@ export default function App() {
           <Suspense fallback={null}>
             <CharacterForgeModal
               open={characterForgeOpen}
-              onClose={() => setCharacterForgeOpen(false)}
-              lockedStyleTitle={
-                nbState.studios.film.stylePacks.find(
-                  (p) => p.id === nbState.studios.film.lockedStyleId
-                )?.title
-              }
-              lockedStylePrompt={
-                nbState.studios.film.stylePacks.find(
-                  (p) => p.id === nbState.studios.film.lockedStyleId
-                )?.mediumPrompt
-              }
+              onClose={handleCloseCharacterForge}
+              lockedStyleTitle={lockedFilmStylePack?.title}
+              lockedStylePrompt={lockedFilmStylePack?.mediumPrompt}
               defaultTargetMarkId={characterForgeTargetMarkId}
               onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
               onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
@@ -5385,47 +5642,21 @@ export default function App() {
             <AgentManualModal
               open={agentManualOpen}
               sqliteStatus={sqliteStatus}
-              onClose={() => setAgentManualOpen(false)}
+              onClose={handleCloseAgentManual}
             />
           </Suspense>
         )}
         <ContinuityVaultInspectorModal
-          entity={
-            inspectedVaultEntityKey
-              ? (nbState.studios[
-                  inspectedVaultEntityKey.studioId
-                ]?.vaultEntities.find(
-                  (e) => e.id === inspectedVaultEntityKey.entityId
-                ) ?? null)
-              : null
-          }
-          persistenceState={(() => {
-            if (!inspectedVaultEntityKey) return 'stock_default' as VaultEntityPersistenceState;
-            const id = inspectedVaultEntityKey.entityId;
-            if (unsavedEntityIds.has(id)) {
-              return sqliteReadOnlyMode ? 'read_only_unsaved' : 'unsaved';
-            }
-            if (persistedEntityIds.has(id)) {
-              return 'persisted';
-            }
-            return 'stock_default';
-          })()}
+          entity={inspectedVaultEntity}
+          persistenceState={inspectedVaultEntityPersistenceState}
           persistenceStatus={sqlitePersistenceStatus}
-          onClose={() => setInspectedVaultEntityKey(null)}
-          onTogglePin={(studioId, entityId) =>
-            handleTogglePinVaultEntity(studioId, entityId)
-          }
-          onOpenInStudio={(studioId) => {
-            setInspectedVaultEntityKey(null);
-            setNbState((prev) => ({
-              ...prev,
-              activeRoute: studioId,
-            }));
-          }}
+          onClose={handleCloseVaultInspector}
+          onTogglePin={handleTogglePinVaultEntity}
+          onOpenInStudio={handleOpenVaultEntityInStudio}
         />
         <SqliteSyncInspectorDrawer
           open={sqliteInspectorOpen}
-          onClose={() => setSqliteInspectorOpen(false)}
+          onClose={handleCloseSqliteInspector}
           sqliteStatus={sqliteStatus}
           sqliteSaveError={sqliteSaveError}
           sqliteErrorKind={sqliteErrorKind}
@@ -5440,9 +5671,7 @@ export default function App() {
           onDismissSaveError={handleDismissSqliteError}
           onExportSnapshot={handleExportSqliteSnapshot}
           walLog={sqliteWalLog}
-          verifiedProofCount={
-            nbState.osProofStages.filter((s) => s.status === 'verified').length
-          }
+          verifiedProofCount={verifiedProofCount}
         />
       </ResponsiveAppShell>
     );

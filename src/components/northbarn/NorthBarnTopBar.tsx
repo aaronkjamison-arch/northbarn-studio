@@ -1,3 +1,4 @@
+import React from 'react';
 import { AlertCircle, Lock, Moon, Sun } from 'lucide-react';
 import {
   getStageApprovalGate,
@@ -50,7 +51,7 @@ export interface NorthBarnTopBarProps {
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]';
 
-export function NorthBarnTopBar({
+function NorthBarnTopBarImpl({
   activeRoute,
   activeRoom,
   onNavigateRoute,
@@ -562,3 +563,6 @@ export function NorthBarnTopBar({
     </>
   );
 }
+
+export const NorthBarnTopBar = React.memo(NorthBarnTopBarImpl);
+NorthBarnTopBar.displayName = 'NorthBarnTopBar';

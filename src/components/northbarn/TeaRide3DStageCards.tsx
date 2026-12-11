@@ -32,6 +32,7 @@ import type { RunpodUiState } from '../../cloud-gpu/runpodStatus';
 import { StatusRegion } from '../ui/StatusRegion';
 import { ControlVideoPreview } from '../ui/ControlVideoPreview';
 import { VaultImage } from './VaultImage';
+import { useBufferedValue } from '../../hooks/useBufferedValue';
 
 export interface TeaRide3DStageCardsProps {
   room: IsolatedStudioRoomState;
@@ -480,7 +481,543 @@ function Live3DStageSnapTile({
   );
 }
 
-export function TeaRide3DStageCards({
+export interface TeaRideSceneCardProps {
+  scene: FilmSceneBlockCard;
+  totalScenes: number;
+  lockedStyleTitle: string;
+  runpodConfigured: boolean;
+  isCriticBusy: boolean;
+  isDispatchBusy: boolean;
+  isAnyControlVideoBusy: boolean;
+  isVideoBusy16x9: boolean;
+  isVideoBusy9x16: boolean;
+  controlVideoPct: number;
+  snapBundle?: Beat3DSnapBundle;
+  snap9x16Bundle?: Beat3DSnapBundle;
+  recordedVideo?: RecordedBeatControlVideo;
+  recordedVideo9x16?: RecordedBeatControlVideo;
+  onUpdateScene: (
+    beatNumber: number,
+    patch: Partial<FilmSceneBlockCard>
+  ) => void;
+  onPreviewInStage: (startSec: number) => void;
+  onResnapBeat: (scene: FilmSceneBlockCard, aspect: CaptureAspect) => void;
+  onRecordControlVideo: (
+    scene: FilmSceneBlockCard,
+    downloadFile: boolean,
+    aspect: CaptureAspect
+  ) => void;
+  onChangeVace: (
+    scene: FilmSceneBlockCard,
+    nextVace: 0.62 | 0.72 | 0.82
+  ) => void;
+  onSaveAndSnapScene: (scene: FilmSceneBlockCard) => void;
+  onRunBlindCritic: (scene: FilmSceneBlockCard) => void;
+  onDispatchOrExport: (scene: FilmSceneBlockCard) => void;
+}
+
+function TeaRideSceneCardImpl({
+  scene,
+  totalScenes,
+  lockedStyleTitle,
+  runpodConfigured,
+  isCriticBusy,
+  isDispatchBusy,
+  isAnyControlVideoBusy,
+  isVideoBusy16x9,
+  isVideoBusy9x16,
+  controlVideoPct,
+  snapBundle,
+  snap9x16Bundle,
+  recordedVideo,
+  recordedVideo9x16,
+  onUpdateScene,
+  onPreviewInStage,
+  onResnapBeat,
+  onRecordControlVideo,
+  onChangeVace,
+  onSaveAndSnapScene,
+  onRunBlindCritic,
+  onDispatchOrExport,
+}: TeaRideSceneCardProps) {
+  const beatNumberRef = useRef(scene.beatNumber);
+  beatNumberRef.current = scene.beatNumber;
+  const sceneStartSecRef = useRef(scene.startSec);
+  sceneStartSecRef.current = scene.startSec;
+  const onUpdateSceneRef = useRef(onUpdateScene);
+  onUpdateSceneRef.current = onUpdateScene;
+
+  const commitTitle = useCallback((nextTitle: string) => {
+    onUpdateSceneRef.current(beatNumberRef.current, { title: nextTitle });
+  }, []);
+  const commitStartSec = useCallback((raw: string) => {
+    onUpdateSceneRef.current(beatNumberRef.current, {
+      startSec: Number(raw) || 0,
+    });
+  }, []);
+  const commitEndSec = useCallback((raw: string) => {
+    onUpdateSceneRef.current(beatNumberRef.current, {
+      endSec: Number(raw) || sceneStartSecRef.current + 15,
+    });
+  }, []);
+  const commitShotScale = useCallback((nextShotScale: string) => {
+    onUpdateSceneRef.current(beatNumberRef.current, {
+      shotScale: nextShotScale,
+    });
+  }, []);
+  const commitCameraMove = useCallback((nextCameraMove: string) => {
+    onUpdateSceneRef.current(beatNumberRef.current, {
+      cameraMove: nextCameraMove,
+    });
+  }, []);
+  const commitDirectorPrompt = useCallback((nextPrompt: string) => {
+    onUpdateSceneRef.current(beatNumberRef.current, {
+      directorPrompt: nextPrompt,
+    });
+  }, []);
+
+  const titleField = useBufferedValue({
+    value: scene.title,
+    onCommit: commitTitle,
+  });
+  const startSecField = useBufferedValue({
+    value: String(scene.startSec),
+    onCommit: commitStartSec,
+  });
+  const endSecField = useBufferedValue({
+    value: String(scene.endSec),
+    onCommit: commitEndSec,
+  });
+  const shotScaleField = useBufferedValue({
+    value: scene.shotScale,
+    onCommit: commitShotScale,
+  });
+  const cameraMoveField = useBufferedValue({
+    value: scene.cameraMove,
+    onCommit: commitCameraMove,
+  });
+  const directorPromptField = useBufferedValue({
+    value: scene.directorPrompt,
+    onCommit: commitDirectorPrompt,
+  });
+
+  const flushAndBuildEffectiveScene = (): FilmSceneBlockCard => {
+    titleField.flush();
+    startSecField.flush();
+    endSecField.flush();
+    shotScaleField.flush();
+    cameraMoveField.flush();
+    directorPromptField.flush();
+    const effectiveStart = Number(startSecField.value) || 0;
+    const effectiveEnd = Number(endSecField.value) || effectiveStart + 15;
+    return {
+      ...scene,
+      title: titleField.value,
+      startSec: effectiveStart,
+      endSec: effectiveEnd,
+      shotScale: shotScaleField.value,
+      cameraMove: cameraMoveField.value,
+      directorPrompt: directorPromptField.value,
+    };
+  };
+
+  const aovFrames16x9 =
+    recordedVideo?.frameCount ?? scene.controlVideoFrameCount;
+  const aovFrames9x16 =
+    recordedVideo9x16?.frameCount ?? scene.controlVideoFrameCount9x16;
+
+  const startUrl = snapBundle?.start3DSnapUrl ?? scene.start3DSnapUrl;
+  const endUrl = snapBundle?.end3DSnapUrl ?? scene.end3DSnapUrl;
+  const aovUrl = snapBundle?.aov3DSnapUrl ?? scene.aov3DSnapUrl;
+  const start9x16Url =
+    snap9x16Bundle?.start3DSnapUrl ?? scene.start3DSnapUrl9x16;
+  const hasPaintedPreview = Boolean(scene.paintedPreviewUrl?.trim());
+
+  return (
+    <article
+      aria-label={`Paired 3D-to-Paint Scene Card Beat ${scene.beatNumber}`}
+      className="rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3"
+    >
+      {/* Card Header: Beat + Timing + Blind Continuity Critic Badge */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#F59E0B] tabular-nums">
+            BEAT {scene.beatNumber} OF {totalScenes} · {scene.actLabel} ·{' '}
+            {scene.startSec.toFixed(1)}s – {scene.endSec.toFixed(1)}s
+          </span>
+          <h3 className="text-sm font-bold text-[#F4F4F5]">
+            {titleField.value}
+          </h3>
+        </div>
+
+        <span
+          data-critic-status={scene.criticStatus}
+          className={`px-2.5 py-1 rounded-md text-[11px] font-bold border tabular-nums ${
+            scene.criticStatus === 'verified'
+              ? 'bg-[#0E221B] border-[#34D399]/60 text-[#D1FAE5]'
+              : scene.criticStatus === 'needs_fix'
+                ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
+                : scene.criticStatus === 'queued_runpod'
+                  ? 'bg-[#0C2233] border-[#38BDF8] text-[#E0F2FE]'
+                  : 'bg-[#1C1B1D] border-[#64748B] text-[#E5E1E4]'
+          }`}
+        >
+          {scene.criticStatus === 'verified'
+            ? scene.criticScore !== null
+              ? `Blind Critic ✓ ${scene.criticScore}/100`
+              : 'Blind Critic ✓'
+            : scene.criticStatus === 'needs_fix'
+              ? scene.criticScore !== null
+                ? `NEEDS FIX · ${scene.criticScore}/100`
+                : 'NEEDS FIX'
+              : scene.criticStatus === 'queued_runpod'
+                ? `QUEUED · ${scene.runpodJobId || 'Shot Pack'}`
+                : 'Unverified'}
+        </span>
+      </div>
+
+      {/* Step 2 Target: Painted Concept Frame + Inline 15s 3D Preview Trigger */}
+      <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530] bg-[#09090B]">
+        <VaultImage
+          src={scene.paintedPreviewUrl}
+          alt={`Beat ${scene.beatNumber} ${titleField.value} painted concept frame`}
+          className="w-full h-full object-cover"
+          placeholderClassName="w-full h-full pb-12"
+        />
+        {hasPaintedPreview && (
+          <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent pointer-events-none" />
+        )}
+        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#09090B]/90 border border-[#252530] text-[10px] font-bold text-[#FEF3C7] tabular-nums">
+          {hasPaintedPreview
+            ? `Painted Target · ${lockedStyleTitle}`
+            : `Unrendered Beat · ${lockedStyleTitle}`}
+        </span>
+        <button
+          type="button"
+          onClick={() => onPreviewInStage(scene.startSec + 0.2)}
+          className="absolute bottom-2.5 right-2.5 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors studio-focus-ring"
+        >
+          ▶ Preview {scene.startSec.toFixed(0)}s–{scene.endSec.toFixed(0)}s in 3D
+          Stage
+        </button>
+      </div>
+
+      {/* Real Three.js 3D Viewport Camera Snaps: Start (t=0.02) | End (t=0.98) | Depth+Normal AOV */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="text-[10px] font-mono font-bold text-[#38BDF8]">
+            LIVE THREE.JS 3D CAMERA ANCHORS · VACE{' '}
+            {scene.vaceStrength.toFixed(2)}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onResnapBeat(flushAndBuildEffectiveScene(), '16:9')
+              }
+              className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+            >
+              Re-Snap 16:9 (FOV 34)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onResnapBeat(flushAndBuildEffectiveScene(), '9:16')
+              }
+              className="min-h-[44px] px-2.5 rounded-lg bg-[#0C2233] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+            >
+              {start9x16Url
+                ? '✓ 9:16 Anchor (FOV 40)'
+                : 'Capture 9:16 (FOV 40)'}
+            </button>
+            <button
+              type="button"
+              disabled={isAnyControlVideoBusy}
+              onClick={() =>
+                onRecordControlVideo(
+                  flushAndBuildEffectiveScene(),
+                  false,
+                  '16:9'
+                )
+              }
+              className="min-h-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+            >
+              {isVideoBusy16x9
+                ? `Recording 16:9 AOV ${controlVideoPct}%`
+                : aovFrames16x9
+                  ? `✓ 16:9 AOV (${aovFrames16x9}f)`
+                  : '● Record 16:9 AOV'}
+            </button>
+            <button
+              type="button"
+              disabled={isAnyControlVideoBusy}
+              onClick={() =>
+                onRecordControlVideo(
+                  flushAndBuildEffectiveScene(),
+                  false,
+                  '9:16'
+                )
+              }
+              className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+            >
+              {isVideoBusy9x16
+                ? `Recording 9:16 AOV ${controlVideoPct}%`
+                : aovFrames9x16
+                  ? `✓ 9:16 AOV (${aovFrames9x16}f)`
+                  : '● Record 9:16 AOV'}
+            </button>
+            {recordedVideo && (
+              <a
+                href={recordedVideo.objectUrl}
+                download={recordedVideo.filename}
+                className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-[11px] font-bold text-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+              >
+                ⬇ 16:9 .WebM
+              </a>
+            )}
+            {recordedVideo9x16 && (
+              <a
+                href={recordedVideo9x16.objectUrl}
+                download={recordedVideo9x16.filename}
+                className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-[11px] font-bold text-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+              >
+                ⬇ 9:16 .WebM
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <Live3DStageSnapTile
+            beatNumber={scene.beatNumber}
+            phase="start"
+            snapUrl={startUrl}
+            metaLabel={
+              snapBundle ? `z:${snapBundle.startZ.toFixed(1)}m` : 'Pending capture'
+            }
+          />
+          <Live3DStageSnapTile
+            beatNumber={scene.beatNumber}
+            phase="end"
+            snapUrl={endUrl}
+            metaLabel={
+              snapBundle ? `z:${snapBundle.endZ.toFixed(1)}m` : 'Pending capture'
+            }
+          />
+          <Live3DStageSnapTile
+            beatNumber={scene.beatNumber}
+            phase="aov"
+            snapUrl={aovUrl}
+            metaLabel="Normal+Z"
+          />
+        </div>
+
+        {recordedVideo && (
+          <div className="rounded-lg border border-[#34D399]/40 bg-[#070B10] p-2 flex flex-wrap items-center justify-between gap-3">
+            <ControlVideoPreview
+              src={recordedVideo.objectUrl}
+              label={`Beat ${scene.beatNumber} control video preview (${recordedVideo.filename})`}
+              videoClassName="h-16 aspect-video rounded border border-[#252530] object-cover bg-black shrink-0"
+            />
+            <div className="flex-1 min-w-[160px]">
+              <div className="text-[10px] font-mono font-bold text-[#D1FAE5] truncate">
+                {recordedVideo.filename}
+              </div>
+              <div className="text-[10px] text-[#A1A1AA] tabular-nums">
+                {recordedVideo.frameCount} frames @ {recordedVideo.fps}
+                fps · Frame-locked to Start/End 3D snaps for Wan 2.2 VACE
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Editable Timing, Shot Scale, Camera Move & VACE Controls */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <div className="sm:col-span-6">
+          <label
+            htmlFor={`scene-title-${scene.beatNumber}`}
+            className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+          >
+            Scene Title
+          </label>
+          <input
+            id={`scene-title-${scene.beatNumber}`}
+            type="text"
+            value={titleField.value}
+            onChange={(e) => titleField.onChange(e.target.value)}
+            onBlur={titleField.flush}
+            className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
+          />
+        </div>
+        <div className="sm:col-span-3">
+          <label
+            htmlFor={`scene-start-${scene.beatNumber}`}
+            className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+          >
+            Start (s)
+          </label>
+          <input
+            id={`scene-start-${scene.beatNumber}`}
+            type="number"
+            step="0.5"
+            value={startSecField.value}
+            onChange={(e) => startSecField.onChange(e.target.value)}
+            onBlur={startSecField.flush}
+            className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
+          />
+        </div>
+        <div className="sm:col-span-3">
+          <label
+            htmlFor={`scene-end-${scene.beatNumber}`}
+            className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+          >
+            End (s)
+          </label>
+          <input
+            id={`scene-end-${scene.beatNumber}`}
+            type="number"
+            step="0.5"
+            value={endSecField.value}
+            onChange={(e) => endSecField.onChange(e.target.value)}
+            onBlur={endSecField.flush}
+            className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <div className="sm:col-span-5">
+          <label
+            htmlFor={`scene-scale-${scene.beatNumber}`}
+            className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+          >
+            Shot Scale
+          </label>
+          <input
+            id={`scene-scale-${scene.beatNumber}`}
+            type="text"
+            value={shotScaleField.value}
+            onChange={(e) => shotScaleField.onChange(e.target.value)}
+            onBlur={shotScaleField.flush}
+            className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
+          />
+        </div>
+        <div className="sm:col-span-5">
+          <label
+            htmlFor={`scene-cam-${scene.beatNumber}`}
+            className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+          >
+            3D Camera Move
+          </label>
+          <input
+            id={`scene-cam-${scene.beatNumber}`}
+            type="text"
+            value={cameraMoveField.value}
+            onChange={(e) => cameraMoveField.onChange(e.target.value)}
+            onBlur={cameraMoveField.flush}
+            className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label
+            htmlFor={`scene-vace-${scene.beatNumber}`}
+            className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+          >
+            VACE
+          </label>
+          <select
+            id={`scene-vace-${scene.beatNumber}`}
+            value={scene.vaceStrength}
+            onChange={(e) => {
+              const nextVace = Number(e.target.value) as 0.62 | 0.72 | 0.82;
+              onChangeVace(flushAndBuildEffectiveScene(), nextVace);
+            }}
+            className="w-full min-h-[44px] px-1.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
+          >
+            <option value={0.62}>0.62</option>
+            <option value={0.72}>0.72</option>
+            <option value={0.82}>0.82</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label
+          htmlFor={`scene-prompt-${scene.beatNumber}`}
+          className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
+        >
+          Director Blocking &amp; Continuity Prompt
+        </label>
+        <textarea
+          id={`scene-prompt-${scene.beatNumber}`}
+          rows={2}
+          value={directorPromptField.value}
+          onChange={(e) => directorPromptField.onChange(e.target.value)}
+          onBlur={directorPromptField.flush}
+          className="w-full rounded-lg bg-[#0D0D12] border border-border-control p-2.5 text-xs text-[#F4F4F5] leading-relaxed studio-focus-ring"
+        />
+      </div>
+
+      {/* Blind Continuity Critic Explanation Line */}
+      <div
+        className={`rounded-lg px-3 py-2 text-[11px] border ${
+          scene.criticStatus === 'verified'
+            ? 'bg-[#0D1518] border-[#34D399]/40 text-[#D1FAE5]'
+            : scene.criticStatus === 'needs_fix'
+              ? 'bg-[#291015]/80 border-[#F87171]/60 text-[#FEE2E2]'
+              : 'bg-[#141418] border-[#252530] text-[#A1A1AA]'
+        }`}
+      >
+        {scene.criticNote}
+      </div>
+
+      {/* Card Action Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#252530]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onSaveAndSnapScene(flushAndBuildEffectiveScene())}
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold studio-focus-ring"
+          >
+            Save &amp; Snap 3D Scene
+          </button>
+
+          <button
+            type="button"
+            disabled={isCriticBusy}
+            onClick={() => onRunBlindCritic(flushAndBuildEffectiveScene())}
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50 studio-focus-ring"
+          >
+            {isCriticBusy
+              ? 'Auditing...'
+              : `Rebuild 3D & Run Critic (B${scene.beatNumber})`}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isDispatchBusy}
+            onClick={() => onDispatchOrExport(flushAndBuildEffectiveScene())}
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#FEF3C7] disabled:opacity-50 studio-focus-ring"
+          >
+            {isDispatchBusy
+              ? 'Packaging...'
+              : runpodConfigured
+                ? 'RunPod Render + JSON'
+                : `Export Shot Pack B${scene.beatNumber}`}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export const TeaRideSceneCard = React.memo(TeaRideSceneCardImpl);
+TeaRideSceneCard.displayName = 'TeaRideSceneCard';
+
+function TeaRide3DStageCardsImpl({
   room,
   driveConnected,
   runpodConfigured,
@@ -1094,6 +1631,134 @@ export function TeaRide3DStageCards({
     }
   };
 
+  const silentActingLockedRef = useRef(room.teaMix.silentActingLocked);
+  silentActingLockedRef.current = room.teaMix.silentActingLocked;
+  const onUpdateSceneRef = useRef(onUpdateScene);
+  onUpdateSceneRef.current = onUpdateScene;
+  const handleResnapSingleBeatRef = useRef(handleResnapSingleBeat);
+  handleResnapSingleBeatRef.current = handleResnapSingleBeat;
+  const handleRecordBeatControlVideoRef = useRef(handleRecordBeatControlVideo);
+  handleRecordBeatControlVideoRef.current = handleRecordBeatControlVideo;
+  const handleRunLiveBlindCriticRef = useRef(handleRunLiveBlindCritic);
+  handleRunLiveBlindCriticRef.current = handleRunLiveBlindCritic;
+  const handleDispatchOrExportRef = useRef(handleDispatchOrExport);
+  handleDispatchOrExportRef.current = handleDispatchOrExport;
+
+  const handlePreviewInStage = useCallback(
+    (startSec: number) => {
+      handleStageSeek(startSec);
+      setStagePlaying(true);
+    },
+    [handleStageSeek]
+  );
+
+  const handleResnapBeatStable = useCallback(
+    (scene: FilmSceneBlockCard, aspect: CaptureAspect) => {
+      void handleResnapSingleBeatRef.current(scene, aspect);
+    },
+    []
+  );
+
+  const handleRecordControlVideoStable = useCallback(
+    (
+      scene: FilmSceneBlockCard,
+      downloadFile: boolean,
+      aspect: CaptureAspect
+    ) => {
+      void handleRecordBeatControlVideoRef.current(scene, downloadFile, aspect);
+    },
+    []
+  );
+
+  const handleChangeVaceStable = useCallback(
+    (scene: FilmSceneBlockCard, nextVace: 0.62 | 0.72 | 0.82) => {
+      onUpdateSceneRef.current(scene.beatNumber, {
+        vaceStrength: nextVace,
+      });
+      const ctrl = controllerRef.current;
+      if (ctrl) {
+        const updated = ctrl.bakeBeatSnaps({
+          ...scene,
+          vaceStrength: nextVace,
+        });
+        setSnapsByBeat((prev) => ({
+          ...prev,
+          [scene.beatNumber]: updated,
+        }));
+      }
+    },
+    []
+  );
+
+  const handleSaveAndSnapSceneStable = useCallback(
+    (scene: FilmSceneBlockCard) => {
+      void (async () => {
+        const audit = evaluateFilmSceneContinuity(
+          scene,
+          silentActingLockedRef.current
+        );
+        const ctrl = controllerRef.current;
+        const bundle = ctrl ? ctrl.bakeBeatSnaps(scene) : undefined;
+        if (bundle) {
+          try {
+            const uploaded = await uploadBeatSnapBundleToVault(bundle);
+            setSnapsByBeat((prev) => ({
+              ...prev,
+              [scene.beatNumber]: {
+                ...bundle,
+                ...uploaded,
+              },
+            }));
+            onUpdateSceneRef.current(scene.beatNumber, {
+              ...uploaded,
+              criticScore: audit.score,
+              criticStatus: audit.passed ? 'unverified' : 'needs_fix',
+              criticNote: audit.summary,
+            });
+            setStatusBannerIsError(false);
+            setStatusBanner(
+              `Saved Beat ${scene.beatNumber} ("${scene.title}") with Media Vault 3D camera anchors — ${audit.summary}`
+            );
+          } catch (err) {
+            setStatusBannerIsError(true);
+            setStatusBanner(
+              `3D snapshot upload failed for Beat ${scene.beatNumber}: ${
+                err instanceof Error
+                  ? err.message
+                  : 'Media Vault upload error.'
+              } Snapshots were not stored inline in SQLite.`
+            );
+          }
+          return;
+        }
+        onUpdateSceneRef.current(scene.beatNumber, {
+          criticScore: audit.score,
+          criticStatus: audit.passed ? 'unverified' : 'needs_fix',
+          criticNote: audit.summary,
+        });
+        setStatusBannerIsError(false);
+        setStatusBanner(
+          `Saved Beat ${scene.beatNumber} ("${scene.title}") — ${audit.summary}`
+        );
+      })();
+    },
+    []
+  );
+
+  const handleRunBlindCriticStable = useCallback(
+    (scene: FilmSceneBlockCard) => {
+      void handleRunLiveBlindCriticRef.current(scene);
+    },
+    []
+  );
+
+  const handleDispatchOrExportStable = useCallback(
+    (scene: FilmSceneBlockCard) => {
+      void handleDispatchOrExportRef.current(scene, 'download_and_runpod');
+    },
+    []
+  );
+
   return (
     <div data-theme="dark" className="space-y-4">
       {/* TOP MASTER PLAYER: VIDEO #1 · REAL THREE.JS 3D STAGE */}
@@ -1245,496 +1910,41 @@ export function TeaRide3DStageCards({
           const isVideoBusy9x16 =
             busyControlVideoBeat === scene.beatNumber &&
             busyControlVideoAspect === '9:16';
-          const snapBundle = snapsByBeat[scene.beatNumber];
-          const snap9x16Bundle = snaps9x16ByBeat[scene.beatNumber];
-          const recordedVideo = videosByBeat[scene.beatNumber];
-          const recordedVideo9x16 = videos9x16ByBeat[scene.beatNumber];
-          const aovFrames16x9 =
-            recordedVideo?.frameCount ?? scene.controlVideoFrameCount;
-          const aovFrames9x16 =
-            recordedVideo9x16?.frameCount ?? scene.controlVideoFrameCount9x16;
-
-          const startUrl = snapBundle?.start3DSnapUrl ?? scene.start3DSnapUrl;
-          const endUrl = snapBundle?.end3DSnapUrl ?? scene.end3DSnapUrl;
-          const aovUrl = snapBundle?.aov3DSnapUrl ?? scene.aov3DSnapUrl;
-          const start9x16Url =
-            snap9x16Bundle?.start3DSnapUrl ?? scene.start3DSnapUrl9x16;
 
           return (
-            <article
+            <TeaRideSceneCard
               key={scene.id}
-              aria-label={`Paired 3D-to-Paint Scene Card Beat ${scene.beatNumber}`}
-              className="rounded-2xl bg-[#111116] border border-[#252530] p-4 space-y-3"
-            >
-              {/* Card Header: Beat + Timing + Blind Continuity Critic Badge */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#F59E0B] tabular-nums">
-                    BEAT {scene.beatNumber} OF {room.filmScenes.length} ·{' '}
-                    {scene.actLabel} · {scene.startSec.toFixed(1)}s –{' '}
-                    {scene.endSec.toFixed(1)}s
-                  </span>
-                  <h3 className="text-sm font-bold text-[#F4F4F5]">
-                    {scene.title}
-                  </h3>
-                </div>
-
-                <span
-                  data-critic-status={scene.criticStatus}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold border tabular-nums ${
-                    scene.criticStatus === 'verified'
-                      ? 'bg-[#0E221B] border-[#34D399]/60 text-[#D1FAE5]'
-                      : scene.criticStatus === 'needs_fix'
-                        ? 'bg-[#291015] border-[#F87171] text-[#FEE2E2]'
-                        : scene.criticStatus === 'queued_runpod'
-                          ? 'bg-[#0C2233] border-[#38BDF8] text-[#E0F2FE]'
-                          : 'bg-[#1C1B1D] border-[#64748B] text-[#E5E1E4]'
-                  }`}
-                >
-                  {scene.criticStatus === 'verified'
-                    ? scene.criticScore !== null
-                      ? `Blind Critic ✓ ${scene.criticScore}/100`
-                      : 'Blind Critic ✓'
-                    : scene.criticStatus === 'needs_fix'
-                      ? scene.criticScore !== null
-                        ? `NEEDS FIX · ${scene.criticScore}/100`
-                        : 'NEEDS FIX'
-                      : scene.criticStatus === 'queued_runpod'
-                        ? `QUEUED · ${scene.runpodJobId || 'Shot Pack'}`
-                        : 'Unverified'}
-                </span>
-              </div>
-
-              {/* Step 2 Target: Painted Concept Frame + Inline 15s 3D Preview Trigger */}
-              {(() => {
-                const hasPaintedPreview = Boolean(
-                  scene.paintedPreviewUrl?.trim()
-                );
-                return (
-                  <div className="relative aspect-video rounded-xl overflow-hidden border border-[#252530] bg-[#09090B]">
-                    <VaultImage
-                      src={scene.paintedPreviewUrl}
-                      alt={`Beat ${scene.beatNumber} ${scene.title} painted concept frame`}
-                      className="w-full h-full object-cover"
-                      placeholderClassName="w-full h-full pb-12"
-                    />
-                    {hasPaintedPreview && (
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-transparent pointer-events-none" />
-                    )}
-                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#09090B]/90 border border-[#252530] text-[10px] font-bold text-[#FEF3C7] tabular-nums">
-                      {hasPaintedPreview
-                        ? `Painted Target · ${lockedStyleTitle}`
-                        : `Unrendered Beat · ${lockedStyleTitle}`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleStageSeek(scene.startSec + 0.2);
-                        setStagePlaying(true);
-                      }}
-                      className="absolute bottom-2.5 right-2.5 min-h-[44px] px-3 rounded-lg bg-[#09090B]/90 hover:bg-[#F59E0B] text-[#FEF3C7] hover:text-[#09090B] border border-[#F59E0B]/60 text-[11px] font-bold transition-colors studio-focus-ring"
-                    >
-                      ▶ Preview {scene.startSec.toFixed(0)}s–
-                      {scene.endSec.toFixed(0)}s in 3D Stage
-                    </button>
-                  </div>
-                );
-              })()}
-
-              {/* Real Three.js 3D Viewport Camera Snaps: Start (t=0.02) | End (t=0.98) | Depth+Normal AOV */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-[10px] font-mono font-bold text-[#38BDF8]">
-                    LIVE THREE.JS 3D CAMERA ANCHORS · VACE{' '}
-                    {scene.vaceStrength.toFixed(2)}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleResnapSingleBeat(scene, '16:9')}
-                      className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                    >
-                      Re-Snap 16:9 (FOV 34)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleResnapSingleBeat(scene, '9:16')}
-                      className="min-h-[44px] px-2.5 rounded-lg bg-[#0C2233] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                    >
-                      {start9x16Url
-                        ? '✓ 9:16 Anchor (FOV 40)'
-                        : 'Capture 9:16 (FOV 40)'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyControlVideoBeat !== null}
-                      onClick={() =>
-                        void handleRecordBeatControlVideo(scene, false, '16:9')
-                      }
-                      className="min-h-[44px] px-2.5 rounded-lg bg-[#0E221B] border border-[#34D399]/60 hover:bg-[#132E24] text-[11px] font-bold text-[#D1FAE5] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                    >
-                      {isVideoBusy16x9
-                        ? `Recording 16:9 AOV ${controlVideoPct}%`
-                        : aovFrames16x9
-                          ? `✓ 16:9 AOV (${aovFrames16x9}f)`
-                          : '● Record 16:9 AOV'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyControlVideoBeat !== null}
-                      onClick={() =>
-                        void handleRecordBeatControlVideo(scene, false, '9:16')
-                      }
-                      className="min-h-[44px] px-2.5 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:border-[#38BDF8] text-[11px] font-bold text-[#E0F2FE] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                    >
-                      {isVideoBusy9x16
-                        ? `Recording 9:16 AOV ${controlVideoPct}%`
-                        : aovFrames9x16
-                          ? `✓ 9:16 AOV (${aovFrames9x16}f)`
-                          : '● Record 9:16 AOV'}
-                    </button>
-                    {recordedVideo && (
-                      <a
-                        href={recordedVideo.objectUrl}
-                        download={recordedVideo.filename}
-                        className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-[11px] font-bold text-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                      >
-                        ⬇ 16:9 .WebM
-                      </a>
-                    )}
-                    {recordedVideo9x16 && (
-                      <a
-                        href={recordedVideo9x16.objectUrl}
-                        download={recordedVideo9x16.filename}
-                        className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg bg-[#17171F] border border-[#38BDF8]/60 text-[11px] font-bold text-[#38BDF8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
-                      >
-                        ⬇ 9:16 .WebM
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <Live3DStageSnapTile
-                    beatNumber={scene.beatNumber}
-                    phase="start"
-                    snapUrl={startUrl}
-                    metaLabel={
-                      snapBundle
-                        ? `z:${snapBundle.startZ.toFixed(1)}m`
-                        : 'Pending capture'
-                    }
-                  />
-                  <Live3DStageSnapTile
-                    beatNumber={scene.beatNumber}
-                    phase="end"
-                    snapUrl={endUrl}
-                    metaLabel={
-                      snapBundle
-                        ? `z:${snapBundle.endZ.toFixed(1)}m`
-                        : 'Pending capture'
-                    }
-                  />
-                  <Live3DStageSnapTile
-                    beatNumber={scene.beatNumber}
-                    phase="aov"
-                    snapUrl={aovUrl}
-                    metaLabel="Normal+Z"
-                  />
-                </div>
-
-                {recordedVideo && (
-                  <div className="rounded-lg border border-[#34D399]/40 bg-[#070B10] p-2 flex flex-wrap items-center justify-between gap-3">
-                    <ControlVideoPreview
-                      src={recordedVideo.objectUrl}
-                      label={`Beat ${scene.beatNumber} control video preview (${recordedVideo.filename})`}
-                      videoClassName="h-16 aspect-video rounded border border-[#252530] object-cover bg-black shrink-0"
-                    />
-                    <div className="flex-1 min-w-[160px]">
-                      <div className="text-[10px] font-mono font-bold text-[#D1FAE5] truncate">
-                        {recordedVideo.filename}
-                      </div>
-                      <div className="text-[10px] text-[#A1A1AA] tabular-nums">
-                        {recordedVideo.frameCount} frames @ {recordedVideo.fps}
-                        fps · Frame-locked to Start/End 3D snaps for Wan 2.2
-                        VACE
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Editable Timing, Shot Scale, Camera Move & VACE Controls */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <div className="sm:col-span-6">
-                  <label
-                    htmlFor={`scene-title-${scene.beatNumber}`}
-                    className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                  >
-                    Scene Title
-                  </label>
-                  <input
-                    id={`scene-title-${scene.beatNumber}`}
-                    type="text"
-                    value={scene.title}
-                    onChange={(e) =>
-                      onUpdateScene(scene.beatNumber, { title: e.target.value })
-                    }
-                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor={`scene-start-${scene.beatNumber}`}
-                    className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                  >
-                    Start (s)
-                  </label>
-                  <input
-                    id={`scene-start-${scene.beatNumber}`}
-                    type="number"
-                    step="0.5"
-                    value={scene.startSec}
-                    onChange={(e) =>
-                      onUpdateScene(scene.beatNumber, {
-                        startSec: Number(e.target.value) || 0,
-                      })
-                    }
-                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor={`scene-end-${scene.beatNumber}`}
-                    className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                  >
-                    End (s)
-                  </label>
-                  <input
-                    id={`scene-end-${scene.beatNumber}`}
-                    type="number"
-                    step="0.5"
-                    value={scene.endSec}
-                    onChange={(e) =>
-                      onUpdateScene(scene.beatNumber, {
-                        endSec: Number(e.target.value) || scene.startSec + 15,
-                      })
-                    }
-                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <div className="sm:col-span-5">
-                  <label
-                    htmlFor={`scene-scale-${scene.beatNumber}`}
-                    className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                  >
-                    Shot Scale
-                  </label>
-                  <input
-                    id={`scene-scale-${scene.beatNumber}`}
-                    type="text"
-                    value={scene.shotScale}
-                    onChange={(e) =>
-                      onUpdateScene(scene.beatNumber, {
-                        shotScale: e.target.value,
-                      })
-                    }
-                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
-                  />
-                </div>
-                <div className="sm:col-span-5">
-                  <label
-                    htmlFor={`scene-cam-${scene.beatNumber}`}
-                    className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                  >
-                    3D Camera Move
-                  </label>
-                  <input
-                    id={`scene-cam-${scene.beatNumber}`}
-                    type="text"
-                    value={scene.cameraMove}
-                    onChange={(e) =>
-                      onUpdateScene(scene.beatNumber, {
-                        cameraMove: e.target.value,
-                      })
-                    }
-                    className="w-full min-h-[44px] px-2.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] studio-focus-ring"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor={`scene-vace-${scene.beatNumber}`}
-                    className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                  >
-                    VACE
-                  </label>
-                  <select
-                    id={`scene-vace-${scene.beatNumber}`}
-                    value={scene.vaceStrength}
-                    onChange={(e) => {
-                      const nextVace = Number(e.target.value) as
-                        | 0.62
-                        | 0.72
-                        | 0.82;
-                      onUpdateScene(scene.beatNumber, {
-                        vaceStrength: nextVace,
-                      });
-                      const ctrl = controllerRef.current;
-                      if (ctrl) {
-                        const updated = ctrl.bakeBeatSnaps({
-                          ...scene,
-                          vaceStrength: nextVace,
-                        });
-                        setSnapsByBeat((prev) => ({
-                          ...prev,
-                          [scene.beatNumber]: updated,
-                        }));
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-1.5 rounded-lg bg-[#0D0D12] border border-border-control text-xs text-[#F4F4F5] tabular-nums studio-focus-ring"
-                  >
-                    <option value={0.62}>0.62</option>
-                    <option value={0.72}>0.72</option>
-                    <option value={0.82}>0.82</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor={`scene-prompt-${scene.beatNumber}`}
-                  className="block text-[10px] font-semibold text-[#A1A1AA] mb-0.5"
-                >
-                  Director Blocking &amp; Continuity Prompt
-                </label>
-                <textarea
-                  id={`scene-prompt-${scene.beatNumber}`}
-                  rows={2}
-                  value={scene.directorPrompt}
-                  onChange={(e) =>
-                    onUpdateScene(scene.beatNumber, {
-                      directorPrompt: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-lg bg-[#0D0D12] border border-border-control p-2.5 text-xs text-[#F4F4F5] leading-relaxed studio-focus-ring"
-                />
-              </div>
-
-              {/* Blind Continuity Critic Explanation Line */}
-              <div
-                className={`rounded-lg px-3 py-2 text-[11px] border ${
-                  scene.criticStatus === 'verified'
-                    ? 'bg-[#0D1518] border-[#34D399]/40 text-[#D1FAE5]'
-                    : scene.criticStatus === 'needs_fix'
-                      ? 'bg-[#291015]/80 border-[#F87171]/60 text-[#FEE2E2]'
-                      : 'bg-[#141418] border-[#252530] text-[#A1A1AA]'
-                }`}
-              >
-                {scene.criticNote}
-              </div>
-
-              {/* Card Action Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#252530]">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void (async () => {
-                        const audit = evaluateFilmSceneContinuity(
-                          scene,
-                          room.teaMix.silentActingLocked
-                        );
-                        const ctrl = controllerRef.current;
-                        const bundle = ctrl
-                          ? ctrl.bakeBeatSnaps(scene)
-                          : undefined;
-                        if (bundle) {
-                          try {
-                            const uploaded =
-                              await uploadBeatSnapBundleToVault(bundle);
-                            setSnapsByBeat((prev) => ({
-                              ...prev,
-                              [scene.beatNumber]: {
-                                ...bundle,
-                                ...uploaded,
-                              },
-                            }));
-                            onUpdateScene(scene.beatNumber, {
-                              ...uploaded,
-                              criticScore: audit.score,
-                              criticStatus: audit.passed ? 'unverified' : 'needs_fix',
-                              criticNote: audit.summary,
-                            });
-                            setStatusBannerIsError(false);
-                            setStatusBanner(
-                              `Saved Beat ${scene.beatNumber} ("${scene.title}") with Media Vault 3D camera anchors — ${audit.summary}`
-                            );
-                          } catch (err) {
-                            setStatusBannerIsError(true);
-                            setStatusBanner(
-                              `3D snapshot upload failed for Beat ${scene.beatNumber}: ${
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Media Vault upload error.'
-                              } Snapshots were not stored inline in SQLite.`
-                            );
-                          }
-                          return;
-                        }
-                        onUpdateScene(scene.beatNumber, {
-                          criticScore: audit.score,
-                          criticStatus: audit.passed
-                            ? 'unverified'
-                            : 'needs_fix',
-                          criticNote: audit.summary,
-                        });
-                        setStatusBannerIsError(false);
-                        setStatusBanner(
-                          `Saved Beat ${scene.beatNumber} ("${scene.title}") — ${audit.summary}`
-                        );
-                      })();
-                    }}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold studio-focus-ring"
-                  >
-                    Save &amp; Snap 3D Scene
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isCriticBusy}
-                    onClick={() => void handleRunLiveBlindCritic(scene)}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#38BDF8]/60 hover:bg-[#1E2636] text-xs font-bold text-[#E0F2FE] disabled:opacity-50 studio-focus-ring"
-                  >
-                    {isCriticBusy
-                      ? 'Auditing...'
-                      : `Rebuild 3D & Run Critic (B${scene.beatNumber})`}
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={isDispatchBusy}
-                    onClick={() =>
-                      void handleDispatchOrExport(scene, 'download_and_runpod')
-                    }
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#17171F] border border-[#252530] hover:border-[#F59E0B] text-xs font-semibold text-[#FEF3C7] disabled:opacity-50 studio-focus-ring"
-                  >
-                    {isDispatchBusy
-                      ? 'Packaging...'
-                      : runpodConfigured
-                        ? 'RunPod Render + JSON'
-                        : `Export Shot Pack B${scene.beatNumber}`}
-                  </button>
-                </div>
-              </div>
-            </article>
+              scene={scene}
+              totalScenes={room.filmScenes.length}
+              lockedStyleTitle={lockedStyleTitle}
+              runpodConfigured={runpodConfigured}
+              isCriticBusy={isCriticBusy}
+              isDispatchBusy={isDispatchBusy}
+              isAnyControlVideoBusy={busyControlVideoBeat !== null}
+              isVideoBusy16x9={isVideoBusy16x9}
+              isVideoBusy9x16={isVideoBusy9x16}
+              controlVideoPct={
+                isVideoBusy16x9 || isVideoBusy9x16 ? controlVideoPct : 0
+              }
+              snapBundle={snapsByBeat[scene.beatNumber]}
+              snap9x16Bundle={snaps9x16ByBeat[scene.beatNumber]}
+              recordedVideo={videosByBeat[scene.beatNumber]}
+              recordedVideo9x16={videos9x16ByBeat[scene.beatNumber]}
+              onUpdateScene={onUpdateScene}
+              onPreviewInStage={handlePreviewInStage}
+              onResnapBeat={handleResnapBeatStable}
+              onRecordControlVideo={handleRecordControlVideoStable}
+              onChangeVace={handleChangeVaceStable}
+              onSaveAndSnapScene={handleSaveAndSnapSceneStable}
+              onRunBlindCritic={handleRunBlindCriticStable}
+              onDispatchOrExport={handleDispatchOrExportStable}
+            />
           );
         })}
       </div>
     </div>
   );
 }
+
+export const TeaRide3DStageCards = React.memo(TeaRide3DStageCardsImpl);
+TeaRide3DStageCards.displayName = 'TeaRide3DStageCards';

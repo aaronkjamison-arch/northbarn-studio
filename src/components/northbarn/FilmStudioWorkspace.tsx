@@ -2,9 +2,14 @@ import React, {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import {
+  flushAllBufferedStudioInputs,
+  useBufferedValue,
+} from '../../hooks/useBufferedValue';
 import {
   buildRunPodAntigravityShotPack,
   createDefaultWhereStarlightFallsScenes,
@@ -698,7 +703,39 @@ function TeaRideStemHighwayCanvas({
   );
 }
 
-export function FilmStudioWorkspace({
+const BufferedStoryTextarea = React.memo(function BufferedStoryTextarea({
+  value,
+  onCommit,
+  id,
+  rows,
+  ariaLabel,
+  className,
+}: {
+  value: string;
+  onCommit: (nextValue: string) => void;
+  id?: string;
+  rows: number;
+  ariaLabel?: string;
+  className: string;
+}) {
+  const field = useBufferedValue({
+    value,
+    onCommit,
+  });
+  return (
+    <textarea
+      id={id}
+      rows={rows}
+      value={field.value}
+      onChange={(e) => field.onChange(e.target.value)}
+      onBlur={field.flush}
+      aria-label={ariaLabel}
+      className={className}
+    />
+  );
+});
+
+function FilmStudioWorkspaceImpl({
   room,
   filmPlan,
   hasCapturedShotPack,
@@ -1229,24 +1266,65 @@ export function FilmStudioWorkspace({
   const audioPlayerRef = useRef<StudioAudioPlayer | null>(null);
   const onUpdateRoomRef = useRef(onUpdateRoom);
   onUpdateRoomRef.current = onUpdateRoom;
+  const onUpdateFilmSceneRef = useRef(onUpdateFilmScene);
+  onUpdateFilmSceneRef.current = onUpdateFilmScene;
+  const roomRef = useRef(room);
+  roomRef.current = room;
   const activeProjectIdRef = useRef(room.activeProjectId);
   activeProjectIdRef.current = room.activeProjectId;
 
-  const stageDef =
-    STUDIO_STAGE_DEFINITIONS.film.find((s) => s.stage === room.activeStage) ??
-    STUDIO_STAGE_DEFINITIONS.film[0];
+  const commitStoryOrConceptText = useCallback((nextText: string) => {
+    onUpdateRoomRef.current({ storyOrConceptText: nextText });
+  }, []);
+
+  const handleClosePopOutReader = useCallback(() => {
+    flushAllBufferedStudioInputs();
+    setPopOutReaderOpen(false);
+  }, []);
+
+  const handleSelectProjectPresetWithFlush = useCallback(
+    (projectId: string) => {
+      flushAllBufferedStudioInputs();
+      onSelectProjectPreset?.(projectId);
+    },
+    [onSelectProjectPreset]
+  );
+
+  const handleApproveCurrentStageWithFlush = useCallback(() => {
+    flushAllBufferedStudioInputs();
+    onApproveCurrentStage();
+  }, [onApproveCurrentStage]);
+
+  const handleAutoFinishWithFlush = useCallback(() => {
+    flushAllBufferedStudioInputs();
+    onAutoFinishAllStages();
+  }, [onAutoFinishAllStages]);
+
+  const stageDef = useMemo(
+    () =>
+      STUDIO_STAGE_DEFINITIONS.film.find((s) => s.stage === room.activeStage) ??
+      STUDIO_STAGE_DEFINITIONS.film[0],
+    [room.activeStage]
+  );
   const activeScene = SCENE_PREVIEW_METADATA[room.activeSceneKey];
-  const lockedStylePack =
-    room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
-    room.stylePacks[0];
-  const pinnedWorldBible = room.vaultEntities
-    .filter((v) => v.pinnedToWorldBible)
-    .slice(0, 4);
+  const lockedStylePack = useMemo(
+    () =>
+      room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
+      room.stylePacks[0],
+    [room.stylePacks, room.lockedStyleId]
+  );
+  const pinnedWorldBible = useMemo(
+    () => room.vaultEntities.filter((v) => v.pinnedToWorldBible).slice(0, 4),
+    [room.vaultEntities]
+  );
 
   const activeBeatNumber = useFilmActiveBeatNumber(room.filmScenes);
-  const currentBeatFromPlayhead =
-    room.filmScenes.find((sc) => sc.beatNumber === activeBeatNumber) ??
-    room.filmScenes[0];
+  const currentBeatFromPlayhead = useMemo(
+    () =>
+      room.filmScenes.find((sc) => sc.beatNumber === activeBeatNumber) ??
+      room.filmScenes[0],
+    [room.filmScenes, activeBeatNumber]
+  );
   const isStarlightProject = isWhereStarlightFallsProject(room.activeProjectId);
   const monitorPreviewUrl =
     currentBeatFromPlayhead?.paintedPreviewUrl?.trim() ||
@@ -1662,40 +1740,47 @@ export function FilmStudioWorkspace({
     );
   };
 
-  const handleExportOrQueueShotPack = async (
-    scene: FilmSceneBlockCard,
-    _mode: 'download_and_runpod' = 'download_and_runpod'
-  ): Promise<string> => {
-    const hydratedScene = await hydrateSceneMediaForShotPack(scene);
-    const legacyShotPack = buildRunPodAntigravityShotPack(room, hydratedScene);
-    const normalized = normalizeShotPackToV3(legacyShotPack);
-    if (!normalized.valid || !normalized.shotPack) {
-      throw new Error(
-        `Shot pack normalization failed: ${normalized.violations
-          .map((v) => `${v.field}: ${v.message}`)
-          .join('; ')}`
+  const handleExportOrQueueShotPack = useCallback(
+    async (
+      scene: FilmSceneBlockCard,
+      _mode: 'download_and_runpod' = 'download_and_runpod'
+    ): Promise<string> => {
+      const currentRoom = roomRef.current;
+      const hydratedScene = await hydrateSceneMediaForShotPack(scene);
+      const legacyShotPack = buildRunPodAntigravityShotPack(
+        currentRoom,
+        hydratedScene
       );
-    }
-    const shotPack = normalized.shotPack;
-    const fileName = `${slugifyFilmFilename(room.projectTitle)}-beat-${String(
-      scene.beatNumber
-    ).padStart(2, '0')}-shotpack.json`;
+      const normalized = normalizeShotPackToV3(legacyShotPack);
+      if (!normalized.valid || !normalized.shotPack) {
+        throw new Error(
+          `Shot pack normalization failed: ${normalized.violations
+            .map((v) => `${v.field}: ${v.message}`)
+            .join('; ')}`
+        );
+      }
+      const shotPack = normalized.shotPack;
+      const fileName = `${slugifyFilmFilename(currentRoom.projectTitle)}-beat-${String(
+        scene.beatNumber
+      ).padStart(2, '0')}-shotpack.json`;
 
-    // Dispatch to /api/runpod/dispatch if configured, and download portable JSON Shot Pack
-    return dispatchRunpodShotPackWithBackup({
-      beatNumber: scene.beatNumber,
-      fileName,
-      shotPack,
-      downloadBackup: downloadJsonFile,
-      onQueued: (jobId) => {
-        onUpdateFilmScene(scene.beatNumber, {
-          criticStatus: 'queued_runpod',
-          runpodJobId: jobId,
-        });
-      },
-      onNoticeErrorChange: setStage5NoticeIsError,
-    });
-  };
+      // Dispatch to /api/runpod/dispatch if configured, and download portable JSON Shot Pack
+      return dispatchRunpodShotPackWithBackup({
+        beatNumber: scene.beatNumber,
+        fileName,
+        shotPack,
+        downloadBackup: downloadJsonFile,
+        onQueued: (jobId) => {
+          onUpdateFilmSceneRef.current(scene.beatNumber, {
+            criticStatus: 'queued_runpod',
+            runpodJobId: jobId,
+          });
+        },
+        onNoticeErrorChange: setStage5NoticeIsError,
+      });
+    },
+    []
+  );
 
   const handleExportAllShotPacksBundle = async (
     surface: 'stage5' | 'stage7'
@@ -2334,7 +2419,9 @@ export function FilmStudioWorkspace({
                   <select
                     aria-label="Projects inside Music and Video Studio"
                     value={room.activeProjectId}
-                    onChange={(e) => onSelectProjectPreset(e.target.value)}
+                    onChange={(e) =>
+                      handleSelectProjectPresetWithFlush(e.target.value)
+                    }
                     className="min-h-[44px] px-3 rounded-xl bg-[var(--color-surface-canvas)] border border-border-control text-xs font-semibold text-[var(--color-ink-primary)] studio-focus-ring"
                   >
                     {STUDIO_PROJECTS_CATALOG.film.map((proj) => (
@@ -2346,7 +2433,7 @@ export function FilmStudioWorkspace({
                 )}
                 <button
                   type="button"
-                  onClick={onAutoFinishAllStages}
+                  onClick={handleAutoFinishWithFlush}
                   className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   Auto-Finish Full Video (Stages 1→7)
@@ -2736,7 +2823,7 @@ export function FilmStudioWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={onApproveCurrentStage}
+                  onClick={handleApproveCurrentStageWithFlush}
                   className="min-h-[44px] px-5 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#09090B] text-xs font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
                   Approve Stage 1 &amp; Continue →
@@ -2822,13 +2909,11 @@ export function FilmStudioWorkspace({
                     </span>
                   </div>
 
-                  <textarea
+                  <BufferedStoryTextarea
                     id="film-story-mood-box"
                     rows={6}
                     value={room.storyOrConceptText}
-                    onChange={(e) =>
-                      onUpdateRoom({ storyOrConceptText: e.target.value })
-                    }
+                    onCommit={commitStoryOrConceptText}
                     className="w-full rounded-lg bg-[var(--color-surface-canvas)] border border-border-control focus:border-[var(--color-accent-sky)] p-3 text-xs text-[var(--color-ink-primary)] leading-relaxed resize-y"
                   />
 
@@ -2854,7 +2939,10 @@ export function FilmStudioWorkspace({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPopOutReaderOpen(true)}
+                      onClick={() => {
+                        flushAllBufferedStudioInputs();
+                        setPopOutReaderOpen(true);
+                      }}
                       className="min-h-[44px] px-2.5 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)]/60 text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] studio-focus-ring"
                     >
                       Full {room.filmScenes.length}-Beat Script
@@ -4082,7 +4170,7 @@ export function FilmStudioWorkspace({
 
                   <button
                     type="button"
-                    onClick={onApproveCurrentStage}
+                    onClick={handleApproveCurrentStageWithFlush}
                     className="min-h-[44px] px-4 rounded-xl bg-[var(--color-surface-container)] border border-[var(--border-hairline)] hover:border-[var(--color-accent-sky)] text-xs font-bold text-[var(--color-ink-primary)] studio-focus-ring"
                   >
                     Approve Stage 2 &amp; Continue →
@@ -5952,7 +6040,7 @@ export function FilmStudioWorkspace({
                 }
                 onClick={() => {
                   if (canSignOffStage7) {
-                    onApproveCurrentStage();
+                    handleApproveCurrentStageWithFlush();
                   }
                 }}
                 className={`min-h-[44px] px-5 rounded-xl text-xs font-extrabold studio-focus-ring ${
@@ -6128,7 +6216,7 @@ export function FilmStudioWorkspace({
       {/* Pop-Out Full 12-Beat Story & Continuity Blueprint Reader Modal */}
       <ModalDialog
         open={popOutReaderOpen}
-        onClose={() => setPopOutReaderOpen(false)}
+        onClose={handleClosePopOutReader}
         ariaLabelledBy="film-popout-title"
         backdropClassName="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
         panelClassName="w-full max-w-2xl rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-5 space-y-4 max-h-[85vh] overflow-y-auto"
@@ -6142,19 +6230,17 @@ export function FilmStudioWorkspace({
           </h2>
           <button
             type="button"
-            onClick={() => setPopOutReaderOpen(false)}
+            onClick={handleClosePopOutReader}
             className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[var(--color-surface-container)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
           >
             Close Reader
           </button>
         </div>
-        <textarea
+        <BufferedStoryTextarea
           rows={6}
           value={room.storyOrConceptText}
-          onChange={(e) =>
-            onUpdateRoom({ storyOrConceptText: e.target.value })
-          }
-          aria-label="Full story and visual continuity script"
+          onCommit={commitStoryOrConceptText}
+          ariaLabel="Full story and visual continuity script"
           className="w-full rounded-xl bg-[var(--color-surface-canvas)] border border-border-control p-3.5 text-sm text-[var(--color-ink-primary)] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
         />
         <div className="space-y-2">
@@ -6182,3 +6268,6 @@ export function FilmStudioWorkspace({
     </StudioPageShell>
   );
 }
+
+export const FilmStudioWorkspace = React.memo(FilmStudioWorkspaceImpl);
+FilmStudioWorkspace.displayName = 'FilmStudioWorkspace';

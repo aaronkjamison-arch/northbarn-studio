@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getScopedPermanentNotes,
   REFERENCE_CONTACT_SHEETS,
@@ -162,7 +162,7 @@ export function nudgeFloatPosition(
   );
 }
 
-export function JarvisSideSnapDock({
+function JarvisSideSnapDockImpl({
   open,
   floating,
   activeTab,
@@ -241,15 +241,78 @@ export function JarvisSideSnapDock({
     string | null
   >(null);
 
-  const scopedNotes = getScopedPermanentNotes(permanentNotes, room.studioId);
+  const scopedNotes = useMemo(
+    () => getScopedPermanentNotes(permanentNotes, room.studioId),
+    [permanentNotes, room.studioId]
+  );
   const persona = STUDIO_PERSONA_LABELS[room.studioId];
-  const stageDef =
-    STUDIO_STAGE_DEFINITIONS[room.studioId].find(
-      (s) => s.stage === room.activeStage
-    ) ?? STUDIO_STAGE_DEFINITIONS[room.studioId][0];
-  const lockedStyle =
-    room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
-    room.stylePacks[0];
+  const stageDef = useMemo(
+    () =>
+      STUDIO_STAGE_DEFINITIONS[room.studioId].find(
+        (s) => s.stage === room.activeStage
+      ) ?? STUDIO_STAGE_DEFINITIONS[room.studioId][0],
+    [room.studioId, room.activeStage]
+  );
+  const lockedStyle = useMemo(
+    () =>
+      room.stylePacks.find((s) => s.id === room.lockedStyleId) ??
+      room.stylePacks[0],
+    [room.stylePacks, room.lockedStyleId]
+  );
+
+  // Buffer stem slider drags in local state so rapid drag ticks do not reconcile root App state.
+  const [teaMixDraft, setTeaMixDraft] = useState<Partial<TeaStemMixLevels>>({});
+  const teaMixDraftRef = useRef<Partial<TeaStemMixLevels>>({});
+  const teaMixTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastExternalTeaMixRef = useRef<TeaStemMixLevels>(room.teaMix);
+  const onUpdateTeaMixRef = useRef(onUpdateTeaMix);
+  onUpdateTeaMixRef.current = onUpdateTeaMix;
+
+  if (room.teaMix !== lastExternalTeaMixRef.current) {
+    lastExternalTeaMixRef.current = room.teaMix;
+    if (teaMixTimerRef.current !== null) {
+      clearTimeout(teaMixTimerRef.current);
+      teaMixTimerRef.current = null;
+    }
+    if (Object.keys(teaMixDraftRef.current).length > 0) {
+      teaMixDraftRef.current = {};
+      setTeaMixDraft({});
+    }
+  }
+
+  const flushTeaMixDraft = useCallback(() => {
+    if (teaMixTimerRef.current !== null) {
+      clearTimeout(teaMixTimerRef.current);
+      teaMixTimerRef.current = null;
+    }
+    const pending = teaMixDraftRef.current;
+    if (Object.keys(pending).length === 0) return;
+    teaMixDraftRef.current = {};
+    setTeaMixDraft({});
+    onUpdateTeaMixRef.current(pending);
+  }, []);
+
+  const handleBufferTeaMixSlider = useCallback(
+    (patch: Partial<TeaStemMixLevels>) => {
+      const nextDraft = { ...teaMixDraftRef.current, ...patch };
+      teaMixDraftRef.current = nextDraft;
+      setTeaMixDraft(nextDraft);
+      if (teaMixTimerRef.current !== null) {
+        clearTimeout(teaMixTimerRef.current);
+      }
+      teaMixTimerRef.current = setTimeout(() => {
+        teaMixTimerRef.current = null;
+        flushTeaMixDraft();
+      }, 150);
+    },
+    [flushTeaMixDraft]
+  );
+
+  useEffect(() => {
+    return () => {
+      flushTeaMixDraft();
+    };
+  }, [flushTeaMixDraft]);
 
   useEffect(() => {
     if (open && activeTab === 'jarvis') {
@@ -1399,7 +1462,7 @@ export function JarvisSideSnapDock({
                   { lane: 'vocals' as const, key: 'vocalsDb' as const, label: 'Vocals' },
                 ]
               ).map((stem) => {
-                const dbVal = room.teaMix[stem.key];
+                const dbVal = teaMixDraft[stem.key] ?? room.teaMix[stem.key];
                 const isMuted = dbVal <= -35.5;
                 const isSolo = room.teaMix.soloLane === stem.lane;
                 const dimmedBySolo = room.teaMix.soloLane !== 'all' && !isSolo;
@@ -1422,8 +1485,14 @@ export function JarvisSideSnapDock({
                       step={0.5}
                       value={dbVal}
                       onChange={(e) =>
-                        onUpdateTeaMix({ [stem.key]: Number(e.target.value) })
+                        handleBufferTeaMixSlider({
+                          [stem.key]: Number(e.target.value),
+                        })
                       }
+                      onPointerUp={flushTeaMixDraft}
+                      onMouseUp={flushTeaMixDraft}
+                      onTouchEnd={flushTeaMixDraft}
+                      onBlur={flushTeaMixDraft}
                       className="studio-slider w-full accent-[#F59E0B]"
                     />
                     <span className="text-right font-mono text-[11px] text-[var(--color-accent-sky)] tabular-nums">
@@ -1462,14 +1531,20 @@ export function JarvisSideSnapDock({
                   min={250}
                   max={500}
                   step={25}
-                  value={room.teaMix.lookAheadMs}
+                  value={teaMixDraft.lookAheadMs ?? room.teaMix.lookAheadMs}
                   onChange={(e) =>
-                    onUpdateTeaMix({ lookAheadMs: Number(e.target.value) })
+                    handleBufferTeaMixSlider({
+                      lookAheadMs: Number(e.target.value),
+                    })
                   }
+                  onPointerUp={flushTeaMixDraft}
+                  onMouseUp={flushTeaMixDraft}
+                  onTouchEnd={flushTeaMixDraft}
+                  onBlur={flushTeaMixDraft}
                   className="studio-slider w-full accent-[#38BDF8]"
                 />
                 <span className="text-right font-mono text-[11px] text-[var(--color-accent-sky)] tabular-nums">
-                  {room.teaMix.lookAheadMs}ms
+                  {teaMixDraft.lookAheadMs ?? room.teaMix.lookAheadMs}ms
                 </span>
               </div>
             </div>
@@ -1574,3 +1649,6 @@ export function JarvisSideSnapDock({
     </>
   );
 }
+
+export const JarvisSideSnapDock = React.memo(JarvisSideSnapDockImpl);
+JarvisSideSnapDock.displayName = 'JarvisSideSnapDock';

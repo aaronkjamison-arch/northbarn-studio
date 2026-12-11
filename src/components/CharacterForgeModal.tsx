@@ -122,7 +122,7 @@ function createSyntheticTurnaroundDataUrl(
   return canvas.toDataURL('image/png');
 }
 
-export function CharacterForgeModal({
+function CharacterForgeModalImpl({
   open,
   onClose,
   lockedStyleTitle = 'Mythic Oil & Chiaroscuro',
@@ -1281,3 +1281,6 @@ export function CharacterForgeModal({
     </div>
   );
 }
+
+export const CharacterForgeModal = React.memo(CharacterForgeModalImpl);
+CharacterForgeModal.displayName = 'CharacterForgeModal';

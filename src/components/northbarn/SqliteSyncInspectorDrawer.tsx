@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Database,
@@ -53,7 +53,7 @@ export interface SqliteSyncInspectorDrawerProps {
   verifiedProofCount: number;
 }
 
-export function SqliteSyncInspectorDrawer({
+function SqliteSyncInspectorDrawerImpl({
   open,
   docked = false,
   onClose,
@@ -519,3 +519,8 @@ export function SqliteSyncInspectorDrawer({
     </div>
   );
 }
+
+export const SqliteSyncInspectorDrawer = React.memo(
+  SqliteSyncInspectorDrawerImpl
+);
+SqliteSyncInspectorDrawer.displayName = 'SqliteSyncInspectorDrawer';
