@@ -1339,5 +1339,144 @@ test('buildStandalonePlayable3DGameHtml safely exports genomes with null/primiti
   assert.equal(parsedRemapped.rules[0].spawnArchetypeId, 'shieldcell');
 });
 
+test('Exported standalone runtime matches studio ecsSimCore for survive_timer winTarget, reach_goal fallback, symmetric DAMAGE, pickup ON_DESTROY vs TTL expiry, and colliding IDs', () => {
+  // 1. survive_timer winTarget = 10 with timeLimitSec = 60
+  const surviveGenome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  surviveGenome.world.winRule = 'survive_timer';
+  surviveGenome.world.winTarget = 10;
+  surviveGenome.world.timeLimitSec = 60;
+  surviveGenome.rules = [];
+
+  const { runtime: surviveExp } = createHeadlessExportRuntime(surviveGenome, { autostart: true });
+  const surviveExpState = surviveExp.getState();
+  const surviveStudio = createEcsSimState(structuredClone(surviveGenome), 'playing');
+  surviveExpState.entities = [surviveExpState.entities.find((e) => e.team === 'player')!];
+  surviveStudio.entities = [getPlayerEntity(surviveStudio)!];
+
+  for (let i = 0; i < 200; i++) {
+    surviveExp.step(0.05, IDLE_ECS_INPUT);
+    stepEcsSim(surviveStudio, 0.05, IDLE_ECS_INPUT);
+  }
+  assert.equal(surviveExpState.phase, 'gameover');
+  assert.equal(surviveExpState.outcome, 'victory');
+  assert.equal(surviveExpState.outcome, surviveStudio.outcome);
+
+  // 2. Built-in reach_goal fallback with no WIN_MATCH rule
+  const goalGenome = structuredClone(ECS_GAME_CARTRIDGES[1]);
+  goalGenome.world.winRule = 'reach_goal';
+  goalGenome.rules = [];
+
+  const { runtime: goalExp } = createHeadlessExportRuntime(goalGenome, { autostart: true });
+  const goalExpState = goalExp.getState();
+  const expPlayer = goalExpState.entities.find((e) => e.team === 'player')!;
+  const expGoal = goalExpState.entities.find((e) => e.team === 'goal')!;
+  goalExpState.entities = [expPlayer, expGoal];
+  expPlayer.x = expGoal.x;
+  expPlayer.y = expGoal.y;
+  expPlayer.z = expGoal.z;
+  expPlayer.vx = 0;
+  expPlayer.vy = 0;
+  expPlayer.vz = 0;
+
+  goalExp.step(1 / 60, IDLE_ECS_INPUT);
+  assert.equal(goalExpState.phase, 'gameover');
+  assert.equal(goalExpState.outcome, 'victory');
+
+  // 3. Reversed DAMAGE (enemy -> projectile, hazard -> player) + pickup ON_DESTROY vs TTL expiry
+  const combatGenome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const projArch = combatGenome.archetypes.find((a) => a.team === 'projectile')!;
+  const pickupArch = combatGenome.archetypes.find((a) => a.team === 'pickup')!;
+  combatGenome.rules = [
+    {
+      id: 'r_rev_proj',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'enemy',
+      targetTag: 'projectile',
+      effect: 'DAMAGE',
+      amount: 30,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_rev_haz',
+      enabled: true,
+      trigger: 'ON_COLLIDE',
+      subjectTag: 'hazard',
+      targetTag: 'player',
+      effect: 'DAMAGE',
+      amount: 15,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_pickup_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'pickup',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 55,
+      spawnArchetypeId: 'none',
+    },
+    {
+      id: 'r_proj_destroy',
+      enabled: true,
+      trigger: 'ON_DESTROY',
+      subjectTag: 'projectile',
+      targetTag: 'any',
+      effect: 'SCORE',
+      amount: 999,
+      spawnArchetypeId: 'none',
+    },
+  ];
+
+  const { runtime: combatExp } = createHeadlessExportRuntime(combatGenome, { autostart: true });
+  const combatState = combatExp.getState();
+  const cPlayer = combatState.entities.find((e) => e.team === 'player')!;
+  const cEnemy = combatState.entities.find((e) => e.team === 'enemy')!;
+  cPlayer.hp = 100;
+  cPlayer.maxHp = 100;
+  cPlayer.invulnTimer = 0;
+  cPlayer.x = 0;
+  cPlayer.y = 4;
+  cPlayer.z = 0;
+  cEnemy.hp = 80;
+  cEnemy.maxHp = 80;
+  cEnemy.x = 18;
+  cEnemy.y = 4;
+  cEnemy.z = 0;
+  const cBolt = { ...cEnemy, uid: 8801, archetypeId: projArch.id, team: 'projectile' as const, hp: 5, maxHp: 5, ttl: 2.0, koTimer: 0, invulnTimer: 0 };
+  const cHazard = { ...cPlayer, uid: 8802, archetypeId: projArch.id, team: 'hazard' as const, hp: 5, maxHp: 5, ttl: 2.0, koTimer: 0, invulnTimer: 0 };
+  const cDeadPickup = { ...cPlayer, uid: 8803, archetypeId: pickupArch.id, team: 'pickup' as const, x: -18, hp: 0, maxHp: 1, ttl: -1, koTimer: 0, invulnTimer: 0 };
+  const cExpiringBolt = { ...cPlayer, uid: 8804, archetypeId: projArch.id, team: 'projectile' as const, x: -30, hp: 5, maxHp: 5, ttl: 0.01, koTimer: 0, invulnTimer: 0 };
+  combatState.entities = [cPlayer, cEnemy, cBolt, cHazard, cDeadPickup, cExpiringBolt];
+
+  combatExp.step(0.05, IDLE_ECS_INPUT);
+  assert.equal(cEnemy.hp, 50, 'Exported runtime must damage enemy on reversed enemy -> projectile DAMAGE');
+  assert.equal(cPlayer.hp, 85, 'Exported runtime must damage player on reversed hazard -> player DAMAGE');
+  assert.equal(combatState.ruleFireCounts['r_pickup_destroy'], 1, 'Exported runtime must fire pickup ON_DESTROY');
+  assert.equal(combatState.ruleFireCounts['r_proj_destroy'], 1, 'Only collision-consumed projectile fires ON_DESTROY; TTL-expired projectile must not');
+
+  // 4. Colliding archetype IDs hero-1 (player) vs hero1 (enemy) export cleanly and spawn player
+  const dupBase = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const dupPlayerArch = dupBase.archetypes.find((a) => a.team === 'player')!;
+  const dupEnemyArch = dupBase.archetypes.find((a) => a.team === 'enemy')!;
+  const dupGenome: EcsGameGenome = {
+    ...dupBase,
+    archetypes: [
+      { ...dupPlayerArch, id: 'hero-1' },
+      { ...dupEnemyArch, id: 'hero1' },
+    ],
+    spawners: [
+      { ...dupBase.spawners[0], id: 'sp_p', archetypeId: 'hero-1', count: 1 },
+      { ...dupBase.spawners[1], id: 'sp_e', archetypeId: 'hero1', count: 2 },
+    ],
+    rules: [],
+  };
+  const { runtime: dupExp } = createHeadlessExportRuntime(dupGenome, { autostart: true });
+  const dupState = dupExp.getState();
+  assert.ok(dupState.entities.some((e) => e.team === 'player'), 'Exported runtime must spawn player for deduplicated hero-1 vs hero1');
+  assert.equal(dupState.entities.filter((e) => e.team === 'enemy').length, 2);
+});
+
 
 

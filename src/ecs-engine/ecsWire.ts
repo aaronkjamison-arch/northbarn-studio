@@ -1072,6 +1072,22 @@ function normalizeArchetypeId(raw: unknown): string {
   return raw.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24);
 }
 
+function allocateUniqueArchetypeId(baseId: string, usedIds: Set<string>): string {
+  const normalizedBase = baseId.slice(0, 24) || 'arch';
+  if (!usedIds.has(normalizedBase)) {
+    usedIds.add(normalizedBase);
+    return normalizedBase;
+  }
+  for (let suffix = 2; ; suffix += 1) {
+    const suffixStr = `_${suffix}`;
+    const candidate = `${normalizedBase.slice(0, 24 - suffixStr.length)}${suffixStr}`;
+    if (!usedIds.has(candidate)) {
+      usedIds.add(candidate);
+      return candidate;
+    }
+  }
+}
+
 export function sanitizeEcsGenome(
   input: Partial<EcsGameGenome> | null | undefined,
   fallbackName = 'Synthesized ECS World'
@@ -1102,6 +1118,7 @@ export function sanitizeEcsGenome(
   ) as EcsArchetype[];
 
   const rawToCanonicalId = new Map<string, string>();
+  const usedCanonicalIds = new Set<string>();
   const archetypes: EcsArchetype[] = rawArchs.slice(0, 12).map((a, idx) => {
     const team = VALID_TEAM.includes(a.team) ? a.team : 'neutral';
     const silhouette = VALID_SILHOUETTE.includes(a.silhouette)
@@ -1112,7 +1129,8 @@ export function sanitizeEcsGenome(
           ? 'drone_orbiter'
           : 'crystal_shard';
     const rawId = typeof a.id === 'string' ? a.id.trim() : '';
-    const canonicalId = normalizeArchetypeId(rawId) || `arch_${idx + 1}`;
+    const baseCanonicalId = normalizeArchetypeId(rawId) || `arch_${idx + 1}`;
+    const canonicalId = allocateUniqueArchetypeId(baseCanonicalId, usedCanonicalIds);
     if (rawId && !rawToCanonicalId.has(rawId)) {
       rawToCanonicalId.set(rawId, canonicalId);
     }
@@ -1149,7 +1167,10 @@ export function sanitizeEcsGenome(
 
   // Guarantee at least one playable player archetype exists
   if (!archetypes.some((a) => a.team === 'player')) {
-    archetypes.unshift(structuredClone(base.archetypes[0]));
+    const fallbackPlayer = structuredClone(base.archetypes[0]);
+    const fallbackBaseId = normalizeArchetypeId(fallbackPlayer.id) || 'player_1';
+    fallbackPlayer.id = allocateUniqueArchetypeId(fallbackBaseId, usedCanonicalIds);
+    archetypes.unshift(fallbackPlayer);
   }
 
   const archIds = new Set(archetypes.map((a) => a.id));
@@ -1502,6 +1523,7 @@ export function parseEcsWireStrict(
   const rawSpawners: { line: number; directive: EcsSpawnDirective }[] = [];
   const rules: EcsBehaviorRule[] = [];
   const rawToCanonicalId = new Map<string, string>();
+  const seenCanonicalIds = new Map<string, number>();
 
   for (const { lineNumber, text: line } of lines) {
     if (line.startsWith('#')) {
@@ -1622,6 +1644,7 @@ export function parseEcsWireStrict(
       }
       const rawId = unescapeWireField(f[0].trim());
       const canonicalId = normalizeArchetypeId(rawId);
+      let isDuplicateId = false;
       if (!canonicalId) {
         errors.push({
           line: lineNumber,
@@ -1630,6 +1653,17 @@ export function parseEcsWireStrict(
           received: rawId,
           message: 'archetype id must contain alphanumeric or underscore characters.',
         });
+      } else if (seenCanonicalIds.has(canonicalId)) {
+        isDuplicateId = true;
+        errors.push({
+          line: lineNumber,
+          section: 'A',
+          field: 'id',
+          received: rawId,
+          message: `duplicate archetype id '${canonicalId}' (already defined on line ${seenCanonicalIds.get(canonicalId)}).`,
+        });
+      } else {
+        seenCanonicalIds.set(canonicalId, lineNumber);
       }
       const archName = unescapeWireField(f[1].trim()).slice(0, 28);
       if (!archName) {
@@ -1758,6 +1792,7 @@ export function parseEcsWireStrict(
 
       if (
         canonicalId &&
+        !isDuplicateId &&
         archName &&
         team !== null &&
         silhouette !== null &&

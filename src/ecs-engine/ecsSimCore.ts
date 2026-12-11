@@ -403,6 +403,8 @@ export function createEcsSimState(
 ): EcsSimState {
   const archetypeMap = new Map<string, EcsArchetype>();
   for (const a of genome.archetypes) {
+    const existing = archetypeMap.get(a.id);
+    if (existing?.team === 'player') continue;
     archetypeMap.set(a.id, a);
   }
 
@@ -599,11 +601,15 @@ function applyBehaviorRule(
 
   const victim =
     rule.effect === 'DAMAGE'
-      ? sub.team === 'projectile' && tar
+      ? sub.team === 'projectile' && tar && tar.team !== 'projectile'
         ? tar
-        : tar && (tar.team === 'hazard' || tar.team === 'enemy') && sub.team === 'player'
+        : tar && tar.team === 'projectile' && sub.team !== 'projectile'
           ? sub
-          : tar ?? sub
+          : sub.team === 'player' && tar && (tar.team === 'hazard' || tar.team === 'enemy')
+            ? sub
+            : tar && tar.team === 'player' && (sub.team === 'hazard' || sub.team === 'enemy')
+              ? tar
+              : tar ?? sub
       : tar ?? sub;
 
   switch (rule.effect) {
@@ -618,8 +624,8 @@ function applyBehaviorRule(
       } else {
         state.hitstop = Math.max(state.hitstop, 0.02);
       }
-      if (sub.team === 'projectile') sub.hp = 0;
-      if (tar?.team === 'hazard') tar.hp = 0;
+      if (sub.team === 'projectile' || sub.team === 'hazard') sub.hp = 0;
+      if (tar && (tar.team === 'projectile' || tar.team === 'hazard')) tar.hp = 0;
       const vArch = state.archetypeMap.get(victim.archetypeId);
       addBurst(
         state,
@@ -890,6 +896,9 @@ export function stepEcsSim(
       entity.koTimer -= dt;
       entity.roll += dt * 7;
       entity.y -= dt * 1.5;
+      if (entity.koTimer <= 0) {
+        entity.koTimer = -1;
+      }
       continue;
     }
 
@@ -897,6 +906,7 @@ export function stepEcsSim(
       entity.ttl -= dt;
       if (entity.ttl <= 0) {
         entity.hp = 0;
+        entity.koTimer = -1;
         continue;
       }
     }
@@ -1425,6 +1435,15 @@ export function stepEcsSim(
       }
 
       executeRuleGraphEvent(state, 'ON_COLLIDE', a, b);
+      if (
+        world.winRule === 'reach_goal' &&
+        state.phase === 'playing' &&
+        ((a.team === 'player' && b.team === 'goal') ||
+          (b.team === 'player' && a.team === 'goal'))
+      ) {
+        const goal = a.team === 'goal' ? a : b;
+        finishGame(state, 'victory', `Reached ${goal.archetypeId}!`);
+      }
     }
   }
 
@@ -1460,34 +1479,34 @@ export function stepEcsSim(
   }
 
   // 4. Process Defeated Entities -> ON_DESTROY rules + KO transition
-  for (const entity of state.entities) {
-    if (entity.hp <= 0 && entity.koTimer <= 0) {
+  const defeatCheckCount = state.entities.length;
+  for (let i = 0; i < defeatCheckCount; i++) {
+    const entity = state.entities[i];
+    if (entity.hp <= 0 && entity.koTimer === 0) {
       if (entity.team === 'player') {
         finishGame(state, 'defeat', 'Hull / Vitality Depleted');
         return;
       }
 
-      if (entity.team === 'enemy' || entity.team === 'neutral') {
-        executeRuleGraphEvent(state, 'ON_DESTROY', entity, null);
-        if (entity.team === 'enemy') {
-          state.hostilesCleared += 1;
-          state.trauma = Math.min(1, state.trauma + 0.22);
-          addSound(state, 'explosion', 0.65);
-          const eArch = state.archetypeMap.get(entity.archetypeId);
-          addBurst(
-            state,
-            entity.x,
-            entity.y + entity.height * 0.5,
-            entity.z,
-            eArch?.primaryColor ?? '#fb7185',
-            16,
-            9
-          );
-          entity.koTimer = 0.26; // brief KO topple transition
-          continue;
-        }
+      executeRuleGraphEvent(state, 'ON_DESTROY', entity, null);
+      if (entity.team === 'enemy') {
+        state.hostilesCleared += 1;
+        state.trauma = Math.min(1, state.trauma + 0.22);
+        addSound(state, 'explosion', 0.65);
+        const eArch = state.archetypeMap.get(entity.archetypeId);
+        addBurst(
+          state,
+          entity.x,
+          entity.y + entity.height * 0.5,
+          entity.z,
+          eArch?.primaryColor ?? '#fb7185',
+          16,
+          9
+        );
+        entity.koTimer = 0.26; // brief KO topple transition
+        continue;
       }
-      entity.koTimer = -1; // mark for immediate removal (projectiles / pickups)
+      entity.koTimer = -1; // mark for immediate removal (projectiles / pickups / non-enemies)
     }
   }
 
@@ -1518,12 +1537,19 @@ export function stepEcsSim(
         'victory',
         `Cleared ${state.hostilesCleared} Hostiles!`
       );
+    } else if (
+      world.winRule === 'survive_timer' &&
+      (state.elapsed >= world.winTarget || state.timeRemaining <= 0)
+    ) {
+      finishGame(
+        state,
+        'victory',
+        state.elapsed >= world.winTarget
+          ? `Survived ${world.winTarget}s Target!`
+          : 'Survived Full Sector Timer!'
+      );
     } else if (state.timeRemaining <= 0) {
-      if (world.winRule === 'survive_timer') {
-        finishGame(state, 'victory', 'Survived Full Sector Timer!');
-      } else {
-        finishGame(state, 'defeat', 'Time Expired Before Objective');
-      }
+      finishGame(state, 'defeat', 'Time Expired Before Objective');
     }
   }
 }
