@@ -1,7 +1,10 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -41,6 +44,12 @@ import {
   type WebGpuProbeReport,
   type WgslRelaxResult,
 } from '../engine/webgpuEngine';
+import {
+  applyOrbitUpdate,
+  useOrbitCameraKeyboard,
+  type SelectableViewportItem,
+} from '../hooks/useOrbitCameraKeyboard';
+import { ViewportCameraControls } from './a11y/ViewportCameraControls';
 
 export type CameraPreset =
   | 'studio'
@@ -389,7 +398,8 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       bumpTex: THREE.CanvasTexture;
       isSoftwareGl: boolean;
       requestRender: () => void;
-      setCameraPreset: (preset: CameraPreset) => void;
+      cancelCameraAnim: () => void;
+      setCameraPreset: (preset: CameraPreset, snapImmediate?: boolean) => void;
       partMeshes: Array<{
         pivotGroup: THREE.Group;
         mesh: THREE.Mesh;
@@ -754,7 +764,11 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         });
       }
 
-      function setCameraPreset(preset: CameraPreset) {
+      function cancelCameraAnim() {
+        camAnimActive = false;
+      }
+
+      function setCameraPreset(preset: CameraPreset, snapImmediate = false) {
         const yTarget = 0.68;
         switch (preset) {
           case 'studio':
@@ -791,7 +805,14 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
             _camGoalTarget.set(0, 0.45, 0);
             break;
         }
-        camAnimActive = true;
+        if (snapImmediate || isSoftwareGl) {
+          camera.position.copy(_camGoalPos);
+          controls.target.copy(_camGoalTarget);
+          camAnimActive = false;
+          applyOrbitUpdate(controls, snapImmediate);
+        } else {
+          camAnimActive = true;
+        }
         requestRender();
       }
 
@@ -1039,6 +1060,7 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         bumpTex,
         isSoftwareGl,
         requestRender,
+        cancelCameraAnim,
         setCameraPreset,
         partMeshes: [],
         instNodesMesh: null,
@@ -1749,6 +1771,58 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
       []
     );
 
+    const cameraHelpId = useId();
+    const isDarkBackdrop = backdrop === 'foundry';
+
+    const selectableParts = useMemo<SelectableViewportItem[]>(() => {
+      const seen = new Set<string>();
+      const out: SelectableViewportItem[] = [];
+      for (const part of assembly.parts) {
+        if (seen.has(part.partId)) continue;
+        seen.add(part.partId);
+        out.push({ id: part.partId, label: part.name });
+      }
+      return out;
+    }, [assembly.parts]);
+
+    const getStudioCamera = useCallback(
+      () => sceneCtxRef.current?.camera ?? null,
+      []
+    );
+    const getStudioControls = useCallback(
+      () => sceneCtxRef.current?.controls ?? null,
+      []
+    );
+    const requestStudioRender = useCallback(() => {
+      sceneCtxRef.current?.requestRender();
+    }, []);
+    const handleBeforeStudioCameraStep = useCallback(() => {
+      sceneCtxRef.current?.cancelCameraAnim();
+    }, []);
+    const handleResetStudioView = useCallback(
+      ({ prefersReducedMotion }: { prefersReducedMotion: boolean }) => {
+        sceneCtxRef.current?.setCameraPreset('studio', prefersReducedMotion);
+      },
+      []
+    );
+    const handleSelectStudioPart = useCallback((item: SelectableViewportItem) => {
+      onSelectPartRef.current(item.id);
+    }, []);
+
+    const cameraControls = useOrbitCameraKeyboard({
+      getCamera: getStudioCamera,
+      getControls: getStudioControls,
+      requestRender: requestStudioRender,
+      defaultPosition: [4.1, 2.65, 4.55],
+      defaultTarget: [0, 0.68, 0],
+      onBeforeCameraStep: handleBeforeStudioCameraStep,
+      onResetView: handleResetStudioView,
+      items: selectableParts,
+      activeItemId: selectedPartId,
+      itemNoun: 'part',
+      onSelectItem: handleSelectStudioPart,
+    });
+
     return (
       <div
         className="relative w-full h-full select-none"
@@ -1758,7 +1832,30 @@ export const StudioViewport = forwardRef<StudioViewportHandle, StudioViewportPro
         data-triangles={assembly.totalTriangles}
         data-parts={assembly.parts.length}
       >
-        <div ref={mountRef} className="w-full h-full" />
+        <div
+          ref={mountRef}
+          tabIndex={0}
+          role="region"
+          aria-roledescription="3D viewport"
+          aria-label="3D Sculpt Studio viewport"
+          aria-describedby={cameraHelpId}
+          onKeyDown={cameraControls.onKeyDown}
+          className={`w-full h-full ${
+            isDarkBackdrop
+              ? 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-400'
+              : 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600'
+          }`}
+        />
+        <ViewportCameraControls
+          viewportLabel="3D Sculpt Studio"
+          actions={cameraControls.actions}
+          statusMessage={cameraControls.statusMessage}
+          helpId={cameraHelpId}
+          items={selectableParts}
+          activeItem={cameraControls.activeItem}
+          itemNoun="part"
+          isDark={isDarkBackdrop}
+        />
         {contextLost && (
           <div className="absolute inset-0 flex items-center justify-center bg-[#eceef2] text-slate-700 z-20">
             <div className="max-w-sm text-center px-6 py-5 bg-white border border-slate-200 rounded-xl shadow-sm">
