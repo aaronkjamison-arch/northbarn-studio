@@ -1878,3 +1878,184 @@ test('upsertStudioRoom and upsertAgentMemory reject invalid stage numbers with D
   }
 });
 
+test('verifyStrictTablesInSchema caches by steady schema_version and isolates returned arrays from caller mutation', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-strict-cache-hit-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    const internals = store as unknown as {
+      verifyStrictTablesStmt: { all: () => Record<string, unknown>[] };
+    };
+    const originalAll = internals.verifyStrictTablesStmt.all.bind(
+      internals.verifyStrictTablesStmt
+    );
+    let schemaQueryCount = 0;
+    internals.verifyStrictTablesStmt.all = () => {
+      schemaQueryCount += 1;
+      return originalAll();
+    };
+
+    const first = store.verifyStrictTablesInSchema();
+    assert.deepEqual(first, [
+      'agent_memories',
+      'continuity_entities',
+      'studio_rooms',
+    ]);
+    assert.equal(schemaQueryCount, 1);
+
+    // Mutate the returned array to verify callers cannot corrupt the internal cache
+    first.push('tampered_table');
+    first.splice(0, 1);
+
+    const second = store.verifyStrictTablesInSchema();
+    assert.deepEqual(second, [
+      'agent_memories',
+      'continuity_entities',
+      'studio_rooms',
+    ]);
+    assert.equal(schemaQueryCount, 1, 'Expected cache hit when schema_version is unchanged');
+
+    const status = store.getStatus();
+    assert.deepEqual(status.strictTables, [
+      'studio_rooms',
+      'continuity_entities',
+      'agent_memories',
+    ]);
+    assert.equal(schemaQueryCount, 1, 'Expected getStatus() to reuse cached STRICT table list');
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('verifyStrictTablesInSchema invalidates cache when DDL changes increment schema_version', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-strict-cache-ddl-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    const internals = store as unknown as {
+      db: DatabaseSync;
+      verifyStrictTablesStmt: { all: () => Record<string, unknown>[] };
+    };
+    const originalAll = internals.verifyStrictTablesStmt.all.bind(
+      internals.verifyStrictTablesStmt
+    );
+    let schemaQueryCount = 0;
+    internals.verifyStrictTablesStmt.all = () => {
+      schemaQueryCount += 1;
+      return originalAll();
+    };
+
+    // Warm the cache
+    assert.deepEqual(store.getStatus().strictTables, [
+      'studio_rooms',
+      'continuity_entities',
+      'agent_memories',
+    ]);
+    assert.equal(schemaQueryCount, 1);
+
+    // Steady-state hit
+    assert.deepEqual(store.verifyStrictTablesInSchema(), [
+      'agent_memories',
+      'continuity_entities',
+      'studio_rooms',
+    ]);
+    assert.equal(schemaQueryCount, 1);
+
+    // DDL mutation increments PRAGMA schema_version and drops STRICT from agent_memories
+    internals.db.exec(`
+      DROP TABLE agent_memories;
+      CREATE TABLE agent_memories (
+        id TEXT PRIMARY KEY,
+        target_scope TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        role TEXT NOT NULL,
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        stage_context INTEGER NOT NULL,
+        pinned INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+
+    const degradedStatus = store.getStatus();
+    assert.deepEqual(degradedStatus.strictTables, [
+      'studio_rooms',
+      'continuity_entities',
+    ]);
+    assert.equal(schemaQueryCount, 2, 'Expected DDL mutation to invalidate cache and re-query');
+
+    // Subsequent call at the new schema_version should hit the refreshed cache
+    assert.deepEqual(store.verifyStrictTablesInSchema(), [
+      'continuity_entities',
+      'studio_rooms',
+    ]);
+    assert.equal(schemaQueryCount, 2, 'Expected refreshed cache hit at updated schema_version');
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('verifyStrictTablesInSchema fails closed and queries live when PRAGMA schema_version is missing or non-numeric', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-sqlite-strict-cache-fallback-'));
+  const dbFile = path.join(tmpDir, 'northbarn-hub.db');
+  const store = new NorthBarnSqliteHubStore(dbFile);
+
+  try {
+    const internals = store as unknown as {
+      getSchemaVersionStmt: { get: () => Record<string, unknown> | undefined };
+      verifyStrictTablesStmt: { all: () => Record<string, unknown>[] };
+    };
+    const originalAll = internals.verifyStrictTablesStmt.all.bind(
+      internals.verifyStrictTablesStmt
+    );
+    let schemaQueryCount = 0;
+    internals.verifyStrictTablesStmt.all = () => {
+      schemaQueryCount += 1;
+      return originalAll();
+    };
+
+    // Warm the cache with a valid schema_version first
+    assert.deepEqual(store.verifyStrictTablesInSchema(), [
+      'agent_memories',
+      'continuity_entities',
+      'studio_rooms',
+    ]);
+    assert.equal(schemaQueryCount, 1);
+
+    const invalidSchemaRows: Array<Record<string, unknown> | undefined> = [
+      undefined,
+      {},
+      { schema_version: null },
+      { schema_version: 'not-a-number' },
+      { schema_version: '5' },
+      { schema_version: Number.NaN },
+      { schema_version: Number.POSITIVE_INFINITY },
+      { schema_version: Number.NEGATIVE_INFINITY },
+    ];
+
+    for (const [idx, badRow] of invalidSchemaRows.entries()) {
+      internals.getSchemaVersionStmt.get = () => badRow;
+      const result = store.verifyStrictTablesInSchema();
+      assert.deepEqual(result, [
+        'agent_memories',
+        'continuity_entities',
+        'studio_rooms',
+      ]);
+      assert.equal(
+        schemaQueryCount,
+        1 + idx + 1,
+        `Expected fail-closed live query for invalid schema_version payload #${idx}`
+      );
+    }
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
