@@ -12,6 +12,7 @@ import {
   MAX_SAFE_FLASH_HZ,
   recommendWan22VaceStrength,
   RUSKIN_MAX_LUMINANCE,
+  type StageCastMark,
 } from './cinemaStageStudio';
 import * as THREE from 'three';
 import * as THREE_WEBGPU from 'three/webgpu';
@@ -799,7 +800,7 @@ test('createBeatCastManager performs 1 structural build across all 12 WHERE_STAR
         ...DEFAULT_CINEMA_STAGE_CONFIG,
         marks: DEFAULT_CINEMA_STAGE_CONFIG.marks.map((m) => ({ ...m })),
       },
-      customActorGenome: null,
+      customActorGenome: SEED_ARCHETYPES[0],
       importedGlb: null,
       markGlbSlots: {},
     },
@@ -876,7 +877,7 @@ test('createBeatCastManager performs 1 structural build across all 12 WHERE_STAR
           : m
       ),
     };
-    manager.updateInputs({ stageConfig: stageCfg });
+    manager.updateInputs({ stageConfig: stageCfg, customActorGenome: SEED_ARCHETYPES[0] });
     const result = manager.ensureForBeat(masterBeat);
     assert.equal(result, 'synced');
   }
@@ -898,6 +899,7 @@ test('createBeatCastManager performs 1 structural build across all 12 WHERE_STAR
             m.id === 'mark_lead' ? { ...m, actorSource: 'alpine_stag' as const } : m
           ),
         },
+        customActorGenome: SEED_ARCHETYPES[0],
       }),
     () =>
       manager.updateInputs({
@@ -907,6 +909,7 @@ test('createBeatCastManager performs 1 structural build across all 12 WHERE_STAR
             m.id === 'mark_lead' ? { ...m, scale: 1.35 } : m
           ),
         },
+        customActorGenome: SEED_ARCHETYPES[0],
       }),
     () =>
       manager.updateInputs({
@@ -916,6 +919,7 @@ test('createBeatCastManager performs 1 structural build across all 12 WHERE_STAR
             m.id === 'mark_lead' ? { ...m, badgeColorHex: '#22c55e' } : m
           ),
         },
+        customActorGenome: SEED_ARCHETYPES[0],
       }),
     () =>
       manager.updateInputs({
@@ -925,6 +929,7 @@ test('createBeatCastManager performs 1 structural build across all 12 WHERE_STAR
             m.id === 'mark_lead' ? { ...m, customGlbClipIndex: 1 } : m
           ),
         },
+        customActorGenome: SEED_ARCHETYPES[0],
       }),
     () =>
       manager.updateInputs({
@@ -982,8 +987,18 @@ test('missing-slot suppression keeps custom_glb and requireCharacterGlb marks hi
     {},
     true
   );
-  const leadCustom = builtCustom.handles.find((h) => h.mark.id === 'mark_lead')!;
-  assert.equal(leadCustom.rootGroup.visible, false, 'missing custom_glb hidden after initial build');
+  const leadCustom = builtCustom.handles.find((h) => h.mark.id === 'mark_lead');
+  assert.equal(
+    leadCustom,
+    undefined,
+    'missing custom_glb mark must skip mesh compilation even when includeAllMarks is true'
+  );
+  assert.ok(
+    builtCustom.unresolvedMarks.some(
+      (u) => u.markId === 'mark_lead' && u.reason === 'missing_custom_glb' && u.enabled === false
+    ),
+    'missing custom_glb mark must be reported in unresolvedMarks'
+  );
 
   // Re-sync with moved position & enabled: true in unsanitized config
   const movedCustom = {
@@ -998,7 +1013,11 @@ test('missing-slot suppression keeps custom_glb and requireCharacterGlb marks hi
     compiled.grid,
     world.terrain.waterLevel
   );
-  assert.equal(leadCustom.rootGroup.visible, false, 'missing custom_glb stays hidden after pose sync');
+  assert.equal(
+    builtCustom.handles.find((h) => h.mark.id === 'mark_lead'),
+    undefined,
+    'missing custom_glb remains uncompiled after pose sync'
+  );
 
   // Case 2: requireCharacterGlb === true with no assigned slot GLB
   const sanitizedStrict = sanitizeStageConfigForGlbSlots(
@@ -1051,6 +1070,122 @@ test('WorldViewport splits structural cast build from lightweight pose sync and 
       !poseEffectSlice.includes('effectiveBeatFx.preset'),
     'Cast pose sync effect must not depend on beatFx changes'
   );
+});
+
+test('buildStageCastMarks3D skips missing custom_glb, missing staged_sculpt, and unknown actorSource without substituting stock meshes', () => {
+  const world = WORLD_ARCHETYPES[0]!;
+  const compiled = compileWorldScene(world);
+  const leadGlb = createMockGlbAsset('hero_lead.glb');
+
+  const warnings: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+  try {
+    const stageWithUnresolved = {
+      ...DEFAULT_CINEMA_STAGE_CONFIG,
+      marks: [
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[0]!,
+          id: 'mark_missing_glb_enabled',
+          actorSource: 'custom_glb' as const,
+          customGlbName: 'Missing_Hero.glb',
+          enabled: true,
+        },
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[0]!,
+          id: 'mark_missing_glb_disabled',
+          actorSource: 'custom_glb' as const,
+          customGlbName: 'Disabled_Hero.glb',
+          enabled: false,
+        },
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[0]!,
+          id: 'mark_missing_sculpt',
+          actorSource: 'staged_sculpt' as const,
+          enabled: true,
+        },
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[1]!,
+          id: 'mark_unknown_source',
+          actorSource: 'mystery_actor' as unknown as StageCastMark['actorSource'],
+          enabled: true,
+        },
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[1]!,
+          id: 'mark_valid_alias',
+          actorSource: 'kestrel_mech' as const,
+          enabled: true,
+        },
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[0]!,
+          id: 'mark_valid_glb',
+          actorSource: 'custom_glb' as const,
+          enabled: true,
+        },
+      ],
+    };
+
+    const built = buildStageCastMarks3D(
+      stageWithUnresolved,
+      compiled.grid,
+      world.terrain.waterLevel,
+      true,
+      null,
+      null,
+      { mark_valid_glb: leadGlb },
+      true
+    );
+
+    assert.deepEqual(
+      built.handles.map((h) => h.mark.id),
+      ['mark_valid_alias', 'mark_valid_glb'],
+      'only valid resolved marks compile into handles'
+    );
+    assert.equal(built.group.children.length, 2, 'only valid resolved marks are added to scene group');
+    assert.deepEqual(
+      built.unresolvedMarks.map((u) => ({
+        markId: u.markId,
+        reason: u.reason,
+        enabled: u.enabled,
+      })),
+      [
+        { markId: 'mark_missing_glb_enabled', reason: 'missing_custom_glb', enabled: true },
+        { markId: 'mark_missing_glb_disabled', reason: 'missing_custom_glb', enabled: false },
+        { markId: 'mark_missing_sculpt', reason: 'missing_staged_sculpt', enabled: true },
+        { markId: 'mark_unknown_source', reason: 'unknown_actor_source', enabled: true },
+      ]
+    );
+    assert.equal(warnings.length, 4, 'each unresolved mark emits a console.warn diagnostic');
+
+    // Valid staged_sculpt with customActorGenome still compiles cleanly
+    const validSculptStage = {
+      ...DEFAULT_CINEMA_STAGE_CONFIG,
+      marks: [
+        {
+          ...DEFAULT_STAGE_CAST_MARKS[0]!,
+          id: 'mark_valid_sculpt',
+          actorSource: 'staged_sculpt' as const,
+          enabled: true,
+        },
+      ],
+    };
+    const builtSculpt = buildStageCastMarks3D(
+      validSculptStage,
+      compiled.grid,
+      world.terrain.waterLevel,
+      true,
+      SEED_ARCHETYPES[2],
+      null,
+      {},
+      true
+    );
+    assert.equal(builtSculpt.handles.length, 1);
+    assert.equal(builtSculpt.unresolvedMarks.length, 0);
+  } finally {
+    console.warn = origWarn;
+  }
 });
 
 

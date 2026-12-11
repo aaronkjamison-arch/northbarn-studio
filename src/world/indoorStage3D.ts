@@ -19,6 +19,7 @@ import {
 } from './cinemaStageStudio';
 import type { EvaluatedActorFrame } from './filmDirectorStudio';
 import type { HeightfieldGrid } from './terrainSolver';
+import { resolveActorArchetypeId } from './worldGenome';
 
 export interface DiscoveredHumanoidRig {
   bones: {
@@ -42,6 +43,20 @@ export interface DiscoveredHumanoidRig {
     puckerIdx?: number;
     browUpIdx?: number;
   }>;
+}
+
+export type UnresolvedStageMarkReason =
+  | 'missing_custom_glb'
+  | 'missing_staged_sculpt'
+  | 'unknown_actor_source';
+
+export interface UnresolvedStageMark {
+  markId: string;
+  roleLabel: string;
+  actorSource: string;
+  enabled: boolean;
+  reason: UnresolvedStageMarkReason;
+  customGlbName?: string;
 }
 
 export interface StageMarkActorHandle {
@@ -502,14 +517,91 @@ export function buildStageCastMarks3D(
   importedGlb?: ImportedGlbAsset | null,
   markGlbSlots?: Record<string, ImportedGlbAsset>,
   includeAllMarks = false
-): { group: THREE.Group; handles: StageMarkActorHandle[] } {
+): {
+  group: THREE.Group;
+  handles: StageMarkActorHandle[];
+  unresolvedMarks: UnresolvedStageMark[];
+} {
   const group = new THREE.Group();
   group.name = 'Cinema_StageCastMarks';
   const handles: StageMarkActorHandle[] = [];
+  const unresolvedMarks: UnresolvedStageMark[] = [];
   const compiledCache = new Map<string, ReturnType<typeof compileSemanticGenome>>();
 
   for (const mark of stage.marks) {
     if (!mark.enabled && !includeAllMarks) continue;
+
+    const dedicatedMarkGlb = markGlbSlots?.[mark.id] ?? null;
+    const activeGlbForMark =
+      mark.actorSource === 'custom_glb'
+        ? dedicatedMarkGlb
+        : mark.actorSource === 'staged_sculpt'
+          ? dedicatedMarkGlb ?? importedGlb ?? null
+          : null;
+
+    let resolvedArchetype: SemanticGenome | null = null;
+    let resolvedCacheKey: string | null = null;
+
+    if (!activeGlbForMark) {
+      if (mark.actorSource === 'custom_glb') {
+        const unresolved: UnresolvedStageMark = {
+          markId: mark.id,
+          roleLabel: mark.roleLabel,
+          actorSource: mark.actorSource,
+          enabled: mark.enabled,
+          reason: 'missing_custom_glb',
+          ...(mark.customGlbName ? { customGlbName: mark.customGlbName } : {}),
+        };
+        unresolvedMarks.push(unresolved);
+        console.warn(
+          `[indoorStage3D] Skipping cast mark "${mark.id}" (${mark.roleLabel}): actorSource "custom_glb" has no assigned GLB slot.`,
+          unresolved
+        );
+        continue;
+      }
+
+      if (mark.actorSource === 'staged_sculpt') {
+        if (!customActorGenome) {
+          const unresolved: UnresolvedStageMark = {
+            markId: mark.id,
+            roleLabel: mark.roleLabel,
+            actorSource: mark.actorSource,
+            enabled: mark.enabled,
+            reason: 'missing_staged_sculpt',
+          };
+          unresolvedMarks.push(unresolved);
+          console.warn(
+            `[indoorStage3D] Skipping cast mark "${mark.id}" (${mark.roleLabel}): actorSource "staged_sculpt" has no customActorGenome or GLB asset.`,
+            unresolved
+          );
+          continue;
+        }
+        resolvedArchetype = customActorGenome;
+        resolvedCacheKey = `custom_${customActorGenome.id}`;
+      } else {
+        const resolvedId = resolveActorArchetypeId(mark.actorSource);
+        const seedArch = resolvedId
+          ? SEED_ARCHETYPES.find((a) => a.id === resolvedId) ?? null
+          : null;
+        if (!resolvedId || !seedArch) {
+          const unresolved: UnresolvedStageMark = {
+            markId: mark.id,
+            roleLabel: mark.roleLabel,
+            actorSource: String(mark.actorSource),
+            enabled: mark.enabled,
+            reason: 'unknown_actor_source',
+          };
+          unresolvedMarks.push(unresolved);
+          console.warn(
+            `[indoorStage3D] Skipping cast mark "${mark.id}" (${mark.roleLabel}): unknown actorSource "${String(mark.actorSource)}".`,
+            unresolved
+          );
+          continue;
+        }
+        resolvedArchetype = seedArch;
+        resolvedCacheKey = resolvedId;
+      }
+    }
 
     const floorY = resolveMarkFloorY(stage, mark.x, mark.z, grid, waterLevel);
     const rootGroup = new THREE.Group();
@@ -562,14 +654,6 @@ export function buildStageCastMarks3D(
     // 3. Per-Actor Rigged .GLB Slot (Lead, Co-Star, Backline, Prop) OR Sculpted Rig
     const actorPivot = new THREE.Group();
     rootGroup.add(actorPivot);
-
-    const dedicatedMarkGlb = markGlbSlots?.[mark.id] ?? null;
-    const activeGlbForMark =
-      mark.actorSource === 'custom_glb' && dedicatedMarkGlb
-        ? dedicatedMarkGlb
-        : mark.actorSource === 'staged_sculpt'
-          ? dedicatedMarkGlb ?? importedGlb ?? null
-          : null;
 
     // Subtle floor vocal-resonance halo (lights up cleanly only when singing/talking in Director mode)
     const vocalRingMat = new THREE.MeshBasicMaterial({
@@ -636,32 +720,10 @@ export function buildStageCastMarks3D(
       continue;
     }
 
-    const resolvedSource =
-      mark.actorSource === 'custom_glb' ? 'staged_sculpt' : mark.actorSource;
-
-    const cacheKey =
-      resolvedSource === 'staged_sculpt' && customActorGenome
-        ? `custom_${customActorGenome.id}`
-        : resolvedSource === 'staged_sculpt'
-          ? 'default_sculpt'
-          : resolvedSource;
-
+    const cacheKey = resolvedCacheKey!;
     let assembly = compiledCache.get(cacheKey);
     if (!assembly) {
-      const archetypeAliasMap: Record<string, string> = {
-        mantis_automaton: 'mantis_automaton',
-        valkyrie_vtol: 'valkyrie_vtol',
-        kestrel_mech: 'kestrel_walker',
-        alpine_stag: 'alpine_stag',
-        monolith_sentinel: 'monolith_vessel',
-      };
-      const resolvedId = archetypeAliasMap[resolvedSource] ?? resolvedSource;
-      const arch =
-        resolvedSource === 'staged_sculpt' && customActorGenome
-          ? customActorGenome
-          : SEED_ARCHETYPES.find((a) => a.id === resolvedId) ??
-            SEED_ARCHETYPES[0];
-      assembly = compileSemanticGenome(arch, undefined, 'hybrid');
+      assembly = compileSemanticGenome(resolvedArchetype!, undefined, 'hybrid');
       compiledCache.set(cacheKey, assembly);
     }
 
@@ -723,7 +785,7 @@ export function buildStageCastMarks3D(
     });
   }
 
-  return { group, handles };
+  return { group, handles, unresolvedMarks };
 }
 
 /**

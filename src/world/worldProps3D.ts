@@ -27,6 +27,16 @@ const _colorA = new THREE.Color();
 const _colorB = new THREE.Color();
 const _colorTmp = new THREE.Color();
 
+export type UnresolvedWorldActorReason =
+  | 'missing_custom_asset'
+  | 'unknown_archetype';
+
+export interface UnresolvedWorldActor {
+  actorId: string;
+  archetypeId: string;
+  reason: UnresolvedWorldActorReason;
+}
+
 export interface LivingActorHandle {
   spec: CompiledActorInstance;
   rootGroup: THREE.Group;
@@ -584,7 +594,8 @@ export function buildLivingWorldActors(
   actorSpecs: CompiledActorInstance[],
   isSoftwareGl: boolean,
   customActorGenome?: SemanticGenome | null,
-  importedGlb?: ImportedGlbAsset | null
+  importedGlb?: ImportedGlbAsset | null,
+  onUnresolvedActor?: (unresolved: UnresolvedWorldActor) => void
 ): LivingActorHandle[] {
   const compiledCache = new Map<string, ReturnType<typeof compileSemanticGenome>>();
   const handles: LivingActorHandle[] = [];
@@ -605,21 +616,49 @@ export function buildLivingWorldActors(
       continue;
     }
 
-    const resolvedArchetypeId =
-      spec.archetypeId === 'custom_asset'
-        ? 'custom_asset'
-        : resolveActorArchetypeId(spec.archetypeId);
-    const cacheKey =
-      resolvedArchetypeId === 'custom_asset' && customActorGenome
-        ? `custom_${customActorGenome.id}`
-        : resolvedArchetypeId;
+    let arch: SemanticGenome | null = null;
+    let cacheKey: string;
+
+    if (spec.archetypeId === 'custom_asset') {
+      if (!customActorGenome) {
+        const unresolved: UnresolvedWorldActor = {
+          actorId: spec.id,
+          archetypeId: spec.archetypeId,
+          reason: 'missing_custom_asset',
+        };
+        console.warn(
+          `[worldProps3D] Skipping world actor "${spec.id}": archetypeId "custom_asset" has neither importedGlb nor customActorGenome.`,
+          unresolved
+        );
+        onUnresolvedActor?.(unresolved);
+        continue;
+      }
+      arch = customActorGenome;
+      cacheKey = `custom_${customActorGenome.id}`;
+    } else {
+      const resolvedArchetypeId = resolveActorArchetypeId(spec.archetypeId);
+      const seedArch = resolvedArchetypeId
+        ? SEED_ARCHETYPES.find((a) => a.id === resolvedArchetypeId) ?? null
+        : null;
+      if (!resolvedArchetypeId || !seedArch) {
+        const unresolved: UnresolvedWorldActor = {
+          actorId: spec.id,
+          archetypeId: String(spec.archetypeId),
+          reason: 'unknown_archetype',
+        };
+        console.warn(
+          `[worldProps3D] Skipping world actor "${spec.id}": unknown archetypeId "${String(spec.archetypeId)}".`,
+          unresolved
+        );
+        onUnresolvedActor?.(unresolved);
+        continue;
+      }
+      arch = seedArch;
+      cacheKey = resolvedArchetypeId;
+    }
 
     let assembly = compiledCache.get(cacheKey);
     if (!assembly) {
-      const arch =
-        resolvedArchetypeId === 'custom_asset' && customActorGenome
-          ? customActorGenome
-          : SEED_ARCHETYPES.find((a) => a.id === resolvedArchetypeId) ?? SEED_ARCHETYPES[0];
       assembly = compileSemanticGenome(arch, undefined, 'hybrid');
       compiledCache.set(cacheKey, assembly);
     }

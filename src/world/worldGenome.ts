@@ -149,17 +149,16 @@ export const CANONICAL_ACTOR_ARCHETYPES: ReadonlySet<string> = new Set([
 /**
  * Resolves both canonical SEED_ARCHETYPES IDs and legacy actor archetype aliases
  * (e.g. kestrel_mech -> kestrel_walker, monolith_sentinel -> monolith_vessel)
- * to a valid renderable archetype ID.
+ * to a valid renderable archetype ID, or returns null when missing or unknown.
  */
 export function resolveActorArchetypeId(
-  rawId: string | undefined,
-  fallback = 'valkyrie_vtol'
-): string {
-  if (typeof rawId !== 'string') return fallback;
+  rawId: string | undefined | null
+): string | null {
+  if (typeof rawId !== 'string') return null;
   const trimmed = rawId.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed) return null;
   const canonical = ACTOR_ARCHETYPE_ALIASES[trimmed] ?? trimmed;
-  return CANONICAL_ACTOR_ARCHETYPES.has(canonical) ? canonical : fallback;
+  return CANONICAL_ACTOR_ARCHETYPES.has(canonical) ? canonical : null;
 }
 
 const VALID_WATER = new Set<WaterStyle>([
@@ -243,34 +242,48 @@ export function sanitizeWorldGenome(
           },
         ];
 
-  const actors: WorldActorSpec[] =
-    Array.isArray(safeRaw.actors) && safeRaw.actors.length > 0
-      ? safeRaw.actors.slice(0, 3).map((ac, i) => {
-          const acId = typeof ac?.id === 'string' ? ac.id.trim() : '';
-          return {
-            id: acId || `act_${i}`,
-            archetypeId: resolveActorArchetypeId(ac?.archetypeId, 'valkyrie_vtol'),
-            motionMode:
-              ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
-                ? ac.motionMode
-                : 'flight',
-            count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
-            patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
-            altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
-            scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
-          };
-        })
-      : [
-          {
-            id: 'act_0',
-            archetypeId: 'valkyrie_vtol',
-            motionMode: 'flight',
-            count: 2,
-            patrolRadius: 26,
-            altitudeOffset: 11,
-            scale: 1.25,
-          },
-        ];
+  let actors: WorldActorSpec[];
+  if (Array.isArray(safeRaw.actors)) {
+    actors = [];
+    for (const [i, ac] of safeRaw.actors.slice(0, 3).entries()) {
+      const acId = typeof ac?.id === 'string' ? ac.id.trim() : '';
+      const rawArchetypeId = typeof ac?.archetypeId === 'string' ? ac.archetypeId.trim() : '';
+      const resolvedArchetypeId =
+        rawArchetypeId === 'custom_asset'
+          ? 'custom_asset'
+          : resolveActorArchetypeId(ac?.archetypeId);
+      if (!resolvedArchetypeId) {
+        console.warn(
+          `[worldGenome] Dropping actor "${acId || `act_${i}`}" with unknown archetypeId "${String(ac?.archetypeId ?? '')}".`
+        );
+        continue;
+      }
+      actors.push({
+        id: acId || `act_${i}`,
+        archetypeId: resolvedArchetypeId,
+        motionMode:
+          ac?.motionMode === 'walk' || ac?.motionMode === 'flight' || ac?.motionMode === 'surge'
+            ? ac.motionMode
+            : 'flight',
+        count: Math.round(clamp(Number(ac?.count ?? 2), 1, 4)),
+        patrolRadius: clamp(Number(ac?.patrolRadius ?? 22), 8, 44),
+        altitudeOffset: clamp(Number(ac?.altitudeOffset ?? 0), 0, 22),
+        scale: clamp(Number(ac?.scale ?? 1.1), 0.65, 2.0),
+      });
+    }
+  } else {
+    actors = [
+      {
+        id: 'act_0',
+        archetypeId: 'valkyrie_vtol',
+        motionMode: 'flight',
+        count: 2,
+        patrolRadius: 26,
+        altitudeOffset: 11,
+        scale: 1.25,
+      },
+    ];
+  }
 
   const lx = Array.isArray(safeRaw.latentCoords)
     ? clamp(Number(safeRaw.latentCoords[0] ?? 0), -1, 1)
