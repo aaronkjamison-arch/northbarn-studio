@@ -991,3 +991,101 @@ test('App Studio appPrototypeTasks and appConnectedScreens round-trip through SQ
   }
 });
 
+test('saveStudioRoomBlueprintToSqlite and loadAllPersistedStudioStateFromSqlite round-trip custom draft stylePacks without changing lockedStyleId', async () => {
+  const originalFetch = globalThis.fetch;
+  const savedRoomPayloads: Record<string, unknown> = {};
+
+  try {
+    const initialState = createInitialNorthBarnMultiStudioState();
+    const initialFilm = initialState.studios.film;
+    const originalLockedId = initialFilm.lockedStyleId;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/api/hub/rooms/') && method === 'PUT') {
+        const studioId = url.split('/api/hub/rooms/')[1] ?? 'film';
+        savedRoomPayloads[studioId] = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ ok: true, status: MOCK_STATUS }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/hub/state') && method === 'GET') {
+        const rooms = Object.entries(savedRoomPayloads).map(([studioId, payload]) => {
+          const p = payload as Record<string, unknown>;
+          return {
+            studioId,
+            projectTitle: p.projectTitle,
+            kindTag: p.kindTag,
+            activeStage: p.activeStage,
+            highestApprovedStage: p.highestApprovedStage,
+            directorMode: p.directorMode,
+            storyOrConceptText: p.storyOrConceptText,
+            lockedStyleId: p.lockedStyleId,
+            gameRuleFence: p.gameRuleFence,
+            appHeadline: p.appHeadline,
+            appPrimaryCta: p.appPrimaryCta,
+            roomExtraJson: JSON.stringify(p.roomExtra ?? {}),
+            updatedAt: '2026-12-10T00:00:00.000Z',
+          };
+        });
+        return new Response(
+          JSON.stringify({
+            rooms,
+            entities: [],
+            memories: [],
+            status: MOCK_STATUS,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ error: 'unexpected' }), { status: 404 });
+    }) as typeof fetch;
+
+    const draftPack = {
+      id: 'style_draft_1700000000000',
+      title: 'Northern Woodcut Draft',
+      subtitle: 'Hand-carved woodcut prints with starlight ink',
+      categoryBadge: 'Draft',
+      sourceBadge: 'Director Draft',
+      curatedBadge: 'Unrendered Style Draft',
+      mediumPrompt: 'Hand-carved woodcut prints with starlight ink',
+      previewUrl: '',
+      isCustom: true,
+      isDraft: true,
+    };
+
+    const saveRes = await saveStudioRoomBlueprintToSqlite({
+      ...initialFilm,
+      stylePacks: [...initialFilm.stylePacks, draftPack],
+      lockedStyleId: originalLockedId,
+    });
+    assert.equal(saveRes.ok, true);
+
+    const hydratedRes = await loadAllPersistedStudioStateFromSqlite(
+      createInitialNorthBarnMultiStudioState()
+    );
+    assert.equal(hydratedRes.ok, true);
+    if (hydratedRes.ok) {
+      const hydratedFilm = hydratedRes.hydratedState.studios.film;
+      assert.equal(hydratedFilm.lockedStyleId, originalLockedId);
+      assert.equal(
+        hydratedFilm.stylePacks.length,
+        initialFilm.stylePacks.length + 1
+      );
+      const restoredDraft = hydratedFilm.stylePacks.find(
+        (p) => p.id === draftPack.id
+      );
+      assert.ok(restoredDraft, 'Expected custom style draft to survive SQLite reload');
+      assert.equal(restoredDraft?.isCustom, true);
+      assert.equal(restoredDraft?.isDraft, true);
+      assert.equal(restoredDraft?.previewUrl, '');
+      assert.equal(restoredDraft?.title, draftPack.title);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+

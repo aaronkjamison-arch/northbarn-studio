@@ -1537,6 +1537,7 @@ export interface ArtStylePackCard {
   sourceBadge?: string;
   curatedBadge?: string;
   isCustom?: boolean;
+  isDraft?: boolean;
 }
 
 export type Stage1SubStepId =

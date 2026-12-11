@@ -46,6 +46,12 @@ export interface BuildSongLengthFilmScenesOptions {
    * still retaining any captured 3D snaps/control videos.
    */
   preserveExistingPrompts?: boolean;
+  /**
+   * When true, falls back to canonical *Where Starlight Falls* preset artwork
+   * when an existing scene has no `paintedPreviewUrl`. Defaults to `false` so
+   * non-Starlight projects keep `paintedPreviewUrl` as `''`.
+   */
+  useStarlightPresetPreviews?: boolean;
 }
 
 export const SONG_CLIP_MIN_DURATION_SEC = 2.0;
@@ -393,6 +399,8 @@ export function buildSongLengthFilmScenes(
   const pacingMode: SongClipPacingMode = options.pacingMode ?? 'auto_energy';
   const silentActingLocked = options.silentActingLocked ?? true;
   const preserveExistingPrompts = options.preserveExistingPrompts ?? true;
+  const useStarlightPresetPreviews =
+    options.useStarlightPresetPreviews === true;
   const projectTitle =
     options.projectTitle?.trim() || 'Untitled Music Video';
   const storyExcerpts = extractStoryExcerpts(options.storyOrConceptText);
@@ -475,7 +483,10 @@ export function buildSongLengthFilmScenes(
       vaceStrength: existing?.vaceStrength ?? preset.vaceStrength,
       directorPrompt,
       continuityLock,
-      paintedPreviewUrl: existing?.paintedPreviewUrl || preset.previewUrl,
+      paintedPreviewUrl:
+        (existing?.paintedPreviewUrl?.trim()
+          ? existing.paintedPreviewUrl
+          : '') || (useStarlightPresetPreviews ? preset.previewUrl : ''),
       sceneKey: existing?.sceneKey ?? preset.sceneKey,
       criticScore: existing?.criticScore ?? null,
       criticStatus: existing?.criticStatus ?? 'unverified',

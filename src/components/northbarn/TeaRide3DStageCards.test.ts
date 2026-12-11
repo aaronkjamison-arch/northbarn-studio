@@ -979,3 +979,69 @@ test('Stage 3 TeaRide3DStageCards routes rejected RunPod exports to alert Status
   assert.match(bannerText, /Exported beat-01\.json locally/);
 });
 
+test('TeaRide3DStageCards renders VaultImage empty state with Unrendered Beat badge when paintedPreviewUrl is empty and Painted Target when populated', () => {
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const noop = () => {};
+
+  const unrenderedScene = {
+    ...baseState.studios.film.filmScenes[0]!,
+    beatNumber: 1,
+    title: 'Custom Opening Beat',
+    paintedPreviewUrl: '',
+  };
+  const renderedScene = {
+    ...baseState.studios.film.filmScenes[0]!,
+    beatNumber: 1,
+    title: 'Canonical Starlight Beat',
+    paintedPreviewUrl: '/api/vault/images/painted_beat_01.png',
+  };
+
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(TeaRide3DStageCards, {
+      room: {
+        ...baseState.studios.film,
+        activeProjectId: 'prj_custom_midnight_tram',
+        filmScenes: [unrenderedScene],
+      },
+      runpodConfigured: false,
+      onUpdateScene: noop,
+      onSeekPlayhead: noop,
+      onOpenLive3DStage: noop,
+      onExportOrQueueShotPack: async () => 'ok',
+    })
+  );
+
+  assert.match(emptyHtml, /data-vault-image-state="empty"/);
+  assert.ok(emptyHtml.includes('Unrendered Beat'));
+  assert.equal(
+    emptyHtml.includes('Painted Target'),
+    false,
+    'Empty paintedPreviewUrl must not display Painted Target badge'
+  );
+  assert.doesNotMatch(emptyHtml, /<img\b[^>]*\bsrc=""/i);
+
+  const paintedHtml = renderToStaticMarkup(
+    React.createElement(TeaRide3DStageCards, {
+      room: {
+        ...baseState.studios.film,
+        activeProjectId: 'prj_90f9526b6de8',
+        filmScenes: [renderedScene],
+      },
+      runpodConfigured: false,
+      onUpdateScene: noop,
+      onSeekPlayhead: noop,
+      onOpenLive3DStage: noop,
+      onExportOrQueueShotPack: async () => 'ok',
+    })
+  );
+
+  assert.ok(paintedHtml.includes('Painted Target'));
+  assert.equal(
+    paintedHtml.includes('Unrendered Beat'),
+    false,
+    'Populated paintedPreviewUrl must not display Unrendered Beat badge'
+  );
+  assert.ok(paintedHtml.includes('/api/vault/images/painted_beat_01.png'));
+});
+
+

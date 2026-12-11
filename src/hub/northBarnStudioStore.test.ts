@@ -33,7 +33,10 @@ import {
   type IsolatedStudioRoomState,
   type StitchedMasterReceipt,
 } from './northBarnStudioStore';
-import { FilmStudioWorkspace } from '../components/northbarn/FilmStudioWorkspace';
+import {
+  buildCustomStyleDraftUpdate,
+  FilmStudioWorkspace,
+} from '../components/northbarn/FilmStudioWorkspace';
 import { JarvisSideSnapDock } from '../components/northbarn/JarvisSideSnapDock';
 import { NorthBarnTopBar } from '../components/northbarn/NorthBarnTopBar';
 import { TeaRide3DStageCards } from '../components/northbarn/TeaRide3DStageCards';
@@ -1297,3 +1300,116 @@ test('EngineDock copyTextToClipboard confirms only after writeText resolves and 
     assert.match(missingRes.error, /unavailable/i);
   }
 });
+
+test('buildCustomStyleDraftUpdate validates empty inputs and appends draft card without changing lockedStyleId', () => {
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const initialPacks = baseState.studios.film.stylePacks;
+
+  const emptyResult = buildCustomStyleDraftUpdate({
+    existingStylePacks: initialPacks,
+    name: '   ',
+    prompt: '  ',
+  });
+  assert.equal(emptyResult.ok, false);
+  assert.equal(emptyResult.nextStylePacks, undefined);
+  assert.match(emptyResult.message, /brushwork|medium|lighting/i);
+
+  const validResult = buildCustomStyleDraftUpdate({
+    existingStylePacks: initialPacks,
+    name: 'Northern Woodcut Draft',
+    prompt: 'Hand-carved woodcut washed with twilight indigo',
+    nowMs: 1700000123456,
+  });
+  assert.equal(validResult.ok, true);
+  assert.ok(validResult.draftPack);
+  assert.ok(validResult.nextStylePacks);
+  assert.equal(validResult.nextStylePacks!.length, initialPacks.length + 1);
+  assert.equal(validResult.draftPack!.id, 'style_draft_1700000123456');
+  assert.equal(validResult.draftPack!.isCustom, true);
+  assert.equal(validResult.draftPack!.isDraft, true);
+  assert.equal(validResult.draftPack!.previewUrl, '');
+  assert.equal(validResult.draftPack!.title, 'Northern Woodcut Draft');
+});
+
+test('FilmStudioWorkspace renders VaultImage empty state in cinema monitor and Stage 3 annotation canvas for non-Starlight projects without paintedPreviewUrl', () => {
+  const noop = () => {};
+  const baseState = createInitialNorthBarnMultiStudioState();
+  const emptyScenes = baseState.studios.film.filmScenes.map((sc) => ({
+    ...sc,
+    paintedPreviewUrl: '',
+  }));
+
+  const renderRoom = (roomOverride: Partial<IsolatedStudioRoomState>) =>
+    renderToStaticMarkup(
+      React.createElement(FilmStudioWorkspace, {
+        room: {
+          ...baseState.studios.film,
+          ...roomOverride,
+        },
+        filmPlan: baseState.filmPlan,
+        hasCapturedShotPack: false,
+        driveConnected: true,
+        onUpdateRoom: noop,
+        onUpdateFilmScene: noop,
+        onSelectDirectorMode: noop,
+        onOpenSnapTab: noop,
+        onAskJarvisQuickPrompt: noop,
+        onAutoFinishAllStages: noop,
+        onApproveCurrentStage: noop,
+        onBounceBackStage: noop,
+        onAddVaultEntity: noop,
+        onTogglePinVaultEntity: noop,
+        onUpdateThoughtDecision: noop,
+        onToggleBeatToolMix: noop,
+        onUpdateBeatVace: noop,
+        onStageBeatIn3D: noop,
+        onOpenLive3DStage: noop,
+        onOpen3DSculptor: noop,
+        onCapture3DShotPack: noop,
+      })
+    );
+
+  // Non-Starlight Stage 1 cockpit cinema monitor shows honest empty state
+  const nonStarlightStage1 = renderRoom({
+    activeProjectId: 'prj_custom_midnight_tram',
+    projectTitle: 'Midnight Tram',
+    activeStage: 1,
+    stage1SubStep: 'cockpit',
+    filmScenes: emptyScenes,
+  });
+  const monitorMatch = nonStarlightStage1.match(
+    /<div data-theme="dark" class="relative aspect-video bg-\[#09090B\] overflow-hidden">[\s\S]*?<\/div><\/div>/
+  );
+  assert.ok(monitorMatch, 'Expected Stage 1 cinema monitor container');
+  assert.match(monitorMatch[0], /data-vault-image-state="empty"/);
+  assert.doesNotMatch(monitorMatch[0], /<img\b/i);
+  assert.equal(
+    monitorMatch[0].includes(STUDIO_VISUAL_ASSETS.starlightClearingHero),
+    false,
+    'Non-Starlight Stage 1 monitor must not fall back to Starlight hero artwork'
+  );
+  assert.doesNotMatch(nonStarlightStage1, /<img\b[^>]*\bsrc=""/i);
+
+  // Non-Starlight Stage 3 annotation canvas shows honest empty state
+  const nonStarlightStage3 = renderRoom({
+    activeProjectId: 'prj_custom_midnight_tram',
+    projectTitle: 'Midnight Tram',
+    activeStage: 3,
+    filmScenes: emptyScenes,
+  });
+  assert.match(nonStarlightStage3, /data-vault-image-state="empty"/);
+  assert.doesNotMatch(nonStarlightStage3, /<img\b[^>]*\bsrc=""/i);
+  assert.ok(nonStarlightStage3.includes('Unrendered Beat'));
+
+  // Canonical Where Starlight Falls project preserves Starlight artwork
+  const starlightStage1 = renderRoom({
+    activeProjectId: 'prj_90f9526b6de8',
+    activeStage: 1,
+    stage1SubStep: 'cockpit',
+  });
+  assert.ok(
+    starlightStage1.includes(STUDIO_VISUAL_ASSETS.starlightClearingHero),
+    'Canonical prj_90f9526b6de8 must preserve Starlight hero preview'
+  );
+});
+

@@ -398,3 +398,57 @@ test('FilmStudioWorkspace.tsx wires /api/cloud-gpu/submit and has zero min-h-[30
     'FilmStudioWorkspace.tsx must not use h-8/h-9/h-10 (< 44px) on <button> elements'
   );
 });
+
+test('buildSongLengthFilmScenes leaves paintedPreviewUrl empty by default and only uses Starlight presets on explicit opt-in', () => {
+  const customProjectScenes = buildSongLengthFilmScenes({
+    durationSec: 48,
+    bpm: 120,
+    projectTitle: 'Midnight Tram',
+    storyOrConceptText: 'A tram glides through rain-slicked cobbles.',
+  });
+  assert.ok(customProjectScenes.length > 0);
+  for (const sc of customProjectScenes) {
+    assert.equal(
+      sc.paintedPreviewUrl,
+      '',
+      `Expected empty paintedPreviewUrl for non-Starlight beat #${sc.beatNumber}`
+    );
+  }
+
+  // Explicit opt-in preserves Where Starlight Falls preset artwork
+  const starlightScenes = buildSongLengthFilmScenes({
+    durationSec: 48,
+    bpm: 120,
+    projectTitle: 'Where Starlight Falls',
+    useStarlightPresetPreviews: true,
+  });
+  assert.ok(starlightScenes.length > 0);
+  for (const sc of starlightScenes) {
+    assert.ok(
+      sc.paintedPreviewUrl.trim().length > 0,
+      `Expected Starlight preset paintedPreviewUrl for beat #${sc.beatNumber} when opted in`
+    );
+  }
+
+  // Existing non-empty preview URLs are preserved even when opt-in is false
+  const existingWithPreview: FilmSceneBlockCard[] = [
+    {
+      ...customProjectScenes[0]!,
+      paintedPreviewUrl: '/api/vault/images/custom_beat_01.png',
+    },
+  ];
+  const preserved = buildSongLengthFilmScenes({
+    durationSec: 48,
+    bpm: 120,
+    projectTitle: 'Midnight Tram',
+    existingScenes: existingWithPreview,
+  });
+  assert.equal(
+    preserved[0]!.paintedPreviewUrl,
+    '/api/vault/images/custom_beat_01.png'
+  );
+  if (preserved.length > 1) {
+    assert.equal(preserved[1]!.paintedPreviewUrl, '');
+  }
+});
+
