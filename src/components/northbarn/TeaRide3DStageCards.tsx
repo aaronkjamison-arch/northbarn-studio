@@ -76,7 +76,13 @@ export interface ChunkedStageBakeOptions<
 > {
   generationRef: RefLike<number>;
   timerIdRef: RefLike<TTimerId | null>;
-  getController: () => { bakeBeatSnaps: (scene: TScene) => TBundle } | null;
+  getController: () => {
+    bakeBeatSnaps: (
+      scene: TScene,
+      opts?: { restoreMaster?: boolean }
+    ) => TBundle;
+    restoreMasterFrame?: () => void;
+  } | null;
   getScenes: () => readonly TScene[];
   onPatchBatch: (patchBatch: Record<number, TBundle>) => void;
   timers: BakeTimerApi<TTimerId>;
@@ -144,12 +150,19 @@ export function scheduleChunkedStageBake<
       if (!activeCtrl || index >= list.length) return;
       const patchBatch: Record<number, TBundle> = {};
       const endIdx = Math.min(list.length, index + safeChunkSize);
+      let bakedInChunk = 0;
       for (; index < endIdx; index++) {
         if (generationRef.current !== generation) return;
         const sc = list[index]!;
-        patchBatch[sc.beatNumber] = activeCtrl.bakeBeatSnaps(sc);
+        patchBatch[sc.beatNumber] = activeCtrl.bakeBeatSnaps(sc, {
+          restoreMaster: false,
+        });
+        bakedInChunk += 1;
       }
       if (generationRef.current !== generation) return;
+      if (bakedInChunk > 0) {
+        activeCtrl.restoreMasterFrame?.();
+      }
       onPatchBatch(patchBatch);
       if (index < list.length && generationRef.current === generation) {
         timerIdRef.current = timers.setTimeout(() => {

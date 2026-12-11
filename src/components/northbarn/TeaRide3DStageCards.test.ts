@@ -8,8 +8,10 @@ import * as THREE from 'three';
 import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
 import { DEFAULT_CINEMA_STAGE_CONFIG } from '../../world/cinemaStageStudio';
 import {
+  computeSnapViewportRect,
   requireStageConfigForBeat,
   runBeatAovControlVideoCapture,
+  runBeatSnapPasses,
 } from '../../world/teaRide3DStageBaker';
 import {
   TeaRide3DStageCards,
@@ -1042,6 +1044,377 @@ test('TeaRide3DStageCards renders VaultImage empty state with Unrendered Beat ba
     'Populated paintedPreviewUrl must not display Unrendered Beat badge'
   );
   assert.ok(paintedHtml.includes('/api/vault/images/painted_beat_01.png'));
+});
+
+test('computeSnapViewportRect maps 16:9 and 9:16 snaps into the top-left backing region at DPR 1 and DPR 2 with undersized fallback', () => {
+  // 16:9 (320x180) at DPR 1 on 920x420 backing buffer
+  const landscapeDpr1 = computeSnapViewportRect(920, 420, 1, 320, 180);
+  assert.deepEqual(landscapeDpr1, {
+    canScope: true,
+    x: 0,
+    y: 240,
+    width: 320,
+    height: 180,
+    srcX: 0,
+    srcY: 0,
+    srcWidth: 320,
+    srcHeight: 180,
+  });
+
+  // 16:9 (320x180) at DPR 2 on 1840x840 backing buffer
+  const landscapeDpr2 = computeSnapViewportRect(1840, 840, 2, 320, 180);
+  assert.deepEqual(landscapeDpr2, {
+    canScope: true,
+    x: 0,
+    y: 330,
+    width: 160,
+    height: 90,
+    srcX: 0,
+    srcY: 0,
+    srcWidth: 320,
+    srcHeight: 180,
+  });
+  assert.equal(Math.round(landscapeDpr2.y * 2) + Math.round(landscapeDpr2.height * 2), 840);
+  assert.equal(Math.round(landscapeDpr2.width * 2), 320);
+
+  // 9:16 (180x320) at DPR 1 on 920x420 backing buffer
+  const verticalDpr1 = computeSnapViewportRect(920, 420, 1, 180, 320);
+  assert.deepEqual(verticalDpr1, {
+    canScope: true,
+    x: 0,
+    y: 100,
+    width: 180,
+    height: 320,
+    srcX: 0,
+    srcY: 0,
+    srcWidth: 180,
+    srcHeight: 320,
+  });
+
+  // 9:16 (180x320) at DPR 2 on 1840x840 backing buffer
+  const verticalDpr2 = computeSnapViewportRect(1840, 840, 2, 180, 320);
+  assert.deepEqual(verticalDpr2, {
+    canScope: true,
+    x: 0,
+    y: 260,
+    width: 90,
+    height: 160,
+    srcX: 0,
+    srcY: 0,
+    srcWidth: 180,
+    srcHeight: 320,
+  });
+  assert.equal(Math.round(verticalDpr2.y * 2) + Math.round(verticalDpr2.height * 2), 840);
+  assert.equal(Math.round(verticalDpr2.width * 2), 180);
+
+  // Undersized backing buffer falls back to full-canvas scaling
+  const undersized = computeSnapViewportRect(240, 160, 1, 320, 180);
+  assert.equal(undersized.canScope, false);
+  assert.equal(undersized.srcWidth, 240);
+  assert.equal(undersized.srcHeight, 160);
+});
+
+test('runBeatSnapPasses scopes viewport/scissor, defaults to single-beat master restore, falls back when undersized, and restores state in finally on throw', () => {
+  const beatScene = createInitialNorthBarnMultiStudioState().studios.film.filmScenes[0]!;
+  const initialBg = new THREE.Color(0x081224);
+  const aovMat = new THREE.MeshBasicMaterial();
+
+  function createFakeSnapRuntime(cfg: {
+    bufferW: number;
+    bufferH: number;
+    dpr: number;
+    throwOnRenderCall?: number;
+  }) {
+    const viewport = new THREE.Vector4(0, 0, cfg.bufferW / cfg.dpr, cfg.bufferH / cfg.dpr);
+    const scissor = new THREE.Vector4(0, 0, cfg.bufferW / cfg.dpr, cfg.bufferH / cfg.dpr);
+    let scissorTest = false;
+    let renderCount = 0;
+    let drawMasterCalls = 0;
+    const drawImageCalls: unknown[][] = [];
+    const renderViewportSnapshots: Array<{ vp: THREE.Vector4; sc: THREE.Vector4; scissorTest: boolean }> = [];
+
+    const domElement = { width: cfg.bufferW, height: cfg.bufferH };
+    const renderer = {
+      domElement,
+      getPixelRatio: () => cfg.dpr,
+      getViewport: (target: THREE.Vector4) => target.copy(viewport),
+      getScissor: (target: THREE.Vector4) => target.copy(scissor),
+      getScissorTest: () => scissorTest,
+      setViewport: (x: number | THREE.Vector4, y?: number, w?: number, h?: number) => {
+        if (x instanceof THREE.Vector4) viewport.copy(x);
+        else viewport.set(x, y!, w!, h!);
+      },
+      setScissor: (x: number | THREE.Vector4, y?: number, w?: number, h?: number) => {
+        if (x instanceof THREE.Vector4) scissor.copy(x);
+        else scissor.set(x, y!, w!, h!);
+      },
+      setScissorTest: (enable: boolean) => {
+        scissorTest = enable;
+      },
+      render: () => {
+        renderCount += 1;
+        renderViewportSnapshots.push({
+          vp: viewport.clone(),
+          sc: scissor.clone(),
+          scissorTest,
+        });
+        if (cfg.throwOnRenderCall && renderCount === cfg.throwOnRenderCall) {
+          throw new Error('simulated WebGL render failure');
+        }
+      },
+    };
+
+    const scene3D: {
+      background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
+      overrideMaterial: THREE.Material | null;
+    } = {
+      background: initialBg,
+      overrideMaterial: null,
+    };
+
+    let projectionUpdates = 0;
+    const camera = {
+      aspect: cfg.bufferW / cfg.bufferH,
+      fov: 35,
+      updateProjectionMatrix() {
+        projectionUpdates += 1;
+      },
+    };
+
+    const snapCanvas = {
+      width: 0,
+      height: 0,
+      toDataURL: (type?: string) => `data:${type ?? 'image/png'};base64,MOCK`,
+    };
+
+    const snapCtx = {
+      clearRect: () => {},
+      drawImage: (...args: unknown[]) => {
+        drawImageCalls.push(args);
+      },
+    };
+
+    return {
+      renderer,
+      scene3D,
+      camera,
+      snapCanvas,
+      snapCtx,
+      viewport,
+      scissor,
+      getScissorTest: () => scissorTest,
+      getDrawMasterCalls: () => drawMasterCalls,
+      getProjectionUpdates: () => projectionUpdates,
+      drawImageCalls,
+      renderViewportSnapshots,
+      run(opts?: { aspect?: '16:9' | '9:16'; restoreMaster?: boolean }) {
+        return runBeatSnapPasses({
+          renderer,
+          scene3D,
+          camera,
+          aovOverrideMat: aovMat,
+          snapCanvas,
+          snapCtx,
+          origW: cfg.bufferW,
+          origH: cfg.bufferH,
+          beatScene,
+          latestBpm: 128,
+          applyScenePoseImmediate: (_sc, p01) => ({
+            fovDeg: 35,
+            zMeters: p01 < 0.5 ? 5.2 : 3.8,
+            yawDeg: 0,
+          }),
+          drawMasterNow: () => {
+            drawMasterCalls += 1;
+          },
+          opts,
+        });
+      },
+    };
+  }
+
+  // 1. Default single-beat restore (restoreMaster omitted -> drawMasterNow called once, DPR 2 scoped to 320x180)
+  const dpr2 = createFakeSnapRuntime({ bufferW: 1840, bufferH: 840, dpr: 2 });
+  const bundleDefault = dpr2.run();
+  assert.equal(bundleDefault.aspect, '16:9');
+  assert.equal(dpr2.getDrawMasterCalls(), 1, 'Default single-beat snap must restore master frame once');
+  assert.equal(dpr2.renderViewportSnapshots.length, 3);
+  for (const snap of dpr2.renderViewportSnapshots) {
+    assert.equal(snap.scissorTest, true);
+    assert.deepEqual(snap.vp.toArray(), [0, 330, 160, 90]);
+    assert.deepEqual(snap.sc.toArray(), [0, 330, 160, 90]);
+  }
+  assert.equal(dpr2.drawImageCalls.length, 3);
+  for (const args of dpr2.drawImageCalls) {
+    assert.deepEqual(args.slice(1), [0, 0, 320, 180, 0, 0, 320, 180]);
+  }
+  assert.equal(dpr2.getScissorTest(), false, 'Scissor test must be restored after bake');
+  assert.deepEqual(dpr2.viewport.toArray(), [0, 0, 920, 420]);
+  assert.deepEqual(dpr2.scissor.toArray(), [0, 0, 920, 420]);
+  assert.equal(dpr2.scene3D.background, initialBg);
+  assert.equal(dpr2.scene3D.overrideMaterial, null);
+  assert.equal(dpr2.camera.fov, 35);
+
+  // 2. Deferred master restore (restoreMaster: false -> drawMasterNow skipped)
+  const deferred = createFakeSnapRuntime({ bufferW: 1840, bufferH: 840, dpr: 2 });
+  deferred.run({ aspect: '9:16', restoreMaster: false });
+  assert.equal(deferred.getDrawMasterCalls(), 0, 'restoreMaster: false must defer drawMasterNow');
+  assert.deepEqual(deferred.renderViewportSnapshots[0]!.vp.toArray(), [0, 260, 90, 160]);
+  assert.deepEqual(deferred.drawImageCalls[0]!.slice(1), [0, 0, 180, 320, 0, 0, 180, 320]);
+
+  // 3. Undersized backing buffer falls back to 5-arg full-canvas drawImage without scissor
+  const small = createFakeSnapRuntime({ bufferW: 200, bufferH: 120, dpr: 1 });
+  small.run();
+  assert.equal(small.renderViewportSnapshots[0]!.scissorTest, false);
+  assert.deepEqual(small.drawImageCalls[0]!.slice(1), [0, 0, 320, 180]);
+  assert.equal(small.getDrawMasterCalls(), 1);
+
+  // 4. Render failure inside AOV pass restores scissor, viewport, background, overrideMaterial, and camera in finally
+  const failing = createFakeSnapRuntime({
+    bufferW: 1840,
+    bufferH: 840,
+    dpr: 2,
+    throwOnRenderCall: 3,
+  });
+  assert.throws(() => failing.run(), /simulated WebGL render failure/);
+  assert.equal(failing.getScissorTest(), false);
+  assert.deepEqual(failing.viewport.toArray(), [0, 0, 920, 420]);
+  assert.deepEqual(failing.scissor.toArray(), [0, 0, 920, 420]);
+  assert.equal(failing.scene3D.background, initialBg);
+  assert.equal(failing.scene3D.overrideMaterial, null);
+  assert.equal(failing.camera.fov, 35);
+  assert.equal(failing.camera.aspect, 1840 / 840);
+  assert.ok(failing.getProjectionUpdates() >= 4);
+  assert.equal(failing.getDrawMasterCalls(), 0);
+
+  aovMat.dispose();
+});
+
+test('scheduleChunkedStageBake defers master restore to once per chunk and skips restore when cancelled or empty', () => {
+  // 1. 12 beats at chunkSize=3 -> 12 bakeBeatSnaps(..., { restoreMaster: false }) and 4 restoreMasterFrame calls
+  const harness12 = createFakeTimerHarness();
+  const scenes12 = createTwelveScenes();
+  const generationRef12: RefLike<number> = { current: 0 };
+  const timerIdRef12: RefLike<number | null> = { current: null };
+  const optsReceived12: Array<{ restoreMaster?: boolean } | undefined> = [];
+  let restoreCalls12 = 0;
+
+  const ctrl12 = {
+    bakeBeatSnaps(scene: MockScene, opts?: { restoreMaster?: boolean }): MockSnapBundle {
+      optsReceived12.push(opts);
+      return { beatNumber: scene.beatNumber, controllerId: 'c12', passTag: 'chunked' };
+    },
+    restoreMasterFrame() {
+      restoreCalls12 += 1;
+    },
+  };
+
+  scheduleChunkedStageBake({
+    generationRef: generationRef12,
+    timerIdRef: timerIdRef12,
+    getController: () => ctrl12,
+    getScenes: () => scenes12,
+    onPatchBatch: () => {},
+    timers: harness12.timers,
+    chunkSize: 3,
+    chunkDelayMs: 24,
+  });
+  harness12.runAll();
+
+  assert.equal(optsReceived12.length, 12);
+  assert.ok(
+    optsReceived12.every((o) => o?.restoreMaster === false),
+    'Every chunked bakeBeatSnaps call must pass { restoreMaster: false }'
+  );
+  assert.equal(restoreCalls12, 4, 'Expected 1 restoreMasterFrame per chunk of 3 (4 total for 12 beats)');
+
+  // 2. 96 beats at chunkSize=3 -> 32 restoreMasterFrame calls (instead of 96)
+  const harness96 = createFakeTimerHarness();
+  const scenes96 = Array.from({ length: 96 }, (_, idx) => ({
+    beatNumber: idx + 1,
+    title: `Beat ${idx + 1}`,
+  }));
+  const generationRef96: RefLike<number> = { current: 0 };
+  const timerIdRef96: RefLike<number | null> = { current: null };
+  let restoreCalls96 = 0;
+
+  const ctrl96 = {
+    bakeBeatSnaps(scene: MockScene): MockSnapBundle {
+      return { beatNumber: scene.beatNumber, controllerId: 'c96', passTag: 'chunked' };
+    },
+    restoreMasterFrame() {
+      restoreCalls96 += 1;
+    },
+  };
+
+  scheduleChunkedStageBake({
+    generationRef: generationRef96,
+    timerIdRef: timerIdRef96,
+    getController: () => ctrl96,
+    getScenes: () => scenes96,
+    onPatchBatch: () => {},
+    timers: harness96.timers,
+    chunkSize: 3,
+    chunkDelayMs: 24,
+  });
+  harness96.runAll(200);
+  assert.equal(restoreCalls96, 32, 'Expected 32 restoreMasterFrame calls for 96 beats at chunkSize 3');
+
+  // 3. Empty scene list -> 0 restoreMasterFrame calls
+  const harnessEmpty = createFakeTimerHarness();
+  const generationRefEmpty: RefLike<number> = { current: 0 };
+  const timerIdRefEmpty: RefLike<number | null> = { current: null };
+  let restoreCallsEmpty = 0;
+  scheduleChunkedStageBake({
+    generationRef: generationRefEmpty,
+    timerIdRef: timerIdRefEmpty,
+    getController: () => ({
+      bakeBeatSnaps: (scene: MockScene) => ({
+        beatNumber: scene.beatNumber,
+        controllerId: 'empty',
+        passTag: 'empty',
+      }),
+      restoreMasterFrame: () => {
+        restoreCallsEmpty += 1;
+      },
+    }),
+    getScenes: () => [],
+    onPatchBatch: () => {},
+    timers: harnessEmpty.timers,
+  });
+  harnessEmpty.runAll();
+  assert.equal(restoreCallsEmpty, 0, 'Empty scene list must not call restoreMasterFrame');
+
+  // 4. Cancelled mid-chunk -> 0 restoreMasterFrame calls for the cancelled chunk
+  const harnessCancel = createFakeTimerHarness();
+  const generationRefCancel: RefLike<number> = { current: 0 };
+  const timerIdRefCancel: RefLike<number | null> = { current: null };
+  let restoreCallsCancel = 0;
+  let patchCallsCancel = 0;
+  scheduleChunkedStageBake({
+    generationRef: generationRefCancel,
+    timerIdRef: timerIdRefCancel,
+    getController: () => ({
+      bakeBeatSnaps: (scene: MockScene) => {
+        if (scene.beatNumber === 2) {
+          cancelPendingStageBake(generationRefCancel, timerIdRefCancel, harnessCancel.timers);
+        }
+        return { beatNumber: scene.beatNumber, controllerId: 'cancel', passTag: 'cancel' };
+      },
+      restoreMasterFrame: () => {
+        restoreCallsCancel += 1;
+      },
+    }),
+    getScenes: () => scenes12,
+    onPatchBatch: () => {
+      patchCallsCancel += 1;
+    },
+    timers: harnessCancel.timers,
+    chunkSize: 3,
+  });
+  harnessCancel.runAll();
+  assert.equal(restoreCallsCancel, 0, 'Cancelled chunk must skip restoreMasterFrame');
+  assert.equal(patchCallsCancel, 0, 'Cancelled chunk must skip onPatchBatch');
 });
 
 
