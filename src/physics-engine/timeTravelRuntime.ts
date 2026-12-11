@@ -223,21 +223,232 @@ export function restoreSimSnapshot(
   sim.trauma = 0;
 }
 
+function copyActor(dst: SimActor, src: SimActor): void {
+  dst.id = src.id;
+  dst.team = src.team;
+  dst.role = src.role;
+  dst.isPlayer = src.isPlayer;
+  dst.x = src.x;
+  dst.y = src.y;
+  dst.z = src.z;
+  dst.vx = src.vx;
+  dst.vy = src.vy;
+  dst.vz = src.vz;
+  dst.heading = src.heading;
+  dst.bankAngle = src.bankAngle;
+  dst.radius = src.radius;
+  dst.mass = src.mass;
+  dst.stamina = src.stamina;
+  dst.charge = src.charge;
+  dst.actionSwing = src.actionSwing;
+  dst.checkCooldown = src.checkCooldown;
+  dst.stunTimer = src.stunTimer;
+  dst.hitFlash = src.hitFlash;
+  dst.fallen = src.fallen;
+  dst.respawnTimer = src.respawnTimer;
+  dst.lastHitByTeam = src.lastHitByTeam;
+  dst.lastHitTimer = src.lastHitTimer;
+  dst.nextGateIdx = src.nextGateIdx;
+  dst.stridePhase = src.stridePhase;
+  dst.lateralSlip = src.lateralSlip;
+}
+
+function copyBall(dst: SimBall, src: SimBall): void {
+  dst.active = src.active;
+  dst.x = src.x;
+  dst.y = src.y;
+  dst.z = src.z;
+  dst.vx = src.vx;
+  dst.vy = src.vy;
+  dst.vz = src.vz;
+  dst.radius = src.radius;
+  dst.mass = src.mass;
+  dst.spinY = src.spinY;
+  dst.carrierId = src.carrierId;
+  dst.lastTouchTeam = src.lastTouchTeam;
+}
+
+function copyCrate(dst: SimCrate, src: SimCrate): void {
+  dst.id = src.id;
+  dst.x = src.x;
+  dst.y = src.y;
+  dst.z = src.z;
+  dst.vx = src.vx;
+  dst.vy = src.vy;
+  dst.vz = src.vz;
+  dst.radius = src.radius;
+  dst.height = src.height;
+  dst.angle = src.angle;
+}
+
+function copyCore(dst: SimCorePickup, src: SimCorePickup): void {
+  dst.id = src.id;
+  dst.x = src.x;
+  dst.y = src.y;
+  dst.z = src.z;
+  dst.vx = src.vx;
+  dst.vz = src.vz;
+  dst.active = src.active;
+  dst.respawnTimer = src.respawnTimer;
+  dst.pulsePhase = src.pulsePhase;
+}
+
+function copyStats(dst: MatchStats, src: MatchStats): void {
+  dst.homeScore = src.homeScore;
+  dst.awayScore = src.awayScore;
+  dst.shotsHome = src.shotsHome;
+  dst.shotsAway = src.shotsAway;
+  dst.hitsTotal = src.hitsTotal;
+  dst.maxSpeedKmh = src.maxSpeedKmh;
+}
+
+function copySimIntoSnapshot(
+  dst: SimFrameSnapshot,
+  sim: PhysicsSimState,
+  tick: number
+): void {
+  dst.tick = tick;
+  dst.elapsed = sim.elapsed;
+  dst.timeRemaining = sim.timeRemaining;
+
+  const srcActors = sim.actors;
+  const dstActors = dst.actors;
+  for (let i = 0; i < srcActors.length; i++) {
+    if (i < dstActors.length) {
+      copyActor(dstActors[i], srcActors[i]);
+    } else {
+      dstActors.push({ ...srcActors[i] });
+    }
+  }
+  if (dstActors.length > srcActors.length) {
+    dstActors.length = srcActors.length;
+  }
+
+  copyBall(dst.ball, sim.ball);
+
+  const srcCrates = sim.crates;
+  const dstCrates = dst.crates;
+  for (let i = 0; i < srcCrates.length; i++) {
+    if (i < dstCrates.length) {
+      copyCrate(dstCrates[i], srcCrates[i]);
+    } else {
+      dstCrates.push({ ...srcCrates[i] });
+    }
+  }
+  if (dstCrates.length > srcCrates.length) {
+    dstCrates.length = srcCrates.length;
+  }
+
+  const srcCores = sim.cores;
+  const dstCores = dst.cores;
+  for (let i = 0; i < srcCores.length; i++) {
+    if (i < dstCores.length) {
+      copyCore(dstCores[i], srcCores[i]);
+    } else {
+      dstCores.push({ ...srcCores[i] });
+    }
+  }
+  if (dstCores.length > srcCores.length) {
+    dstCores.length = srcCores.length;
+  }
+
+  copyStats(dst.stats, sim.stats);
+
+  dst.teamworkIQ = sim.teamworkIQ;
+  dst.passStreak = sim.passStreak;
+  dst.lastPassTime = sim.lastPassTime;
+  dst.lastPassFromId = sim.lastPassFromId;
+  dst.lastPassFromOffice = sim.lastPassFromOffice;
+
+  const srcSpots = sim.recentShotSpots;
+  const dstSpots = dst.recentShotSpots;
+  for (let i = 0; i < srcSpots.length; i++) {
+    if (i < dstSpots.length) {
+      dstSpots[i].x = srcSpots[i].x;
+      dstSpots[i].z = srcSpots[i].z;
+    } else {
+      dstSpots.push({ x: srcSpots[i].x, z: srcSpots[i].z });
+    }
+  }
+  if (dstSpots.length > srcSpots.length) {
+    dstSpots.length = srcSpots.length;
+  }
+
+  dst.soloCarryTimer = sim.soloCarryTimer;
+  dst.glitchDefenseBoostActive = sim.glitchDefenseBoostActive;
+  dst.glitchBlocksCount = sim.glitchBlocksCount;
+  dst.perceivedBallX = sim.perceivedBallX;
+  dst.perceivedBallZ = sim.perceivedBallZ;
+  dst.perceptionTimer = sim.perceptionTimer;
+  dst.coachTip = sim.coachTip;
+  dst.coachTipTimer = sim.coachTipTimer;
+  dst.goalBannerText = sim.goalBannerText;
+  dst.goalBannerTimer = sim.goalBannerTimer;
+  dst.goalBannerTeam = sim.goalBannerTeam;
+  dst.rngState = sim.rngState;
+}
+
+function cloneSnapshot(snap: SimFrameSnapshot): SimFrameSnapshot {
+  return {
+    tick: snap.tick,
+    elapsed: snap.elapsed,
+    timeRemaining: snap.timeRemaining,
+    actors: snap.actors.map((a) => ({ ...a })),
+    ball: { ...snap.ball },
+    crates: snap.crates.map((c) => ({ ...c })),
+    cores: snap.cores.map((c) => ({ ...c })),
+    stats: { ...snap.stats },
+    teamworkIQ: snap.teamworkIQ,
+    passStreak: snap.passStreak,
+    lastPassTime: snap.lastPassTime,
+    lastPassFromId: snap.lastPassFromId,
+    lastPassFromOffice: snap.lastPassFromOffice,
+    recentShotSpots: snap.recentShotSpots.map((s) => ({ x: s.x, z: s.z })),
+    soloCarryTimer: snap.soloCarryTimer,
+    glitchDefenseBoostActive: snap.glitchDefenseBoostActive,
+    glitchBlocksCount: snap.glitchBlocksCount,
+    perceivedBallX: snap.perceivedBallX,
+    perceivedBallZ: snap.perceivedBallZ,
+    perceptionTimer: snap.perceptionTimer,
+    coachTip: snap.coachTip,
+    coachTipTimer: snap.coachTipTimer,
+    goalBannerText: snap.goalBannerText,
+    goalBannerTimer: snap.goalBannerTimer,
+    goalBannerTeam: snap.goalBannerTeam,
+    rngState: snap.rngState,
+  };
+}
+
 export class TimelineRecorder {
-  private frames: SimFrameSnapshot[] = [];
+  private readonly slots: (SimFrameSnapshot | undefined)[] = new Array<
+    SimFrameSnapshot | undefined
+  >(MAX_TIMELINE_FRAMES);
+  private head = 0;
+  private count = 0;
   private tickCounter = 0;
 
   clear(): void {
-    this.frames = [];
+    this.head = 0;
+    this.count = 0;
     this.tickCounter = 0;
   }
 
   recordTick(sim: PhysicsSimState, stride = 2): void {
     this.tickCounter += 1;
-    if (this.frames.length === 0 || this.tickCounter % stride === 0) {
-      this.frames.push(captureSimSnapshot(sim, this.tickCounter));
-      if (this.frames.length > MAX_TIMELINE_FRAMES) {
-        this.frames.shift();
+    if (this.count === 0 || this.tickCounter % stride === 0) {
+      let writeIdx: number;
+      if (this.count < MAX_TIMELINE_FRAMES) {
+        writeIdx = (this.head + this.count) % MAX_TIMELINE_FRAMES;
+        this.count += 1;
+      } else {
+        writeIdx = this.head;
+        this.head = (this.head + 1) % MAX_TIMELINE_FRAMES;
+      }
+      const existing = this.slots[writeIdx];
+      if (existing) {
+        copySimIntoSnapshot(existing, sim, this.tickCounter);
+      } else {
+        this.slots[writeIdx] = captureSimSnapshot(sim, this.tickCounter);
       }
     }
   }
@@ -260,21 +471,24 @@ export class TimelineRecorder {
       stepPhysicsSim(sim, 1 / 60, IDLE_AI_INPUT, 1.0);
       this.recordTick(sim, 2);
     }
-    return this.frames[this.frames.length - 1];
+    return this.getLatest()!;
   }
 
   getFrame(index: number): SimFrameSnapshot | null {
-    if (this.frames.length === 0) return null;
-    const clamped = Math.max(0, Math.min(this.frames.length - 1, index));
-    return this.frames[clamped];
+    if (this.count === 0) return null;
+    const clamped = Math.max(0, Math.min(this.count - 1, index));
+    const slot = this.slots[(this.head + clamped) % MAX_TIMELINE_FRAMES];
+    return slot ? cloneSnapshot(slot) : null;
   }
 
   getLatest(): SimFrameSnapshot | null {
-    return this.frames.length > 0 ? this.frames[this.frames.length - 1] : null;
+    if (this.count === 0) return null;
+    const slot = this.slots[(this.head + this.count - 1) % MAX_TIMELINE_FRAMES];
+    return slot ? cloneSnapshot(slot) : null;
   }
 
   getMeta(currentIndex?: number): TimelineMeta {
-    const frameCount = this.frames.length;
+    const frameCount = this.count;
     if (frameCount === 0) {
       return {
         frameCount: 0,
@@ -287,12 +501,13 @@ export class TimelineRecorder {
       currentIndex === undefined
         ? frameCount - 1
         : Math.max(0, Math.min(frameCount - 1, currentIndex));
-    const first = this.frames[0];
-    const last = this.frames[frameCount - 1];
+    const first = this.slots[this.head]!;
+    const last = this.slots[(this.head + frameCount - 1) % MAX_TIMELINE_FRAMES]!;
+    const current = this.slots[(this.head + idx) % MAX_TIMELINE_FRAMES]!;
     return {
       frameCount,
       currentIndex: idx,
-      currentElapsed: Number(this.frames[idx].elapsed.toFixed(2)),
+      currentElapsed: Number(current.elapsed.toFixed(2)),
       durationSec: Number(Math.max(0, last.elapsed - first.elapsed).toFixed(2)),
     };
   }
