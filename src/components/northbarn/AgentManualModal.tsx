@@ -22,7 +22,7 @@ export interface AgentManualModalProps {
 
 type ManualTabId = 'playbooks' | 'reference' | 'wire_dsl' | 'sqlite_arch';
 
-export function AgentManualModal({
+function AgentManualModalImpl({
   open,
   sqliteStatus,
   onClose,
@@ -586,3 +586,6 @@ DELETE /api/hub/memories/:id`}
     </div>
   );
 }
+
+export const AgentManualModal = React.memo(AgentManualModalImpl);
+AgentManualModal.displayName = 'AgentManualModal';

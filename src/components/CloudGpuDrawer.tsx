@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import { StatusAlertPair, StatusRegion } from './ui/StatusRegion';
@@ -354,7 +354,7 @@ export function detectCloudJobStateTransitions(
   return transitions.length > 0 ? transitions.join(' ') : null;
 }
 
-export function CloudGpuDrawer({
+function CloudGpuDrawerImpl({
   open,
   onClose,
   isDarkTheme,
@@ -2125,3 +2125,6 @@ export function CloudGpuDrawer({
     </aside>
   );
 }
+
+export const CloudGpuDrawer = React.memo(CloudGpuDrawerImpl);
+CloudGpuDrawer.displayName = 'CloudGpuDrawer';

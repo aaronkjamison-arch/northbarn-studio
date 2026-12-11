@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import React, { useRef } from 'react';
 import type {
   IsolatedStudioId,
   VaultEntitySheet,
@@ -30,7 +30,7 @@ const STUDIO_LABELS: Record<IsolatedStudioId, string> = {
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]';
 
-export function ContinuityVaultInspectorModal({
+function ContinuityVaultInspectorModalImpl({
   entity,
   persistenceState = 'stock_default',
   persistenceStatus = null,
@@ -276,3 +276,8 @@ export function ContinuityVaultInspectorModal({
     </div>
   );
 }
+
+export const ContinuityVaultInspectorModal = React.memo(
+  ContinuityVaultInspectorModalImpl
+);
+ContinuityVaultInspectorModal.displayName = 'ContinuityVaultInspectorModal';

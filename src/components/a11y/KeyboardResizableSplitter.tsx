@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 
 export interface SplitterKeyResult {
   handled: boolean;
@@ -132,22 +132,60 @@ export function KeyboardResizableSplitter({
   className = '',
 }: KeyboardResizableSplitterProps) {
   const clampedValue = Math.max(min, Math.min(max, Math.round(value)));
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
+    activeDragCleanupRef.current?.();
     const startX = e.clientX;
     const startWidth = clampedValue;
+    let rafId: number | null = null;
+    let pendingWidth: number | null = null;
+
+    const cancelPendingFrame = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingWidth = null;
+    };
+
     const onMove = (mv: MouseEvent) => {
       const delta =
         growDirection === 'left' ? startX - mv.clientX : mv.clientX - startX;
-      onChange(Math.max(min, Math.min(max, Math.round(startWidth + delta))));
+      pendingWidth = Math.max(min, Math.min(max, Math.round(startWidth + delta)));
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (pendingWidth !== null) {
+          const nextWidth = pendingWidth;
+          pendingWidth = null;
+          onChangeRef.current(nextWidth);
+        }
+      });
     };
-    const onUp = () => {
+
+    const cleanup = () => {
+      cancelPendingFrame();
       window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mouseup', cleanup);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
+
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mouseup', cleanup);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

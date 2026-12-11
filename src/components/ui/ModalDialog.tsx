@@ -32,7 +32,7 @@ export function shouldDismissModalOnBackdropClick(
  * time, traps Tab navigation, restores trigger focus on close, and respects
  * `canClose` for both Escape and backdrop-click dismissal.
  */
-export const ModalDialog: React.FC<ModalDialogProps> = ({
+const ModalDialogImpl: React.FC<ModalDialogProps> = ({
   open,
   onClose,
   canClose = true,
@@ -94,3 +94,6 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     </div>
   );
 };
+
+export const ModalDialog = React.memo(ModalDialogImpl);
+ModalDialog.displayName = 'ModalDialog';
