@@ -752,3 +752,135 @@ test('validateNorthBarnShotPackV3 validates rendererEngine and adaptNorthBarnV2T
     'google_drive_bridge',
   ]);
 });
+
+test('validateNorthBarnShotPackV3, adapters, and normalizeShotPackToV3 block timing ceilings, type confusion, unsafe anchors, oversized refs, and strip extra keys / own __proto__', () => {
+  const state = createInitialNorthBarnMultiStudioState();
+  const room = state.studios.film;
+  const baseV2 = buildRunPodAntigravityShotPack(room, room.filmScenes[0]);
+  const baseV3 = normalizeShotPackToV3(baseV2).shotPack!;
+
+  // 1. Timing & frame ceiling bypasses in V3
+  const ceilingV3 = validateNorthBarnShotPackV3({
+    ...baseV3,
+    timing: {
+      startSec: 90000,
+      endSec: 1090000,
+      durationSec: 1000000,
+      fps: 24,
+      frameCount: 24_000_000,
+    },
+  });
+  assert.equal(ceilingV3.valid, false);
+  const ceilingCodes = new Set(ceilingV3.violations.map((v) => v.code));
+  assert.ok(ceilingCodes.has('invalid_start_sec'));
+  assert.ok(ceilingCodes.has('invalid_end_sec'));
+  assert.ok(ceilingCodes.has('invalid_duration_sec'));
+  assert.ok(ceilingCodes.has('invalid_frame_count'));
+
+  // 2. Timing ceiling bypass in adaptRunPodCloud48V2ToV3
+  const plan = createDefaultSisterVideoPlan();
+  const driveJob = buildNorthBarnDriveJobPayload({
+    projectId: plan.projectId,
+    projectTitle: plan.title,
+    beat: plan.beats[0],
+  });
+  const overCloud48 = normalizeShotPackToV3({
+    ...driveJob.payload,
+    shotPack: null,
+    shotPackManifest: null,
+    beat: {
+      ...(driveJob.payload.beat as Record<string, unknown>),
+      inSec: 0,
+      outSec: 1000000,
+    },
+  });
+  assert.equal(overCloud48.valid, false);
+  assert.ok(overCloud48.violations.some((v) => v.code === 'invalid_end_sec'));
+
+  // 3. Non-string & oversized string fields, invalid runnerTargets, oversized pinnedWorldBibleRefs
+  const typeConfusedV3 = validateNorthBarnShotPackV3({
+    ...baseV3,
+    directorPrompt: 12345,
+    projectId: null,
+    projectTitle: 'x'.repeat(300),
+    songLabel: {},
+    actLabel: [],
+    sceneTitle: false,
+    exportedAtIso: 999999,
+    runnerTargets: 'runpod_serverless',
+    lockedStyle: {
+      ...baseV3.lockedStyle,
+      mediumPrompt: 999,
+    },
+    pinnedWorldBibleRefs: Array.from({ length: 65 }, (_, i) => ({
+      id: `r_${i}`,
+      kind: 'character',
+      name: 'Aiyla',
+      angleLabel: 'front',
+      continuityNotes: 'ok',
+    })),
+    vace3DAnchors: {
+      ...baseV3.vace3DAnchors,
+      start_image: 'javascript:alert(1)',
+      mid_image: 'file:///etc/passwd',
+      end_image: 'https://evil.example.com/a.png',
+      aov_depth_normal: 'http://evil.example.com/b.png',
+      control_video_webm: 'https://evil.example.com/c.webm',
+      control_video_filename: '../../../../etc/passwd',
+    },
+  });
+  assert.equal(typeConfusedV3.valid, false);
+  const typeFields = new Set(typeConfusedV3.violations.map((v) => v.field));
+  assert.ok(typeFields.has('directorPrompt'));
+  assert.ok(typeFields.has('lockedStyle.mediumPrompt'));
+  assert.ok(typeFields.has('projectId'));
+  assert.ok(typeFields.has('projectTitle'));
+  assert.ok(typeFields.has('songLabel'));
+  assert.ok(typeFields.has('actLabel'));
+  assert.ok(typeFields.has('sceneTitle'));
+  assert.ok(typeFields.has('exportedAtIso'));
+  assert.ok(typeFields.has('runnerTargets'));
+  assert.ok(typeFields.has('pinnedWorldBibleRefs'));
+  assert.ok(typeFields.has('vace3DAnchors.start_image'));
+  assert.ok(typeFields.has('vace3DAnchors.control_video_webm'));
+  assert.ok(typeFields.has('vace3DAnchors.control_video_filename'));
+
+  // 4. adaptNorthBarnV2ToV3 rejects negative / non-integer control video numeric metadata instead of coercing to null
+  const badV2Numbers = normalizeShotPackToV3({
+    ...baseV2,
+    vace3DAnchors: {
+      ...baseV2.vace3DAnchors,
+      control_video_duration_sec: -5,
+      control_video_frames: 12.5,
+      control_video_byte_length: -100,
+    },
+  });
+  assert.equal(badV2Numbers.valid, false);
+  const v2NumCodes = new Set(badV2Numbers.violations.map((v) => v.code));
+  assert.ok(v2NumCodes.has('invalid_control_video_duration'));
+  assert.ok(v2NumCodes.has('invalid_control_video_frames'));
+  assert.ok(v2NumCodes.has('invalid_control_video_byte_length'));
+
+  // 5. normalizeShotPackToV3 reconstructs a fresh canonical V3 object, stripping extra keys and own __proto__
+  const rawJsonWithProto = JSON.stringify(baseV3).replace(
+    /^\{/,
+    '{"__proto__":{"polluted":true},"evilExtraKey":"drop_me",'
+  );
+  const parsedWithProto = JSON.parse(rawJsonWithProto) as Record<string, unknown>;
+  assert.equal(Object.prototype.hasOwnProperty.call(parsedWithProto, '__proto__'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsedWithProto, 'evilExtraKey'), true);
+
+  const canonicalNorm = normalizeShotPackToV3(parsedWithProto);
+  assert.equal(canonicalNorm.valid, true, JSON.stringify(canonicalNorm.violations));
+  assert.ok(canonicalNorm.shotPack);
+  assert.notEqual(canonicalNorm.shotPack as unknown, parsedWithProto);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(canonicalNorm.shotPack, '__proto__'),
+    false
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(canonicalNorm.shotPack, 'evilExtraKey'),
+    false
+  );
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});

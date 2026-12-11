@@ -18,6 +18,8 @@ import {
   FOCAL_LENGTH_MM_MAX,
   FOCAL_LENGTH_MM_MIN,
   MAX_SAFE_FLASH_HZ,
+  MAX_SHOT_PACK_FRAMES,
+  MAX_SHOT_PACK_TIMING_SEC,
   MIN_SCENE_DURATION_SEC,
   RUSKIN_MAX_LUMINANCE,
   SHOT_PACK_BPM_DEFAULT,
@@ -33,6 +35,8 @@ import {
   normalizeShotPackTiming,
   resolveSilentActingAllowSinging,
   validateNorthBarnShotPackV2,
+  validatePinnedWorldBibleRefs,
+  validateShotPackAnchors,
   validateWan22ShotPackV2,
   type NormalizedShotPackTiming,
   type ShotPackValidationIssue,
@@ -172,6 +176,19 @@ const VALID_RENDERER_ENGINES = new Set<ShotPackV3Anchors['rendererEngine']>([
   'threejs_stage_v2',
   'loom3d_cinema_stage_v2',
 ]);
+
+const VALID_SUPPORTED_SCHEMAS = new Set<SupportedShotPackSchema>([
+  'northbarn.shotpack.v3',
+  'northbarn.shotpack.v2',
+  'loom3d.wan22_shot_pack.v2',
+  'nbs.runpod-cloud48.v2',
+]);
+
+const MAX_SHOT_PACK_PROMPT_LENGTH = 8000;
+const MAX_SHOT_PACK_TITLE_LENGTH = 240;
+const MAX_SHOT_PACK_ID_LENGTH = 160;
+const MAX_SHOT_PACK_ISO_LENGTH = 64;
+const MAX_RUNNER_TARGETS = 16;
 
 const DEFAULT_RUNNER_TARGETS: ShotPackRunnerTarget[] = [
   'runpod_serverless',
@@ -336,6 +353,46 @@ export function validateNorthBarnShotPackV3(
     });
   }
 
+  const stringFields: ReadonlyArray<{
+    field: string;
+    value: unknown;
+    maxLength: number;
+  }> = [
+    { field: 'projectId', value: payload.projectId, maxLength: MAX_SHOT_PACK_ID_LENGTH },
+    { field: 'projectTitle', value: payload.projectTitle, maxLength: MAX_SHOT_PACK_TITLE_LENGTH },
+    { field: 'songLabel', value: payload.songLabel, maxLength: MAX_SHOT_PACK_TITLE_LENGTH },
+    { field: 'actLabel', value: payload.actLabel, maxLength: MAX_SHOT_PACK_ID_LENGTH },
+    { field: 'sceneTitle', value: payload.sceneTitle, maxLength: MAX_SHOT_PACK_TITLE_LENGTH },
+    { field: 'directorPrompt', value: payload.directorPrompt, maxLength: MAX_SHOT_PACK_PROMPT_LENGTH },
+    { field: 'exportedAtIso', value: payload.exportedAtIso, maxLength: MAX_SHOT_PACK_ISO_LENGTH },
+  ];
+  for (const { field, value, maxLength } of stringFields) {
+    if (typeof value !== 'string' || value.length > maxLength) {
+      violations.push({
+        field,
+        code: 'invalid_string_field',
+        message: `${field} must be a string with length <= ${maxLength}.`,
+      });
+    }
+  }
+
+  if (
+    !Array.isArray(payload.runnerTargets) ||
+    payload.runnerTargets.length === 0 ||
+    payload.runnerTargets.length > MAX_RUNNER_TARGETS ||
+    payload.runnerTargets.some(
+      (t) =>
+        typeof t !== 'string' ||
+        !VALID_RUNNER_TARGETS.has(t as ShotPackRunnerTarget)
+    )
+  ) {
+    violations.push({
+      field: 'runnerTargets',
+      code: 'invalid_runner_targets',
+      message: `runnerTargets must be a non-empty array (<= ${MAX_RUNNER_TARGETS} items) containing only: ${Array.from(VALID_RUNNER_TARGETS).join(', ')}.`,
+    });
+  }
+
   const timing = payload.timing;
   if (!isPlainRecord(timing)) {
     violations.push({
@@ -346,10 +403,14 @@ export function validateNorthBarnShotPackV3(
   } else {
     const { startSec, endSec, durationSec, fps, frameCount } = timing;
     const validStart =
-      typeof startSec === 'number' && Number.isFinite(startSec) && startSec >= 0;
+      typeof startSec === 'number' &&
+      Number.isFinite(startSec) &&
+      startSec >= 0 &&
+      startSec <= MAX_SHOT_PACK_TIMING_SEC;
     const validEnd =
       typeof endSec === 'number' &&
       Number.isFinite(endSec) &&
+      endSec <= MAX_SHOT_PACK_TIMING_SEC &&
       (validStart
         ? Number((endSec - startSec).toFixed(6)) >= MIN_SCENE_DURATION_SEC
         : endSec >= MIN_SCENE_DURATION_SEC);
@@ -358,25 +419,26 @@ export function validateNorthBarnShotPackV3(
       violations.push({
         field: 'timing.startSec',
         code: 'invalid_start_sec',
-        message: 'timing.startSec must be a finite number >= 0.',
+        message: `timing.startSec must be a finite number in [0, ${MAX_SHOT_PACK_TIMING_SEC}].`,
       });
     }
     if (!validEnd) {
       violations.push({
         field: 'timing.endSec',
         code: 'invalid_end_sec',
-        message: `timing.endSec must be a finite number >= timing.startSec + ${MIN_SCENE_DURATION_SEC}.`,
+        message: `timing.endSec must be a finite number in [timing.startSec + ${MIN_SCENE_DURATION_SEC}, ${MAX_SHOT_PACK_TIMING_SEC}].`,
       });
     }
     if (
       typeof durationSec !== 'number' ||
       !Number.isFinite(durationSec) ||
-      durationSec < MIN_SCENE_DURATION_SEC
+      durationSec < MIN_SCENE_DURATION_SEC ||
+      durationSec > MAX_SHOT_PACK_TIMING_SEC
     ) {
       violations.push({
         field: 'timing.durationSec',
         code: 'invalid_duration_sec',
-        message: `timing.durationSec must be a finite number >= ${MIN_SCENE_DURATION_SEC}.`,
+        message: `timing.durationSec must be a finite number in [${MIN_SCENE_DURATION_SEC}, ${MAX_SHOT_PACK_TIMING_SEC}].`,
       });
     } else if (validStart && validEnd) {
       const expectedDuration = Number((endSec - startSec).toFixed(2));
@@ -401,12 +463,13 @@ export function validateNorthBarnShotPackV3(
       typeof frameCount !== 'number' ||
       !Number.isFinite(frameCount) ||
       !Number.isInteger(frameCount) ||
-      frameCount < SHOT_PACK_FPS
+      frameCount < SHOT_PACK_FPS ||
+      frameCount > MAX_SHOT_PACK_FRAMES
     ) {
       violations.push({
         field: 'timing.frameCount',
         code: 'invalid_frame_count',
-        message: `timing.frameCount must be a finite integer >= ${SHOT_PACK_FPS}.`,
+        message: `timing.frameCount must be a finite integer in [${SHOT_PACK_FPS}, ${MAX_SHOT_PACK_FRAMES}].`,
       });
     } else if (typeof durationSec === 'number' && Number.isFinite(durationSec)) {
       const expectedFrames = Math.round(durationSec * SHOT_PACK_FPS);
@@ -428,11 +491,25 @@ export function validateNorthBarnShotPackV3(
       message: 'lockedStyle object is required.',
     });
   } else {
-    if (typeof lockedStyle.id !== 'string' || lockedStyle.id.trim().length === 0) {
+    if (
+      typeof lockedStyle.id !== 'string' ||
+      lockedStyle.id.trim().length === 0 ||
+      lockedStyle.id.length > MAX_SHOT_PACK_ID_LENGTH
+    ) {
       violations.push({
         field: 'lockedStyle.id',
         code: 'invalid_style_id',
-        message: 'lockedStyle.id must be a non-empty string.',
+        message: `lockedStyle.id must be a non-empty string with length <= ${MAX_SHOT_PACK_ID_LENGTH}.`,
+      });
+    }
+    if (
+      typeof lockedStyle.mediumPrompt !== 'string' ||
+      lockedStyle.mediumPrompt.length > MAX_SHOT_PACK_PROMPT_LENGTH
+    ) {
+      violations.push({
+        field: 'lockedStyle.mediumPrompt',
+        code: 'invalid_string_field',
+        message: `lockedStyle.mediumPrompt must be a string with length <= ${MAX_SHOT_PACK_PROMPT_LENGTH}.`,
       });
     }
     const cap = lockedStyle.ruskinLuminanceCap;
@@ -591,13 +668,7 @@ export function validateNorthBarnShotPackV3(
     });
   }
 
-  if (!Array.isArray(payload.pinnedWorldBibleRefs)) {
-    violations.push({
-      field: 'pinnedWorldBibleRefs',
-      code: 'invalid_pinned_refs',
-      message: 'pinnedWorldBibleRefs must be an array.',
-    });
-  }
+  validatePinnedWorldBibleRefs(payload.pinnedWorldBibleRefs, violations);
 
   if (!isPlainRecord(payload.vace3DAnchors)) {
     violations.push({
@@ -619,17 +690,19 @@ export function validateNorthBarnShotPackV3(
         message: `vace3DAnchors.rendererEngine must be one of: ${Array.from(VALID_RENDERER_ENGINES).join(', ')}.`,
       });
     }
+    validateShotPackAnchors(anchors, violations);
     if (
       anchors.control_video_duration_sec !== null &&
       anchors.control_video_duration_sec !== undefined &&
       (typeof anchors.control_video_duration_sec !== 'number' ||
         !Number.isFinite(anchors.control_video_duration_sec) ||
-        anchors.control_video_duration_sec <= 0)
+        anchors.control_video_duration_sec <= 0 ||
+        anchors.control_video_duration_sec > MAX_SHOT_PACK_TIMING_SEC)
     ) {
       violations.push({
         field: 'vace3DAnchors.control_video_duration_sec',
         code: 'invalid_control_video_duration',
-        message: 'control_video_duration_sec must be a positive finite number or null.',
+        message: `control_video_duration_sec must be a positive finite number <= ${MAX_SHOT_PACK_TIMING_SEC} or null.`,
       });
     }
     if (
@@ -638,12 +711,13 @@ export function validateNorthBarnShotPackV3(
       (typeof anchors.control_video_frames !== 'number' ||
         !Number.isFinite(anchors.control_video_frames) ||
         !Number.isInteger(anchors.control_video_frames) ||
-        anchors.control_video_frames <= 0)
+        anchors.control_video_frames <= 0 ||
+        anchors.control_video_frames > MAX_SHOT_PACK_FRAMES)
     ) {
       violations.push({
         field: 'vace3DAnchors.control_video_frames',
         code: 'invalid_control_video_frames',
-        message: 'control_video_frames must be a positive integer or null.',
+        message: `control_video_frames must be a positive integer <= ${MAX_SHOT_PACK_FRAMES} or null.`,
       });
     }
     if (
@@ -740,6 +814,50 @@ export function adaptNorthBarnV2ToV3(
     } else {
       validatedRunnerTargets = payload.runnerTargets as ShotPackRunnerTarget[];
     }
+  }
+
+  if (
+    anchors.control_video_duration_sec !== null &&
+    anchors.control_video_duration_sec !== undefined &&
+    (typeof anchors.control_video_duration_sec !== 'number' ||
+      !Number.isFinite(anchors.control_video_duration_sec) ||
+      anchors.control_video_duration_sec <= 0 ||
+      anchors.control_video_duration_sec > MAX_SHOT_PACK_TIMING_SEC)
+  ) {
+    adapterViolations.push({
+      field: 'vace3DAnchors.control_video_duration_sec',
+      code: 'invalid_control_video_duration',
+      message: `control_video_duration_sec must be a positive finite number <= ${MAX_SHOT_PACK_TIMING_SEC} or null.`,
+    });
+  }
+  if (
+    anchors.control_video_frames !== null &&
+    anchors.control_video_frames !== undefined &&
+    (typeof anchors.control_video_frames !== 'number' ||
+      !Number.isFinite(anchors.control_video_frames) ||
+      !Number.isInteger(anchors.control_video_frames) ||
+      anchors.control_video_frames <= 0 ||
+      anchors.control_video_frames > MAX_SHOT_PACK_FRAMES)
+  ) {
+    adapterViolations.push({
+      field: 'vace3DAnchors.control_video_frames',
+      code: 'invalid_control_video_frames',
+      message: `control_video_frames must be a positive integer <= ${MAX_SHOT_PACK_FRAMES} or null.`,
+    });
+  }
+  if (
+    anchors.control_video_byte_length !== null &&
+    anchors.control_video_byte_length !== undefined &&
+    (typeof anchors.control_video_byte_length !== 'number' ||
+      !Number.isFinite(anchors.control_video_byte_length) ||
+      !Number.isInteger(anchors.control_video_byte_length) ||
+      anchors.control_video_byte_length < 0)
+  ) {
+    adapterViolations.push({
+      field: 'vace3DAnchors.control_video_byte_length',
+      code: 'invalid_control_video_byte_length',
+      message: 'control_video_byte_length must be a non-negative integer or null.',
+    });
   }
 
   if (adapterViolations.length > 0 || validatedSceneKey === null) {
@@ -853,12 +971,13 @@ export function adaptWan22ShotPackV2ToV3(
       controlVideo.durationSec !== null &&
       (typeof controlVideo.durationSec !== 'number' ||
         !Number.isFinite(controlVideo.durationSec) ||
-        controlVideo.durationSec <= 0)
+        controlVideo.durationSec <= 0 ||
+        controlVideo.durationSec > MAX_SHOT_PACK_TIMING_SEC)
     ) {
       violations.push({
         field: 'vaceControlInputs.control_video.durationSec',
         code: 'invalid_control_video_duration',
-        message: 'control_video.durationSec must be a positive finite number.',
+        message: `control_video.durationSec must be a positive finite number <= ${MAX_SHOT_PACK_TIMING_SEC}.`,
       });
     }
     if (
@@ -866,12 +985,13 @@ export function adaptWan22ShotPackV2ToV3(
       controlVideo.frameCount !== null &&
       (typeof controlVideo.frameCount !== 'number' ||
         !Number.isFinite(controlVideo.frameCount) ||
-        controlVideo.frameCount <= 0)
+        controlVideo.frameCount <= 0 ||
+        controlVideo.frameCount > MAX_SHOT_PACK_FRAMES)
     ) {
       violations.push({
         field: 'vaceControlInputs.control_video.frameCount',
         code: 'invalid_control_video_frames',
-        message: 'control_video.frameCount must be a positive finite number.',
+        message: `control_video.frameCount must be a positive finite number <= ${MAX_SHOT_PACK_FRAMES}.`,
       });
     }
   }
@@ -1028,10 +1148,15 @@ export function adaptRunPodCloud48V2ToV3(
 
   const inSec = beat.inSec;
   const outSec = beat.outSec;
-  const validIn = typeof inSec === 'number' && Number.isFinite(inSec) && inSec >= 0;
+  const validIn =
+    typeof inSec === 'number' &&
+    Number.isFinite(inSec) &&
+    inSec >= 0 &&
+    inSec <= MAX_SHOT_PACK_TIMING_SEC;
   const validOut =
     typeof outSec === 'number' &&
     Number.isFinite(outSec) &&
+    outSec <= MAX_SHOT_PACK_TIMING_SEC &&
     (validIn
       ? Number((outSec - inSec).toFixed(6)) >= MIN_SCENE_DURATION_SEC
       : outSec >= MIN_SCENE_DURATION_SEC);
@@ -1040,14 +1165,14 @@ export function adaptRunPodCloud48V2ToV3(
     violations.push({
       field: 'beat.inSec',
       code: 'invalid_start_sec',
-      message: 'beat.inSec must be a finite number >= 0.',
+      message: `beat.inSec must be a finite number in [0, ${MAX_SHOT_PACK_TIMING_SEC}].`,
     });
   }
   if (!validOut) {
     violations.push({
       field: 'beat.outSec',
       code: 'invalid_end_sec',
-      message: `beat.outSec must be a finite number >= beat.inSec + ${MIN_SCENE_DURATION_SEC}.`,
+      message: `beat.outSec must be a finite number in [beat.inSec + ${MIN_SCENE_DURATION_SEC}, ${MAX_SHOT_PACK_TIMING_SEC}].`,
     });
   }
 
@@ -1214,6 +1339,106 @@ export function adaptRunPodCloud48V2ToV3(
 }
 
 /**
+ * Reconstructs a fresh canonical `NorthBarnShotPackV3` object from a validated
+ * V3 payload, stripping any unknown extra keys and own `__proto__` properties.
+ */
+function reconstructCanonicalShotPackV3(
+  payload: Record<string, unknown>
+): NorthBarnShotPackV3 {
+  const timing = payload.timing as NormalizedShotPackTiming;
+  const lockedStyle = payload.lockedStyle as Record<string, unknown>;
+  const perf = payload.performanceRules as Record<string, unknown>;
+  const guide = payload.spatial3DGuide as Record<string, unknown>;
+  const startCam = guide.startCameraTransform as ShotPackCameraTransform;
+  const endCam = guide.endCameraTransform as ShotPackCameraTransform;
+  const anchors = payload.vace3DAnchors as Record<string, unknown>;
+  const rawSourceSchema = payload.sourceSchema;
+  const sourceSchema: SupportedShotPackSchema =
+    typeof rawSourceSchema === 'string' &&
+    VALID_SUPPORTED_SCHEMAS.has(rawSourceSchema as SupportedShotPackSchema)
+      ? (rawSourceSchema as SupportedShotPackSchema)
+      : SHOT_PACK_V3_SCHEMA;
+
+  return {
+    schemaVersion: SHOT_PACK_V3_SCHEMA,
+    sourceSchema,
+    pipelineId: payload.pipelineId as CanonicalShotPackPipelineId,
+    projectId: payload.projectId as string,
+    projectTitle: payload.projectTitle as string,
+    songLabel: payload.songLabel as string,
+    bpm: payload.bpm as number,
+    maxFlashHz: payload.maxFlashHz as number,
+    runnerTargets: [...(payload.runnerTargets as ShotPackRunnerTarget[])],
+    beatNumber: payload.beatNumber as number,
+    actLabel: payload.actLabel as string,
+    sceneTitle: payload.sceneTitle as string,
+    timing: {
+      startSec: timing.startSec,
+      endSec: timing.endSec,
+      durationSec: timing.durationSec,
+      fps: SHOT_PACK_FPS,
+      frameCount: timing.frameCount,
+    },
+    lockedStyle: {
+      id: lockedStyle.id as string,
+      title: asSafeString(lockedStyle.title, 'Mythic Oil & Chiaroscuro'),
+      mediumPrompt: lockedStyle.mediumPrompt as string,
+      ruskinLuminanceCap: lockedStyle.ruskinLuminanceCap as number,
+    },
+    performanceRules: {
+      silentActingLocked: perf.silentActingLocked as boolean,
+      allowSinging: perf.allowSinging as 0 | 1,
+      continuityLock: asSafeString(perf.continuityLock),
+    },
+    spatial3DGuide: {
+      sceneKey: guide.sceneKey as ShotPackSceneKey,
+      shotScale: asSafeString(guide.shotScale, 'Medium Wide'),
+      cameraMove: asSafeString(guide.cameraMove, 'Dolly Push'),
+      focalLengthMm: guide.focalLengthMm as number,
+      vaceControlStrength: guide.vaceControlStrength as number,
+      startCameraTransform: {
+        fovDeg: startCam.fovDeg,
+        zMeters: startCam.zMeters,
+        yawDeg: startCam.yawDeg,
+      },
+      endCameraTransform: {
+        fovDeg: endCam.fovDeg,
+        zMeters: endCam.zMeters,
+        yawDeg: endCam.yawDeg,
+      },
+    },
+    dualMasterCameras: {
+      masterA_16x9: { ...DEFAULT_DUAL_MASTER_CAMERAS.masterA_16x9 },
+      masterB_9x16: { ...DEFAULT_DUAL_MASTER_CAMERAS.masterB_9x16 },
+    },
+    vace3DAnchors: {
+      rendererEngine: anchors.rendererEngine as ShotPackV3Anchors['rendererEngine'],
+      start_image: asOptionalString(anchors.start_image),
+      mid_image: asOptionalString(anchors.mid_image),
+      end_image: asOptionalString(anchors.end_image),
+      aov_depth_normal: asOptionalString(anchors.aov_depth_normal),
+      control_video_webm: asOptionalString(anchors.control_video_webm),
+      control_video_filename: asOptionalString(anchors.control_video_filename),
+      control_video_duration_sec:
+        typeof anchors.control_video_duration_sec === 'number'
+          ? anchors.control_video_duration_sec
+          : null,
+      control_video_frames:
+        typeof anchors.control_video_frames === 'number'
+          ? anchors.control_video_frames
+          : null,
+      control_video_byte_length:
+        typeof anchors.control_video_byte_length === 'number'
+          ? anchors.control_video_byte_length
+          : null,
+    },
+    pinnedWorldBibleRefs: normalizePinnedRefs(payload.pinnedWorldBibleRefs),
+    directorPrompt: payload.directorPrompt as string,
+    exportedAtIso: payload.exportedAtIso as string,
+  };
+}
+
+/**
  * Pure fail-closed normalizer: detects the schema discriminator among all
  * supported shot-pack contracts (`northbarn.shotpack.v3`, `northbarn.shotpack.v2`,
  * `loom3d.wan22_shot_pack.v2`, `nbs.runpod-cloud48.v2`), validates all bounds and
@@ -1250,7 +1475,7 @@ export function normalizeShotPackToV3(
     return {
       valid: true,
       sourceSchema: SHOT_PACK_V3_SCHEMA,
-      shotPack: payload as unknown as NorthBarnShotPackV3,
+      shotPack: reconstructCanonicalShotPackV3(payload),
       violations: [],
     };
   }

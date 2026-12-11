@@ -10,7 +10,11 @@
  * Enforces strict HTTPS allowlist & private-IP blocking for outbound Cloud GPU requests.
  */
 
-import { clampVaceStrength, SHOT_PACK_FPS } from '../hub/shotPackGuardrails';
+import {
+  clampVaceStrength,
+  isSafeControlVideoFilename,
+  SHOT_PACK_FPS,
+} from '../hub/shotPackGuardrails';
 import {
   SHOT_PACK_V3_SCHEMA,
   normalizeShotPackToV3,
@@ -1032,6 +1036,34 @@ export interface CompiledComfyWorkflowBundle {
   promptGraph: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
 }
 
+function validateOptionalControlVideoName(
+  raw: unknown,
+  field = 'controlVideoName'
+): string | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'string') {
+    throw new DomainValidationError(
+      field,
+      `${field} must be a flat safe basename string.`,
+      { received: raw }
+    );
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (!isSafeControlVideoFilename(trimmed)) {
+    throw new DomainValidationError(
+      field,
+      `${field} must be a flat safe basename matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$ with no "..", "/", or "\\".`,
+      { received: raw }
+    );
+  }
+  return trimmed;
+}
+
 export function build48GbComfyWorkflow(
   opts: Build48GbWorkflowOptions
 ): CompiledComfyWorkflowBundle {
@@ -1040,6 +1072,10 @@ export function build48GbComfyWorkflow(
     opts.vacePresetId !== undefined
       ? parseVaceMotionPresetId(opts.vacePresetId, 'vacePresetId')
       : undefined;
+  const validatedControlVideoName = validateOptionalControlVideoName(
+    opts.controlVideoName,
+    'controlVideoName'
+  );
   const seed =
     typeof opts.seed === 'number' && Number.isFinite(opts.seed)
       ? Math.max(1, Math.floor(opts.seed))
@@ -1235,7 +1271,7 @@ export function build48GbComfyWorkflow(
   }
 
   if (pipelineId === 'seedvr2_4k_48gb') {
-    const srcVideo = (opts.controlVideoName || `${slug}_720p_take.mp4`).trim();
+    const srcVideo = validatedControlVideoName || `${slug}_720p_take.mp4`;
     const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
       '1': {
         class_type: 'LoadVideo',
@@ -1559,11 +1595,7 @@ export function build48GbComfyWorkflow(
       : preset.vaceStrength
   );
   const frameLength = Math.min(121, Math.max(33, opts.frameCount ?? 81));
-  const controlVideoName =
-    typeof opts.controlVideoName === 'string' &&
-    opts.controlVideoName.trim().length > 0
-      ? opts.controlVideoName.trim()
-      : undefined;
+  const controlVideoName = validatedControlVideoName ?? undefined;
 
   const promptGraph: CompiledComfyWorkflowBundle['promptGraph'] = {
     '1': {
@@ -1711,6 +1743,7 @@ export function build48GbComfyWorkflow(
 export const MAX_48GB_VACE_SEGMENT_FRAMES = 121;
 export const MIN_48GB_VACE_SEGMENT_FRAMES = 33;
 export const DEFAULT_SEGMENT_OVERLAP_FRAMES = 9;
+export const MAX_48GB_COMPILED_SEGMENTS = 64;
 export const MIN_48GB_VRAM_FLOOR_MIB = 44000;
 export const MAX_48GB_VACE_PEAK_VRAM_GB = 36.4;
 
@@ -1768,7 +1801,8 @@ export function compileShotPackTo48GbWorkflows(
 ): CompiledShotPack48GbPlan {
   const normalized = normalizeShotPackToV3(shotPackInput);
   if (!normalized.valid || !normalized.shotPack) {
-    throw new Error(
+    throw new DomainValidationError(
+      'shotPack',
       `Cannot compile invalid shot pack for 48 GB ComfyUI: ${normalized.violations
         .map((v) => `${v.field}: ${v.message}`)
         .join('; ')}`
@@ -1780,8 +1814,10 @@ export function compileShotPackTo48GbWorkflows(
     (!Number.isFinite(opts.vramTotalMiB) ||
       opts.vramTotalMiB < MIN_48GB_VRAM_FLOOR_MIB)
   ) {
-    throw new Error(
-      `GPU VRAM ${String(opts.vramTotalMiB)} MiB is below the ${MIN_48GB_VRAM_FLOOR_MIB} MiB 48 GB RunPod floor.`
+    throw new DomainValidationError(
+      'vramTotalMiB',
+      `GPU VRAM ${String(opts.vramTotalMiB)} MiB is below the ${MIN_48GB_VRAM_FLOOR_MIB} MiB 48 GB RunPod floor.`,
+      { received: opts.vramTotalMiB }
     );
   }
 
@@ -1804,6 +1840,13 @@ export function compileShotPackTo48GbWorkflows(
     const stride = MAX_48GB_VACE_SEGMENT_FRAMES - overlapFrames;
     let start = 0;
     while (start < totalFrames) {
+      if (rawRanges.length >= MAX_48GB_COMPILED_SEGMENTS) {
+        throw new DomainValidationError(
+          'timing.frameCount',
+          `Shot pack requires more than the maximum ${MAX_48GB_COMPILED_SEGMENTS} compiled 48 GB segments per request (${totalFrames} frames).`,
+          { received: totalFrames }
+        );
+      }
       let end = Math.min(totalFrames - 1, start + MAX_48GB_VACE_SEGMENT_FRAMES - 1);
       if (
         end === totalFrames - 1 &&
@@ -1819,10 +1862,11 @@ export function compileShotPackTo48GbWorkflows(
   }
 
   const controlVideoName =
-    (typeof opts.controlVideoName === 'string' && opts.controlVideoName.trim()) ||
-    (pack.vace3DAnchors.control_video_filename &&
-      pack.vace3DAnchors.control_video_filename.trim()) ||
-    null;
+    validateOptionalControlVideoName(opts.controlVideoName, 'controlVideoName') ??
+    validateOptionalControlVideoName(
+      pack.vace3DAnchors.control_video_filename,
+      'vace3DAnchors.control_video_filename'
+    );
 
   const baseSeed =
     typeof opts.seed === 'number' && Number.isFinite(opts.seed)

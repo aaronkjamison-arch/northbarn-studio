@@ -12,6 +12,7 @@ import vm from 'node:vm';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  MAX_48GB_COMPILED_SEGMENTS,
   POD_PINNED_REPOS,
   build48GbComfyWorkflow,
   build48GbPodBootstrapScript,
@@ -26,6 +27,7 @@ import {
   parseRunpodPodsResponse,
   validateCloudGpuEndpoint,
 } from './cloudGpuBridge';
+import { DomainValidationError } from '../hub/studioValidators';
 import {
   MAX_CLOUD_GPU_ARTIFACT_BYTES,
   parseStrictContentLength,
@@ -3583,6 +3585,150 @@ test('UI fail-closed checks: FilmStudioWorkspace badge/probe and CloudGpuDrawer 
     /text-emerald|bg-emerald/,
     'Offline 48 GB Memory Budget card must not use green emerald styling'
   );
+});
+
+test('build48GbComfyWorkflow and compileShotPackTo48GbWorkflows throw DomainValidationError on traversal filenames, invalid shot packs, and > 64 segments, and /api/cloud-gpu/submit returns HTTP 400', async () => {
+  const {
+    buildRunPodAntigravityShotPack,
+    createInitialNorthBarnMultiStudioState,
+  } = await import('../hub/northBarnStudioStore');
+  const { normalizeShotPackToV3 } = await import('../hub/shotPackV3');
+
+  // 1. build48GbComfyWorkflow rejects path traversal controlVideoName in both wan22_vace_48gb and seedvr2_4k_48gb
+  for (const pipelineId of ['wan22_vace_48gb', 'seedvr2_4k_48gb'] as const) {
+    for (const badName of [
+      '../../../../etc/passwd',
+      'sub/dir.webm',
+      'win\\path.mp4',
+      'foo..bar.webm',
+    ]) {
+      assert.throws(
+        () =>
+          build48GbComfyWorkflow({
+            pipelineId,
+            prompt: 'Starlight clearing crane sweep',
+            controlVideoName: badName,
+          }),
+        (err: unknown) =>
+          err instanceof DomainValidationError &&
+          err.statusCode === 400 &&
+          err.field === 'controlVideoName',
+        `Expected DomainValidationError for ${pipelineId} with controlVideoName=${badName}`
+      );
+    }
+  }
+
+  // 2. compileShotPackTo48GbWorkflows throws DomainValidationError on invalid shotPack, traversal filename, and segment cap overflow
+  const state = createInitialNorthBarnMultiStudioState();
+  const baseV2 = buildRunPodAntigravityShotPack(
+    state.studios.film,
+    state.studios.film.filmScenes[0]
+  );
+  const baseV3 = normalizeShotPackToV3(baseV2).shotPack!;
+
+  assert.throws(
+    () => compileShotPackTo48GbWorkflows({ schemaVersion: 'unknown.v0' }),
+    (err: unknown) => err instanceof DomainValidationError && err.statusCode === 400
+  );
+
+  assert.throws(
+    () =>
+      compileShotPackTo48GbWorkflows(baseV3, {
+        controlVideoName: '../../../../etc/passwd',
+      }),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.statusCode === 400 &&
+      err.field === 'controlVideoName'
+  );
+
+  // Valid timing (400s = 9600 frames <= 2,073,600) still exceeds MAX_48GB_COMPILED_SEGMENTS (64)
+  const longV3 = {
+    ...baseV3,
+    timing: {
+      startSec: 0,
+      endSec: 400,
+      durationSec: 400,
+      fps: 24 as const,
+      frameCount: 9600,
+    },
+  };
+  assert.throws(
+    () => compileShotPackTo48GbWorkflows(longV3),
+    (err: unknown) =>
+      err instanceof DomainValidationError &&
+      err.statusCode === 400 &&
+      err.field === 'timing.frameCount' &&
+      err.message.includes(String(MAX_48GB_COMPILED_SEGMENTS))
+  );
+
+  // 3. End-to-end HTTP 400 on POST /api/cloud-gpu/submit for traversal controlVideoFilename and > 64-segment shotPack
+  const { server: mockComfy, port: comfyPort } =
+    await bindTrustedLoopbackComfyServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ prompt_id: 'should_not_be_reached' }));
+    });
+  const serverPort = await getFreePort();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'northbarn-submit-hardening-'));
+  const dbPath = path.join(tmpDir, 'hub.db');
+  const comfyOrigin = `http://127.0.0.1:${comfyPort}`;
+  const child = spawn(process.execPath, [TSX_CLI, 'server.ts'], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedServerEnv(tmpDir, {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(serverPort),
+      NORTHBARN_DB_PATH: dbPath,
+      CLOUD_GPU_COMFY_URL: comfyOrigin,
+    }),
+    shell: false,
+  });
+
+  try {
+    await waitForServerReady(serverPort, child);
+    const baseUrl = `http://127.0.0.1:${serverPort}`;
+
+    // 3a. Traversal controlVideoFilename -> HTTP 400
+    const badFilenameRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: 'wan22_vace_48gb',
+        controlVideoFilename: '../../../../etc/passwd',
+        controlVideoDataUrl: 'data:video/webm;base64,GkXfo59C',
+      }),
+    });
+    assert.equal(badFilenameRes.status, 400);
+
+    // 3b. Valid-but-excessive-segment-count shotPack -> HTTP 400 via DomainValidationError (not HTTP 502)
+    const validOnePxPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const tooManySegmentsRes = await fetch(`${baseUrl}/api/cloud-gpu/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpointUrl: comfyOrigin,
+        pipelineId: 'wan22_vace_48gb',
+        frameDataUrl: validOnePxPng,
+        shotPack: longV3,
+      }),
+    });
+    assert.equal(tooManySegmentsRes.status, 400);
+    const segJson = (await tooManySegmentsRes.json()) as {
+      error?: string;
+      field?: string;
+    };
+    assert.equal(segJson.field, 'timing.frameCount');
+    assert.match(segJson.error ?? '', /64/);
+  } finally {
+    await stopChild(child);
+    await new Promise<void>((resolve) => {
+      mockComfy.closeAllConnections?.();
+      mockComfy.close(() => resolve());
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 
