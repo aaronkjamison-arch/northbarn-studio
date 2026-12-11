@@ -116,6 +116,11 @@ interface WorldDockProps {
     scope: 'active_scene' | 'full_film';
     passMode: BlockingPassMode;
   }) => Promise<void>;
+  filmStorageError?: string | null;
+  filmPersistenceBlocked?: boolean;
+  hasCorruptFilmBackup?: boolean;
+  onExportCorruptFilmBackup?: () => void;
+  onConfirmOverwriteFilmStorage?: () => void;
 }
 
 const ACTOR_SOURCE_OPTIONS: { id: CastActorSource; label: string }[] = [
@@ -178,6 +183,11 @@ export function WorldDock({
   onSeekFilmPlayhead,
   onBakeSceneToRealismOverlay,
   onExportDirectedMovie,
+  filmStorageError,
+  filmPersistenceBlocked,
+  hasCorruptFilmBackup,
+  onExportCorruptFilmBackup,
+  onConfirmOverwriteFilmStorage,
 }: WorldDockProps) {
   const [prompt, setPrompt] = useState('');
   const [synthMode, setSynthMode] = useState<'generate' | 'mutate'>('generate');
@@ -383,6 +393,11 @@ export function WorldDock({
             recordingMovie={recordingControlVideo}
             recordingPct={controlVideoPct}
             isDarkSky={isDarkSky}
+            storageError={filmStorageError}
+            persistenceBlocked={filmPersistenceBlocked}
+            hasCorruptBackup={hasCorruptFilmBackup}
+            onExportCorruptBackup={onExportCorruptFilmBackup}
+            onConfirmOverwriteStorage={onConfirmOverwriteFilmStorage}
           />
         </TabPanel>
 

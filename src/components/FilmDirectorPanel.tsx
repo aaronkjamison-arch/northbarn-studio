@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Cloud,
   Copy,
+  Download,
   Film,
   Mic,
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Trash2,
   UserCheck,
   Video,
@@ -66,6 +69,11 @@ interface FilmDirectorPanelProps {
   recordingMovie: boolean;
   recordingPct: number;
   isDarkSky: boolean;
+  storageError?: string | null;
+  persistenceBlocked?: boolean;
+  hasCorruptBackup?: boolean;
+  onExportCorruptBackup?: () => void;
+  onConfirmOverwriteStorage?: () => void;
 }
 
 const CAMERA_PRESETS: { id: FilmCameraPresetId; label: string; summary: string }[] = [
@@ -293,6 +301,11 @@ export function FilmDirectorPanel({
   recordingMovie,
   recordingPct,
   isDarkSky,
+  storageError,
+  persistenceBlocked = false,
+  hasCorruptBackup = false,
+  onExportCorruptBackup,
+  onConfirmOverwriteStorage,
 }: FilmDirectorPanelProps) {
   const [selectedActorMarkId, setSelectedActorMarkId] = useState<string>('mark_lead');
   const [waypointDragEndpoint, setWaypointDragEndpoint] = useState<'start' | 'end'>('end');
@@ -382,6 +395,74 @@ export function FilmDirectorPanel({
 
   return (
     <div className="flex flex-col gap-3.5" data-testid="film-director-panel">
+      {(storageError || persistenceBlocked) && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          data-testid="film-director-storage-alert"
+          className={`p-3 rounded-xl border flex flex-col gap-2 ${
+            isDarkSky
+              ? 'bg-amber-950/60 border-amber-500/50 text-amber-100'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                isDarkSky ? 'text-amber-300' : 'text-amber-700'
+              }`}
+              aria-hidden="true"
+            />
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-semibold">
+                {persistenceBlocked
+                  ? 'Auto-Save Paused — Unreadable Saved Project'
+                  : 'Film Director Storage Warning'}
+              </span>
+              <p
+                className={`text-[11px] leading-relaxed ${
+                  isDarkSky ? 'text-amber-200/90' : 'text-amber-900'
+                }`}
+              >
+                {storageError ??
+                  'Saved Film Director project could not be loaded. Auto-save is paused to protect existing data.'}
+              </p>
+            </div>
+          </div>
+          {((hasCorruptBackup && onExportCorruptBackup) ||
+            (persistenceBlocked && onConfirmOverwriteStorage)) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {hasCorruptBackup && onExportCorruptBackup && (
+                <CompactPillButton
+                  onClick={onExportCorruptBackup}
+                  className={`rounded-lg text-[11px] font-semibold border ${
+                    isDarkSky
+                      ? 'bg-amber-900/60 border-amber-400/60 text-amber-100 hover:bg-amber-800/70'
+                      : 'bg-white border-amber-400 text-amber-950 hover:bg-amber-100'
+                  }`}
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Export Raw Backup
+                </CompactPillButton>
+              )}
+              {persistenceBlocked && onConfirmOverwriteStorage && (
+                <CompactPillButton
+                  onClick={onConfirmOverwriteStorage}
+                  className={`rounded-lg text-[11px] font-semibold border ${
+                    isDarkSky
+                      ? 'bg-rose-950/70 border-rose-400/60 text-rose-100 hover:bg-rose-900/80'
+                      : 'bg-rose-50 border-rose-400 text-rose-900 hover:bg-rose-100'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Overwrite Saved Data
+                </CompactPillButton>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 1. Template Switcher + Master Film Timeline Transport */}
       <div className={`p-3 rounded-xl border flex flex-col gap-2.5 ${cardSurface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
