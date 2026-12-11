@@ -64,6 +64,307 @@ export function requireStageConfigForBeat(
   return stageConfig;
 }
 
+export interface SnapViewportRect {
+  /** Whether the WebGL backing buffer is large enough to scope directly to snapW x snapH. */
+  canScope: boolean;
+  /** CSS/logical viewport & scissor X (bottom-left origin for Three.js setViewport/setScissor). */
+  x: number;
+  /** CSS/logical viewport & scissor Y (bottom-left origin for Three.js setViewport/setScissor). */
+  y: number;
+  /** CSS/logical viewport & scissor width. */
+  width: number;
+  /** CSS/logical viewport & scissor height. */
+  height: number;
+  /** Backing-buffer source X for 2D drawImage (top-left origin). */
+  srcX: number;
+  /** Backing-buffer source Y for 2D drawImage (top-left origin). */
+  srcY: number;
+  /** Backing-buffer source width for 2D drawImage. */
+  srcWidth: number;
+  /** Backing-buffer source height for 2D drawImage. */
+  srcHeight: number;
+}
+
+export function computeSnapViewportRect(
+  bufferWidth: number,
+  bufferHeight: number,
+  pixelRatio: number,
+  snapWidth: number,
+  snapHeight: number
+): SnapViewportRect {
+  const safeBufferW = Math.max(0, Math.floor(bufferWidth));
+  const safeBufferH = Math.max(0, Math.floor(bufferHeight));
+  const safeDpr =
+    Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1;
+  const safeSnapW = Math.max(1, Math.floor(snapWidth));
+  const safeSnapH = Math.max(1, Math.floor(snapHeight));
+
+  if (safeBufferW < safeSnapW || safeBufferH < safeSnapH) {
+    return {
+      canScope: false,
+      x: 0,
+      y: 0,
+      width: safeBufferW / safeDpr,
+      height: safeBufferH / safeDpr,
+      srcX: 0,
+      srcY: 0,
+      srcWidth: safeBufferW,
+      srcHeight: safeBufferH,
+    };
+  }
+
+  return {
+    canScope: true,
+    x: 0,
+    y: (safeBufferH - safeSnapH) / safeDpr,
+    width: safeSnapW / safeDpr,
+    height: safeSnapH / safeDpr,
+    srcX: 0,
+    srcY: 0,
+    srcWidth: safeSnapW,
+    srcHeight: safeSnapH,
+  };
+}
+
+export interface BeatSnapPassRuntime<
+  TScene extends {
+    background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
+    overrideMaterial: THREE.Material | null;
+  } = {
+    background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
+    overrideMaterial: THREE.Material | null;
+  },
+  TCamera extends {
+    aspect: number;
+    fov: number;
+    updateProjectionMatrix: () => void;
+  } = {
+    aspect: number;
+    fov: number;
+    updateProjectionMatrix: () => void;
+  },
+  TDomElement extends { width: number; height: number } = {
+    width: number;
+    height: number;
+  },
+> {
+  renderer: {
+    domElement: TDomElement;
+    getPixelRatio: () => number;
+    getViewport: (target: THREE.Vector4) => THREE.Vector4;
+    getScissor: (target: THREE.Vector4) => THREE.Vector4;
+    getScissorTest: () => boolean;
+    setViewport: (
+      x: number | THREE.Vector4,
+      y?: number,
+      width?: number,
+      height?: number
+    ) => void;
+    setScissor: (
+      x: number | THREE.Vector4,
+      y?: number,
+      width?: number,
+      height?: number
+    ) => void;
+    setScissorTest: (enable: boolean) => void;
+    render: (scene: TScene, camera: TCamera) => void;
+  };
+  scene3D: TScene;
+  camera: TCamera;
+  aovOverrideMat: THREE.Material;
+  snapCanvas: {
+    width: number;
+    height: number;
+    toDataURL: (type?: string, quality?: number) => string;
+  };
+  snapCtx: {
+    clearRect: (x: number, y: number, w: number, h: number) => void;
+    drawImage: {
+      (
+        image: TDomElement,
+        dx: number,
+        dy: number,
+        dw: number,
+        dh: number
+      ): void;
+      (
+        image: TDomElement,
+        sx: number,
+        sy: number,
+        sw: number,
+        sh: number,
+        dx: number,
+        dy: number,
+        dw: number,
+        dh: number
+      ): void;
+    };
+  };
+  origW: number;
+  origH: number;
+  beatScene: FilmSceneBlockCard;
+  latestBpm: number;
+  applyScenePoseImmediate: (
+    beatScene: FilmSceneBlockCard,
+    progress01: number,
+    worldTimeSec: number,
+    bpm: number
+  ) => { fovDeg: number; zMeters: number; yawDeg: number };
+  drawMasterNow: () => void;
+  opts?: { aspect?: CaptureAspect; restoreMaster?: boolean };
+}
+
+export function runBeatSnapPasses<
+  TScene extends {
+    background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
+    overrideMaterial: THREE.Material | null;
+  },
+  TCamera extends {
+    aspect: number;
+    fov: number;
+    updateProjectionMatrix: () => void;
+  },
+  TDomElement extends { width: number; height: number },
+>(rt: BeatSnapPassRuntime<TScene, TCamera, TDomElement>): Beat3DSnapBundle {
+  const aspect: CaptureAspect = rt.opts?.aspect === '9:16' ? '9:16' : '16:9';
+  const isVertical = aspect === '9:16';
+  const targetFov = isVertical ? 40 : 34;
+  const snapW = isVertical ? 180 : 320;
+  const snapH = isVertical ? 320 : 180;
+  const dpr = rt.renderer.getPixelRatio() || 1;
+  const snapRect = computeSnapViewportRect(
+    rt.renderer.domElement.width,
+    rt.renderer.domElement.height,
+    dpr,
+    snapW,
+    snapH
+  );
+
+  const savedBg = rt.scene3D.background;
+  const savedOverrideMaterial = rt.scene3D.overrideMaterial;
+  const savedFov = rt.camera.fov;
+  const savedViewport = new THREE.Vector4();
+  const savedScissor = new THREE.Vector4();
+  rt.renderer.getViewport(savedViewport);
+  rt.renderer.getScissor(savedScissor);
+  const savedScissorTest = rt.renderer.getScissorTest();
+
+  const copySnapFrame = () => {
+    rt.snapCtx.clearRect(0, 0, snapW, snapH);
+    if (snapRect.canScope) {
+      rt.snapCtx.drawImage(
+        rt.renderer.domElement,
+        snapRect.srcX,
+        snapRect.srcY,
+        snapRect.srcWidth,
+        snapRect.srcHeight,
+        0,
+        0,
+        snapW,
+        snapH
+      );
+    } else {
+      rt.snapCtx.drawImage(rt.renderer.domElement, 0, 0, snapW, snapH);
+    }
+  };
+
+  let startMeta: { fovDeg: number; zMeters: number; yawDeg: number };
+  let endMeta: { fovDeg: number; zMeters: number; yawDeg: number };
+  let start3DSnapUrl = '';
+  let end3DSnapUrl = '';
+  let aov3DSnapUrl = '';
+
+  try {
+    rt.snapCanvas.width = snapW;
+    rt.snapCanvas.height = snapH;
+    rt.camera.aspect = isVertical ? 9 / 16 : 16 / 9;
+    rt.scene3D.overrideMaterial = null;
+
+    if (snapRect.canScope) {
+      rt.renderer.setViewport(
+        snapRect.x,
+        snapRect.y,
+        snapRect.width,
+        snapRect.height
+      );
+      rt.renderer.setScissor(
+        snapRect.x,
+        snapRect.y,
+        snapRect.width,
+        snapRect.height
+      );
+      rt.renderer.setScissorTest(true);
+    }
+
+    // 1. Start-of-Scene (t = 0.02)
+    startMeta = rt.applyScenePoseImmediate(
+      rt.beatScene,
+      0.02,
+      rt.beatScene.startSec + 0.1,
+      rt.latestBpm
+    );
+    rt.camera.fov = targetFov;
+    rt.camera.updateProjectionMatrix();
+    rt.renderer.render(rt.scene3D, rt.camera);
+    copySnapFrame();
+    start3DSnapUrl = rt.snapCanvas.toDataURL('image/jpeg', 0.86);
+
+    // 2. End-of-Scene (t = 0.98)
+    endMeta = rt.applyScenePoseImmediate(
+      rt.beatScene,
+      0.98,
+      Math.max(rt.beatScene.startSec + 0.5, rt.beatScene.endSec - 0.1),
+      rt.latestBpm
+    );
+    rt.camera.fov = targetFov;
+    rt.camera.updateProjectionMatrix();
+    rt.renderer.render(rt.scene3D, rt.camera);
+    copySnapFrame();
+    end3DSnapUrl = rt.snapCanvas.toDataURL('image/jpeg', 0.86);
+
+    // 3. Fused View-Space Normal + Linear Depth AOV (t = 0.50)
+    rt.scene3D.background = new THREE.Color(0x141414);
+    rt.scene3D.overrideMaterial = rt.aovOverrideMat;
+    rt.applyScenePoseImmediate(
+      rt.beatScene,
+      0.5,
+      (rt.beatScene.startSec + rt.beatScene.endSec) * 0.5,
+      rt.latestBpm
+    );
+    rt.camera.fov = targetFov;
+    rt.camera.updateProjectionMatrix();
+    rt.renderer.render(rt.scene3D, rt.camera);
+    copySnapFrame();
+    aov3DSnapUrl = rt.snapCanvas.toDataURL('image/png');
+  } finally {
+    rt.renderer.setScissorTest(savedScissorTest);
+    rt.renderer.setScissor(savedScissor);
+    rt.renderer.setViewport(savedViewport);
+    rt.scene3D.overrideMaterial = savedOverrideMaterial;
+    rt.scene3D.background = savedBg;
+    rt.camera.aspect = rt.origW / Math.max(1, rt.origH);
+    rt.camera.fov = savedFov;
+    rt.camera.updateProjectionMatrix();
+  }
+
+  // Restore live master player frame cleanly unless deferred to chunk end
+  if (rt.opts?.restoreMaster !== false) {
+    rt.drawMasterNow();
+  }
+
+  return {
+    beatNumber: rt.beatScene.beatNumber,
+    aspect,
+    fovDeg: targetFov,
+    targetResolution: isVertical ? '1080x1920' : '3840x2160',
+    start3DSnapUrl,
+    end3DSnapUrl,
+    aov3DSnapUrl,
+    startZ: startMeta.zMeters,
+    endZ: endMeta.zMeters,
+  };
+}
+
 export interface BeatAovVideoCaptureRuntime {
   scene3D: {
     background: THREE.Color | THREE.Texture | THREE.CubeTexture | null;
@@ -825,8 +1126,9 @@ export interface TeaRide3DStageController {
   ) => void;
   bakeBeatSnaps: (
     scene: FilmSceneBlockCard,
-    opts?: { aspect?: CaptureAspect }
+    opts?: { aspect?: CaptureAspect; restoreMaster?: boolean }
   ) => Beat3DSnapBundle;
+  restoreMasterFrame: () => void;
   recordBeatAovControlVideo: (
     scene: FilmSceneBlockCard,
     opts?: {
@@ -1038,86 +1340,23 @@ export function createTeaRide3DStageController(
 
   const bakeBeatSnaps = (
     beatScene: FilmSceneBlockCard,
-    opts?: { aspect?: CaptureAspect }
-  ): Beat3DSnapBundle => {
-    const aspect: CaptureAspect = opts?.aspect === '9:16' ? '9:16' : '16:9';
-    const isVertical = aspect === '9:16';
-    const targetFov = isVertical ? 40 : 34;
-    const snapW = isVertical ? 180 : 320;
-    const snapH = isVertical ? 320 : 180;
-    const origW = canvas.width || 920;
-    const origH = canvas.height || 420;
-
-    snapCanvas.width = snapW;
-    snapCanvas.height = snapH;
-    camera.aspect = isVertical ? 9 / 16 : 16 / 9;
-    scene3D.overrideMaterial = null;
-
-    // 1. Start-of-Scene (t = 0.02)
-    const startMeta = applyScenePoseImmediate(
+    opts?: { aspect?: CaptureAspect; restoreMaster?: boolean }
+  ): Beat3DSnapBundle =>
+    runBeatSnapPasses({
+      renderer,
+      scene3D,
+      camera,
+      aovOverrideMat,
+      snapCanvas,
+      snapCtx,
+      origW: canvas.width || 920,
+      origH: canvas.height || 420,
       beatScene,
-      0.02,
-      beatScene.startSec + 0.1,
-      latestBpm
-    );
-    camera.fov = targetFov;
-    camera.updateProjectionMatrix();
-    renderer.render(scene3D, camera);
-    snapCtx.clearRect(0, 0, snapW, snapH);
-    snapCtx.drawImage(renderer.domElement, 0, 0, snapW, snapH);
-    const start3DSnapUrl = snapCanvas.toDataURL('image/jpeg', 0.86);
-
-    // 2. End-of-Scene (t = 0.98)
-    const endMeta = applyScenePoseImmediate(
-      beatScene,
-      0.98,
-      Math.max(beatScene.startSec + 0.5, beatScene.endSec - 0.1),
-      latestBpm
-    );
-    camera.fov = targetFov;
-    camera.updateProjectionMatrix();
-    renderer.render(scene3D, camera);
-    snapCtx.clearRect(0, 0, snapW, snapH);
-    snapCtx.drawImage(renderer.domElement, 0, 0, snapW, snapH);
-    const end3DSnapUrl = snapCanvas.toDataURL('image/jpeg', 0.86);
-
-    // 3. Fused View-Space Normal + Linear Depth AOV (t = 0.50)
-    const savedBg = scene3D.background;
-    scene3D.background = new THREE.Color(0x141414);
-    scene3D.overrideMaterial = aovOverrideMat;
-    applyScenePoseImmediate(
-      beatScene,
-      0.5,
-      (beatScene.startSec + beatScene.endSec) * 0.5,
-      latestBpm
-    );
-    camera.fov = targetFov;
-    camera.updateProjectionMatrix();
-    renderer.render(scene3D, camera);
-    snapCtx.clearRect(0, 0, snapW, snapH);
-    snapCtx.drawImage(renderer.domElement, 0, 0, snapW, snapH);
-    const aov3DSnapUrl = snapCanvas.toDataURL('image/png');
-
-    scene3D.overrideMaterial = null;
-    scene3D.background = savedBg;
-    camera.aspect = origW / Math.max(1, origH);
-    camera.updateProjectionMatrix();
-
-    // Restore live master player frame cleanly
-    drawMasterNow();
-
-    return {
-      beatNumber: beatScene.beatNumber,
-      aspect,
-      fovDeg: targetFov,
-      targetResolution: isVertical ? '1080x1920' : '3840x2160',
-      start3DSnapUrl,
-      end3DSnapUrl,
-      aov3DSnapUrl,
-      startZ: startMeta.zMeters,
-      endZ: endMeta.zMeters,
-    };
-  };
+      latestBpm,
+      applyScenePoseImmediate,
+      drawMasterNow,
+      opts,
+    });
 
   const recordBeatAovControlVideo = async (
     beatScene: FilmSceneBlockCard,
@@ -1253,6 +1492,7 @@ export function createTeaRide3DStageController(
       requestRender();
     },
     bakeBeatSnaps,
+    restoreMasterFrame: drawMasterNow,
     recordBeatAovControlVideo,
     dispose: () => {
       disposed = true;
