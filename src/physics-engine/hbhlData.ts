@@ -1,4 +1,11 @@
 import type { TeamPalette } from './spgWire';
+import {
+  decodeTrimmedWireField,
+  escapeWireField,
+  fmtWireNumber,
+  parseStrictFiniteNumber,
+  splitWireLines,
+} from '../wire/wireCodecCore';
 
 export type AgeCoachingTierId = 'u8' | 'u11' | 'u14' | 'u18';
 
@@ -475,93 +482,183 @@ export const SIGNATURE_HBHL_PLAYS: HbhlPlay[] = [
   },
 ];
 
+const VALID_AGE_TIERS = new Set<AgeCoachingTierId>(['u8', 'u11', 'u14', 'u18']);
+
+const VALID_PLAY_CATEGORIES = new Set<HbhlPlayCategory>([
+  'Breakout',
+  'Neutral',
+  'Offense',
+  'Forecheck',
+  'Defense',
+  'Power play',
+  'Penalty kill',
+  'Restarts & late',
+]);
+
+const PLAY_ROLES: readonly Exclude<HbhlRole, 'X'>[] = ['C', 'LW', 'RW', 'LD', 'RD'];
+const VALID_PLAY_ROLES = new Set<Exclude<HbhlRole, 'X'>>(PLAY_ROLES);
+
+const PLAY_MOVE_KIND_TO_CODE = new Map<HbhlMoveKind, string>([
+  ['Skate', 'S'],
+  ['Carry', 'C'],
+  ['Pass', 'P'],
+  ['Shot', 'H'],
+]);
+
+const PLAY_CODE_TO_MOVE_KIND = new Map<string, HbhlMoveKind>([
+  ['S', 'Skate'],
+  ['C', 'Carry'],
+  ['P', 'Pass'],
+  ['H', 'Shot'],
+]);
+
+function parsePositivePlayInt(raw: string | undefined, fallback: number): number {
+  const parsed = parseStrictFiniteNumber(raw);
+  if (parsed === null) return fallback;
+  const intVal = Math.trunc(parsed);
+  return intVal > 0 ? intVal : fallback;
+}
+
+function parsePlayCoordPair(raw: string | undefined): [number, number] {
+  const [rawX, rawY] = (raw ?? '').split(',');
+  return [
+    parseStrictFiniteNumber(rawX) ?? 0,
+    parseStrictFiniteNumber(rawY) ?? 0,
+  ];
+}
+
 export function encodePlayWire(play: HbhlPlay): string {
-  const kindMap: Record<HbhlMoveKind, string> = {
-    Skate: 'S',
-    Carry: 'C',
-    Pass: 'P',
-    Shot: 'H',
-  };
   const lines: string[] = [
-    `#${play.id}|${play.name}|${play.category}|${play.manpower}|${play.trigger}|${play.fallback}`,
+    `#${[
+      escapeWireField(play.id),
+      escapeWireField(play.name),
+      escapeWireField(play.category),
+      escapeWireField(play.manpower),
+      escapeWireField(play.trigger),
+      escapeWireField(play.fallback),
+      escapeWireField(play.minAgeTier),
+      escapeWireField(play.lessonSummary),
+    ].join('|')}`,
   ];
   for (const o of play.options) {
-    lines.push(`O:${o.index}|${o.label}|${o.when}`);
+    lines.push(
+      `O:${fmtWireNumber(o.index, 0)}|${escapeWireField(o.label)}|${escapeWireField(o.when)}`
+    );
   }
   for (const f of play.frames) {
-    const pos = ['C', 'LW', 'RW', 'LD', 'RD']
-      .map((r) => {
-        const pt = f.positions[r as Exclude<HbhlRole, 'X'>];
-        return `${pt[0]},${pt[1]}`;
-      })
-      .join(';');
-    lines.push(`F:${f.index}|${f.label}|${f.puck[0]},${f.puck[1]}|${pos}`);
+    const pos = PLAY_ROLES.map((r) => {
+      const pt = f.positions[r];
+      return `${fmtWireNumber(pt?.[0] ?? 0)},${fmtWireNumber(pt?.[1] ?? 0)}`;
+    }).join(';');
+    lines.push(
+      `F:${fmtWireNumber(f.index, 0)}|${escapeWireField(f.label)}|${fmtWireNumber(f.puck[0])},${fmtWireNumber(f.puck[1])}|${pos}`
+    );
   }
   for (const m of play.moves) {
-    const pts = m.path.map(([x, y]) => `${x},${y}`).join('>');
-    lines.push(`M:${m.step}|${kindMap[m.kind]}|${m.option}|${m.role}|${pts}`);
+    const pts = m.path
+      .map(([x, y]) => `${fmtWireNumber(x)},${fmtWireNumber(y)}`)
+      .join('>');
+    const kindCode = PLAY_MOVE_KIND_TO_CODE.get(m.kind) ?? 'S';
+    const role = VALID_PLAY_ROLES.has(m.role) ? m.role : 'C';
+    lines.push(
+      `M:${fmtWireNumber(m.step, 0)}|${kindCode}|${fmtWireNumber(m.option, 0)}|${role}|${pts}`
+    );
   }
   return lines.join('\n');
 }
 
 export function parsePlayWire(raw: string): HbhlPlay {
-  const cleaned = raw.replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '').trim();
-  const base: HbhlPlay = structuredClone(SIGNATURE_HBHL_PLAYS[0]);
-  base.options = [];
-  base.frames = [];
-  base.moves = [];
-
-  const kindRev: Record<string, HbhlMoveKind> = {
-    S: 'Skate',
-    C: 'Carry',
-    P: 'Pass',
-    H: 'Shot',
+  const base: HbhlPlay = {
+    id: 'custom-play',
+    name: 'Custom HBHL Play',
+    category: 'Offense',
+    manpower: '5v5',
+    trigger: '',
+    fallback: '',
+    minAgeTier: 'u11',
+    lessonSummary: '',
+    options: [],
+    frames: [],
+    moves: [],
   };
 
-  for (const line of cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+  for (const line of splitWireLines(raw)) {
     if (line.startsWith('#')) {
-      const [id, name, category, manpower, trigger, fallback] = line.slice(1).split('|');
-      if (id) base.id = id.trim();
-      if (name) base.name = name.trim();
-      if (category) base.category = category.trim() as HbhlPlayCategory;
-      if (manpower) base.manpower = manpower.trim();
-      if (trigger) base.trigger = trigger.trim();
-      if (fallback) base.fallback = fallback.trim();
+      const [
+        rawId,
+        rawName,
+        rawCategory,
+        rawManpower,
+        rawTrigger,
+        rawFallback,
+        rawMinAgeTier,
+        rawLessonSummary,
+      ] = line.slice(1).split('|');
+      const id = decodeTrimmedWireField(rawId);
+      const name = decodeTrimmedWireField(rawName);
+      const category = decodeTrimmedWireField(rawCategory);
+      const manpower = decodeTrimmedWireField(rawManpower);
+      const trigger = decodeTrimmedWireField(rawTrigger);
+      const fallback = decodeTrimmedWireField(rawFallback);
+      const minAgeTier = decodeTrimmedWireField(rawMinAgeTier);
+      const lessonSummary = decodeTrimmedWireField(rawLessonSummary);
+
+      if (id) base.id = id;
+      if (name) base.name = name;
+      if (VALID_PLAY_CATEGORIES.has(category as HbhlPlayCategory)) {
+        base.category = category as HbhlPlayCategory;
+      }
+      if (manpower) base.manpower = manpower;
+      if (rawTrigger !== undefined) base.trigger = trigger;
+      if (rawFallback !== undefined) base.fallback = fallback;
+      if (VALID_AGE_TIERS.has(minAgeTier as AgeCoachingTierId)) {
+        base.minAgeTier = minAgeTier as AgeCoachingTierId;
+      }
+      if (rawLessonSummary !== undefined) base.lessonSummary = lessonSummary;
     } else if (line.startsWith('O:')) {
-      const [idx, label, when] = line.slice(2).split('|');
+      const [idx, rawLabel, rawWhen] = line.slice(2).split('|');
+      const label = decodeTrimmedWireField(rawLabel);
+      const when = decodeTrimmedWireField(rawWhen);
       base.options.push({
-        index: Number(idx) || base.options.length + 1,
-        label: (label ?? 'Option').trim(),
-        when: (when ?? 'Read open lane').trim(),
+        index: parsePositivePlayInt(idx, base.options.length + 1),
+        label: label || 'Option',
+        when: when || 'Read open lane',
       });
     } else if (line.startsWith('F:')) {
-      const [idx, label, puckStr, rolesStr] = line.slice(2).split('|');
-      const [px, py] = (puckStr ?? '0,0').split(',').map(Number);
-      const pts = (rolesStr ?? '').split(';').map((s) => s.split(',').map(Number));
-      const roles: Exclude<HbhlRole, 'X'>[] = ['C', 'LW', 'RW', 'LD', 'RD'];
+      const [idx, rawLabel, puckStr, rolesStr] = line.slice(2).split('|');
+      const label = decodeTrimmedWireField(rawLabel);
+      const roleTokens = (rolesStr ?? '').split(';');
       const positions = {} as Record<Exclude<HbhlRole, 'X'>, [number, number]>;
-      roles.forEach((r, i) => {
-        const pair = pts[i] ?? [0, 0];
-        positions[r] = [Number.isFinite(pair[0]) ? pair[0] : 0, Number.isFinite(pair[1]) ? pair[1] : 0];
+      PLAY_ROLES.forEach((r, i) => {
+        positions[r] = parsePlayCoordPair(roleTokens[i]);
       });
       base.frames.push({
-        index: Number(idx) || base.frames.length + 1,
-        label: (label ?? 'Frame').trim(),
-        puck: [Number.isFinite(px) ? px : 0, Number.isFinite(py) ? py : 0],
+        index: parsePositivePlayInt(idx, base.frames.length + 1),
+        label: label || 'Frame',
+        puck: parsePlayCoordPair(puckStr),
         positions,
       });
     } else if (line.startsWith('M:')) {
-      const [step, k, opt, role, pathStr] = line.slice(2).split('|');
-      const path: [number, number][] = (pathStr ?? '')
-        .split('>')
-        .map((seg) => seg.split(',').map(Number))
-        .filter((pair) => pair.length >= 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1]))
-        .map((pair) => [pair[0], pair[1]]);
+      const [step, rawKind, opt, rawRole, pathStr] = line.slice(2).split('|');
+      const path: [number, number][] = [];
+      for (const seg of (pathStr ?? '').split('>')) {
+        const parts = seg.split(',');
+        if (parts.length < 2) continue;
+        const x = parseStrictFiniteNumber(parts[0]);
+        const y = parseStrictFiniteNumber(parts[1]);
+        if (x !== null && y !== null) {
+          path.push([x, y]);
+        }
+      }
+      const kindToken = decodeTrimmedWireField(rawKind);
+      const roleToken = decodeTrimmedWireField(rawRole);
       base.moves.push({
-        step: Number(step) || base.moves.length + 1,
-        kind: kindRev[(k ?? 'S').trim()] ?? 'Skate',
-        option: Number(opt) || 1,
-        role: ((role ?? 'C').trim() as Exclude<HbhlRole, 'X'>),
+        step: parsePositivePlayInt(step, base.moves.length + 1),
+        kind: PLAY_CODE_TO_MOVE_KIND.get(kindToken) ?? 'Skate',
+        option: parsePositivePlayInt(opt, 1),
+        role: VALID_PLAY_ROLES.has(roleToken as Exclude<HbhlRole, 'X'>)
+          ? (roleToken as Exclude<HbhlRole, 'X'>)
+          : 'C',
         path,
       });
     }
