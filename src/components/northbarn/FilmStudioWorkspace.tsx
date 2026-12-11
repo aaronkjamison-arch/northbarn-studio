@@ -64,6 +64,11 @@ import type { ImportedGlbAsset } from '../../engine/importedGlbStore';
 import type { SemanticGenome } from '../../engine/semanticGenome';
 import type { CinemaStageConfig } from '../../world/cinemaStageStudio';
 import {
+  DEFAULT_BATCH_PREP_CONCURRENCY,
+  runBoundedBatchRenderPipeline,
+  stripPreUploadedMediaFromShotPack,
+} from '../../cloud-gpu/batchRenderPipeline';
+import {
   buildAutoStyleSwitchWorkflow,
   parseRunpodDispatchResponse,
   type ZeroApiStyleEngineId,
@@ -1949,34 +1954,182 @@ export function FilmStudioWorkspace({
     setPodBatchBusy(true);
     setStage5NoticeIsError(false);
 
+    const endpoint = podEndpointUrl.trim() || undefined;
     const total = room.filmScenes.length;
-    let queuedCount = 0;
-    let failedCount = 0;
 
-    for (let i = 0; i < total; i++) {
-      if (podBatchCancelRef.current) {
-        setPodBatchProgress(
-          `Batch cancelled after ${queuedCount}/${total} clips queued (${failedCount} failed).`
+    const summary = await runBoundedBatchRenderPipeline({
+      scenes: room.filmScenes,
+      maxPrepConcurrency: DEFAULT_BATCH_PREP_CONCURRENCY,
+      isCancelled: () => podBatchCancelRef.current,
+      prepareBeat: async (sc) => {
+        let hydratedScene: FilmSceneBlockCard;
+        try {
+          hydratedScene = await hydrateSceneMediaForShotPack(sc);
+        } catch (err) {
+          throw new Error(
+            `Beat ${sc.beatNumber} media hydration failed: ${
+              err instanceof Error
+                ? err.message
+                : 'could not load disk-backed 3D media'
+            }`
+          );
+        }
+
+        const legacyShotPack = buildRunPodAntigravityShotPack(
+          room,
+          hydratedScene
         );
-        break;
-      }
-      const sc = room.filmScenes[i];
-      setPodBatchProgress(
-        `Submitting clip ${i + 1}/${total} (Beat ${sc.beatNumber}: ${sc.title}) to 48 GB Pod (:8188)...`
-      );
-      const result = await handleSubmitSceneTo48GbPod(sc);
-      if (result.ok) {
-        queuedCount += 1;
-      } else {
-        failedCount += 1;
-      }
-    }
+        const normalized = normalizeShotPackToV3(legacyShotPack);
+        if (!normalized.valid || !normalized.shotPack) {
+          throw new Error(
+            `Beat ${sc.beatNumber} shot pack validation failed: ${normalized.violations
+              .map((v) => `${v.field}: ${v.message}`)
+              .join('; ')}`
+          );
+        }
 
-    if (!podBatchCancelRef.current) {
-      const summary = `48 GB Pod (:8188) batch finished: ${queuedCount}/${total} clips queued${failedCount > 0 ? `, ${failedCount} failed` : ''}.`;
-      setPodBatchProgress(summary);
-      setStage5NoticeIsError(failedCount > 0 && queuedCount === 0);
-      setStage5Notice(summary);
+        const frameDataUrl =
+          hydratedScene.start3DSnapUrl ||
+          hydratedScene.start3DSnapUrl9x16 ||
+          undefined;
+        const controlVideoDataUrl =
+          hydratedScene.controlVideoDataUrl ||
+          hydratedScene.controlVideoDataUrl9x16 ||
+          undefined;
+        const controlVideoFilename =
+          hydratedScene.controlVideoFilename ||
+          normalized.shotPack.vace3DAnchors.control_video_filename ||
+          undefined;
+
+        let uploadedImageName: string | undefined;
+        let uploadedControlVideoName: string | undefined;
+
+        if (frameDataUrl || controlVideoDataUrl) {
+          const prepRes = await fetch('/api/cloud-gpu/prepare-media', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpointUrl: endpoint,
+              ...(frameDataUrl ? { frameDataUrl } : {}),
+              ...(controlVideoDataUrl ? { controlVideoDataUrl } : {}),
+              ...(controlVideoFilename ? { controlVideoFilename } : {}),
+            }),
+          });
+          const prepData = (await prepRes.json().catch(() => ({}))) as {
+            uploadedImageName?: string;
+            uploadedControlVideoName?: string;
+            error?: string;
+          };
+          if (!prepRes.ok) {
+            throw new Error(
+              prepData.error ||
+                `48 GB Pod (:8188) media upload failed for Beat ${sc.beatNumber} (HTTP ${prepRes.status}).`
+            );
+          }
+          uploadedImageName = prepData.uploadedImageName;
+          uploadedControlVideoName = prepData.uploadedControlVideoName;
+        }
+
+        return {
+          shotPack: normalized.shotPack,
+          frameDataUrl,
+          controlVideoDataUrl,
+          uploadedImageName,
+          uploadedControlVideoName,
+        };
+      },
+      onBeforeSubmit: (sc, idx) => {
+        setPodBatchProgress(
+          `Submitting clip ${idx + 1}/${total} (Beat ${sc.beatNumber}: ${sc.title}) to 48 GB Pod (:8188)...`
+        );
+      },
+      submitBeat: async (sc, _idx, prepared) => {
+        setPodSubmittingBeat(sc.beatNumber);
+        try {
+          const lightweightShotPack = stripPreUploadedMediaFromShotPack(
+            prepared.shotPack,
+            {
+              uploadedImageName: prepared.uploadedImageName,
+              uploadedControlVideoName: prepared.uploadedControlVideoName,
+            }
+          );
+          const res = await fetch('/api/cloud-gpu/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpointUrl: endpoint,
+              pipelineId: prepared.shotPack.pipelineId,
+              shotPack: lightweightShotPack,
+              ...(prepared.uploadedImageName
+                ? { uploadedImageName: prepared.uploadedImageName }
+                : prepared.frameDataUrl
+                  ? { frameDataUrl: prepared.frameDataUrl }
+                  : {}),
+              ...(prepared.uploadedControlVideoName
+                ? {
+                    uploadedControlVideoName:
+                      prepared.uploadedControlVideoName,
+                  }
+                : prepared.controlVideoDataUrl
+                  ? { controlVideoDataUrl: prepared.controlVideoDataUrl }
+                  : {}),
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            promptId?: string;
+            segmentCount?: number;
+            normalizedOrigin?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.promptId) {
+            const errMsg =
+              data.error ||
+              `48 GB Pod (:8188) submit failed for Beat ${sc.beatNumber} (HTTP ${res.status}).`;
+            setStage5NoticeIsError(true);
+            setStage5Notice(errMsg);
+            return { ok: false, message: errMsg };
+          }
+          const comfyJobId = `comfy:${data.promptId}`;
+          onUpdateFilmScene(sc.beatNumber, {
+            criticStatus: 'queued_runpod',
+            runpodJobId: comfyJobId,
+          });
+          const okMsg = `Beat ${sc.beatNumber} queued on 48 GB ComfyUI Pod (${comfyJobId}${data.segmentCount && data.segmentCount > 1 ? ` · ${data.segmentCount} segments` : ''}).`;
+          setStage5NoticeIsError(false);
+          setStage5Notice(okMsg);
+          return { ok: true, message: okMsg };
+        } catch (err) {
+          const errMsg = `48 GB Pod (:8188) submit error on Beat ${sc.beatNumber}: ${
+            err instanceof Error ? err.message : 'network error'
+          }`;
+          setStage5NoticeIsError(true);
+          setStage5Notice(errMsg);
+          return { ok: false, message: errMsg };
+        } finally {
+          setPodSubmittingBeat((prev) =>
+            prev === sc.beatNumber ? null : prev
+          );
+        }
+      },
+      onBeatResult: (_sc, beatResult) => {
+        if (!beatResult.ok) {
+          setStage5NoticeIsError(true);
+          setStage5Notice(beatResult.message);
+        }
+      },
+    });
+
+    if (summary.cancelled || podBatchCancelRef.current) {
+      setPodBatchProgress(
+        `Batch cancelled after ${summary.queuedCount}/${total} clips queued (${summary.failedCount} failed).`
+      );
+    } else {
+      const doneSummary = `48 GB Pod (:8188) batch finished: ${summary.queuedCount}/${total} clips queued${summary.failedCount > 0 ? `, ${summary.failedCount} failed` : ''}.`;
+      setPodBatchProgress(doneSummary);
+      setStage5NoticeIsError(
+        summary.failedCount > 0 && summary.queuedCount === 0
+      );
+      setStage5Notice(doneSummary);
     }
     setPodBatchBusy(false);
   };
