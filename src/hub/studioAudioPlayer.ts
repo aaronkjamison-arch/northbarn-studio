@@ -274,6 +274,31 @@ export class StudioAudioPlayer {
     this.ignoreOnEnded = false;
   }
 
+  public setError(projectId: string, errorMessage: string): void {
+    this.loadToken += 1;
+    this.stopSourcesOnly();
+    this.masterBuffer = null;
+    this.stemBuffers = {};
+    this.activeLoadPromise = null;
+    this.startOffsetSec = 0;
+
+    this.snapshot = {
+      status: 'error',
+      projectId,
+      isPlaying: false,
+      currentTimeSec: 0,
+      durationSec: 0,
+      bpm: 0,
+      errorMessage:
+        errorMessage.trim() || 'Failed to load audio manifest for this project.',
+      waveformBars64: [],
+      stemEnvelopes44: null,
+      activeGains: computeEffectiveStemGains(this.currentMix),
+      activeFileLabel: null,
+    };
+    this.emit();
+  }
+
   public async loadManifest(manifest: ProjectAudioManifest): Promise<void> {
     this.loadToken += 1;
     const myToken = this.loadToken;

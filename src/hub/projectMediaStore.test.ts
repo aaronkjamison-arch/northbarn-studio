@@ -29,7 +29,14 @@ import {
   saveUploadedProjectAudio,
   saveUploadedVaultImage,
   VAULT_IMAGE_MAX_BYTES,
+  type ProjectAudioManifest,
 } from './projectMediaStore';
+import { StudioAudioPlayer } from './studioAudioPlayer';
+import { createAudioSnapshotPlayheadHandler } from './filmPlayheadStore';
+import {
+  isProjectAudioManifest,
+  parseProjectAudioManifestResponse,
+} from '../components/northbarn/FilmStudioWorkspace';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -991,4 +998,198 @@ test('resolveProjectMasterAudioPath ignores stems and stem-score.json, selects n
     assert.equal(manifest.hasAllFourStems, true);
     assert.ok(manifest.stemScore);
   });
+});
+
+test('parseProjectAudioManifestResponse rejects malformed HTTP 200 JSON/shapes and preserves valid empty manifests', async () => {
+  const validEmpty: ProjectAudioManifest = {
+    projectId: 'prj_empty_ok',
+    hasPlayableAudio: false,
+    hasAllFourStems: false,
+    masterTrack: null,
+    stems: { drums: null, bass: null, melodics: null, vocals: null },
+    stemScore: null,
+  };
+  assert.equal(isProjectAudioManifest(validEmpty), true);
+
+  const parsedEmpty = await parseProjectAudioManifestResponse({
+    ok: true,
+    status: 200,
+    json: async () => validEmpty,
+  });
+  assert.deepEqual(parsedEmpty, validEmpty);
+
+  // HTTP 200 with invalid JSON (e.g., proxy HTML error page) must reject instead of returning {}
+  await assert.rejects(
+    () =>
+      parseProjectAudioManifestResponse({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      }),
+    /invalid JSON \(HTTP 200\)/i
+  );
+
+  // HTTP 200 with malformed payload shapes must reject
+  const malformedPayloads: unknown[] = [
+    {},
+    null,
+    [],
+    { projectId: '', hasPlayableAudio: false, hasAllFourStems: false, masterTrack: null, stems: { drums: null, bass: null, melodics: null, vocals: null }, stemScore: null },
+    { projectId: 'prj_x', hasPlayableAudio: 'yes', hasAllFourStems: false, masterTrack: null, stems: { drums: null, bass: null, melodics: null, vocals: null }, stemScore: null },
+    { projectId: 'prj_x', hasPlayableAudio: false, hasAllFourStems: 'no', masterTrack: null, stems: { drums: null, bass: null, melodics: null, vocals: null }, stemScore: null },
+    { projectId: 'prj_x', hasPlayableAudio: false, hasAllFourStems: false, masterTrack: null, stems: null, stemScore: null },
+  ];
+  for (const bad of malformedPayloads) {
+    assert.equal(isProjectAudioManifest(bad), false);
+    await assert.rejects(
+      () =>
+        parseProjectAudioManifestResponse({
+          ok: true,
+          status: 200,
+          json: async () => bad,
+        }),
+      /invalid payload shape \(HTTP 200\)/i
+    );
+  }
+
+  // Non-OK HTTP status surfaces server error message when present, or falls back to HTTP status
+  await assert.rejects(
+    () =>
+      parseProjectAudioManifestResponse({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: 'Media disk offline.' }),
+      }),
+    /Media disk offline\./
+  );
+  await assert.rejects(
+    () =>
+      parseProjectAudioManifestResponse({
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError('bad gateway html');
+        },
+      }),
+    /Media manifest lookup failed \(HTTP 502\)\./
+  );
+});
+
+test('StudioAudioPlayer.setError emits error status, clears buffers/sources, increments loadToken, and leaves playheadSec unchanged', () => {
+  const player = new StudioAudioPlayer();
+  const receivedSnaps: Array<{ status: string; projectId: string; errorMessage: string | null }> = [];
+  let playheadSec = 42.5;
+  let playheadCommits = 0;
+
+  const handler = createAudioSnapshotPlayheadHandler({
+    setPlayhead: (sec) => {
+      playheadSec = sec;
+    },
+    onCommitPlayhead: () => {
+      playheadCommits += 1;
+    },
+    onMetaSnapshot: (snap) => {
+      receivedSnaps.push({
+        status: snap.status,
+        projectId: snap.projectId,
+        errorMessage: snap.errorMessage,
+      });
+    },
+    getActiveProjectId: () => 'prj_bad_manifest',
+  });
+
+  const unsubscribe = player.subscribe(handler);
+
+  // Seed internal active source & cached buffers to confirm setError cleans them up and bumps loadToken
+  let stopped = 0;
+  let disconnected = 0;
+  const internals = player as unknown as {
+    loadToken: number;
+    masterBuffer: unknown;
+    stemBuffers: Record<string, unknown>;
+    activeSources: Array<{ onended: unknown; stop: () => void; disconnect: () => void }>;
+  };
+  const tokenBefore = internals.loadToken;
+  internals.masterBuffer = { duration: 180 };
+  internals.stemBuffers = { drums: { duration: 180 } };
+  internals.activeSources = [
+    {
+      onended: () => {},
+      stop: () => {
+        stopped += 1;
+      },
+      disconnect: () => {
+        disconnected += 1;
+      },
+    },
+  ];
+
+  player.setError(
+    'prj_bad_manifest',
+    'Media manifest response contained invalid JSON (HTTP 200).'
+  );
+
+  const snap = player.getSnapshot();
+  assert.equal(snap.status, 'error');
+  assert.equal(snap.projectId, 'prj_bad_manifest');
+  assert.equal(snap.isPlaying, false);
+  assert.equal(
+    snap.errorMessage,
+    'Media manifest response contained invalid JSON (HTTP 200).'
+  );
+  assert.equal(internals.loadToken, tokenBefore + 1);
+  assert.equal(stopped, 1);
+  assert.equal(disconnected, 1);
+  assert.equal(internals.masterBuffer, null);
+  assert.deepEqual(internals.stemBuffers, {});
+  assert.equal(
+    playheadSec,
+    42.5,
+    'setError must not reset playheadSec when reporting a manifest load error'
+  );
+  assert.equal(playheadCommits, 0);
+  assert.equal(receivedSnaps[receivedSnaps.length - 1]?.status, 'error');
+
+  unsubscribe();
+  player.dispose();
+});
+
+test('FilmStudioWorkspace manifest effect validates responses and calls player.setError inside !cancelled catch without resetting playheadSec', () => {
+  const filmPath = path.join(
+    REPO_ROOT,
+    'src',
+    'components',
+    'northbarn',
+    'FilmStudioWorkspace.tsx'
+  );
+  const source = fs.readFileSync(filmPath, 'utf8');
+  const effectStart = source.indexOf(
+    'fetch(`/api/media/${encodeURIComponent(room.activeProjectId)}/manifest`)'
+  );
+  assert.ok(effectStart >= 0, 'Expected media manifest fetch in FilmStudioWorkspace.tsx');
+  const effectBlock = source.slice(effectStart, effectStart + 1800);
+
+  assert.equal(
+    effectBlock.includes('r.json().catch(() => ({}))'),
+    false,
+    'Manifest fetch effect must not swallow invalid JSON into an empty object'
+  );
+  assert.ok(
+    effectBlock.includes('parseProjectAudioManifestResponse(r)'),
+    'Manifest fetch effect must validate responses via parseProjectAudioManifestResponse'
+  );
+  assert.ok(
+    effectBlock.includes('player.setError(room.activeProjectId, message)'),
+    'Manifest fetch catch block must transition StudioAudioPlayer into error state'
+  );
+  const catchIndex = effectBlock.indexOf('.catch((err) =>');
+  assert.ok(catchIndex >= 0);
+  const catchBlock = effectBlock.slice(catchIndex, catchIndex + 400);
+  assert.equal(
+    catchBlock.includes('setPlayheadSec(0)'),
+    false,
+    'Manifest fetch catch block must leave playheadSec unchanged'
+  );
 });

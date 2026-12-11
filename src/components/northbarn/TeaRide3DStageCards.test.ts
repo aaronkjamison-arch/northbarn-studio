@@ -20,6 +20,7 @@ import {
   type BakeTimerApi,
   type RefLike,
 } from './TeaRide3DStageCards';
+import { dispatchRunpodShotPackWithBackup } from './FilmStudioWorkspace';
 
 interface FakeTimerEntry {
   id: number;
@@ -772,5 +773,209 @@ test('runBeatAovControlVideoCapture rejects on early disposal and restores scene
   assert.equal(drawMasterCalls, 1);
 
   aovMat.dispose();
+});
+
+test('dispatchRunpodShotPackWithBackup downloads backup strictly once and rejects on RunPod HTTP/payload/network errors', async () => {
+  const samplePack = { schema: 'northbarn.shotpack.v3', beatNumber: 3 };
+
+  // 1. RunPod HTTP 502 error -> backup downloaded ONCE, error flag true, promise rejects
+  const httpErrDownloads: string[] = [];
+  const httpErrFlags: boolean[] = [];
+  let httpErrQueued = 0;
+  await assert.rejects(
+    () =>
+      dispatchRunpodShotPackWithBackup({
+        beatNumber: 3,
+        fileName: 'starlight-beat-03-shotpack.json',
+        shotPack: samplePack,
+        fetchImpl: (async () =>
+          ({
+            ok: false,
+            status: 502,
+            json: async () => ({ error: 'RunPod endpoint returned HTTP 502.' }),
+          }) as Response) as typeof fetch,
+        downloadBackup: (name) => httpErrDownloads.push(name),
+        onQueued: () => {
+          httpErrQueued += 1;
+        },
+        onNoticeErrorChange: (isErr) => httpErrFlags.push(isErr),
+      }),
+    /RunPod dispatch failed: RunPod endpoint returned HTTP 502\. Local Shot Pack starlight-beat-03-shotpack\.json was downloaded as backup\./
+  );
+  assert.equal(
+    httpErrDownloads.length,
+    1,
+    'HTTP error must trigger local Shot Pack backup download strictly once'
+  );
+  assert.deepEqual(httpErrFlags, [true]);
+  assert.equal(httpErrQueued, 0);
+
+  // 2. RunPod HTTP 200 with dispatched:true but missing jobId -> backup downloaded ONCE, promise rejects
+  const missingJobDownloads: string[] = [];
+  await assert.rejects(
+    () =>
+      dispatchRunpodShotPackWithBackup({
+        beatNumber: 3,
+        fileName: 'starlight-beat-03-shotpack.json',
+        shotPack: samplePack,
+        fetchImpl: (async () =>
+          ({
+            ok: true,
+            status: 200,
+            json: async () => ({ dispatched: true, jobId: '' }),
+          }) as Response) as typeof fetch,
+        downloadBackup: (name) => missingJobDownloads.push(name),
+      }),
+    /RunPod dispatch failed: RunPod dispatch succeeded without returning a valid jobId\./
+  );
+  assert.equal(
+    missingJobDownloads.length,
+    1,
+    'Malformed dispatched response must trigger backup download strictly once'
+  );
+
+  // 3. Network failure -> backup downloaded ONCE, error flag true, promise rejects
+  const netErrDownloads: string[] = [];
+  const netErrFlags: boolean[] = [];
+  await assert.rejects(
+    () =>
+      dispatchRunpodShotPackWithBackup({
+        beatNumber: 3,
+        fileName: 'starlight-beat-03-shotpack.json',
+        shotPack: samplePack,
+        fetchImpl: (async () => {
+          throw new TypeError('Failed to fetch');
+        }) as typeof fetch,
+        downloadBackup: (name) => netErrDownloads.push(name),
+        onNoticeErrorChange: (isErr) => netErrFlags.push(isErr),
+      }),
+    /RunPod dispatch error \(Failed to fetch\) — exported starlight-beat-03-shotpack\.json locally as backup\./
+  );
+  assert.equal(
+    netErrDownloads.length,
+    1,
+    'Network failure must trigger backup download strictly once'
+  );
+  assert.deepEqual(netErrFlags, [true]);
+
+  // 4. Queued outcome -> backup downloaded once, error flag false, onQueued called, resolves string
+  const queuedDownloads: string[] = [];
+  const queuedFlags: boolean[] = [];
+  const queuedJobs: string[] = [];
+  const queuedMsg = await dispatchRunpodShotPackWithBackup({
+    beatNumber: 3,
+    fileName: 'starlight-beat-03-shotpack.json',
+    shotPack: samplePack,
+    fetchImpl: (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({ dispatched: true, jobId: 'rp_job_99' }),
+      }) as Response) as typeof fetch,
+    downloadBackup: (name) => queuedDownloads.push(name),
+    onQueued: (jobId) => queuedJobs.push(jobId),
+    onNoticeErrorChange: (isErr) => queuedFlags.push(isErr),
+  });
+  assert.equal(queuedDownloads.length, 1);
+  assert.deepEqual(queuedFlags, [false]);
+  assert.deepEqual(queuedJobs, ['rp_job_99']);
+  assert.match(queuedMsg, /Job rp_job_99/);
+
+  // 5. Local-only outcome -> backup downloaded once, error flag false, resolves string
+  const localDownloads: string[] = [];
+  const localFlags: boolean[] = [];
+  const localMsg = await dispatchRunpodShotPackWithBackup({
+    beatNumber: 3,
+    fileName: 'starlight-beat-03-shotpack.json',
+    shotPack: samplePack,
+    fetchImpl: (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dispatched: false,
+          message: 'RunPod Serverless not configured; exported locally.',
+        }),
+      }) as Response) as typeof fetch,
+    downloadBackup: (name) => localDownloads.push(name),
+    onNoticeErrorChange: (isErr) => localFlags.push(isErr),
+  });
+  assert.equal(localDownloads.length, 1);
+  assert.deepEqual(localFlags, [false]);
+  assert.equal(localMsg, 'RunPod Serverless not configured; exported locally.');
+});
+
+test('Stage 3 TeaRide3DStageCards routes rejected RunPod exports to alert StatusRegion and resolved exports to status StatusRegion', async () => {
+  const stageCardsPath = path.resolve(
+    process.cwd(),
+    'src',
+    'components',
+    'northbarn',
+    'TeaRide3DStageCards.tsx'
+  );
+  const stageCardsSource = fs.readFileSync(stageCardsPath, 'utf8');
+  const exportIdx = stageCardsSource.indexOf(
+    'const msg = await onExportOrQueueShotPack(hydratedScene, mode);'
+  );
+  assert.ok(exportIdx >= 0, 'Expected Stage 3 export handler in TeaRide3DStageCards.tsx');
+  const exportBlock = stageCardsSource.slice(exportIdx, exportIdx + 420);
+  assert.ok(
+    exportBlock.includes('setStatusBannerIsError(false);') &&
+      exportBlock.includes('setStatusBannerIsError(true);'),
+    'Stage 3 export handler must route resolved strings to status and rejected errors to alert'
+  );
+
+  // Verify end-to-end promise routing contract: RunPod error rejection triggers catch -> alert banner
+  let bannerText = '';
+  let bannerIsError = false;
+  const runStage3ExportContract = async (
+    exportFn: () => Promise<string>
+  ): Promise<void> => {
+    try {
+      const msg = await exportFn();
+      bannerIsError = false;
+      bannerText = msg;
+    } catch (err) {
+      bannerIsError = true;
+      bannerText =
+        err instanceof Error
+          ? err.message
+          : 'Failed to export or queue Shot Pack.';
+    }
+  };
+
+  await runStage3ExportContract(() =>
+    dispatchRunpodShotPackWithBackup({
+      beatNumber: 1,
+      fileName: 'beat-01.json',
+      shotPack: {},
+      fetchImpl: (async () =>
+        ({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'GPU queue unavailable' }),
+        }) as Response) as typeof fetch,
+      downloadBackup: () => {},
+    })
+  );
+  assert.equal(bannerIsError, true);
+  assert.match(bannerText, /GPU queue unavailable/);
+
+  await runStage3ExportContract(() =>
+    dispatchRunpodShotPackWithBackup({
+      beatNumber: 1,
+      fileName: 'beat-01.json',
+      shotPack: {},
+      fetchImpl: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({ dispatched: false }),
+        }) as Response) as typeof fetch,
+      downloadBackup: () => {},
+    })
+  );
+  assert.equal(bannerIsError, false);
+  assert.match(bannerText, /Exported beat-01\.json locally/);
 });
 
