@@ -151,6 +151,7 @@ export interface EcsSimState {
 }
 
 function clamp(v: number, min: number, max: number): number {
+  if (Number.isNaN(v)) return min;
   return Math.max(min, Math.min(max, v));
 }
 
@@ -820,6 +821,9 @@ export function stepEcsSim(
   state.sounds.length = 0;
 
   if (state.phase !== 'playing') return;
+  if (!Number.isFinite(rawDt) || rawDt <= 0 || !Number.isFinite(timeScale) || timeScale <= 0) {
+    return;
+  }
 
   const clampedDt = Math.min(Math.max(rawDt, 0), 0.05);
   state.trauma = Math.max(0, state.trauma - clampedDt * 1.8);

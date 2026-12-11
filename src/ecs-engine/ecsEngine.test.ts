@@ -1438,3 +1438,81 @@ test('createEcsArchetypeAssetCache.dispose() disposes every cached geometry and 
     assert.match(viewportSrc, /scene\.environment\s*=\s*null/);
   });
 });
+
+test('stepEcsSim treats NaN, Infinity, -Infinity, zero, and negative dt/timeScale as safe no-ops without poisoning state', () => {
+  const genome = structuredClone(ECS_GAME_CARTRIDGES[0]);
+  const sim = createEcsSimState(genome, 'playing');
+
+  // Advance one valid tick first to establish non-zero velocities/elapsed
+  stepEcsSim(sim, 1 / 60, { ...IDLE_ECS_INPUT, moveZ: 1 }, 1.0);
+  sim.trauma = 0.65;
+  sim.hitstop = 0.12;
+
+  const snapshot = () => ({
+    trauma: sim.trauma,
+    hitstop: sim.hitstop,
+    elapsed: sim.elapsed,
+    timeRemaining: sim.timeRemaining,
+    spawnerTimers: { ...sim.spawnerTimers },
+    timerRuleAccum: { ...sim.timerRuleAccum },
+    entities: sim.entities.map((e) => ({
+      uid: e.uid,
+      x: e.x,
+      y: e.y,
+      z: e.z,
+      vx: e.vx,
+      vy: e.vy,
+      vz: e.vz,
+    })),
+  });
+
+  const beforeHitstop = snapshot();
+  const invalidValues = [NaN, Infinity, -Infinity, 0, -1 / 60, -1];
+
+  for (const badDt of invalidValues) {
+    stepEcsSim(sim, badDt, IDLE_ECS_INPUT, 1.0);
+    assert.deepEqual(snapshot(), beforeHitstop, `Invalid rawDt=${String(badDt)} must be a no-op`);
+  }
+
+  for (const badScale of invalidValues) {
+    stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT, badScale);
+    assert.deepEqual(
+      snapshot(),
+      beforeHitstop,
+      `Invalid timeScale=${String(badScale)} must be a no-op`
+    );
+  }
+
+  // Also verify no-op when hitstop === 0 so elapsed, timeRemaining, timers, and entities are checked
+  sim.hitstop = 0;
+  const beforePlaying = snapshot();
+
+  for (const badDt of invalidValues) {
+    stepEcsSim(sim, badDt, IDLE_ECS_INPUT, 1.0);
+    assert.deepEqual(
+      snapshot(),
+      beforePlaying,
+      `Invalid rawDt=${String(badDt)} with hitstop=0 must be a no-op`
+    );
+  }
+
+  for (const badScale of invalidValues) {
+    stepEcsSim(sim, 1 / 60, IDLE_ECS_INPUT, badScale);
+    assert.deepEqual(
+      snapshot(),
+      beforePlaying,
+      `Invalid timeScale=${String(badScale)} with hitstop=0 must be a no-op`
+    );
+  }
+
+  // Subsequent valid finite tick advances cleanly with all finite coordinates
+  stepEcsSim(sim, 1 / 60, { ...IDLE_ECS_INPUT, moveZ: 1 }, 1.0);
+  assert.ok(Number.isFinite(sim.elapsed) && sim.elapsed > beforePlaying.elapsed);
+  assert.ok(Number.isFinite(sim.timeRemaining) && sim.timeRemaining < beforePlaying.timeRemaining);
+  assert.ok(Number.isFinite(sim.trauma) && sim.trauma < beforePlaying.trauma);
+  for (const entity of sim.entities) {
+    assert.ok(Number.isFinite(entity.x), `entity ${entity.uid} x must remain finite`);
+    assert.ok(Number.isFinite(entity.y), `entity ${entity.uid} y must remain finite`);
+    assert.ok(Number.isFinite(entity.z), `entity ${entity.uid} z must remain finite`);
+  }
+});

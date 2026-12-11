@@ -578,10 +578,11 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
     const clock = new THREE.Clock();
 
     function advanceFrame(dt, overrideInput) {
+      const safeDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
       const now = performance.now();
       const input = overrideInput ?? readLiveInput() ?? IDLE_ECS_INPUT;
       const prevPhase = sim.phase;
-      stepEcsSim(sim, dt, input, 1.0);
+      stepEcsSim(sim, safeDt, input, 1.0);
       if (sim.phase !== prevPhase) {
         if (sim.phase === 'gameover') clearInputs();
         syncPhaseUi();
@@ -591,9 +592,9 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
       syncMeshes(now);
 
       const player = getPlayerEntity(sim);
-      const damp = 1 - Math.exp(-7.5 * dt);
+      const damp = 1 - Math.exp(-7.5 * safeDt);
       if (sim.phase === 'title') {
-        titleOrbitAngle += dt * 0.24;
+        titleOrbitAngle += safeDt * 0.24;
         const focusX = player?.x ?? 0;
         const focusY = (player?.y ?? 2) + 1.5;
         const focusZ = GENOME.world.spaceType === 'canyon_corridor' ? (player?.z ?? 32) - 12 : (player?.z ?? 0);
@@ -626,7 +627,7 @@ export function buildStandalonePlayable3DGameHtml(rawGenome: EcsGameGenome): str
           lookDesired.set(player.x, player.y + 1.6, player.z - 3.0);
         }
         camera.position.lerp(camDesired, damp);
-        camLookCurrent.lerp(lookDesired, 1 - Math.exp(-11 * dt));
+        camLookCurrent.lerp(lookDesired, 1 - Math.exp(-11 * safeDt));
         camera.lookAt(camLookCurrent);
       }
 
