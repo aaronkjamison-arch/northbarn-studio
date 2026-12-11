@@ -532,6 +532,11 @@ test('missed compact buttons, range sliders, and checkbox labels adopt 44px targ
     /<button\b[^>]*onClick=\{onResetModulators\}[\s\S]*?Reset Fields/,
     'StudioDock Reset Fields must not remain a raw <button>'
   );
+  assert.deepEqual(
+    findRawRangeInputsWithoutStudioSlider(studioDock),
+    [],
+    'Every native range input in StudioDock.tsx must include .studio-slider'
+  );
 
   const worldDock = readRepoFile('src', 'components', 'WorldDock.tsx');
   assert.match(
@@ -549,6 +554,24 @@ test('missed compact buttons, range sliders, and checkbox labels adopt 44px targ
     /<button\b[^>]*onClick=\{onResetOverview\}[\s\S]*?Reset Camera/,
     'WorldDock Reset Camera must not remain a raw <button>'
   );
+  assert.deepEqual(
+    findRawRangeInputsWithoutStudioSlider(worldDock),
+    [],
+    'Every native range input in WorldDock.tsx must include .studio-slider'
+  );
+
+  for (const workbenchFile of [
+    'CharacterForgeModal.tsx',
+    'EngineDock.tsx',
+    'FilmDirectorPanel.tsx',
+  ]) {
+    const source = readRepoFile('src', 'components', workbenchFile);
+    assert.deepEqual(
+      findRawRangeInputsWithoutStudioSlider(source),
+      [],
+      `Every native range input in ${workbenchFile} must include .studio-slider`
+    );
+  }
 
   const jarvisDock = readRepoFile(
     'src',

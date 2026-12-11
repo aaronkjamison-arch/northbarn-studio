@@ -166,7 +166,7 @@ function FilmTimelineScrubber({
         step={0.05}
         value={Math.min(totalSec, playheadSec)}
         onChange={(e) => onSeekPlayhead(parseFloat(e.target.value))}
-        className="w-full accent-sky-400 cursor-pointer"
+        className="studio-slider w-full"
       />
     </div>
   );
@@ -701,7 +701,7 @@ export function FilmDirectorPanel({
               onChange={(e) =>
                 updateScene({ durationSec: parseFloat(e.target.value) })
               }
-              className="accent-sky-400"
+              className="studio-slider w-full"
             />
           </label>
 
@@ -720,7 +720,7 @@ export function FilmDirectorPanel({
                 const bpm = parseInt(e.target.value, 10);
                 updateScene({ bpm });
               }}
-              className="accent-sky-400"
+              className="studio-slider w-full"
             />
           </label>
         </div>
@@ -1052,7 +1052,7 @@ export function FilmDirectorPanel({
               onChange={(e) =>
                 updateSelectedActor({ startYawDeg: parseInt(e.target.value, 10) })
               }
-              className="accent-sky-400"
+              className="studio-slider w-full"
             />
           </label>
 
@@ -1070,7 +1070,7 @@ export function FilmDirectorPanel({
               onChange={(e) =>
                 updateSelectedActor({ endYawDeg: parseInt(e.target.value, 10) })
               }
-              className="accent-sky-400"
+              className="studio-slider w-full"
             />
           </label>
         </div>
@@ -1169,7 +1169,7 @@ export function FilmDirectorPanel({
                         voicePitchHz: parseFloat(e.target.value),
                       })
                     }
-                    className="accent-sky-400 mt-1"
+                    className="studio-slider w-full"
                   />
                 </label>
               </div>

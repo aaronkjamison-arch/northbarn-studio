@@ -551,7 +551,7 @@ export function CharacterForgeModal({
                   step={2000}
                   value={targetTriangles}
                   onChange={(e) => setTargetTriangles(Number(e.target.value))}
-                  className="w-full accent-amber-400"
+                  className="studio-slider w-full"
                 />
               </div>
             </div>
@@ -628,7 +628,7 @@ export function CharacterForgeModal({
                         eyeDepth: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -651,7 +651,7 @@ export function CharacterForgeModal({
                         noseProminence: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -674,7 +674,7 @@ export function CharacterForgeModal({
                         lipFullness: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -697,7 +697,7 @@ export function CharacterForgeModal({
                         earPointiness: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -720,7 +720,7 @@ export function CharacterForgeModal({
                         gownFlare: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -743,7 +743,7 @@ export function CharacterForgeModal({
                         gownFoldDepth: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
               </div>
@@ -945,7 +945,7 @@ export function CharacterForgeModal({
                       onChange={(e) =>
                         updateActiveCamera({ yawDeg: Number(e.target.value) })
                       }
-                      className="w-full accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                   <label className="space-y-0.5">
@@ -964,7 +964,7 @@ export function CharacterForgeModal({
                       onChange={(e) =>
                         updateActiveCamera({ pitchDeg: Number(e.target.value) })
                       }
-                      className="w-full accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                   <label className="space-y-0.5">
@@ -983,7 +983,7 @@ export function CharacterForgeModal({
                       onChange={(e) =>
                         updateActiveCamera({ fovDeg: Number(e.target.value) })
                       }
-                      className="w-full accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                   <label className="space-y-0.5">
@@ -1002,7 +1002,7 @@ export function CharacterForgeModal({
                       onChange={(e) =>
                         updateActiveCamera({ offsetX: Number(e.target.value) })
                       }
-                      className="w-full accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                   <label className="space-y-0.5">
@@ -1021,7 +1021,7 @@ export function CharacterForgeModal({
                       onChange={(e) =>
                         updateActiveCamera({ offsetY: Number(e.target.value) })
                       }
-                      className="w-full accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                   <label className="space-y-0.5">
@@ -1040,7 +1040,7 @@ export function CharacterForgeModal({
                       onChange={(e) =>
                         updateActiveCamera({ scale: Number(e.target.value) })
                       }
-                      className="w-full accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                 </div>

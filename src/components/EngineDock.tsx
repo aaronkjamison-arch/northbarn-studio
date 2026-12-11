@@ -1338,7 +1338,7 @@ export function EngineDock({
                           world: { ...prev.world, gravity: val },
                         }));
                       }}
-                      className="accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
 
@@ -1364,7 +1364,7 @@ export function EngineDock({
                           ),
                         }));
                       }}
-                      className="accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
 
@@ -1390,7 +1390,7 @@ export function EngineDock({
                           ),
                         }));
                       }}
-                      className="accent-sky-400"
+                      className="studio-slider w-full"
                     />
                   </label>
 
@@ -1408,7 +1408,7 @@ export function EngineDock({
                       step={0.05}
                       value={timeScale}
                       onChange={(e) => onChangeTimeScale(Number(e.target.value))}
-                      className="accent-amber-400"
+                      className="studio-slider w-full"
                     />
                   </label>
                 </div>
@@ -1646,7 +1646,7 @@ export function EngineDock({
                       value={timelineMeta.currentIndex}
                       disabled={timelineMeta.frameCount === 0}
                       onChange={(e) => onScrubFrame(Number(e.target.value))}
-                      className="flex-1 min-w-[160px] accent-emerald-400 cursor-pointer"
+                      className="studio-slider flex-1 min-w-[160px]"
                     />
                     <button
                       type="button"
@@ -1860,7 +1860,7 @@ export function EngineDock({
                         physics: { ...g.physics, gravity: Number(e.target.value) },
                       }))
                     }
-                    className="accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -1886,7 +1886,7 @@ export function EngineDock({
                         },
                       }))
                     }
-                    className="accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -1912,7 +1912,7 @@ export function EngineDock({
                         },
                       }))
                     }
-                    className="accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -1938,7 +1938,7 @@ export function EngineDock({
                         },
                       }))
                     }
-                    className="accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -1964,7 +1964,7 @@ export function EngineDock({
                         },
                       }))
                     }
-                    className="accent-sky-400"
+                    className="studio-slider w-full"
                   />
                 </label>
 
@@ -1982,7 +1982,7 @@ export function EngineDock({
                     step={0.05}
                     value={timeScale}
                     onChange={(e) => onChangeTimeScale(Number(e.target.value))}
-                    className="accent-amber-400"
+                    className="studio-slider w-full"
                   />
                 </label>
               </div>
@@ -2141,7 +2141,7 @@ export function EngineDock({
                         humanReactionFloorMs: Number(e.target.value),
                       })
                     }
-                    className="w-28 accent-emerald-400"
+                    className="studio-slider w-28"
                   />
                   <span className="font-mono-tabular text-emerald-300 font-semibold">
                     {antiCheatRules.humanReactionFloorMs}ms
