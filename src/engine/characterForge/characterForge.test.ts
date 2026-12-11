@@ -9,7 +9,12 @@ import {
   installHeadlessCharacterForgeApi,
   validateCharacterForgeSpec,
 } from './characterForgeApi';
-import { buildHumanoidRigDefinition } from './humanoidRigAndPhysics';
+import {
+  buildHumanoidRigDefinition,
+  computeHumanoidSkinWeights,
+  type HumanoidBoneDef,
+  type HumanoidRigDefinition,
+} from './humanoidRigAndPhysics';
 import {
   buildHumanoidClipsWithClothAndHair,
   retargetHumanoidClip,
@@ -2689,6 +2694,258 @@ test('Hero Character Forge CPU build preserves all quality floors (>=256^3, 55k-
     0,
     `glTF-Validator errors: ${report.gltfValidation.messages.join('; ')}`
   );
+});
+
+test('computeHumanoidSkinWeights enforces partGroup isolation, EyeBall bypass, zero-neighbor/NaN fallback to hipsIdx, deterministic tie-breaking, and CSR growth', () => {
+  const rig = buildHumanoidRigDefinition(1.74);
+  const hipsIdx = rig.boneIndexByName.get('Hips')!;
+  const headIdx = rig.boneIndexByName.get('Head')!;
+  const leftEyeIdx = rig.boneIndexByName.get('LeftEye')!;
+  const rightEyeIdx = rig.boneIndexByName.get('RightEye')!;
+  const leftBraidBoneSet = new Set<number>([
+    headIdx,
+    ...rig.bones.filter((b) => b.category === 'braid_l').map((b) => b.index),
+  ]);
+
+  // 1. partGroup isolation + EyeBall smoothing bypass + zero-neighbor/NaN fallback
+  // Vertices:
+  //   0: Left EyeBall (partGroup 1)
+  //   1: Right EyeBall (partGroup 1, connected to v0 — must still bypass smoothing!)
+  //   2: FaceSkin near chin/jaw (partGroup 5, connected to v0 and v3)
+  //   3: LeftBraid (partGroup 3, connected to v2 — must not receive Jaw weight from v2!)
+  //   4: Isolated vertex with NaN position (deg === 0, zero raw weight sum -> fallback to hipsIdx)
+  //   5: Isolated valid torso vertex (deg === 0)
+  const positions = new Float32Array([
+    0.032, 1.606, 0.075, // v0: LeftEye
+    -0.032, 1.606, 0.075, // v1: RightEye
+    0.0, 1.525, 0.06, // v2: FaceSkin (Jaw blend)
+    0.085, 1.35, 0.12, // v3: LeftBraid
+    Number.NaN, Number.NaN, Number.NaN, // v4: NaN isolated fallback
+    0.0, 1.15, 0.01, // v5: isolated torso
+  ]);
+  const regions = new Uint8Array([
+    AnatomicalRegion.EyeBall,
+    AnatomicalRegion.EyeBall,
+    AnatomicalRegion.FaceSkin,
+    AnatomicalRegion.LeftBraid,
+    AnatomicalRegion.BodySkin,
+    AnatomicalRegion.BodySkin,
+  ]);
+  // Triangles connect v0-v1-v2 and v2-v3-v0; v4 and v5 have zero neighbors
+  const indices = new Uint32Array([0, 1, 2, 2, 3, 0]);
+
+  const { joints0, weights0 } = computeHumanoidSkinWeights(
+    { positions, regions, indices },
+    rig
+  );
+
+  // EyeBall vertices bypass smoothing even when sharing an edge with another EyeBall vertex
+  assert.equal(joints0[0], leftEyeIdx);
+  assert.equal(weights0[0], 1);
+  assert.equal(weights0[1], 0);
+  assert.equal(joints0[4], rightEyeIdx);
+  assert.equal(weights0[4], 1);
+  assert.equal(weights0[5], 0);
+
+  // LeftBraid vertex must only bind to Head/LeftBraid bones (no bleed from FaceSkin/Jaw)
+  for (let k = 0; k < 4; k++) {
+    if (weights0[3 * 4 + k]! > 0) {
+      assert.ok(
+        leftBraidBoneSet.has(joints0[3 * 4 + k]!),
+        `Expected LeftBraid vertex to bind only to Head/LeftBraid bones, got bone ${joints0[3 * 4 + k]}`
+      );
+    }
+  }
+
+  // Zero-neighbor NaN vertex falls back strictly to (hipsIdx, 1)
+  assert.equal(joints0[4 * 4], hipsIdx);
+  assert.equal(weights0[4 * 4], 1);
+  assert.equal(weights0[4 * 4 + 1], 0);
+  assert.equal(weights0[4 * 4 + 2], 0);
+  assert.equal(weights0[4 * 4 + 3], 0);
+
+  // Zero-neighbor valid vertex is still strictly normalized with deduplicated joints
+  const v5Sum =
+    weights0[5 * 4]! +
+    weights0[5 * 4 + 1]! +
+    weights0[5 * 4 + 2]! +
+    weights0[5 * 4 + 3]!;
+  assert.equal(Math.fround(v5Sum), 1);
+
+  // 2. Deterministic bone-index tie-breaking + dynamic CSR buffer growth (>14 bones/vertex)
+  const syntheticBoneCount = 20;
+  const syntheticBones: HumanoidBoneDef[] = [];
+  const syntheticMap = new Map<string, number>();
+  for (let i = 0; i < syntheticBoneCount; i++) {
+    const name = i === 0 ? 'Hips' : `CoreTie${i}`;
+    syntheticMap.set(name, i);
+    syntheticBones.push({
+      index: i,
+      name,
+      parentIndex: i === 0 ? -1 : 0,
+      worldPos: [0, 1.0, 0],
+      localPos: [0, i === 0 ? 1.0 : 0, 0],
+      segmentEnd: [0, 1.2, 0],
+      category: 'core',
+    });
+  }
+  const syntheticRig: HumanoidRigDefinition = {
+    bones: syntheticBones,
+    boneIndexByName: syntheticMap,
+    inverseBindMatrices: new Float32Array(syntheticBoneCount * 16),
+    heightScale: 1,
+  };
+
+  // 4 vertices * 20 core bones = 80 entries, exceeding initial 4 * 14 = 56 capacity
+  const tiePositions = new Float32Array([
+    0, 1.1, 0,
+    0, 1.1, 0,
+    0, 1.1, 0,
+    0, 1.1, 0,
+  ]);
+  const tieRegions = new Uint8Array([
+    AnatomicalRegion.BodySkin,
+    AnatomicalRegion.BodySkin,
+    AnatomicalRegion.BodySkin,
+    AnatomicalRegion.BodySkin,
+  ]);
+  const tieIndices = new Uint32Array([0, 1, 2, 1, 2, 3]);
+  const tieResult = computeHumanoidSkinWeights(
+    { positions: tiePositions, regions: tieRegions, indices: tieIndices },
+    syntheticRig
+  );
+
+  for (let v = 0; v < 4; v++) {
+    const base = v * 4;
+    // All 20 bones have identical weight -> lowest 4 bone indices [0, 1, 2, 3] must win deterministically
+    assert.deepEqual(
+      Array.from(tieResult.joints0.subarray(base, base + 4)),
+      [0, 1, 2, 3]
+    );
+    const sum =
+      tieResult.weights0[base]! +
+      tieResult.weights0[base + 1]! +
+      tieResult.weights0[base + 2]! +
+      tieResult.weights0[base + 3]!;
+    assert.equal(Math.fround(sum), 1);
+  }
+});
+
+test('computeHumanoidSkinWeights meets Float32 unit normalization, deduplication, and latency/heap regression bounds on 29k and 39k meshes', async () => {
+  const params = resolveCharacterSculptParams(ELVEN_QUEEN_SAMPLE_SPEC);
+  const rig = buildHumanoidRigDefinition(params.heightM);
+
+  const meshConfigs = [
+    {
+      label: '29k-vertex mesh (default 60k tris)',
+      spec: {
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        effectiveGridResolution: 264,
+        preferCpuBackend: true,
+      },
+      minVerts: 28000,
+      maxMedianMs: 220,
+      maxHeapDeltaMiB: 20,
+    },
+    {
+      label: '39k-vertex mesh (80k tris)',
+      spec: {
+        ...ELVEN_QUEEN_SAMPLE_SPEC,
+        targetTriangles: 80000,
+        preferCpuBackend: true,
+      },
+      minVerts: 38000,
+      maxMedianMs: 260,
+      maxHeapDeltaMiB: 24,
+    },
+  ];
+
+  for (const cfg of meshConfigs) {
+    const forged = await forgeHighResOrganicCharacterMesh(cfg.spec);
+    const mesh = unwrapCharacterMeshUvs(forged, params.heightM);
+    const vCount = mesh.positions.length / 3;
+    assert.ok(
+      vCount >= cfg.minVerts,
+      `Expected ${cfg.label} to have >= ${cfg.minVerts} vertices, got ${vCount}`
+    );
+
+    // Warm up JIT before measuring
+    let result = computeHumanoidSkinWeights(mesh, rig);
+    result = computeHumanoidSkinWeights(mesh, rig);
+
+    // Verify every single vertex for exact Float32 unit normalization and deduplicated joint indices
+    const { joints0, weights0 } = result;
+    assert.equal(joints0.length, vCount * 4);
+    assert.equal(weights0.length, vCount * 4);
+
+    for (let v = 0; v < vCount; v++) {
+      const base = v * 4;
+      const w0 = weights0[base]!;
+      const w1 = weights0[base + 1]!;
+      const w2 = weights0[base + 2]!;
+      const w3 = weights0[base + 3]!;
+      const sum = w0 + w1 + w2 + w3;
+
+      assert.equal(
+        Math.fround(sum),
+        1,
+        `${cfg.label} vertex ${v} weights failed Float32 unit normalization: sum=${sum}`
+      );
+      assert.ok(
+        Math.abs(sum - 1) <= 1e-6,
+        `${cfg.label} vertex ${v} weight sum error exceeded 1e-6: ${Math.abs(sum - 1)}`
+      );
+
+      // Deduplicated joint indices across all non-zero-weight influences
+      const j0 = joints0[base]!;
+      const j1 = joints0[base + 1]!;
+      const j2 = joints0[base + 2]!;
+      const j3 = joints0[base + 3]!;
+      assert.ok(j0 < rig.bones.length);
+      if (w1 > 0) {
+        assert.ok(j1 < rig.bones.length);
+        assert.notEqual(j1, j0, `${cfg.label} vertex ${v} duplicate joint ${j1}`);
+      }
+      if (w2 > 0) {
+        assert.ok(j2 < rig.bones.length);
+        assert.notEqual(j2, j0, `${cfg.label} vertex ${v} duplicate joint ${j2}`);
+        assert.notEqual(j2, j1, `${cfg.label} vertex ${v} duplicate joint ${j2}`);
+      }
+      if (w3 > 0) {
+        assert.ok(j3 < rig.bones.length);
+        assert.notEqual(j3, j0, `${cfg.label} vertex ${v} duplicate joint ${j3}`);
+        assert.notEqual(j3, j1, `${cfg.label} vertex ${v} duplicate joint ${j3}`);
+        assert.notEqual(j3, j2, `${cfg.label} vertex ${v} duplicate joint ${j3}`);
+      }
+    }
+
+    // Measure median latency and heapUsed delta across 5 runs
+    const timesMs: number[] = [];
+    const heapDeltasMiB: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const h0 = process.memoryUsage().heapUsed;
+      const t0 = performance.now();
+      result = computeHumanoidSkinWeights(mesh, rig);
+      const dt = performance.now() - t0;
+      const h1 = process.memoryUsage().heapUsed;
+      timesMs.push(dt);
+      heapDeltasMiB.push((h1 - h0) / (1024 * 1024));
+    }
+
+    const sortedTimes = [...timesMs].sort((a, b) => a - b);
+    const sortedHeap = [...heapDeltasMiB].sort((a, b) => a - b);
+    const medianMs = sortedTimes[Math.floor(sortedTimes.length / 2)]!;
+    const medianHeapMiB = sortedHeap[Math.floor(sortedHeap.length / 2)]!;
+
+    assert.ok(
+      medianMs <= cfg.maxMedianMs,
+      `Expected ${cfg.label} computeHumanoidSkinWeights median latency (${medianMs.toFixed(2)} ms) <= ${cfg.maxMedianMs} ms`
+    );
+    assert.ok(
+      medianHeapMiB <= cfg.maxHeapDeltaMiB,
+      `Expected ${cfg.label} computeHumanoidSkinWeights median heapUsed delta (${medianHeapMiB.toFixed(2)} MiB) <= ${cfg.maxHeapDeltaMiB} MiB`
+    );
+  }
 });
 
 
