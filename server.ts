@@ -84,14 +84,18 @@ import {
   parseCloudPipelineId,
   parseContinuityEntityKind,
   parseIndoorRoomId,
+  parseJarvisCriticSceneOutput,
   parseMasterAspect,
   parseMemoryKind,
+  parseOptionalSceneBeatNumber,
+  parsePlanVideoBeatNumerics,
   parsePngDataUrl,
   parseSingleQueryParam,
   parseStageMode,
   parseStemEnvelopes,
   parseStoryThoughtDecision,
   parseStoryThoughtKind,
+  parseStudioChatAttachments,
   parseStudioScope,
   parseSynthesisMode,
   parseTimelineBpm,
@@ -1933,7 +1937,10 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
 
       let cleanThoughts: StoryThoughtItem[];
       let rawBeats: VideoBeatCard[];
+      let validatedTopBpm: number;
       try {
+        validatedTopBpm = parseTimelineBpm(parsed.bpm, 'bpm');
+
         cleanThoughts = (parsed.thoughts ?? []).slice(0, 5).map((t, idx) => {
           const kind = parseStoryThoughtKind(t?.kind, `thoughts[${idx}].kind`);
           const parsedDecision = parseStoryThoughtDecision(
@@ -1978,24 +1985,25 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
           const toolMix: ToolMixPillId[] = b.toolMix.map((id, toolIdx) =>
             parseToolMixPillId(id, `beats[${idx}].toolMix[${toolIdx}]`)
           );
+          const beatNumerics = parsePlanVideoBeatNumerics(b, `beats[${idx}]`);
           return {
             id: String(b.id || `beat_${idx + 1}`),
             beatNumber: idx + 1,
             sectionLabel: String(b.sectionLabel || `Beat ${idx + 1}`).slice(0, 60),
             timeRange: String(b.timeRange || `0:${idx * 20} – 0:${(idx + 1) * 20}`).slice(0, 32),
-            inSec: Math.max(0, Number(b.inSec) || idx * 20),
-            outSec: Math.max(4, Number(b.outSec) || (idx + 1) * 20),
+            inSec: beatNumerics.inSec,
+            outSec: beatNumerics.outSec,
             lyricOrCue: String(b.lyricOrCue || '').slice(0, 140),
             plainAction: String(b.plainAction || '').slice(0, 280),
             stageMode,
             roomId,
             formationId,
             rigMode,
-            focalLengthMm: Number(b.focalLengthMm) || 35,
+            focalLengthMm: beatNumerics.focalLengthMm,
             fxPreset,
-            bpm: Number(b.bpm) || Number(parsed.bpm) || 92,
-            fxIntensity: Number(b.fxIntensity) || 0.68,
-            vaceStrength: Number(b.vaceStrength) || 0.72,
+            bpm: beatNumerics.bpm,
+            fxIntensity: beatNumerics.fxIntensity,
+            vaceStrength: beatNumerics.vaceStrength,
             toolMix,
             pinnedByDirector: false,
             continuityLockNote: String(b.continuityLockNote || '').slice(0, 180),
@@ -2025,7 +2033,7 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
         jarvisReply: replyText,
         projectTitle: String(parsed.projectTitle || projectTitle).slice(0, 90),
         emotionalNorthStar: String(parsed.emotionalNorthStar || '').slice(0, 220),
-        bpm: Math.round(Math.max(60, Math.min(180, Number(parsed.bpm) || 92))),
+        bpm: Math.round(Math.max(60, Math.min(180, validatedTopBpm))),
         thoughts: cleanThoughts,
         beats: sanitizedBeats,
         continuityAudit,
@@ -2043,7 +2051,7 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
         studioScope,
         activeStage,
         message = '',
-        attachments = [],
+        attachments,
         studioSnapshot = {},
       } = req.body ?? {};
 
@@ -2055,11 +2063,12 @@ Reply as Jarvis in plain English and update the Story Thoughts + 4 Beat Cards so
       });
       const trimmedMessage =
         typeof message === 'string' ? message.trim().slice(0, 2000) : '';
-      const cleanAttachments = Array.isArray(attachments)
-        ? attachments.slice(0, 3)
-        : [];
+      const parsedImages: AgyImageAttachmentInput[] = parseStudioChatAttachments(
+        attachments,
+        'attachments'
+      );
 
-      if (!trimmedMessage && cleanAttachments.length === 0) {
+      if (!trimmedMessage && parsedImages.length === 0) {
         res.status(400).json({
           error: 'Type a note or attach a reference image for Jarvis.',
         });
@@ -2088,22 +2097,6 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
 - Populate "memoryTitle" and "memoryText" ONLY if the user states a permanent rule, preference, or creative decision to remember across sessions. Otherwise return "".
 - Populate "entityName" (plus "entityKind", "entityAngle", "entityDescription", "entityConnection", and set "createMultiAngleSuite" to true if they want a full 3-angle turnaround suite) ONLY if the user asks to create or lock a character, place, prop, or vector into the continuity vault. Otherwise return "" and false.
 - In "film" scope, if the user asks to update or tighten a specific beat/scene (1 to 12), set "sceneBeatNumber" to 1..12 and populate "sceneTitle", "sceneShotScale", "sceneCameraMove", and "sceneDirectorPrompt" (respecting all World Bible rules). Otherwise set "sceneBeatNumber" to 0 and strings to "".`;
-
-      const parsedImages: AgyImageAttachmentInput[] = [];
-      for (const att of cleanAttachments) {
-        if (
-          att &&
-          typeof att.mimeType === 'string' &&
-          typeof att.base64Data === 'string' &&
-          att.base64Data.length > 16
-        ) {
-          parsedImages.push({
-            name: typeof att.name === 'string' ? att.name : undefined,
-            mimeType: att.mimeType,
-            base64Data: att.base64Data,
-          });
-        }
-      }
 
       const studioChatSchema = {
         type: 'object',
@@ -2175,27 +2168,6 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
         return;
       }
 
-      const rawBeatNum = Number(parsed.sceneBeatNumber) || 0;
-      const scenePatch =
-        cleanScope === 'film' &&
-        rawBeatNum >= 1 &&
-        rawBeatNum <= MAX_BEAT_NUMBER &&
-        String(parsed.sceneDirectorPrompt || '').trim().length > 0
-          ? {
-              beatNumber: rawBeatNum,
-              title: String(parsed.sceneTitle || '').trim().slice(0, 100),
-              shotScale: String(parsed.sceneShotScale || '')
-                .trim()
-                .slice(0, 80),
-              cameraMove: String(parsed.sceneCameraMove || '')
-                .trim()
-                .slice(0, 100),
-              directorPrompt: String(parsed.sceneDirectorPrompt || '')
-                .trim()
-                .slice(0, 700),
-            }
-          : null;
-
       const hasMemoryToSave = Boolean(
         String(parsed.memoryTitle || '').trim() &&
           String(parsed.memoryText || '').trim()
@@ -2203,10 +2175,15 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
       const hasNewContinuityEntity = Boolean(
         String(parsed.entityName || '').trim()
       );
+      let validatedBeatNum: number;
       let validatedMemoryKind: ReturnType<typeof parseMemoryKind> | null = null;
       let validatedEntityKind: ReturnType<typeof parseContinuityEntityKind> | null =
         null;
       try {
+        validatedBeatNum = parseOptionalSceneBeatNumber(
+          parsed.sceneBeatNumber,
+          'sceneBeatNumber'
+        );
         if (
           hasMemoryToSave ||
           (parsed.memoryKind !== undefined && parsed.memoryKind !== '')
@@ -2229,6 +2206,25 @@ PROPOSE-BEFORE-APPLY DISCIPLINE: Only populate the structured board proposal fie
         }
         throw modelErr;
       }
+
+      const scenePatch =
+        cleanScope === 'film' &&
+        validatedBeatNum >= 1 &&
+        String(parsed.sceneDirectorPrompt || '').trim().length > 0
+          ? {
+              beatNumber: validatedBeatNum,
+              title: String(parsed.sceneTitle || '').trim().slice(0, 100),
+              shotScale: String(parsed.sceneShotScale || '')
+                .trim()
+                .slice(0, 80),
+              cameraMove: String(parsed.sceneCameraMove || '')
+                .trim()
+                .slice(0, 100),
+              directorPrompt: String(parsed.sceneDirectorPrompt || '')
+                .trim()
+                .slice(0, 700),
+            }
+          : null;
 
       res.json({
         reply,
@@ -2363,19 +2359,23 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
         temperature: 0.1,
       });
 
-      const parsed = aiRes.data;
-      const rawRubric =
-        typeof parsed.rubricLevel === 'number' &&
-        Number.isFinite(parsed.rubricLevel)
-          ? parsed.rubricLevel
-          : 0;
-      const rubricLevel = Math.max(0, Math.min(3, Math.round(rawRubric)));
+      let validatedCritic: ReturnType<typeof parseJarvisCriticSceneOutput>;
+      try {
+        validatedCritic = parseJarvisCriticSceneOutput(aiRes.data);
+      } catch (modelErr: unknown) {
+        if (modelErr instanceof DomainValidationError) {
+          res.status(422).json(modelErr.toHttpErrorBody());
+          return;
+        }
+        throw modelErr;
+      }
+
+      const { continuityPass, rubricLevel, confidence, fixCoachSentence } =
+        validatedCritic;
       const calibratedRatio = rubricLevel / 3;
       const decisionScore = Math.round(55 + calibratedRatio * 43);
       const finalPassed =
-        deterministic.passed &&
-        parsed.continuityPass === true &&
-        rubricLevel >= 2;
+        deterministic.passed && continuityPass === true && rubricLevel >= 2;
       const finalScore = finalPassed
         ? Math.max(88, decisionScore)
         : Math.min(
@@ -2384,14 +2384,10 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
               ? Math.min(deterministic.score, decisionScore)
               : decisionScore
           );
-      const confidence = Math.max(
-        0,
-        Math.min(1, Number(parsed.confidence) || 0)
-      );
 
       let coachNote: string;
       if (!finalPassed) {
-        const fixText = String(parsed.fixCoachSentence || '').trim();
+        const fixText = fixCoachSentence.trim();
         coachNote = `NEEDS FIX (${finalScore}/100): ${
           fixText ||
           deterministic.issues.join(' ') ||

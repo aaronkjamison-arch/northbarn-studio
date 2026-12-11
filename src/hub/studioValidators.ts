@@ -1053,3 +1053,384 @@ export function parseBeatFxPresetId(
     options
   );
 }
+
+// =========================================================================
+// 6. JARVIS AI ROUTE FAIL-CLOSED VALIDATORS
+// =========================================================================
+
+export const VALID_FOCAL_LENGTH_MM = [24, 35, 50, 85] as const;
+export type ValidFocalLengthMm = (typeof VALID_FOCAL_LENGTH_MM)[number];
+export const VALID_FOCAL_LENGTH_MM_SET: ReadonlySet<number> = new Set(
+  VALID_FOCAL_LENGTH_MM
+);
+
+export const MIN_CRITIC_RUBRIC_LEVEL = 0;
+export const MAX_CRITIC_RUBRIC_LEVEL = 3;
+
+export const MAX_STUDIO_CHAT_ATTACHMENTS = 3;
+export const MIN_ATTACHMENT_BASE64_LENGTH = 17;
+
+export const VALID_ATTACHMENT_IMAGE_MIMES = [
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+] as const;
+export type ValidAttachmentImageMime =
+  (typeof VALID_ATTACHMENT_IMAGE_MIMES)[number];
+export const VALID_ATTACHMENT_IMAGE_MIME_SET: ReadonlySet<string> = new Set(
+  VALID_ATTACHMENT_IMAGE_MIMES
+);
+
+export interface FiniteNumberParseOptions {
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  exclusiveMin?: boolean;
+}
+
+/**
+ * Strictly requires a finite JavaScript number (never coerces strings/null/undefined).
+ * Preserves valid zero values (`0`) when within bounds.
+ */
+export function parseFiniteNumber(
+  raw: unknown,
+  field: string,
+  options?: FiniteNumberParseOptions
+): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be a finite number.`,
+      { received: raw }
+    );
+  }
+  if (options?.integer && !Number.isInteger(raw)) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be an integer.`,
+      { received: raw }
+    );
+  }
+  if (options?.min !== undefined) {
+    const tooSmall = options.exclusiveMin
+      ? raw <= options.min
+      : raw < options.min;
+    if (tooSmall) {
+      const bound = options.exclusiveMin
+        ? `greater than ${options.min}`
+        : `>= ${options.min}`;
+      throw new DomainValidationError(
+        field,
+        `Invalid ${field} (${formatReceived(raw)}). Must be ${bound}.`,
+        { received: raw }
+      );
+    }
+  }
+  if (options?.max !== undefined && raw > options.max) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be <= ${options.max}.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+/**
+ * Strictly requires a JavaScript boolean (`true` or `false`).
+ */
+export function parseStrictBoolean(raw: unknown, field: string): boolean {
+  if (typeof raw !== 'boolean') {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be a boolean.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+/**
+ * Strictly requires a JavaScript string (empty string `""` is allowed).
+ */
+export function parseStrictString(raw: unknown, field: string): string {
+  if (typeof raw !== 'string') {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be a string.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+
+/**
+ * Validates a canonical plan-video lens focal length (`24`, `35`, `50`, or `85`).
+ */
+export function parsePlanVideoFocalLengthMm(
+  raw: unknown,
+  field = 'focalLengthMm'
+): ValidFocalLengthMm {
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    !VALID_FOCAL_LENGTH_MM_SET.has(raw)
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Allowed values: ${VALID_FOCAL_LENGTH_MM.join(', ')}.`,
+      {
+        received: raw,
+        allowedValues: VALID_FOCAL_LENGTH_MM.map(String),
+      }
+    );
+  }
+  return raw as ValidFocalLengthMm;
+}
+
+export interface ValidatedPlanVideoBeatNumerics {
+  inSec: number;
+  outSec: number;
+  focalLengthMm: ValidFocalLengthMm;
+  bpm: number;
+  fxIntensity: number;
+  vaceStrength: number;
+}
+
+/**
+ * Validates all numeric fields of a Jarvis `plan-video` beat fail-closed.
+ * Preserves valid zero values (`inSec: 0`, `fxIntensity: 0`) and rejects
+ * missing, non-numeric, non-finite, or out-of-domain values with exact field paths.
+ */
+export function parsePlanVideoBeatNumerics(
+  raw: unknown,
+  fieldPrefix: string
+): ValidatedPlanVideoBeatNumerics {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DomainValidationError(
+      fieldPrefix,
+      `Invalid ${fieldPrefix} (${formatReceived(raw)}). Expected a beat object.`,
+      { received: raw }
+    );
+  }
+  const beat = raw as Record<string, unknown>;
+  const inSec = parseFiniteNumber(beat.inSec, `${fieldPrefix}.inSec`, {
+    min: 0,
+    max: MAX_TIMELINE_DURATION_SEC,
+  });
+  const outSec = parseFiniteNumber(beat.outSec, `${fieldPrefix}.outSec`, {
+    min: 0,
+    exclusiveMin: true,
+    max: MAX_TIMELINE_DURATION_SEC,
+  });
+  if (outSec <= inSec) {
+    throw new DomainValidationError(
+      `${fieldPrefix}.outSec`,
+      `Invalid ${fieldPrefix}.outSec (${formatReceived(outSec)}). Must be greater than ${fieldPrefix}.inSec (${inSec}).`,
+      { received: outSec }
+    );
+  }
+  const focalLengthMm = parsePlanVideoFocalLengthMm(
+    beat.focalLengthMm,
+    `${fieldPrefix}.focalLengthMm`
+  );
+  const bpm = parseTimelineBpm(beat.bpm, `${fieldPrefix}.bpm`);
+  const fxIntensity = parseFiniteNumber(
+    beat.fxIntensity,
+    `${fieldPrefix}.fxIntensity`,
+    {
+      min: 0,
+      max: 1,
+    }
+  );
+  const vaceStrength = parseFiniteNumber(
+    beat.vaceStrength,
+    `${fieldPrefix}.vaceStrength`,
+    {
+      min: 0,
+      exclusiveMin: true,
+      max: 1,
+    }
+  );
+
+  return {
+    inSec,
+    outSec,
+    focalLengthMm,
+    bpm,
+    fxIntensity,
+    vaceStrength,
+  };
+}
+
+export interface ValidatedJarvisCriticSceneOutput {
+  continuityPass: boolean;
+  rubricLevel: number;
+  confidence: number;
+  fixCoachSentence: string;
+}
+
+/**
+ * Validates the LLM JSON payload returned for `POST /api/jarvis/critic-scene`.
+ * Requires boolean `continuityPass`, integer `rubricLevel` in `0..3`,
+ * finite `confidence` in `0..1`, and string `fixCoachSentence`.
+ */
+export function parseJarvisCriticSceneOutput(
+  raw: unknown
+): ValidatedJarvisCriticSceneOutput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DomainValidationError(
+      'criticOutput',
+      `Invalid critic output (${formatReceived(raw)}). Expected a JSON object.`,
+      { received: raw }
+    );
+  }
+  const obj = raw as Record<string, unknown>;
+  const continuityPass = parseStrictBoolean(
+    obj.continuityPass,
+    'continuityPass'
+  );
+  const rubricLevel = parseFiniteNumber(obj.rubricLevel, 'rubricLevel', {
+    integer: true,
+    min: MIN_CRITIC_RUBRIC_LEVEL,
+    max: MAX_CRITIC_RUBRIC_LEVEL,
+  });
+  const confidence = parseFiniteNumber(obj.confidence, 'confidence', {
+    min: 0,
+    max: 1,
+  });
+  const fixCoachSentence = parseStrictString(
+    obj.fixCoachSentence,
+    'fixCoachSentence'
+  );
+  return {
+    continuityPass,
+    rubricLevel,
+    confidence,
+    fixCoachSentence,
+  };
+}
+
+export interface ValidatedStudioChatAttachment {
+  mimeType: ValidAttachmentImageMime;
+  base64Data: string;
+  name?: string;
+}
+
+/**
+ * Validates the `attachments` array for `POST /api/jarvis/studio-chat` fail-closed.
+ * - `undefined` returns `[]`.
+ * - Rejects non-arrays, arrays exceeding 3 items, non-object items,
+ *   missing/unsupported `mimeType`, missing/short `base64Data`, or non-string `name`.
+ */
+export function parseStudioChatAttachments(
+  raw: unknown,
+  field = 'attachments'
+): ValidatedStudioChatAttachment[] {
+  if (raw === undefined) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Expected an array of up to ${MAX_STUDIO_CHAT_ATTACHMENTS} image attachments.`,
+      { received: raw }
+    );
+  }
+  if (raw.length > MAX_STUDIO_CHAT_ATTACHMENTS) {
+    throw new DomainValidationError(
+      field,
+      `Too many ${field} (${raw.length}). Maximum allowed is ${MAX_STUDIO_CHAT_ATTACHMENTS}.`,
+      { received: raw.length }
+    );
+  }
+
+  const parsed: ValidatedStudioChatAttachment[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    const itemField = `${field}[${i}]`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new DomainValidationError(
+        itemField,
+        `Invalid ${itemField} (${formatReceived(item)}). Expected an image attachment object.`,
+        { received: item }
+      );
+    }
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.mimeType !== 'string') {
+      throw new DomainValidationError(
+        `${itemField}.mimeType`,
+        `Invalid ${itemField}.mimeType (${formatReceived(obj.mimeType)}). Allowed values: ${VALID_ATTACHMENT_IMAGE_MIMES.join(', ')}.`,
+        {
+          received: obj.mimeType,
+          allowedValues: VALID_ATTACHMENT_IMAGE_MIMES,
+        }
+      );
+    }
+    const normalizedMime = obj.mimeType.trim().toLowerCase();
+    if (!VALID_ATTACHMENT_IMAGE_MIME_SET.has(normalizedMime)) {
+      throw new DomainValidationError(
+        `${itemField}.mimeType`,
+        `Invalid ${itemField}.mimeType (${formatReceived(obj.mimeType)}). Allowed values: ${VALID_ATTACHMENT_IMAGE_MIMES.join(', ')}.`,
+        {
+          received: obj.mimeType,
+          allowedValues: VALID_ATTACHMENT_IMAGE_MIMES,
+        }
+      );
+    }
+    if (
+      typeof obj.base64Data !== 'string' ||
+      obj.base64Data.trim().length < MIN_ATTACHMENT_BASE64_LENGTH
+    ) {
+      throw new DomainValidationError(
+        `${itemField}.base64Data`,
+        `Invalid ${itemField}.base64Data. Must be a non-empty base64 string of at least ${MIN_ATTACHMENT_BASE64_LENGTH} characters.`,
+        {
+          received:
+            typeof obj.base64Data === 'string'
+              ? `${obj.base64Data.length} chars`
+              : obj.base64Data,
+        }
+      );
+    }
+    if (obj.name !== undefined && typeof obj.name !== 'string') {
+      throw new DomainValidationError(
+        `${itemField}.name`,
+        `Invalid ${itemField}.name (${formatReceived(obj.name)}). Expected a string.`,
+        { received: obj.name }
+      );
+    }
+    parsed.push({
+      mimeType: normalizedMime as ValidAttachmentImageMime,
+      base64Data: obj.base64Data,
+      name: obj.name,
+    });
+  }
+  return parsed;
+}
+
+/**
+ * Validates `sceneBeatNumber` returned by `POST /api/jarvis/studio-chat`.
+ * Allows `0` as the explicit no-patch sentinel, or an integer in `1..MAX_BEAT_NUMBER`.
+ * Rejects non-integers, negative numbers, values > MAX_BEAT_NUMBER, and non-numbers.
+ */
+export function parseOptionalSceneBeatNumber(
+  raw: unknown,
+  field = 'sceneBeatNumber'
+): number {
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < 0 ||
+    raw > MAX_BEAT_NUMBER
+  ) {
+    throw new DomainValidationError(
+      field,
+      `Invalid ${field} (${formatReceived(raw)}). Must be an integer from 0 to ${MAX_BEAT_NUMBER}.`,
+      { received: raw }
+    );
+  }
+  return raw;
+}
+

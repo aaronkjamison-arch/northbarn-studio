@@ -922,3 +922,57 @@ test('getAgyCliStatus reports reachable: false and populated error on non-zero e
   assert.deepEqual(spawnErr.availableModels, []);
   assert.match(spawnErr.error ?? '', /ENOENT/i);
 });
+
+test('stageAttachmentImages fails closed with AgyCliError(400) on non-array, >3 images, or malformed entries instead of slicing or skipping', async () => {
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  ]);
+  const validPng = {
+    mimeType: 'image/png',
+    base64Data: pngBytes.toString('base64'),
+  };
+
+  const invalidBatches: Array<{ label: string; input: unknown }> = [
+    { label: 'non-array string', input: 'not-an-array' },
+    { label: 'non-array object', input: validPng },
+    {
+      label: 'more than 3 attachments',
+      input: [validPng, validPng, validPng, validPng],
+    },
+    { label: 'null entry', input: [validPng, null] },
+    {
+      label: 'missing mimeType',
+      input: [{ mimeType: '', base64Data: pngBytes.toString('base64') }],
+    },
+    {
+      label: 'missing base64Data',
+      input: [validPng, { mimeType: 'image/png', base64Data: undefined }],
+    },
+    {
+      label: 'empty base64Data',
+      input: [{ mimeType: 'image/png', base64Data: '   ' }],
+    },
+  ];
+
+  for (const tc of invalidBatches) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-agy-stage-fc-'));
+    try {
+      await assert.rejects(
+        () =>
+          stageAttachmentImages(
+            dir,
+            tc.input as Parameters<typeof stageAttachmentImages>[1]
+          ),
+        (err: unknown) => err instanceof AgyCliError && err.statusCode === 400,
+        `Expected AgyCliError(400) for ${tc.label}`
+      );
+      assert.deepEqual(
+        fs.readdirSync(dir),
+        [],
+        `Must write zero files when rejecting ${tc.label}`
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
