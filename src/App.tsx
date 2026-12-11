@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SEED_ARCHETYPES } from './engine/archetypes';
 import {
   bakeKineticPoseToGenome,
@@ -22,31 +22,20 @@ import {
   type ViewportShadingMode,
 } from './engine/semanticGenome';
 import { computeTokenEconomy } from './engine/smgWire';
-import {
-  parseGlbArrayBuffer,
-  parseUploadedGlbFile,
-  type ImportedGlbAsset,
-} from './engine/importedGlbStore';
-import { CharacterForgeModal } from './components/CharacterForgeModal';
-import { installHeadlessCharacterForgeApi } from './engine/characterForge/characterForgeApi';
+import type { ImportedGlbAsset } from './engine/importedGlbStore';
+import { installLazyHeadlessCharacterForgeApi } from './engine/characterForge/headlessCharacterForgeBridge';
 import type { HumanoidClipName } from './engine/characterForge/types';
 import type {
   ActiveRendererBackend,
   RendererBackendPreference,
   WebGpuProbeReport,
 } from './engine/webgpuEngine';
-import {
-  EngineDock,
-  type EngineDockTab,
-  type EngineRuntimeMode,
-  type PhysicsSubTab,
+import type {
+  EngineDockTab,
+  EngineRuntimeMode,
+  PhysicsSubTab,
 } from './components/EngineDock';
-import {
-  EcsGraphViewport,
-  type EcsGraphViewportHandle,
-} from './components/EcsGraphViewport';
-import { AiXRayDrawer } from './components/AiXRayDrawer';
-import { CloudGpuDrawer } from './components/CloudGpuDrawer';
+import type { EcsGraphViewportHandle } from './components/EcsGraphViewport';
 import { StatusRegion } from './components/ui/StatusRegion';
 import { ModalDialog } from './components/ui/ModalDialog';
 import { SkipLink } from './components/a11y/SkipLink';
@@ -88,24 +77,17 @@ import {
   type GuardIntervention,
   type RawCandidateStep,
 } from './agent/taskGuard';
-import { EngineExportModal } from './components/EngineExportModal';
-import { ExportModal } from './components/ExportModal';
-import {
-  PhysicsEngineViewport,
-  type CustomHeroMountScope,
-  type EngineCameraMode,
-  type PhysicsEngineViewportHandle,
+import type {
+  CustomHeroMountScope,
+  EngineCameraMode,
+  PhysicsEngineViewportHandle,
 } from './components/PhysicsEngineViewport';
-import {
-  StudioDock,
-  type ReferenceImagePayload,
-} from './components/StudioDock';
+import type { ReferenceImagePayload } from './components/StudioDock';
 import {
   mapRigAngleLabelToCameraPreset,
-  StudioViewport,
   type CameraPreset,
-  type StudioViewportHandle,
-} from './components/StudioViewport';
+} from './components/studioCameraPresets';
+import type { StudioViewportHandle } from './components/StudioViewport';
 import { getWorkspaceCompilationFlags } from './hub/workspaceCompilationGate';
 import {
   DomainValidationError,
@@ -131,14 +113,8 @@ import {
 } from './hub/studioValidators';
 import { TopBar, type DockTab, type StudioWorkspace } from './components/TopBar';
 import { NorthBarnTopBar } from './components/northbarn/NorthBarnTopBar';
-import {
-  JarvisSideSnapDock,
-  type JarvisProposalSaveStatus,
-} from './components/northbarn/JarvisSideSnapDock';
+import type { JarvisProposalSaveStatus } from './components/northbarn/JarvisSideSnapDock';
 import { UnifiedHubLanding } from './components/northbarn/UnifiedHubLanding';
-import { FilmStudioWorkspace } from './components/northbarn/FilmStudioWorkspace';
-import { GameStudioWorkspace } from './components/northbarn/GameStudioWorkspace';
-import { AppWebStudioWorkspace } from './components/northbarn/AppWebStudioWorkspace';
 import {
   appendScopedJarvisMessage,
   applyOsProofBounce,
@@ -179,7 +155,6 @@ import {
   type SnapDockTabId,
   type VaultEntitySheet,
 } from './hub/northBarnStudioStore';
-import { AgentManualModal } from './components/northbarn/AgentManualModal';
 import { ContinuityVaultInspectorModal } from './components/northbarn/ContinuityVaultInspectorModal';
 import {
   SqliteSyncInspectorDrawer,
@@ -226,14 +201,11 @@ import {
   searchStudioDriveFiles,
   type DriveWorkspaceScanResult,
 } from './hub/googleDriveAuth';
-import { WorldDock } from './components/WorldDock';
-import { WorldExportModal } from './components/WorldExportModal';
 import type { WorldDockTab } from './components/WorldTopBar';
-import {
-  WorldViewport,
-  type BlockingPassMode,
-  type WorldCameraMode,
-  type WorldViewportHandle,
+import type {
+  BlockingPassMode,
+  WorldCameraMode,
+  WorldViewportHandle,
 } from './components/WorldViewport';
 import {
   evaluateFilmProjectAtTime,
@@ -318,6 +290,121 @@ import {
   type WorldGenome,
 } from './world/worldGenome';
 import { sampleLatentWorld } from './world/worldLatent';
+
+const EcsGraphViewport = lazy(() =>
+  import('./components/EcsGraphViewport').then((m) => ({
+    default: m.EcsGraphViewport,
+  }))
+);
+const PhysicsEngineViewport = lazy(() =>
+  import('./components/PhysicsEngineViewport').then((m) => ({
+    default: m.PhysicsEngineViewport,
+  }))
+);
+const StudioViewport = lazy(() =>
+  import('./components/StudioViewport').then((m) => ({
+    default: m.StudioViewport,
+  }))
+);
+const WorldViewport = lazy(() =>
+  import('./components/WorldViewport').then((m) => ({
+    default: m.WorldViewport,
+  }))
+);
+const FilmStudioWorkspace = lazy(() =>
+  import('./components/northbarn/FilmStudioWorkspace').then((m) => ({
+    default: m.FilmStudioWorkspace,
+  }))
+);
+const GameStudioWorkspace = lazy(() =>
+  import('./components/northbarn/GameStudioWorkspace').then((m) => ({
+    default: m.GameStudioWorkspace,
+  }))
+);
+const AppWebStudioWorkspace = lazy(() =>
+  import('./components/northbarn/AppWebStudioWorkspace').then((m) => ({
+    default: m.AppWebStudioWorkspace,
+  }))
+);
+const CharacterForgeModal = lazy(() =>
+  import('./components/CharacterForgeModal').then((m) => ({
+    default: m.CharacterForgeModal,
+  }))
+);
+const EngineDock = lazy(() =>
+  import('./components/EngineDock').then((m) => ({
+    default: m.EngineDock,
+  }))
+);
+const StudioDock = lazy(() =>
+  import('./components/StudioDock').then((m) => ({
+    default: m.StudioDock,
+  }))
+);
+const WorldDock = lazy(() =>
+  import('./components/WorldDock').then((m) => ({
+    default: m.WorldDock,
+  }))
+);
+const JarvisSideSnapDock = lazy(() =>
+  import('./components/northbarn/JarvisSideSnapDock').then((m) => ({
+    default: m.JarvisSideSnapDock,
+  }))
+);
+const CloudGpuDrawer = lazy(() =>
+  import('./components/CloudGpuDrawer').then((m) => ({
+    default: m.CloudGpuDrawer,
+  }))
+);
+const AiXRayDrawer = lazy(() =>
+  import('./components/AiXRayDrawer').then((m) => ({
+    default: m.AiXRayDrawer,
+  }))
+);
+const AgentManualModal = lazy(() =>
+  import('./components/northbarn/AgentManualModal').then((m) => ({
+    default: m.AgentManualModal,
+  }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({
+    default: m.ExportModal,
+  }))
+);
+const WorldExportModal = lazy(() =>
+  import('./components/WorldExportModal').then((m) => ({
+    default: m.WorldExportModal,
+  }))
+);
+const EngineExportModal = lazy(() =>
+  import('./components/EngineExportModal').then((m) => ({
+    default: m.EngineExportModal,
+  }))
+);
+
+function LazyWorkspaceFallback({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex-1 min-h-[240px] w-full flex items-center justify-center bg-[var(--color-canvas)] text-xs font-mono text-[var(--color-text-muted)]"
+    >
+      Loading {label}…
+    </div>
+  );
+}
+
+function LazyViewportFallback({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="w-full h-full min-h-[320px] flex items-center justify-center bg-[#0B0E14] text-xs font-mono text-zinc-400"
+    >
+      Initializing {label}…
+    </div>
+  );
+}
 
 function CinemaDirectorHudSummary({
   filmProject,
@@ -3077,6 +3164,7 @@ export default function App() {
       const glbFile = new File([blob], file.name, {
         type: 'model/gltf-binary',
       });
+      const { parseUploadedGlbFile } = await import('./engine/importedGlbStore');
       const parsed = await parseUploadedGlbFile(glbFile);
       setImportedGlb(parsed);
       setCinemaStage((prev) => ({
@@ -3436,6 +3524,7 @@ export default function App() {
   const handleImportGlbFile = async (file: File) => {
     setGlbImportError(null);
     try {
+      const { parseUploadedGlbFile } = await import('./engine/importedGlbStore');
       const asset = await parseUploadedGlbFile(file);
       setImportedGlb(asset);
     } catch (err) {
@@ -3454,6 +3543,7 @@ export default function App() {
 
   const handleUploadMarkGlb = useCallback(
     async (markId: string, file: File) => {
+      const { parseUploadedGlbFile } = await import('./engine/importedGlbStore');
       const asset = await parseUploadedGlbFile(file);
       setMarkGlbSlots((prev) => ({ ...prev, [markId]: asset }));
     },
@@ -3485,6 +3575,7 @@ export default function App() {
           .replace(/^_|_$/g, '') || 'forged_hero';
       const filename = `${slug}.glb`;
       const buf = await params.glbBlob.arrayBuffer();
+      const { parseGlbArrayBuffer } = await import('./engine/importedGlbStore');
       const asset = await parseGlbArrayBuffer(buf, filename);
 
       const matchedClipIdx = asset.clipNames.findIndex(
@@ -3559,7 +3650,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    installHeadlessCharacterForgeApi(
+    installLazyHeadlessCharacterForgeApi(
       async (
         markId: string,
         glbBlob: Blob,
@@ -4919,7 +5010,8 @@ export default function App() {
         ) : (
           <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-x-clip md:overflow-hidden">
             {nbState.activeRoute === 'film' && (
-              <FilmStudioWorkspace
+              <Suspense fallback={<LazyWorkspaceFallback label="Music & Video Studio" />}>
+                <FilmStudioWorkspace
                 room={nbState.studios.film}
                 filmPlan={videoPlan}
                 hasCapturedShotPack={Boolean(latestShotPack)}
@@ -4997,11 +5089,13 @@ export default function App() {
                   handleStageBeatIn3DCinema(videoPlan.beats[0], true);
                 }}
                 onOpenRunpodGpu={() => setCloudGpuOpen(true)}
-              />
+                />
+              </Suspense>
             )}
 
             {nbState.activeRoute === 'game' && (
-              <GameStudioWorkspace
+              <Suspense fallback={<LazyWorkspaceFallback label="Game Studio" />}>
+                <GameStudioWorkspace
                 room={nbState.studios.game}
                 onUpdateRoom={(patch) => handleUpdateStudioRoom('game', patch)}
                 onSelectDirectorMode={(mode: DirectorMode) =>
@@ -5055,11 +5149,13 @@ export default function App() {
                   setWorkspace('asset');
                   setAssetTab('synthesize');
                 }}
-              />
+                />
+              </Suspense>
             )}
 
             {nbState.activeRoute === 'app' && (
-              <AppWebStudioWorkspace
+              <Suspense fallback={<LazyWorkspaceFallback label="App & Web Studio" />}>
+                <AppWebStudioWorkspace
                 room={nbState.studios.app}
                 onUpdateRoom={(patch) => handleUpdateStudioRoom('app', patch)}
                 onSelectDirectorMode={(mode: DirectorMode) =>
@@ -5100,11 +5196,13 @@ export default function App() {
                 sqliteSaveError={sqliteSaveError}
                 sqliteReadOnlyMode={sqliteReadOnlyMode}
                 onRetrySqlitePersistence={handleRetrySqlitePersistence}
-              />
+                />
+              </Suspense>
             )}
 
             {activeStudioRoom && (
-              <JarvisSideSnapDock
+              <Suspense fallback={null}>
+                <JarvisSideSnapDock
                 open={nbState.snapDockOpen}
                 floating={nbState.snapDockFloating}
                 activeTab={nbState.snapDockTab}
@@ -5195,7 +5293,8 @@ export default function App() {
                   }
                 }}
                 onGoogleSignIn={() => void handleSignInGoogleDrive()}
-              />
+                />
+              </Suspense>
             )}
           </div>
         )}
@@ -5245,39 +5344,51 @@ export default function App() {
           )}
         </ModalDialog>
 
-        <CloudGpuDrawer
-          open={cloudGpuOpen}
-          onClose={() => setCloudGpuOpen(false)}
-          isDarkTheme={isDarkTheme}
-          workspace={workspace}
-          defaultPromptSeed={cloudDefaultPromptSeed}
-          defaultSlug={cloudDefaultSlug}
-          injectedShotPack={latestShotPack}
-          onCaptureViewportPng={handleCaptureViewportPng}
-          onMountForgedGlb={handleImportGlbFile}
-        />
-        <CharacterForgeModal
-          open={characterForgeOpen}
-          onClose={() => setCharacterForgeOpen(false)}
-          lockedStyleTitle={
-            nbState.studios.film.stylePacks.find(
-              (p) => p.id === nbState.studios.film.lockedStyleId
-            )?.title
-          }
-          lockedStylePrompt={
-            nbState.studios.film.stylePacks.find(
-              (p) => p.id === nbState.studios.film.lockedStyleId
-            )?.mediumPrompt
-          }
-          defaultTargetMarkId={characterForgeTargetMarkId}
-          onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
-          onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
-        />
-        <AgentManualModal
-          open={agentManualOpen}
-          sqliteStatus={sqliteStatus}
-          onClose={() => setAgentManualOpen(false)}
-        />
+        {cloudGpuOpen && (
+          <Suspense fallback={null}>
+            <CloudGpuDrawer
+              open={cloudGpuOpen}
+              onClose={() => setCloudGpuOpen(false)}
+              isDarkTheme={isDarkTheme}
+              workspace={workspace}
+              defaultPromptSeed={cloudDefaultPromptSeed}
+              defaultSlug={cloudDefaultSlug}
+              injectedShotPack={latestShotPack}
+              onCaptureViewportPng={handleCaptureViewportPng}
+              onMountForgedGlb={handleImportGlbFile}
+            />
+          </Suspense>
+        )}
+        {characterForgeOpen && (
+          <Suspense fallback={null}>
+            <CharacterForgeModal
+              open={characterForgeOpen}
+              onClose={() => setCharacterForgeOpen(false)}
+              lockedStyleTitle={
+                nbState.studios.film.stylePacks.find(
+                  (p) => p.id === nbState.studios.film.lockedStyleId
+                )?.title
+              }
+              lockedStylePrompt={
+                nbState.studios.film.stylePacks.find(
+                  (p) => p.id === nbState.studios.film.lockedStyleId
+                )?.mediumPrompt
+              }
+              defaultTargetMarkId={characterForgeTargetMarkId}
+              onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
+              onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
+            />
+          </Suspense>
+        )}
+        {agentManualOpen && (
+          <Suspense fallback={null}>
+            <AgentManualModal
+              open={agentManualOpen}
+              sqliteStatus={sqliteStatus}
+              onClose={() => setAgentManualOpen(false)}
+            />
+          </Suspense>
+        )}
         <ContinuityVaultInspectorModal
           entity={
             inspectedVaultEntityKey
@@ -5401,65 +5512,72 @@ export default function App() {
         >
           {workspace === 'engine' ? (
             engineMode === 'ecs' ? (
-              <EcsGraphViewport
-                ref={ecsViewportRef}
-                genome={ecsGenome}
-                cameraRigOverride={ecsCameraOverride}
-                timeScale={engineTimeScale}
-                aiDemoMode={aiDemoMode}
-                mountCustomHero={customHeroScope !== 'off'}
-                customHeroGenome={transferredAssetGenome ?? genome}
-                importedGlb={importedGlb}
-                onAuditResult={setEcsAudit}
-              />
+              <Suspense fallback={<LazyViewportFallback label="ECS 3D Viewport" />}>
+                <EcsGraphViewport
+                  ref={ecsViewportRef}
+                  genome={ecsGenome}
+                  cameraRigOverride={ecsCameraOverride}
+                  timeScale={engineTimeScale}
+                  aiDemoMode={aiDemoMode}
+                  mountCustomHero={customHeroScope !== 'off'}
+                  customHeroGenome={transferredAssetGenome ?? genome}
+                  importedGlb={importedGlb}
+                  onAuditResult={setEcsAudit}
+                />
+              </Suspense>
             ) : (
-              <PhysicsEngineViewport
-                ref={engineViewportRef}
-                genome={gameGenome}
-                cameraMode={engineCameraMode}
-                timeScale={engineTimeScale}
-                showVectors={showForceVectors}
-                aiDemoMode={aiDemoMode}
-                activePolicy={activePolicy}
-                ageTierId={ageTierId}
-                activePlay={activePlay}
-                showPlaybookOverlay={showPlaybookOverlay}
-                mirrorPlayY={mirrorPlayY}
-                customHeroGenome={transferredAssetGenome ?? genome}
-                importedGlb={importedGlb}
-                customHeroScope={customHeroScope}
-                transferredWorld={
-                  worldMountedInEngine ? (transferredWorldGenome ?? world) : null
-                }
-                onRequestTimeTravel={handleOpenTimeTravel}
-              />
+              <Suspense fallback={<LazyViewportFallback label="Physics 3D Viewport" />}>
+                <PhysicsEngineViewport
+                  ref={engineViewportRef}
+                  genome={gameGenome}
+                  cameraMode={engineCameraMode}
+                  timeScale={engineTimeScale}
+                  showVectors={showForceVectors}
+                  aiDemoMode={aiDemoMode}
+                  activePolicy={activePolicy}
+                  ageTierId={ageTierId}
+                  activePlay={activePlay}
+                  showPlaybookOverlay={showPlaybookOverlay}
+                  mirrorPlayY={mirrorPlayY}
+                  customHeroGenome={transferredAssetGenome ?? genome}
+                  importedGlb={importedGlb}
+                  customHeroScope={customHeroScope}
+                  transferredWorld={
+                    worldMountedInEngine ? (transferredWorldGenome ?? world) : null
+                  }
+                  onRequestTimeTravel={handleOpenTimeTravel}
+                />
+              </Suspense>
             )
         ) : workspace === 'asset' && assembly && physicsReport ? (
-          <StudioViewport
-            ref={assetViewportRef}
-            assembly={assembly}
-            shadingMode={shadingMode}
-            backdrop={backdrop}
-            showSkeleton={showSkeleton}
-            explodeAmount={modulators.explodeAmount}
-            massScale={modulators.massScale}
-            selectedPartId={selectedPartId}
-            selectedNodeIndex={selectedNodeIdx}
-            onSelectPart={handleSelectPartFromViewport}
-            onSelectNode={handleSelectNodeFromViewport}
-            onUpdateNode={handleUpdateNodeDirect}
-            physicsReport={physicsReport}
-            showPhysicsOverlay={showPhysicsOverlay}
-            kineticConfig={kineticConfig}
-            importedGlb={importedGlb}
-            rendererBackend={rendererBackend}
-            onBackendStatusChange={({ activeBackend, probe }) => {
-              setActiveRendererBackend(activeBackend);
-              setWebGpuReport(probe);
-            }}
-          />
+          <Suspense fallback={<LazyViewportFallback label="3D Sculpt Viewport" />}>
+            <StudioViewport
+              ref={assetViewportRef}
+              assembly={assembly}
+              shadingMode={shadingMode}
+              backdrop={backdrop}
+              showSkeleton={showSkeleton}
+              explodeAmount={modulators.explodeAmount}
+              massScale={modulators.massScale}
+              selectedPartId={selectedPartId}
+              selectedNodeIndex={selectedNodeIdx}
+              onSelectPart={handleSelectPartFromViewport}
+              onSelectNode={handleSelectNodeFromViewport}
+              onUpdateNode={handleUpdateNodeDirect}
+              physicsReport={physicsReport}
+              showPhysicsOverlay={showPhysicsOverlay}
+              kineticConfig={kineticConfig}
+              importedGlb={importedGlb}
+              rendererBackend={rendererBackend}
+              onBackendStatusChange={({ activeBackend, probe }) => {
+                setActiveRendererBackend(activeBackend);
+                setWebGpuReport(probe);
+              }}
+            />
+          </Suspense>
         ) : workspace === 'world' && compiledWorld ? (
-          <WorldViewport
+          <Suspense fallback={<LazyViewportFallback label="World Cinema Viewport" />}>
+            <WorldViewport
             ref={worldViewportRef}
             world={world}
             compiled={compiledWorld}
@@ -5507,7 +5625,8 @@ export default function App() {
                 worldViewportRef.current?.focusLandmark(lmId);
               }
             }}
-          />
+            />
+          </Suspense>
           ) : null}
 
           {/* Quiet Unboxed Top-Left Metadata inside the clean 3D working area */}
@@ -5609,8 +5728,9 @@ export default function App() {
 
         {/* Dedicated Left Controls Sidebar (never floats over the 3D working canvas) */}
         <div className="order-2 md:order-1 shrink-0 flex flex-col min-h-0 md:h-full">
-          {workspace === 'engine' ? (
-            <EngineDock
+          <Suspense fallback={null}>
+            {workspace === 'engine' ? (
+              <EngineDock
               activeTab={engineTab}
               onSelectTab={handleSelectEngineTab}
               collapsed={dockCollapsed}
@@ -5861,152 +5981,177 @@ export default function App() {
           onConfirmOverwriteFilmStorage={handleConfirmOverwriteFilmStorage}
         />
         ) : null}
+          </Suspense>
         </div>
 
         {/* Optional Right Docked Drawers (docked outside the 3D working area so nothing overlaps the canvas) */}
         <div className="order-3 shrink-0 flex flex-col min-h-0 md:h-full">
-          <AiXRayDrawer
-            docked
-            open={xrayOpen}
-            onClose={() => setXrayOpen(false)}
-            isDarkTheme={isDarkTheme}
-            paired={xrayPaired}
-            onTogglePaired={() => {
-              setXrayPaired((prev) => {
-                if (prev) driveAbortRef.current = true;
-                return !prev;
-              });
-            }}
-            driving={xrayDriving}
-            activeStepLabel={activeDriveStepLabel}
-            onStopDriving={() => {
-              driveAbortRef.current = true;
-            }}
-            onRunDirectorPrompt={(prompt) => {
-              void handleRunDirectorPrompt(prompt);
-            }}
-            onRunMissionPreset={handleRunMissionPreset}
-            onTestCheaterCatch={handleTestCheaterCatch}
-            guardHistory={guardHistory}
-            turns={traceTurns}
-            onClearTurns={() => setTraceTurns([])}
-            contextBreakdown={contextBreakdown}
-            toolStats={toolStats}
-            groundTruthSummary={groundTruthSummary}
-          />
+          {xrayOpen && (
+            <Suspense fallback={null}>
+              <AiXRayDrawer
+                docked
+                open={xrayOpen}
+                onClose={() => setXrayOpen(false)}
+                isDarkTheme={isDarkTheme}
+                paired={xrayPaired}
+                onTogglePaired={() => {
+                  setXrayPaired((prev) => {
+                    if (prev) driveAbortRef.current = true;
+                    return !prev;
+                  });
+                }}
+                driving={xrayDriving}
+                activeStepLabel={activeDriveStepLabel}
+                onStopDriving={() => {
+                  driveAbortRef.current = true;
+                }}
+                onRunDirectorPrompt={(prompt) => {
+                  void handleRunDirectorPrompt(prompt);
+                }}
+                onRunMissionPreset={handleRunMissionPreset}
+                onTestCheaterCatch={handleTestCheaterCatch}
+                guardHistory={guardHistory}
+                turns={traceTurns}
+                onClearTurns={() => setTraceTurns([])}
+                contextBreakdown={contextBreakdown}
+                toolStats={toolStats}
+                groundTruthSummary={groundTruthSummary}
+              />
+            </Suspense>
+          )}
 
-          <CloudGpuDrawer
-            docked
-            open={cloudGpuOpen}
-            onClose={() => setCloudGpuOpen(false)}
-            isDarkTheme={isDarkTheme}
-            workspace={workspace}
-            defaultPromptSeed={cloudDefaultPromptSeed}
-            defaultSlug={cloudDefaultSlug}
-            injectedShotPack={latestShotPack}
-            onCaptureViewportPng={handleCaptureViewportPng}
-            onMountForgedGlb={handleImportGlbFile}
-          />
+          {cloudGpuOpen && (
+            <Suspense fallback={null}>
+              <CloudGpuDrawer
+                docked
+                open={cloudGpuOpen}
+                onClose={() => setCloudGpuOpen(false)}
+                isDarkTheme={isDarkTheme}
+                workspace={workspace}
+                defaultPromptSeed={cloudDefaultPromptSeed}
+                defaultSlug={cloudDefaultSlug}
+                injectedShotPack={latestShotPack}
+                onCaptureViewportPng={handleCaptureViewportPng}
+                onMountForgedGlb={handleImportGlbFile}
+              />
+            </Suspense>
+          )}
         </div>
       </div>
 
       {/* Export Dialogs */}
       {assetExportOpen && assembly && (
-        <ExportModal
-          open={assetExportOpen}
-          onClose={() => setAssetExportOpen(false)}
-          genome={genome}
-          assembly={assembly}
-          onExportGLB={async (filename) => {
-            if (!assetViewportRef.current) {
-              throw new Error('Asset 3D viewport is not ready.');
-            }
-            await assetViewportRef.current.exportGLB(filename);
-          }}
-          onExportAnimatedGLB={async (filename) => {
-            if (!assetViewportRef.current) {
-              throw new Error('Asset 3D viewport is not ready.');
-            }
-            return assetViewportRef.current.exportAnimatedGLB(filename);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ExportModal
+            open={assetExportOpen}
+            onClose={() => setAssetExportOpen(false)}
+            genome={genome}
+            assembly={assembly}
+            onExportGLB={async (filename) => {
+              if (!assetViewportRef.current) {
+                throw new Error('Asset 3D viewport is not ready.');
+              }
+              await assetViewportRef.current.exportGLB(filename);
+            }}
+            onExportAnimatedGLB={async (filename) => {
+              if (!assetViewportRef.current) {
+                throw new Error('Asset 3D viewport is not ready.');
+              }
+              return assetViewportRef.current.exportAnimatedGLB(filename);
+            }}
+          />
+        </Suspense>
       )}
 
       {worldExportOpen && compiledWorld && (
-        <WorldExportModal
-          open={worldExportOpen}
-          onClose={() => setWorldExportOpen(false)}
-          world={world}
-          compiled={compiledWorld}
-          latestShotPack={latestShotPack}
-          onCaptureShotPack={handleCaptureWan22ShotPack}
-          onSendShotPackToCloudGpu={(pack) => handleSendShotPackToCloudGpu(pack)}
-          onExportGLB={async (filename) => {
-            if (!worldViewportRef.current) {
-              throw new Error('Cinema viewport is not ready.');
-            }
-            await worldViewportRef.current.exportGLB(filename);
-          }}
-          onRecordVideo={async (options) => {
-            if (!worldViewportRef.current) {
-              throw new Error('Cinema viewport is not ready.');
-            }
-            return worldViewportRef.current.recordBlockingVideo(options);
-          }}
-        />
+        <Suspense fallback={null}>
+          <WorldExportModal
+            open={worldExportOpen}
+            onClose={() => setWorldExportOpen(false)}
+            world={world}
+            compiled={compiledWorld}
+            latestShotPack={latestShotPack}
+            onCaptureShotPack={handleCaptureWan22ShotPack}
+            onSendShotPackToCloudGpu={(pack) => handleSendShotPackToCloudGpu(pack)}
+            onExportGLB={async (filename) => {
+              if (!worldViewportRef.current) {
+                throw new Error('Cinema viewport is not ready.');
+              }
+              await worldViewportRef.current.exportGLB(filename);
+            }}
+            onRecordVideo={async (options) => {
+              if (!worldViewportRef.current) {
+                throw new Error('Cinema viewport is not ready.');
+              }
+              return worldViewportRef.current.recordBlockingVideo(options);
+            }}
+          />
+        </Suspense>
       )}
 
-      <EngineExportModal
-        open={engineExportOpen}
-        onClose={() => setEngineExportOpen(false)}
-        engineMode={engineMode}
-        ecsGenome={ecsGenome}
-        ecsAudit={ecsAudit}
-        genome={gameGenome}
-        activePolicy={activePolicy}
-        activeClub={activeClub}
-        activePlay={activePlay}
-        ageTierId={ageTierId}
-        onExportGLB={async (filename) => {
-          if (engineMode === 'ecs') {
-            if (!ecsViewportRef.current) {
-              throw new Error('ECS 3D viewport is not ready.');
-            }
-            await ecsViewportRef.current.exportGLB(filename);
-          } else {
-            if (!engineViewportRef.current) {
-              throw new Error('Physics arena 3D viewport is not ready.');
-            }
-            await engineViewportRef.current.exportGLB(filename);
-          }
-        }}
-      />
+      {engineExportOpen && (
+        <Suspense fallback={null}>
+          <EngineExportModal
+            open={engineExportOpen}
+            onClose={() => setEngineExportOpen(false)}
+            engineMode={engineMode}
+            ecsGenome={ecsGenome}
+            ecsAudit={ecsAudit}
+            genome={gameGenome}
+            activePolicy={activePolicy}
+            activeClub={activeClub}
+            activePlay={activePlay}
+            ageTierId={ageTierId}
+            onExportGLB={async (filename) => {
+              if (engineMode === 'ecs') {
+                if (!ecsViewportRef.current) {
+                  throw new Error('ECS 3D viewport is not ready.');
+                }
+                await ecsViewportRef.current.exportGLB(filename);
+              } else {
+                if (!engineViewportRef.current) {
+                  throw new Error('Physics arena 3D viewport is not ready.');
+                }
+                await engineViewportRef.current.exportGLB(filename);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Organic Hero Character Forge Modal (264³ SDF + 2048² UV Projection + 79-Bone Rig + PBD Cloth & Braids) */}
-      <CharacterForgeModal
-        open={characterForgeOpen}
-        onClose={() => setCharacterForgeOpen(false)}
-        lockedStyleTitle={
-          nbState.studios.film.stylePacks.find(
-            (p) => p.id === nbState.studios.film.lockedStyleId
-          )?.title
-        }
-        lockedStylePrompt={
-          nbState.studios.film.stylePacks.find(
-            (p) => p.id === nbState.studios.film.lockedStyleId
-          )?.mediumPrompt
-        }
-        defaultTargetMarkId={characterForgeTargetMarkId}
-        onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
-        onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
-      />
+      {characterForgeOpen && (
+        <Suspense fallback={null}>
+          <CharacterForgeModal
+            open={characterForgeOpen}
+            onClose={() => setCharacterForgeOpen(false)}
+            lockedStyleTitle={
+              nbState.studios.film.stylePacks.find(
+                (p) => p.id === nbState.studios.film.lockedStyleId
+              )?.title
+            }
+            lockedStylePrompt={
+              nbState.studios.film.stylePacks.find(
+                (p) => p.id === nbState.studios.film.lockedStyleId
+              )?.mediumPrompt
+            }
+            defaultTargetMarkId={characterForgeTargetMarkId}
+            onMountForgedGlbToWorldSlot={handleMountForgedGlbToWorldSlot}
+            onTriggerMissingGlbGuard={handleTriggerMissingGlbGuard}
+          />
+        </Suspense>
+      )}
 
       {/* Extensive AI Agent Operational Field Manual (AGENTS.md + SQLite WAL Inspector) */}
-      <AgentManualModal
-        open={agentManualOpen}
-        sqliteStatus={sqliteStatus}
-        onClose={() => setAgentManualOpen(false)}
-      />
+      {agentManualOpen && (
+        <Suspense fallback={null}>
+          <AgentManualModal
+            open={agentManualOpen}
+            sqliteStatus={sqliteStatus}
+            onClose={() => setAgentManualOpen(false)}
+          />
+        </Suspense>
+      )}
     </ResponsiveAppShell>
   );
 }

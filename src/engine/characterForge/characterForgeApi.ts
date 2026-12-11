@@ -17,43 +17,15 @@ import {
   validateCharacterGlbBytes,
   type GlbValidationSummary,
 } from './humanoidClipsAndGlb';
-import type {
-  CharacterForgeBuildResult,
-  CharacterForgeReport,
-  CharacterForgeSpec,
-  HumanoidClipName,
+import {
+  ELVEN_QUEEN_SAMPLE_SPEC,
+  type CharacterForgeBuildResult,
+  type CharacterForgeReport,
+  type CharacterForgeSpec,
+  type HumanoidClipName,
 } from './types';
 
-export const ELVEN_QUEEN_SAMPLE_SPEC: CharacterForgeSpec = {
-  id: 'hero_elven_queen',
-  name: 'Elven Queen of Starlight',
-  prompt:
-    'Film-quality organic Elven Queen with sculpted cheekbones, distinct eyes, nose, and parted lips, pointed elven ears, twin front three-plait braids over her shoulders, filigree silver-gold circlet, articulated five-finger hands, and a long flowing midnight-teal silk gown.',
-  targetTriangles: 60000,
-  effectiveGridResolution: 264,
-  textureSize: 2048,
-  clips: ['idle', 'walk', 'kneel', 'head_turn', 'reach', 'surge'],
-  sculpt: {
-    heightM: 1.74,
-    earPointiness: 0.92,
-    eyeDepth: 0.85,
-    noseProminence: 0.82,
-    lipFullness: 0.82,
-    fingerArticulation: 0.9,
-    gownLength: 1.0,
-    gownFlare: 0.86,
-    gownFoldDepth: 0.85,
-    twinFrontBraids: true,
-    braidLengthM: 0.56,
-    backHairLengthM: 0.72,
-    crownCirclet: true,
-    skinToneHex: '#d8a68e',
-    gownSilkHex: '#174866',
-    gownTrimHex: '#d4a64a',
-    hairHex: '#d4bc8e',
-    eyeIrisHex: '#188476',
-  },
-};
+export { ELVEN_QUEEN_SAMPLE_SPEC };
 
 const UNSUPPORTED_SPEC_GUIDANCE =
   'Procedural Character Forge only supports its built-in humanoid/elven silk-gown archetype and will not silently fall back to ELVEN_QUEEN_SAMPLE_SPEC. ' +

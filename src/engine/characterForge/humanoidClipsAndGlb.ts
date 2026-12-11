@@ -1,4 +1,3 @@
-import * as gltfValidator from 'gltf-validator';
 import type { HumanoidClipName } from './types';
 import type { UnwrappedCharacterMesh } from './referenceTextureBaker';
 import {
@@ -484,7 +483,18 @@ export interface GlbValidationSummary {
 export async function validateCharacterGlbBytes(
   glbBytes: Uint8Array
 ): Promise<GlbValidationSummary> {
-  const report = await gltfValidator.validateBytes(glbBytes, {
+  const gltfValidatorMod = await import('gltf-validator');
+  const validateBytes =
+    gltfValidatorMod.validateBytes ??
+    (
+      gltfValidatorMod as {
+        default?: { validateBytes?: typeof gltfValidatorMod.validateBytes };
+      }
+    ).default?.validateBytes;
+  if (typeof validateBytes !== 'function') {
+    throw new Error('gltf-validator validateBytes export is unavailable.');
+  }
+  const report = await validateBytes(glbBytes, {
     maxIssues: 50,
   });
   const messages = (report.issues?.messages ?? []).map(
