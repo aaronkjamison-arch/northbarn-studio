@@ -67,6 +67,7 @@ import {
   computeHitStopShake,
 } from '../northbarn/UnifiedHubLanding';
 import {
+  JarvisSideSnapDock,
   clampFloatPosition,
   nudgeFloatPosition,
 } from '../northbarn/JarvisSideSnapDock';
@@ -2838,9 +2839,10 @@ test('ControlVideoPreview respects reduced motion, exposes native controls + 44p
   assert.match(normalHtml, /<video[^>]*controls/);
   assert.match(normalHtml, /<video[^>]*autoPlay/i);
   assert.match(normalHtml, /aria-pressed="false"/);
+  assert.match(normalHtml, /aria-label="Pause Beat 1 control video"/);
   assert.match(normalHtml, /min-h-\[44px\]/);
   assert.match(normalHtml, /min-w-\[44px\]/);
-  assert.match(normalHtml, /Pause preview/);
+  assert.match(normalHtml, /<span aria-hidden="true">⏸ <\/span>Pause preview/);
   assert.doesNotMatch(normalHtml, /\boutline-none\b/);
 
   const reducedHtml = renderToStaticMarkup(
@@ -2853,7 +2855,10 @@ test('ControlVideoPreview respects reduced motion, exposes native controls + 44p
   assert.match(reducedHtml, /<video[^>]*controls/);
   assert.doesNotMatch(reducedHtml, /<video[^>]*autoPlay/i);
   assert.match(reducedHtml, /aria-pressed="true"/);
-  assert.match(reducedHtml, /Play preview/);
+  assert.match(reducedHtml, /aria-label="Pause Beat 1 control video"/);
+  assert.match(reducedHtml, /<span aria-hidden="true">▶ <\/span>Pause preview/);
+  assert.doesNotMatch(reducedHtml, /Play preview/);
+  assert.doesNotMatch(reducedHtml, /aria-label="Play Beat 1 control video"/);
 
   // WorldExportModal with a recorded control video renders ControlVideoPreview (controls + ToggleButton)
   const sampleWorld = WORLD_ARCHETYPES[0]!;
@@ -2899,7 +2904,8 @@ test('ControlVideoPreview respects reduced motion, exposes native controls + 44p
   );
   assert.match(exportWithVideoHtml, /<video[^>]*controls/);
   assert.match(exportWithVideoHtml, /aria-pressed="(?:true|false)"/);
-  assert.match(exportWithVideoHtml, /Pause preview|Play preview/);
+  assert.match(exportWithVideoHtml, /Pause preview/);
+  assert.doesNotMatch(exportWithVideoHtml, /Play preview/);
 
   // Static guardrails: zero raw <video> elements left in TeaRide3DStageCards & WorldExportModal
   for (const rel of [
@@ -2924,7 +2930,7 @@ test('Stage Magic sandbox suppresses hit_stop_freeze shake under reduced motion 
   assert.match(hubSrc, /usePrefersReducedMotion\(\)/);
   assert.match(hubSrc, /data-testid="stage-magic-pause-toggle"/);
   assert.match(hubSrc, /Pause animation/);
-  assert.match(hubSrc, /Play animation/);
+  assert.doesNotMatch(hubSrc, /Play animation/);
   assert.match(hubSrc, /sandboxElapsedRef/);
   assert.match(hubSrc, /computeHitStopShake\(/);
 });
@@ -4020,5 +4026,238 @@ test('All 11 SC 4.1.3 migrated components forbid raw live roles, conditional mou
     exportSrc,
     /<StatusAlertPair[\s\S]*?statusMessage[\s\S]*?errorMessage/,
     'ExportModal must use StatusAlertPair for split statusMessage and errorMessage'
+  );
+});
+
+test('ToggleButton standardization and explicit container roles enforce WCAG 4.1.2, 4.1.3, and 1.1.1 across all 7 affected components', () => {
+  const noop = () => {};
+  const asyncNoop = async () => {};
+
+  // 1. ControlVideoPreview: state-invariant label + aria-label + aria-hidden icon
+  const previewPlayingHtml = renderToStaticMarkup(
+    React.createElement(ControlVideoPreview, {
+      src: 'blob:preview',
+      label: 'Shot 1 preview',
+      reducedMotionOverride: false,
+    })
+  );
+  const previewPausedHtml = renderToStaticMarkup(
+    React.createElement(ControlVideoPreview, {
+      src: 'blob:preview',
+      label: 'Shot 1 preview',
+      reducedMotionOverride: true,
+    })
+  );
+  assert.match(
+    previewPlayingHtml,
+    /<button[^>]*aria-pressed="false"[^>]*aria-label="Pause Shot 1 preview"[^>]*><span aria-hidden="true">⏸ <\/span>Pause preview<\/button>/
+  );
+  assert.match(
+    previewPausedHtml,
+    /<button[^>]*aria-pressed="true"[^>]*aria-label="Pause Shot 1 preview"[^>]*><span aria-hidden="true">▶ <\/span>Pause preview<\/button>/
+  );
+
+  // 2. UnifiedHubLanding: state-invariant Pause animation & Clear-Cup Reveal via ToggleButton
+  const hubSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/UnifiedHubLanding.tsx'),
+    'utf8'
+  );
+  assert.match(
+    hubSrc,
+    /<ToggleButton[\s\S]*?pressed=\{sandboxPaused\}[\s\S]*?Pause animation[\s\S]*?<\/ToggleButton>/
+  );
+  assert.match(
+    hubSrc,
+    /<ToggleButton[\s\S]*?pressed=\{clearCupReveal\}[\s\S]*?Clear-Cup Reveal[\s\S]*?<\/ToggleButton>/
+  );
+  assert.doesNotMatch(hubSrc, /Play animation/);
+  assert.doesNotMatch(hubSrc, /Magician Mode \(Illusion ON\)/);
+  assert.doesNotMatch(hubSrc, /Clear-Cup Reveal \(Mechanism Exposed\)/);
+
+  // 3. JarvisSideSnapDock: SSR check for state-invariant Float Panel ToggleButton
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseJarvisProps = {
+    open: true,
+    activeTab: 'jarvis' as const,
+    widthPx: 380,
+    room: initialState.studios.film,
+    permanentNotes: [],
+    driveFiles: [],
+    driveConnected: false,
+    jarvisBusy: false,
+    jarvisError: null,
+    onSelectTab: noop,
+    onChangeWidthPx: noop,
+    onToggleFloating: noop,
+    onClose: noop,
+    onSendMessage: noop,
+    onStopJarvis: noop,
+    onAddPermanentMemory: noop,
+    onAutoFinishAllStages: noop,
+    onImportDriveFileToVault: noop,
+    onTogglePinVaultEntity: noop,
+    onUpdateTeaMix: noop,
+    onOpen3DSculptorWithAngle: noop,
+    onGoogleSignIn: noop,
+  };
+  const dockedJarvisHtml = renderToStaticMarkup(
+    React.createElement(JarvisSideSnapDock, { ...baseJarvisProps, floating: false })
+  );
+  const floatingJarvisHtml = renderToStaticMarkup(
+    React.createElement(JarvisSideSnapDock, { ...baseJarvisProps, floating: true })
+  );
+  assert.match(
+    dockedJarvisHtml,
+    /<button[^>]*aria-pressed="false"[^>]*>Float Panel<\/button>/
+  );
+  assert.match(
+    floatingJarvisHtml,
+    /<button[^>]*aria-pressed="true"[^>]*><span aria-hidden="true">✓ <\/span>Float Panel<\/button>/
+  );
+  assert.doesNotMatch(dockedJarvisHtml, />Move</);
+  assert.doesNotMatch(floatingJarvisHtml, />Snap Right</);
+  const jarvisSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/JarvisSideSnapDock.tsx'),
+    'utf8'
+  );
+  assert.match(jarvisSrc, /import\s+\{[^}]*\bToggleButton\b[^}]*\}\s+from\s+'\.\.\/ui\/ToggleButton'/);
+  assert.match(jarvisSrc, /<ToggleButton[\s\S]*?pressed=\{floating\}[\s\S]*?Float Panel/);
+
+  // 4. StudioDock: TSL Flow uses ToggleButton pressed={Boolean(gpuFlowField)} + aria-hidden checkmark
+  const studioDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/StudioDock.tsx'),
+    'utf8'
+  );
+  assert.match(
+    studioDockSrc,
+    /<ToggleButton[\s\S]*?pressed=\{Boolean\(gpuFlowField\)\}[\s\S]*?<span aria-hidden="true">✓ <\/span>[\s\S]*?TSL Flow[\s\S]*?<\/ToggleButton>/
+  );
+
+  // 5. WorldDock: SSR + static checks for all 4 toggles (On Stage, Outdoor Fauna, NavMesh Overlay, NavMesh)
+  const sampleWorld = WORLD_ARCHETYPES[0]!;
+  const compiledWorld = compileWorldScene(sampleWorld);
+  const baseWorldDockProps = {
+    onSelectTab: noop,
+    collapsed: false,
+    onToggleCollapsed: noop,
+    world: sampleWorld,
+    compiled: compiledWorld,
+    isDarkSky: true,
+    stageConfig: { ...DEFAULT_CINEMA_STAGE_CONFIG, mode: 'outdoor_world' as const },
+    onChangeStageConfig: noop,
+    sculptActorLabel: 'Hero Sculpt',
+    latestShotPack: null,
+    onCaptureShotPack: noop,
+    onSendShotPackToCloudGpu: noop,
+    onReplaceWorld: noop,
+    onSampleLatent: noop,
+    latentBlendSummary: 'Default',
+    onSynthesizeWorld: asyncNoop,
+    synthesizing: false,
+    synthError: null,
+    lastSynthMeta: null,
+    onToggleDiagnostics: noop,
+    onCoEvolveGeology: noop,
+    lastGeologyResult: null,
+    cinema: DEFAULT_CINEMA_STATE,
+    onChangeCinema: noop,
+    onToggleCinemaPlay: noop,
+    onToggleLiveActors: noop,
+    onResetOverview: noop,
+    onFocusLandmark: noop,
+    onExitPlaytest: noop,
+    onSendWorldToGameEngine: noop,
+    filmProject: createDefaultMusicVideoFilmProject(),
+    onChangeFilmProject: noop,
+    filmPlaying: false,
+    onToggleFilmPlay: noop,
+    onSeekFilmPlayhead: noop,
+    onBakeSceneToRealismOverlay: asyncNoop,
+    onExportDirectedMovie: asyncNoop,
+  };
+  const worldStageHtml = renderToStaticMarkup(
+    React.createElement(WorldDock, {
+      ...baseWorldDockProps,
+      activeTab: 'stage',
+      showDiagnostics: false,
+      liveActors: false,
+    })
+  );
+  assert.match(
+    worldStageHtml,
+    /<button[^>]*aria-pressed="true"[^>]*><span aria-hidden="true">✓ <\/span>On Stage<\/button>/
+  );
+  assert.doesNotMatch(worldStageHtml, />Muted</);
+
+  const worldLatentHtml = renderToStaticMarkup(
+    React.createElement(WorldDock, {
+      ...baseWorldDockProps,
+      activeTab: 'latent',
+      showDiagnostics: false,
+      liveActors: true,
+    })
+  );
+  assert.match(
+    worldLatentHtml,
+    /<button[^>]*aria-pressed="true"[^>]*><span aria-hidden="true">✓ <\/span>Outdoor Fauna<\/button>/
+  );
+
+  const worldGeologyHtml = renderToStaticMarkup(
+    React.createElement(WorldDock, {
+      ...baseWorldDockProps,
+      activeTab: 'geology',
+      showDiagnostics: true,
+      liveActors: false,
+    })
+  );
+  assert.match(
+    worldGeologyHtml,
+    /<button[^>]*aria-pressed="true"[^>]*><span aria-hidden="true">✓ <\/span>NavMesh Overlay<\/button>/
+  );
+
+  const worldPlaytestHtml = renderToStaticMarkup(
+    React.createElement(WorldDock, {
+      ...baseWorldDockProps,
+      activeTab: 'playtest',
+      showDiagnostics: true,
+      liveActors: false,
+    })
+  );
+  assert.match(
+    worldPlaytestHtml,
+    /<button[^>]*aria-pressed="true"[^>]*><span aria-hidden="true">✓ <\/span>NavMesh<\/button>/
+  );
+
+  const worldDockSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/WorldDock.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(worldDockSrc, /Outdoor Fauna: On|Outdoor Fauna: Off/);
+  assert.doesNotMatch(worldDockSrc, /NavMesh Overlay: On|NavMesh Overlay: Off/);
+  assert.doesNotMatch(worldDockSrc, /NavMesh: On|NavMesh: Off/);
+  assert.doesNotMatch(worldDockSrc, /\? 'On Stage' : 'Muted'/);
+
+  // 6. AppWebStudioWorkspace: loading preview uses StatusRegion variant="status" with aria-busy="true"
+  const appWorkspaceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/AppWebStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appWorkspaceSrc,
+    /<StatusRegion[\s\S]*?variant="status"[\s\S]*?aria-busy=\{uiStateMode === 'loading' \? 'true' : undefined\}[\s\S]*?aria-label="Loading prototype records preview"/
+  );
+  assert.doesNotMatch(
+    appWorkspaceSrc,
+    /<div[\s\S]{0,120}aria-label="Loading prototype records preview"/
+  );
+
+  // 7. FilmStudioWorkspace: pending project thumbnail placeholder exposes role="img"
+  const filmWorkspaceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/northbarn/FilmStudioWorkspace.tsx'),
+    'utf8'
+  );
+  assert.match(
+    filmWorkspaceSrc,
+    /<div[\s\S]{0,160}role="img"[\s\S]{0,160}data-testid="stage1-project-thumbnail-placeholder"[\s\S]{0,160}aria-label="Pending project thumbnail"/
   );
 });

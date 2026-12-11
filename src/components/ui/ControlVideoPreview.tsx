@@ -90,10 +90,11 @@ export const ControlVideoPreview: React.FC<ControlVideoPreviewProps> = ({
       <ToggleButton
         pressed={isPaused}
         onClick={handleTogglePlayback}
-        aria-label={isPaused ? `Play ${label}` : `Pause ${label}`}
+        aria-label={`Pause ${label}`}
         className={buttonClassName}
       >
-        {isPaused ? '▶ Play preview' : '⏸ Pause preview'}
+        <span aria-hidden="true">{isPaused ? '▶ ' : '⏸ '}</span>
+        Pause preview
       </ToggleButton>
     </div>
   );

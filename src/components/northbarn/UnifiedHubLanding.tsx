@@ -2168,18 +2168,17 @@ export function UnifiedHubLanding({
                   data-testid="stage-magic-pause-toggle"
                   className="min-h-[44px] min-w-[44px] px-3.5 rounded-xl bg-[var(--color-surface-high)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--color-ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
-                  {sandboxPaused ? 'Play animation' : 'Pause animation'}
+                  {sandboxPaused && <span aria-hidden="true">✓ </span>}
+                  Pause animation
                 </ToggleButton>
-                <button
-                  type="button"
-                  aria-pressed={clearCupReveal}
+                <ToggleButton
+                  pressed={clearCupReveal}
                   onClick={() => setClearCupReveal((v) => !v)}
                   className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] text-[#0E0E10] text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
                 >
-                  {clearCupReveal
-                    ? 'Clear-Cup Reveal (Mechanism Exposed)'
-                    : 'Magician Mode (Illusion ON)'}
-                </button>
+                  {clearCupReveal && <span aria-hidden="true">✓ </span>}
+                  Clear-Cup Reveal
+                </ToggleButton>
                 <button
                   type="button"
                   onClick={playShepardAudioPreview}

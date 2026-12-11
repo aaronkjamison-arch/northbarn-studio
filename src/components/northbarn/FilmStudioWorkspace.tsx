@@ -2613,6 +2613,7 @@ export function FilmStudioWorkspace({
                         />
                       ) : (
                         <div
+                          role="img"
                           data-testid="stage1-project-thumbnail-placeholder"
                           aria-label="Pending project thumbnail"
                           className="h-10 w-10 rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--color-surface-lowest)] flex items-center justify-center text-[10px] font-mono font-bold text-[var(--color-text-muted)] shrink-0"

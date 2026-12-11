@@ -1556,20 +1556,24 @@ export function AppWebStudioWorkspace({
 
             <StatusAlertPair
               status={
-                uiStateMode === 'loading' ? (
-                  <div
-                    aria-busy="true"
-                    aria-label="Loading prototype records preview"
-                    className="space-y-2.5 py-2"
-                  >
-                    <p className="text-xs text-[var(--color-accent-sky)]">
-                      Hydrating persisted prototype checklist from local SQLite…
-                    </p>
-                    <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
-                    <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
-                    <div className="h-11 w-2/3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
-                  </div>
-                ) : null
+                <StatusRegion
+                  variant="status"
+                  collapseWhenEmpty
+                  aria-busy={uiStateMode === 'loading' ? 'true' : undefined}
+                  aria-label="Loading prototype records preview"
+                  className={uiStateMode === 'loading' ? 'space-y-2.5 py-2' : undefined}
+                >
+                  {uiStateMode === 'loading' ? (
+                    <>
+                      <p className="text-xs text-[var(--color-accent-sky)]">
+                        Hydrating persisted prototype checklist from local SQLite…
+                      </p>
+                      <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                      <div className="h-11 w-full rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                      <div className="h-11 w-2/3 rounded-lg bg-[var(--color-surface-high)] border border-[var(--border-hairline)] animate-pulse motion-reduce:animate-none" />
+                    </>
+                  ) : null}
+                </StatusRegion>
               }
               alert={
                 uiStateMode === 'error' ? (
