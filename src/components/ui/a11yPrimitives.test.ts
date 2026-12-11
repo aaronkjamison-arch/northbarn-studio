@@ -101,6 +101,7 @@ import {
   ResponsiveAppShell,
   ResponsiveTopBar,
   ViewportOverlayFrame,
+  type ViewportOverlayFrameProps,
 } from '../a11y/ResponsiveLayout';
 import { formatStudioDocumentTitle } from '../../hooks/useDocumentTitle';
 import { createInitialNorthBarnMultiStudioState } from '../../hub/northBarnStudioStore';
@@ -627,7 +628,11 @@ test('Responsive layout primitives and clampFloatPosition prevent overflow and o
       ResponsiveAppShell,
       { lockDesktopHeight: true },
       React.createElement(ResponsiveTopBar, null, 'Top'),
-      React.createElement(ViewportOverlayFrame, null, 'Overlay')
+      React.createElement(
+        ViewportOverlayFrame,
+        { 'aria-label': 'Sample Overlay' },
+        'Overlay'
+      )
     )
   );
   assert.match(shellHtml, /min-h-screen/);
@@ -704,12 +709,22 @@ test('NorthBarnTopBar hub action group and ContinuityVaultInspectorModal header 
     })
   );
 
-  const modalHeaderClass = modalHtml.match(/<header class="([^"]+)">/)?.[1];
-  assert.ok(modalHeaderClass, 'ContinuityVaultInspectorModal must render its <header>');
+  assert.doesNotMatch(
+    modalHtml,
+    /<header\b/i,
+    'ContinuityVaultInspectorModal must not render a <header> landmark inside role="dialog"'
+  );
+  const modalHeaderClass = modalHtml.match(
+    /<div class="([^"]*border-b border-\[var\(--border-divider\)\][^"]*)">\s*<div class="min-w-0 space-y-1">/
+  )?.[1];
+  assert.ok(
+    modalHeaderClass,
+    'ContinuityVaultInspectorModal must render its non-landmark header container'
+  );
   assert.match(
     modalHeaderClass,
     /\bshrink-0\b/,
-    'ContinuityVaultInspectorModal vertical <header> must keep shrink-0 inside flex-col frame'
+    'ContinuityVaultInspectorModal vertical header container must keep shrink-0 inside flex-col frame'
   );
 
   const modalActionGroupClass = modalHtml.match(
@@ -3372,5 +3387,195 @@ test('EcsGraphViewport gates KeyE dash and WASD/KeyF held keys by shortcutMode, 
   assert.match(
     ecsSrc,
     /useEffect\(\(\)\s*=>\s*\{\s*keysHeldRef\.current\.clear\(\);\s*\},\s*\[shortcutMode\]\)/
+  );
+});
+
+test('WCAG 1.3.1: ViewportOverlayFrame landmark naming, modal/drawer landmarks, and UnifiedHubLanding filter groups', () => {
+  // Compile-time ViewportOverlayFrame landmark naming contract check (never executed)
+  const _assertViewportOverlayFrameContract = () => {
+    // @ts-expect-error Default as="aside" requires aria-label or aria-labelledby
+    const missingDefaultAsideName: ViewportOverlayFrameProps = {
+      children: null,
+    };
+    // @ts-expect-error Explicit as="aside" requires aria-label or aria-labelledby
+    const missingExplicitAsideName: ViewportOverlayFrameProps = {
+      as: 'aside',
+      children: null,
+    };
+    // @ts-expect-error as="aside" forbids passing both aria-label and aria-labelledby
+    const bothAsideNames: ViewportOverlayFrameProps = {
+      as: 'aside',
+      'aria-label': 'Inspector',
+      'aria-labelledby': 'inspector-title',
+      children: null,
+    };
+    const validDivWithoutLabel: ViewportOverlayFrameProps = {
+      as: 'div',
+      children: null,
+    };
+    const validAsideWithLabel: ViewportOverlayFrameProps = {
+      as: 'aside',
+      'aria-label': 'Inspector',
+      children: null,
+    };
+    const validAsideWithLabelledBy: ViewportOverlayFrameProps = {
+      'aria-labelledby': 'inspector-title',
+      children: null,
+    };
+    return [
+      missingDefaultAsideName,
+      missingExplicitAsideName,
+      bothAsideNames,
+      validDivWithoutLabel,
+      validAsideWithLabel,
+      validAsideWithLabelledBy,
+    ];
+  };
+  assert.equal(typeof _assertViewportOverlayFrameContract, 'function');
+
+  const noop = () => {};
+  const asyncNoop = async () => {};
+  const initialState = createInitialNorthBarnMultiStudioState();
+
+  // 1. ContinuityVaultInspectorModal: no <header> inside dialog and labeled <aside> metadata landmark
+  const sampleEntity = initialState.studios.film.vaultEntities[0];
+  assert.ok(sampleEntity, 'Sample film vault entity must exist');
+  const inspectorModalHtml = renderToStaticMarkup(
+    React.createElement(ContinuityVaultInspectorModal, {
+      entity: sampleEntity,
+      onClose: noop,
+      onTogglePin: noop,
+      onOpenInStudio: noop,
+    })
+  );
+  assert.doesNotMatch(
+    inspectorModalHtml,
+    /<header\b/i,
+    'ContinuityVaultInspectorModal must not create a duplicate banner landmark via <header>'
+  );
+  assert.match(
+    inspectorModalHtml,
+    /<aside\b[^>]*aria-labelledby="continuity-vault-metadata-heading"/,
+    'ContinuityVaultInspectorModal metadata <aside> must be labeled by continuity-vault-metadata-heading'
+  );
+  assert.match(
+    inspectorModalHtml,
+    /<h3\b[^>]*id="continuity-vault-metadata-heading"[^>]*>Continuity Vault Metadata<\/h3>/,
+    'ContinuityVaultInspectorModal metadata heading must expose id="continuity-vault-metadata-heading"'
+  );
+
+  // 2. SqliteSyncInspectorDrawer: modal mode uses <div> + inner dialog; docked mode uses labeled <aside>
+  const commonDrawerProps = {
+    open: true,
+    onClose: noop,
+    sqliteStatus: null,
+    sqliteSaveError: null,
+    unsavedRoomStudios: [],
+    readOnlyMode: false,
+    onToggleReadOnlyMode: noop,
+    onRefreshStatus: asyncNoop,
+    onDismissSaveError: noop,
+    onExportSnapshot: noop,
+    walLog: [],
+    verifiedProofCount: 0,
+  };
+  const modalDrawerHtml = renderToStaticMarkup(
+    React.createElement(SqliteSyncInspectorDrawer, {
+      ...commonDrawerProps,
+      docked: false,
+    })
+  );
+  assert.doesNotMatch(
+    modalDrawerHtml,
+    /<aside\b/i,
+    'SqliteSyncInspectorDrawer modal mode must render ViewportOverlayFrame as <div>, not <aside>'
+  );
+  assert.match(
+    modalDrawerHtml,
+    /<div\b[^>]*role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="sqlite-inspector-title"/,
+    'SqliteSyncInspectorDrawer modal mode must keep role="dialog", aria-modal="true", and aria-labelledby on inner container'
+  );
+
+  const dockedDrawerHtml = renderToStaticMarkup(
+    React.createElement(SqliteSyncInspectorDrawer, {
+      ...commonDrawerProps,
+      docked: true,
+    })
+  );
+  assert.match(
+    dockedDrawerHtml,
+    /<aside\b[^>]*aria-labelledby="sqlite-inspector-title"/,
+    'SqliteSyncInspectorDrawer docked mode must render outer <aside aria-labelledby="sqlite-inspector-title">'
+  );
+  assert.doesNotMatch(
+    dockedDrawerHtml,
+    /role="dialog"/,
+    'SqliteSyncInspectorDrawer docked mode must omit role="dialog"'
+  );
+  assert.doesNotMatch(
+    dockedDrawerHtml,
+    /aria-modal="true"/,
+    'SqliteSyncInspectorDrawer docked mode must omit aria-modal'
+  );
+
+  // 3. UnifiedHubLanding: both studio filter bars wrapped in distinct labeled role="group" containers
+  const hubHtml = renderToStaticMarkup(
+    React.createElement(UnifiedHubLanding, {
+      state: initialState,
+      driveConnected: false,
+      driveUserEmail: null,
+      driveAuthBusy: false,
+      driveScanBusy: false,
+      driveError: null,
+      driveScan: null,
+      driveSearchResults: null,
+      sqliteSyncedCount: 0,
+      hubJarvisBusy: false,
+      onOpenStudio: noop,
+      onOpen3DCinemaStage: noop,
+      onOpen3DSculptor: noop,
+      onOpen3DGameEngine: noop,
+      onGoogleSignIn: noop,
+      onGoogleSignOut: noop,
+      onScanDrive: noop,
+      onSearchDrive: noop,
+      onImportDriveToStudio: noop,
+      onAddPermanentNote: noop,
+      onDeletePermanentNote: noop,
+      onCreateOrAutoProduceProject: noop,
+      onToggleStageMagicArm: () => null,
+      onChangeGameRuleFence: noop,
+      onMarkOsProofDone: noop,
+      onBounceOsProof: noop,
+      onTestTaskGuardSpoofBlock: noop,
+      onToggleHubJarvis: noop,
+      onSendHubJarvisMessage: noop,
+      onStopHubJarvis: noop,
+    })
+  );
+  const continuityFilterGroup = hubHtml.match(
+    /<div\b[^>]*role="group"[^>]*aria-label="Filter continuity sheets by studio"[^>]*>([\s\S]*?)<\/div>/
+  );
+  assert.ok(
+    continuityFilterGroup,
+    'UnifiedHubLanding Continuity Vault studio filters must be grouped with role="group" and aria-label'
+  );
+  assert.equal(
+    (continuityFilterGroup[1].match(/<button\b[^>]*aria-pressed=/g) ?? []).length,
+    4,
+    'Continuity Vault studio filter group must contain all 4 studio toggle buttons'
+  );
+
+  const magicFilterGroup = hubHtml.match(
+    /<div\b[^>]*role="group"[^>]*aria-label="Filter stage magic tricks by studio"[^>]*>([\s\S]*?)<\/div>/
+  );
+  assert.ok(
+    magicFilterGroup,
+    'UnifiedHubLanding Stage Magic studio filters must be grouped with role="group" and aria-label'
+  );
+  assert.equal(
+    (magicFilterGroup[1].match(/<button\b[^>]*aria-pressed=/g) ?? []).length,
+    4,
+    'Stage Magic studio filter group must contain all 4 studio toggle buttons'
   );
 });

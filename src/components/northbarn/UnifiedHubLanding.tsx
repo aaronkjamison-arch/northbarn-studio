@@ -1642,28 +1642,34 @@ export function UnifiedHubLanding({
                 placeholder="Search Aiyla, Ranger, Lantern, Arena, Crest SVG..."
                 className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--color-surface-lowest)] border border-border-control text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-text-placeholder)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               />
-              {(
-                [
-                  { id: 'all', label: 'All Studios' },
-                  { id: 'film', label: 'Music & Video' },
-                  { id: 'game', label: 'Game Studio' },
-                  { id: 'app', label: 'App & Web' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  aria-pressed={assetStudioFilter === f.id}
-                  onClick={() => setAssetStudioFilter(f.id)}
-                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
-                    assetStudioFilter === f.id
-                      ? 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)] text-[var(--color-accent-amber-ink)]'
-                      : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+              <div
+                role="group"
+                aria-label="Filter continuity sheets by studio"
+                className="flex flex-wrap items-center gap-2"
+              >
+                {(
+                  [
+                    { id: 'all', label: 'All Studios' },
+                    { id: 'film', label: 'Music & Video' },
+                    { id: 'game', label: 'Game Studio' },
+                    { id: 'app', label: 'App & Web' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={assetStudioFilter === f.id}
+                    onClick={() => setAssetStudioFilter(f.id)}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)] ${
+                      assetStudioFilter === f.id
+                        ? 'bg-[var(--color-accent-amber-bg)] border-[var(--color-accent-container)] text-[var(--color-accent-amber-ink)]'
+                        : 'bg-[var(--color-surface-high)] border-[var(--border-hairline)] text-[var(--color-text-muted)]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1802,7 +1808,11 @@ export function UnifiedHubLanding({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Filter stage magic tricks by studio"
+              className="flex flex-wrap items-center gap-2"
+            >
               {(
                 [
                   { id: 'all', label: 'All Studios' },

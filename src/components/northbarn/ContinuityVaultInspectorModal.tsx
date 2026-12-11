@@ -78,7 +78,7 @@ export function ContinuityVaultInspectorModal({
         className="w-full max-w-5xl rounded-2xl bg-[var(--color-surface-canvas)] border border-[var(--border-hairline)] text-[var(--color-ink-primary)] shadow-2xl overflow-hidden"
       >
         {/* Header Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 bg-[var(--color-surface-low)] border-b border-[var(--border-divider)] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 bg-[var(--color-surface-low)] border-b border-[var(--border-divider)] shrink-0">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
@@ -147,7 +147,7 @@ export function ContinuityVaultInspectorModal({
               Close
             </button>
           </div>
-        </header>
+        </div>
 
         {/* 12-Column Inspector Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-5">
@@ -193,9 +193,15 @@ export function ContinuityVaultInspectorModal({
             </div>
 
             {/* 4-Column Continuity Vault Metadata Card */}
-            <aside className="lg:col-span-4 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4">
+            <aside
+              aria-labelledby="continuity-vault-metadata-heading"
+              className="lg:col-span-4 rounded-2xl bg-[var(--color-surface-low)] border border-[var(--border-hairline)] p-4 space-y-4"
+            >
               <div className="space-y-0.5 pb-3 border-b border-[var(--border-divider)]">
-                <h3 className="font-display text-sm font-semibold text-[var(--color-ink-primary)]">
+                <h3
+                  id="continuity-vault-metadata-heading"
+                  className="font-display text-sm font-semibold text-[var(--color-ink-primary)]"
+                >
                   Continuity Vault Metadata
                 </h3>
                 <p
