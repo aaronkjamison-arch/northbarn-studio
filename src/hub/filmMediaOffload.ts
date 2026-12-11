@@ -25,6 +25,43 @@ export const FILM_SCENE_3D_MEDIA_FIELDS = [
 
 export type FilmScene3DMediaField = (typeof FILM_SCENE_3D_MEDIA_FIELDS)[number];
 
+export const SHOT_PACK_PRIMARY_3D_MEDIA_FIELDS = [
+  'start3DSnapUrl',
+  'end3DSnapUrl',
+  'aov3DSnapUrl',
+  'controlVideoDataUrl',
+] as const;
+
+export type ShotPackPrimary3DMediaField =
+  (typeof SHOT_PACK_PRIMARY_3D_MEDIA_FIELDS)[number];
+
+export const DEFAULT_SHOT_PACK_HYDRATION_CONCURRENCY = 6;
+
+export type ShotPackHydrationFieldMode = 'shotpack_primary' | 'all';
+
+export interface ShotPackMediaHydrationOptions {
+  /**
+   * Maximum number of concurrent disk-backed media HTTP GET requests.
+   * Defaults to `DEFAULT_SHOT_PACK_HYDRATION_CONCURRENCY` (`6`).
+   */
+  maxConcurrency?: number;
+  /**
+   * Controls which 3D media fields are hydrated:
+   * - `'shotpack_primary'` (default): hydrates the 4 horizontal 16:9 fields
+   *   (`start3DSnapUrl`, `end3DSnapUrl`, `aov3DSnapUrl`, `controlVideoDataUrl`),
+   *   plus 9:16 fallback fields (`start3DSnapUrl9x16` when `start3DSnapUrl` is
+   *   absent, and `controlVideoDataUrl9x16` when `controlVideoDataUrl` is
+   *   absent) required by 48 GB Pod submissions.
+   * - `'all'`: hydrates all 8 `FILM_SCENE_3D_MEDIA_FIELDS`.
+   */
+  fieldMode?: ShotPackHydrationFieldMode;
+  /**
+   * Optional shared in-flight/resolved URL promise cache (`trimmedUrl -> Promise<string>`).
+   * When omitted, a fresh `Map` is created per hydration call.
+   */
+  urlCache?: Map<string, Promise<string>>;
+}
+
 export interface BeatSnapMediaUrls {
   start3DSnapUrl: string;
   end3DSnapUrl: string;
@@ -385,60 +422,205 @@ export async function hydrateDiskMediaUrlToDataUrl(
   return encodeBytesToDataUrl(bytes, mimeType);
 }
 
+function hasNonEmptyMediaUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function resolveHydrationConcurrency(maxConcurrency?: number): number {
+  if (
+    typeof maxConcurrency !== 'number' ||
+    !Number.isFinite(maxConcurrency) ||
+    maxConcurrency < 1
+  ) {
+    return DEFAULT_SHOT_PACK_HYDRATION_CONCURRENCY;
+  }
+  return Math.floor(maxConcurrency);
+}
+
+function resolveFieldsToHydrateForScene(
+  scene: FilmSceneBlockCard,
+  fieldMode: ShotPackHydrationFieldMode
+): readonly FilmScene3DMediaField[] {
+  if (fieldMode === 'all') {
+    return FILM_SCENE_3D_MEDIA_FIELDS;
+  }
+  const fields: FilmScene3DMediaField[] = [
+    ...SHOT_PACK_PRIMARY_3D_MEDIA_FIELDS,
+  ];
+  if (!hasNonEmptyMediaUrl(scene.start3DSnapUrl)) {
+    fields.push('start3DSnapUrl9x16');
+  }
+  if (!hasNonEmptyMediaUrl(scene.controlVideoDataUrl)) {
+    fields.push('controlVideoDataUrl9x16');
+  }
+  return fields;
+}
+
 /**
  * Hydrates a scene's disk-backed 3D snapshot and control-video URLs into base64
  * `data:` URLs on demand right before building/normalizing a portable
  * `northbarn.shotpack.v3` file.
+ *
+ * By default (`fieldMode: 'shotpack_primary'`), hydrates the 4 horizontal 16:9
+ * fields used by `buildRunPodAntigravityShotPack` plus 9:16 fallback fields
+ * (`start3DSnapUrl9x16` / `controlVideoDataUrl9x16`) when the corresponding
+ * 16:9 field is absent, deduplicates identical disk URLs, and bounds in-flight
+ * HTTP fetches (`maxConcurrency = 6`).
  */
 export async function hydrateSceneMediaForShotPack(
   scene: FilmSceneBlockCard,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options: ShotPackMediaHydrationOptions = {}
 ): Promise<FilmSceneBlockCard> {
-  const [
-    start3DSnapUrl,
-    end3DSnapUrl,
-    aov3DSnapUrl,
-    controlVideoDataUrl,
-    start3DSnapUrl9x16,
-    end3DSnapUrl9x16,
-    aov3DSnapUrl9x16,
-    controlVideoDataUrl9x16,
-  ] = await Promise.all([
-    hydrateDiskMediaUrlToDataUrl(scene.start3DSnapUrl, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.end3DSnapUrl, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.aov3DSnapUrl, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.controlVideoDataUrl, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.start3DSnapUrl9x16, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.end3DSnapUrl9x16, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.aov3DSnapUrl9x16, fetchImpl),
-    hydrateDiskMediaUrlToDataUrl(scene.controlVideoDataUrl9x16, fetchImpl),
-  ]);
-
-  return {
-    ...scene,
-    ...(start3DSnapUrl !== undefined ? { start3DSnapUrl } : {}),
-    ...(end3DSnapUrl !== undefined ? { end3DSnapUrl } : {}),
-    ...(aov3DSnapUrl !== undefined ? { aov3DSnapUrl } : {}),
-    ...(controlVideoDataUrl !== undefined ? { controlVideoDataUrl } : {}),
-    ...(start3DSnapUrl9x16 !== undefined ? { start3DSnapUrl9x16 } : {}),
-    ...(end3DSnapUrl9x16 !== undefined ? { end3DSnapUrl9x16 } : {}),
-    ...(aov3DSnapUrl9x16 !== undefined ? { aov3DSnapUrl9x16 } : {}),
-    ...(controlVideoDataUrl9x16 !== undefined
-      ? { controlVideoDataUrl9x16 }
-      : {}),
-  };
+  const [hydrated] = await hydrateScenesMediaForShotPack(
+    [scene],
+    fetchImpl,
+    options
+  );
+  return hydrated!;
 }
 
 /**
  * Hydrates all scenes' disk-backed 3D snapshot and control-video URLs into
  * portable base64 `data:` URLs on demand before building a multi-scene
  * `northbarn.shotpack_bundle.v3` export.
+ *
+ * Deduplicates identical disk-backed URLs across scenes and fields (e.g. split
+ * clips inheriting parent URLs), hydrates only required fields by default, and
+ * bounds concurrent fetches with a fail-closed worker pool (`maxConcurrency = 6`).
  */
 export async function hydrateScenesMediaForShotPack(
   scenes: readonly FilmSceneBlockCard[],
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options: ShotPackMediaHydrationOptions = {}
 ): Promise<FilmSceneBlockCard[]> {
-  return Promise.all(
-    scenes.map((scene) => hydrateSceneMediaForShotPack(scene, fetchImpl))
-  );
+  if (scenes.length === 0) return [];
+
+  const fieldMode: ShotPackHydrationFieldMode =
+    options.fieldMode ?? 'shotpack_primary';
+  const maxConcurrency = resolveHydrationConcurrency(options.maxConcurrency);
+  const urlCache = options.urlCache ?? new Map<string, Promise<string>>();
+
+  const hydratedScenes: FilmSceneBlockCard[] = scenes.map((scene) => ({
+    ...scene,
+  }));
+
+  const targetsByUrl = new Map<
+    string,
+    Array<{ sceneIndex: number; field: FilmScene3DMediaField }>
+  >();
+
+  for (let sceneIndex = 0; sceneIndex < scenes.length; sceneIndex += 1) {
+    const scene = scenes[sceneIndex]!;
+    const fields = resolveFieldsToHydrateForScene(scene, fieldMode);
+    for (const field of fields) {
+      const rawValue = scene[field];
+      if (typeof rawValue !== 'string' || !rawValue.trim()) {
+        continue;
+      }
+      const trimmed = rawValue.trim();
+      if (isInlineDataUrl(trimmed) || !isDiskBackedMediaUrl(trimmed)) {
+        hydratedScenes[sceneIndex]![field] = trimmed;
+        continue;
+      }
+      let targets = targetsByUrl.get(trimmed);
+      if (!targets) {
+        targets = [];
+        targetsByUrl.set(trimmed, targets);
+      }
+      targets.push({ sceneIndex, field });
+    }
+  }
+
+  if (targetsByUrl.size === 0) {
+    return hydratedScenes;
+  }
+
+  const cachedUrls: string[] = [];
+  const uncachedUrls: string[] = [];
+  for (const url of targetsByUrl.keys()) {
+    if (urlCache.has(url)) {
+      cachedUrls.push(url);
+    } else {
+      uncachedUrls.push(url);
+    }
+  }
+
+  const resolvedByUrl = new Map<string, string>();
+  let nextIndex = 0;
+  let hasFailed = false;
+  let firstError: unknown = undefined;
+
+  const recordFailure = (err: unknown): unknown => {
+    if (!hasFailed) {
+      hasFailed = true;
+      firstError = err;
+    }
+    return firstError;
+  };
+
+  const cachedTasks = cachedUrls.map(async (url) => {
+    const existing = urlCache.get(url);
+    if (!existing) return;
+    try {
+      const dataUrl = await existing;
+      resolvedByUrl.set(url, dataUrl);
+    } catch (err) {
+      if (urlCache.get(url) === existing) {
+        urlCache.delete(url);
+      }
+      throw recordFailure(err);
+    }
+  });
+
+  const workerCount = Math.min(maxConcurrency, uncachedUrls.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!hasFailed) {
+      const index = nextIndex;
+      if (index >= uncachedUrls.length) return;
+      nextIndex += 1;
+
+      const url = uncachedUrls[index]!;
+      let pending = urlCache.get(url);
+      let createdHere = false;
+      if (!pending) {
+        pending = hydrateDiskMediaUrlToDataUrl(url, fetchImpl).then((value) => {
+          if (typeof value !== 'string' || !value) {
+            throw new Error(
+              `Disk-backed 3D media "${url}" did not resolve to a valid data URL.`
+            );
+          }
+          return value;
+        });
+        urlCache.set(url, pending);
+        createdHere = true;
+      }
+
+      try {
+        const dataUrl = await pending;
+        resolvedByUrl.set(url, dataUrl);
+      } catch (err) {
+        if (createdHere && urlCache.get(url) === pending) {
+          urlCache.delete(url);
+        }
+        throw recordFailure(err);
+      }
+    }
+  });
+
+  await Promise.all([...cachedTasks, ...workers]);
+
+  for (const [url, targets] of targetsByUrl.entries()) {
+    const dataUrl = resolvedByUrl.get(url);
+    if (dataUrl === undefined) {
+      throw new Error(
+        `Failed to resolve disk-backed 3D media "${url}" during Shot Pack hydration.`
+      );
+    }
+    for (const { sceneIndex, field } of targets) {
+      hydratedScenes[sceneIndex]![field] = dataUrl;
+    }
+  }
+
+  return hydratedScenes;
 }
