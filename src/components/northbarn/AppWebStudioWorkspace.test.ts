@@ -19,18 +19,25 @@ import {
 } from '../../hub/sqliteHubDb';
 import { runDeterministicAntiCheatSweep } from '../../physics-engine/aiTrainer';
 import {
+  deriveSqlitePersistenceStatus,
+  type ClientSqliteHubStatus,
+} from '../../hub/studioSqlitePersistence';
+import {
   AppWebStudioWorkspace,
   buildAppBrandSvgMarkup,
   buildDualThemeBundleHtml,
+  buildStage4PersistenceFeedback,
   classifyWcagContrast,
   computeAppThemeContrastAudit,
   computeRelativeLuminance,
   computeWcagContrastRatio,
   DEFAULT_APP_ACCENT_HEX,
   escapeHtmlSvg,
+  executeAppStudioHydrationRetry,
   getRequiredContrastFailures,
   getWcagGradeTextColorClass,
   rasterizeSvgDataUrlToPng,
+  resolveAppStudioPersistenceBadge,
   sanitizeAccentHex,
   type SvgBadgeShape,
 } from './AppWebStudioWorkspace';
@@ -1110,7 +1117,7 @@ test('AppWebStudioWorkspace reads persisted appPrototypeTasks without solar batt
     false
   );
 
-  const stage5Html = renderToStaticMarkup(
+  const stage5StandaloneHtml = renderToStaticMarkup(
     React.createElement(AppWebStudioWorkspace, {
       ...baseHandlers,
       room: {
@@ -1120,9 +1127,17 @@ test('AppWebStudioWorkspace reads persisted appPrototypeTasks without solar batt
       },
     })
   );
-  assert.match(stage5Html, /Saved to SQLite/);
-  assert.match(stage5Html, /aria-label="Remove Verify ship-vs-port offline clock"/);
-  assert.match(stage5Html, /aria-label="Remove Audit walk-back buffer alert"/);
+  // Standalone renders without persistence props fail closed to amber SQLite Offline
+  assert.match(stage5StandaloneHtml, /SQLite Offline/);
+  assert.equal(stage5StandaloneHtml.includes('Saved to SQLite'), false);
+  assert.match(
+    stage5StandaloneHtml,
+    /aria-label="Remove Verify ship-vs-port offline clock"/
+  );
+  assert.match(
+    stage5StandaloneHtml,
+    /aria-label="Remove Audit walk-back buffer alert"/
+  );
 
   const stage5EmptyHtml = renderToStaticMarkup(
     React.createElement(AppWebStudioWorkspace, {
@@ -1135,4 +1150,292 @@ test('AppWebStudioWorkspace reads persisted appPrototypeTasks without solar batt
     })
   );
   assert.match(stage5EmptyHtml, /No prototype tasks yet/);
+});
+
+test('AppWebStudioWorkspace Stage 5 badge renders truthful status across synced, save-error, boot-load-error, read-only, unsaved, and offline states', () => {
+  const initialState = createInitialNorthBarnMultiStudioState();
+  const baseHandlers = {
+    onUpdateRoom: () => {},
+    onSelectDirectorMode: () => {},
+    onOpenSnapTab: () => {},
+    onAskJarvisQuickPrompt: () => {},
+    onAutoFinishAllStages: () => {},
+    onApproveCurrentStage: () => {},
+    onBounceBackStage: () => {},
+    onAddVaultEntity: () => {},
+  };
+
+  const healthySqliteStatus: ClientSqliteHubStatus = {
+    engine: 'node:sqlite',
+    dbPath: '/tmp/northbarn-hub.db',
+    runpodTargetDbPath: '/workspace/data/northbarn-hub.db',
+    journalMode: 'wal',
+    foreignKeysEnabled: true,
+    strictTables: ['studio_rooms', 'continuity_entities', 'jarvis_memories'],
+    counts: {
+      rooms: 3,
+      entities: 5,
+      memories: 10,
+      total: 18,
+    },
+  };
+
+  const renderStage5 = (
+    extraProps: Partial<React.ComponentProps<typeof AppWebStudioWorkspace>>
+  ) =>
+    renderToStaticMarkup(
+      React.createElement(AppWebStudioWorkspace, {
+        ...baseHandlers,
+        room: {
+          ...initialState.studios.app,
+          activeStage: 5,
+        },
+        ...extraProps,
+      })
+    );
+
+  // 1. Synced + clean room -> green Saved to SQLite
+  const syncedStatus = deriveSqlitePersistenceStatus({
+    sqliteStatus: healthySqliteStatus,
+    sqliteSaveError: null,
+    readOnlyMode: false,
+  });
+  const syncedHtml = renderStage5({
+    sqlitePersistenceStatus: syncedStatus,
+    isRoomUnsaved: false,
+    sqliteSaveError: null,
+    sqliteReadOnlyMode: false,
+  });
+  assert.match(syncedHtml, /data-sqlite-health="synced"/);
+  assert.match(syncedHtml, /bg-\[var\(--color-status-emerald\)\]/);
+  assert.match(syncedHtml, /Saved to SQLite/);
+
+  // 2. Save error -> red SQLite Save Failed (never green)
+  const saveErrorStatus = deriveSqlitePersistenceStatus({
+    sqliteStatus: healthySqliteStatus,
+    sqliteSaveError: 'SQLITE_BUSY: database is locked',
+    sqliteErrorKind: 'save',
+    unsavedRoomStudios: ['app'],
+    readOnlyMode: false,
+  });
+  const saveErrorHtml = renderStage5({
+    sqlitePersistenceStatus: saveErrorStatus,
+    isRoomUnsaved: true,
+    sqliteSaveError: 'SQLITE_BUSY: database is locked',
+    sqliteReadOnlyMode: false,
+  });
+  assert.match(saveErrorHtml, /data-sqlite-health="error"/);
+  assert.match(saveErrorHtml, /bg-\[var\(--color-status-danger\)\]/);
+  assert.match(saveErrorHtml, /SQLite Save Failed/);
+  assert.equal(saveErrorHtml.includes('Saved to SQLite'), false);
+
+  // 3. Boot load error -> red SQLite Load Failed
+  const bootLoadErrorStatus = deriveSqlitePersistenceStatus({
+    sqliteStatus: null,
+    sqliteSaveError: 'Failed to hydrate SQLite hub',
+    sqliteErrorKind: 'boot_load',
+    readOnlyMode: false,
+  });
+  const bootLoadErrorHtml = renderStage5({
+    sqlitePersistenceStatus: bootLoadErrorStatus,
+    isRoomUnsaved: false,
+    sqliteSaveError: 'Failed to hydrate SQLite hub',
+    sqliteReadOnlyMode: false,
+  });
+  assert.match(bootLoadErrorHtml, /data-sqlite-health="error"/);
+  assert.match(bootLoadErrorHtml, /bg-\[var\(--color-status-danger\)\]/);
+  assert.match(bootLoadErrorHtml, /SQLite Load Failed/);
+  assert.equal(bootLoadErrorHtml.includes('Saved to SQLite'), false);
+
+  // 4. Read-only mode -> amber SQLite Read-Only
+  const readOnlyStatus = deriveSqlitePersistenceStatus({
+    sqliteStatus: healthySqliteStatus,
+    sqliteSaveError: null,
+    readOnlyMode: true,
+  });
+  const readOnlyHtml = renderStage5({
+    sqlitePersistenceStatus: readOnlyStatus,
+    isRoomUnsaved: false,
+    sqliteSaveError: null,
+    sqliteReadOnlyMode: true,
+  });
+  assert.match(readOnlyHtml, /data-sqlite-health="read_only"/);
+  assert.match(readOnlyHtml, /bg-\[var\(--color-accent-container\)\]/);
+  assert.match(readOnlyHtml, /SQLite Read-Only/);
+  assert.equal(readOnlyHtml.includes('Saved to SQLite'), false);
+
+  // 5. Unsaved app room (including during 350ms write debounce) -> amber SQLite Unsaved
+  const unsavedStatus = deriveSqlitePersistenceStatus({
+    sqliteStatus: healthySqliteStatus,
+    sqliteSaveError: null,
+    unsavedRoomStudios: ['app'],
+    readOnlyMode: false,
+  });
+  const unsavedHtml = renderStage5({
+    sqlitePersistenceStatus: unsavedStatus,
+    isRoomUnsaved: true,
+    sqliteSaveError: null,
+    sqliteReadOnlyMode: false,
+  });
+  assert.match(unsavedHtml, /data-sqlite-health="unsaved"/);
+  assert.match(unsavedHtml, /bg-\[var\(--color-accent-container\)\]/);
+  assert.match(unsavedHtml, /SQLite Unsaved/);
+  assert.equal(unsavedHtml.includes('Saved to SQLite'), false);
+
+  // Even if root status were passed as synced, isRoomUnsaved=true must still render amber unsaved
+  const dirtyOverrideHtml = renderStage5({
+    sqlitePersistenceStatus: syncedStatus,
+    isRoomUnsaved: true,
+    sqliteSaveError: null,
+    sqliteReadOnlyMode: false,
+  });
+  assert.match(dirtyOverrideHtml, /data-sqlite-health="unsaved"/);
+  assert.match(dirtyOverrideHtml, /SQLite Unsaved/);
+  assert.equal(dirtyOverrideHtml.includes('Saved to SQLite'), false);
+
+  // 6. Offline (sqliteStatus === null) -> amber SQLite Offline
+  const offlineStatus = deriveSqlitePersistenceStatus({
+    sqliteStatus: null,
+    sqliteSaveError: null,
+    readOnlyMode: false,
+  });
+  const offlineHtml = renderStage5({
+    sqlitePersistenceStatus: offlineStatus,
+    isRoomUnsaved: false,
+    sqliteSaveError: null,
+    sqliteReadOnlyMode: false,
+  });
+  assert.match(offlineHtml, /data-sqlite-health="offline"/);
+  assert.match(offlineHtml, /bg-\[var\(--color-accent-container\)\]/);
+  assert.match(offlineHtml, /SQLite Offline/);
+  assert.equal(offlineHtml.includes('Saved to SQLite'), false);
+});
+
+test('Stage 4 persistence feedback and Retry Local Hydration helper report real SQLite outcomes without false save claims', async () => {
+  const healthySqliteStatus: ClientSqliteHubStatus = {
+    engine: 'node:sqlite',
+    dbPath: '/tmp/northbarn-hub.db',
+    runpodTargetDbPath: '/workspace/data/northbarn-hub.db',
+    journalMode: 'wal',
+    foreignKeysEnabled: true,
+    strictTables: ['studio_rooms', 'continuity_entities', 'jarvis_memories'],
+    counts: { rooms: 3, entities: 5, memories: 10, total: 18 },
+  };
+
+  const syncedBadge = resolveAppStudioPersistenceBadge({
+    sqlitePersistenceStatus: deriveSqlitePersistenceStatus({
+      sqliteStatus: healthySqliteStatus,
+      sqliteSaveError: null,
+      readOnlyMode: false,
+    }),
+    isRoomUnsaved: false,
+  });
+  const errorBadge = resolveAppStudioPersistenceBadge({
+    sqliteSaveError: 'disk I/O error',
+  });
+  const readOnlyBadge = resolveAppStudioPersistenceBadge({
+    sqliteReadOnlyMode: true,
+  });
+  const offlineBadge = resolveAppStudioPersistenceBadge({});
+
+  // Even when synced, add/toggle edits are queued for the 350ms debounced save (never claiming immediate persistence)
+  const addQueued = buildStage4PersistenceFeedback(
+    { kind: 'add_first' },
+    syncedBadge
+  );
+  assert.match(addQueued.text, /queued for SQLite save/i);
+  assert.equal(addQueued.text.includes('persisted prototype checklist record to SQLite'), false);
+
+  const toggleError = buildStage4PersistenceFeedback(
+    { kind: 'toggle', title: 'Audit offline clock', nextDone: true },
+    errorBadge,
+    'disk I/O error'
+  );
+  assert.equal(toggleError.tone, 'danger');
+  assert.match(toggleError.text, /SQLite Save Failed/);
+  assert.match(toggleError.text, /disk I\/O error/);
+
+  const addReadOnly = buildStage4PersistenceFeedback(
+    { kind: 'add_first' },
+    readOnlyBadge
+  );
+  assert.equal(addReadOnly.tone, 'warn');
+  assert.match(addReadOnly.text, /paused in read-only mode/i);
+
+  const ctaOffline = buildStage4PersistenceFeedback(
+    {
+      kind: 'trigger_cta',
+      ctaLabel: 'Launch Check',
+      completedCount: 1,
+      totalCount: 2,
+    },
+    offlineBadge
+  );
+  assert.equal(ctaOffline.tone, 'warn');
+  assert.match(ctaOffline.text, /SQLite offline/i);
+
+  // Retry Local Hydration: wired success
+  let retryCalls = 0;
+  const okOutcome = await executeAppStudioHydrationRetry(async () => {
+    retryCalls += 1;
+    return { ok: true, message: 'SQLite state hydrated' };
+  });
+  assert.equal(retryCalls, 1);
+  assert.equal(okOutcome.recovered, true);
+  assert.equal(okOutcome.feedback.tone, 'healthy');
+  assert.equal(okOutcome.feedback.text, 'SQLite state hydrated');
+
+  // Retry Local Hydration: wired failure
+  const failOutcome = await executeAppStudioHydrationRetry(async () => ({
+    ok: false,
+    message: 'SQLITE_BUSY: database locked',
+  }));
+  assert.equal(failOutcome.recovered, false);
+  assert.equal(failOutcome.feedback.tone, 'danger');
+  assert.equal(failOutcome.feedback.text, 'SQLITE_BUSY: database locked');
+
+  // Retry Local Hydration: thrown error
+  const throwOutcome = await executeAppStudioHydrationRetry(async () => {
+    throw new Error('Network unreachable');
+  });
+  assert.equal(throwOutcome.recovered, false);
+  assert.equal(throwOutcome.feedback.tone, 'danger');
+  assert.equal(throwOutcome.feedback.text, 'Network unreachable');
+
+  // Retry Local Hydration: standalone omitted handler fails closed
+  const standaloneOutcome = await executeAppStudioHydrationRetry(undefined);
+  assert.equal(standaloneOutcome.recovered, false);
+  assert.equal(standaloneOutcome.feedback.tone, 'warn');
+  assert.match(standaloneOutcome.feedback.text, /unavailable/i);
+});
+
+test('App.tsx marks rooms unsaved before the 350ms debounce and wires canonical SQLite status props into AppWebStudioWorkspace', () => {
+  const appSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+
+  // scheduleSaveRoomBlueprint sets unsavedRooms[room.studioId] = true before scheduling the 350ms timer
+  const scheduleStart = appSource.indexOf('const scheduleSaveRoomBlueprint = useCallback(');
+  assert.ok(scheduleStart !== -1, 'scheduleSaveRoomBlueprint must exist in src/App.tsx');
+  const scheduleBlock = appSource.slice(scheduleStart, scheduleStart + 700);
+  const unsavedIdx = scheduleBlock.indexOf('setUnsavedRooms(');
+  const scheduleCallIdx = scheduleBlock.indexOf('blueprintSaveSchedulerRef.current.schedule(');
+  assert.ok(unsavedIdx !== -1, 'scheduleSaveRoomBlueprint must call setUnsavedRooms');
+  assert.ok(
+    scheduleCallIdx !== -1 && unsavedIdx < scheduleCallIdx,
+    'scheduleSaveRoomBlueprint must mark room unsaved before scheduling the 350ms save timer'
+  );
+
+  // AppWebStudioWorkspace render site receives canonical persistence props
+  const workspaceStart = appSource.indexOf('<AppWebStudioWorkspace');
+  assert.ok(workspaceStart !== -1, '<AppWebStudioWorkspace must be rendered in src/App.tsx');
+  const workspaceEnd = appSource.indexOf('/>', workspaceStart);
+  assert.ok(workspaceEnd !== -1, '<AppWebStudioWorkspace JSX closing tag must exist');
+  const workspaceBlock = appSource.slice(workspaceStart, workspaceEnd + 2);
+  assert.ok(workspaceBlock.includes('sqlitePersistenceStatus={sqlitePersistenceStatus}'));
+  assert.ok(workspaceBlock.includes('isRoomUnsaved={unsavedRooms.app}'));
+  assert.ok(workspaceBlock.includes('sqliteSaveError={sqliteSaveError}'));
+  assert.ok(workspaceBlock.includes('sqliteReadOnlyMode={sqliteReadOnlyMode}'));
+  assert.ok(workspaceBlock.includes('onRetrySqlitePersistence={handleRetrySqlitePersistence}'));
 });

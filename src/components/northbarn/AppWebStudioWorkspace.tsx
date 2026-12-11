@@ -21,8 +21,13 @@ import {
   type WcagContrastGrade,
 } from '../../hub/northBarnStudioStore';
 import {
+  deriveSqlitePersistenceStatus,
   uploadVaultImageFile,
   VAULT_SAVE_ERROR_EVENT,
+  type SqlitePersistenceActionResult,
+  type SqlitePersistenceHealth,
+  type SqlitePersistenceStatusModel,
+  type SqlitePersistenceTone,
   type VaultSaveErrorDetail,
 } from '../../hub/studioSqlitePersistence';
 import { VaultImage } from './VaultImage';
@@ -240,6 +245,260 @@ export function buildDualThemeBundleHtml(options: {
 </html>`;
 }
 
+export interface AppStudioPersistenceBadgeModel {
+  health: SqlitePersistenceHealth;
+  tone: SqlitePersistenceTone;
+  label: string;
+  dotClass: string;
+  pillClass: string;
+  textClass: string;
+}
+
+export interface AppStudioPersistenceInput {
+  sqlitePersistenceStatus?: SqlitePersistenceStatusModel;
+  isRoomUnsaved?: boolean;
+  sqliteSaveError?: string | null;
+  sqliteReadOnlyMode?: boolean;
+}
+
+export function resolveAppStudioPersistenceBadge(
+  input: AppStudioPersistenceInput
+): AppStudioPersistenceBadgeModel {
+  const {
+    sqlitePersistenceStatus,
+    isRoomUnsaved = false,
+    sqliteSaveError = null,
+    sqliteReadOnlyMode = false,
+  } = input;
+
+  // Fail closed when standalone renders omit persistence props.
+  const baseStatus =
+    sqlitePersistenceStatus ??
+    deriveSqlitePersistenceStatus({
+      sqliteStatus: null,
+      sqliteSaveError,
+      sqliteErrorKind: sqliteSaveError ? 'save' : null,
+      unsavedRoomStudios: isRoomUnsaved ? ['app'] : [],
+      readOnlyMode: sqliteReadOnlyMode,
+    });
+
+  const isError = baseStatus.isError || Boolean(sqliteSaveError);
+  if (isError) {
+    const dangerTokens =
+      baseStatus.tone === 'danger'
+        ? baseStatus
+        : deriveSqlitePersistenceStatus({
+            sqliteStatus: null,
+            sqliteSaveError: sqliteSaveError || 'SQLite write failed.',
+            sqliteErrorKind: baseStatus.isBootLoadError ? 'boot_load' : 'save',
+            readOnlyMode: false,
+          });
+    return {
+      health: 'error',
+      tone: 'danger',
+      label: baseStatus.isBootLoadError
+        ? 'SQLite Load Failed'
+        : 'SQLite Save Failed',
+      dotClass: dangerTokens.dotClass,
+      pillClass: dangerTokens.pillClass,
+      textClass: dangerTokens.textClass,
+    };
+  }
+
+  const warnTokens =
+    baseStatus.tone === 'warn'
+      ? baseStatus
+      : deriveSqlitePersistenceStatus({
+          sqliteStatus: null,
+          sqliteSaveError: null,
+          readOnlyMode: true,
+        });
+
+  if (baseStatus.readOnlyMode || sqliteReadOnlyMode) {
+    return {
+      health: 'read_only',
+      tone: 'warn',
+      label: 'SQLite Read-Only',
+      dotClass: warnTokens.dotClass,
+      pillClass: warnTokens.pillClass,
+      textClass: warnTokens.textClass,
+    };
+  }
+
+  if (isRoomUnsaved || baseStatus.health === 'unsaved') {
+    return {
+      health: 'unsaved',
+      tone: 'warn',
+      label: 'SQLite Unsaved',
+      dotClass: warnTokens.dotClass,
+      pillClass: warnTokens.pillClass,
+      textClass: warnTokens.textClass,
+    };
+  }
+
+  if (baseStatus.health === 'offline' || baseStatus.isOffline) {
+    return {
+      health: 'offline',
+      tone: 'warn',
+      label: 'SQLite Offline',
+      dotClass: warnTokens.dotClass,
+      pillClass: warnTokens.pillClass,
+      textClass: warnTokens.textClass,
+    };
+  }
+
+  return {
+    health: 'synced',
+    tone: 'healthy',
+    label: 'Saved to SQLite',
+    dotClass: baseStatus.dotClass,
+    pillClass: baseStatus.pillClass,
+    textClass: baseStatus.textClass,
+  };
+}
+
+export interface Stage4VerifierFeedback {
+  text: string;
+  tone: SqlitePersistenceTone;
+}
+
+export function buildStage4PersistenceFeedback(
+  action:
+    | { kind: 'add_first' }
+    | { kind: 'add_from_empty' }
+    | { kind: 'toggle'; title: string; nextDone: boolean }
+    | {
+        kind: 'trigger_cta';
+        ctaLabel: string;
+        completedCount: number;
+        totalCount: number;
+      },
+  badge: AppStudioPersistenceBadgeModel,
+  sqliteSaveError?: string | null
+): Stage4VerifierFeedback {
+  const errorDetail = sqliteSaveError?.trim();
+
+  if (action.kind === 'trigger_cta') {
+    const base = `Triggered "${action.ctaLabel}" with ${action.completedCount}/${action.totalCount} checklist items complete`;
+    if (badge.health === 'error') {
+      return {
+        text: `${base} (local memory only — ${badge.label}${errorDetail ? `: ${errorDetail}` : ''}).`,
+        tone: 'danger',
+      };
+    }
+    if (badge.health === 'read_only') {
+      return {
+        text: `${base} (SQLite writes paused in read-only mode).`,
+        tone: 'warn',
+      };
+    }
+    if (badge.health === 'offline') {
+      return {
+        text: `${base} (local session only — SQLite offline).`,
+        tone: 'warn',
+      };
+    }
+    if (badge.health === 'unsaved') {
+      return {
+        text: `${base} (SQLite save pending).`,
+        tone: 'warn',
+      };
+    }
+    return {
+      text: `${base} (synced with SQLite).`,
+      tone: 'healthy',
+    };
+  }
+
+  const subject =
+    action.kind === 'add_first'
+      ? 'Added prototype checklist record'
+      : action.kind === 'add_from_empty'
+        ? 'Added starter verification check and switched preview to Populated'
+        : `Marked "${action.title}" ${action.nextDone ? 'complete' : 'open'}`;
+
+  if (badge.health === 'error') {
+    return {
+      text: `${subject} in local memory — ${badge.label}${errorDetail ? `: ${errorDetail}` : ''}. Retry SQLite persistence to save.`,
+      tone: 'danger',
+    };
+  }
+  if (badge.health === 'read_only') {
+    return {
+      text: `${subject} in local memory — SQLite writes are paused in read-only mode.`,
+      tone: 'warn',
+    };
+  }
+  if (badge.health === 'offline') {
+    return {
+      text: `${subject} in local session only — SQLite is offline.`,
+      tone: 'warn',
+    };
+  }
+  return {
+    text: `${subject} locally; queued for SQLite save.`,
+    tone: 'warn',
+  };
+}
+
+export async function executeAppStudioHydrationRetry(
+  onRetrySqlitePersistence?: () =>
+    | Promise<SqlitePersistenceActionResult | void>
+    | SqlitePersistenceActionResult
+    | void
+): Promise<{
+  recovered: boolean;
+  feedback: Stage4VerifierFeedback;
+}> {
+  if (!onRetrySqlitePersistence) {
+    return {
+      recovered: false,
+      feedback: {
+        text: 'SQLite retry handler is unavailable in standalone preview.',
+        tone: 'warn',
+      },
+    };
+  }
+  try {
+    const result = await onRetrySqlitePersistence();
+    if (result && typeof result === 'object' && 'ok' in result) {
+      return result.ok
+        ? {
+            recovered: true,
+            feedback: {
+              text: result.message || 'SQLite state hydrated.',
+              tone: 'healthy',
+            },
+          }
+        : {
+            recovered: false,
+            feedback: {
+              text: result.message || 'SQLite retry failed.',
+              tone: 'danger',
+            },
+          };
+    }
+    return {
+      recovered: false,
+      feedback: {
+        text: 'SQLite retry requested; awaiting status confirmation.',
+        tone: 'warn',
+      },
+    };
+  } catch (err) {
+    return {
+      recovered: false,
+      feedback: {
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'SQLite retry failed.',
+        tone: 'danger',
+      },
+    };
+  }
+}
+
 export interface AppWebStudioWorkspaceProps {
   room: IsolatedStudioRoomState;
   onUpdateRoom: (patch: Partial<IsolatedStudioRoomState>) => void;
@@ -253,6 +512,14 @@ export interface AppWebStudioWorkspaceProps {
   onRemoveVaultEntity?: (entityId: string) => void;
   onTogglePinVaultEntity?: (entityId: string) => void;
   onInspectVaultEntity?: (entity: VaultEntitySheet) => void;
+  sqlitePersistenceStatus?: SqlitePersistenceStatusModel;
+  isRoomUnsaved?: boolean;
+  sqliteSaveError?: string | null;
+  sqliteReadOnlyMode?: boolean;
+  onRetrySqlitePersistence?: () =>
+    | Promise<SqlitePersistenceActionResult | void>
+    | SqlitePersistenceActionResult
+    | void;
 }
 
 export function AppWebStudioWorkspace({
@@ -268,12 +535,49 @@ export function AppWebStudioWorkspace({
   onRemoveVaultEntity,
   onTogglePinVaultEntity,
   onInspectVaultEntity,
+  sqlitePersistenceStatus,
+  isRoomUnsaved,
+  sqliteSaveError,
+  sqliteReadOnlyMode,
+  onRetrySqlitePersistence,
 }: AppWebStudioWorkspaceProps) {
   const [svgShape, setSvgShape] = useState<SvgBadgeShape>('hex');
   const [uiStateMode, setUiStateMode] = useState<
     'populated' | 'empty' | 'loading' | 'error'
   >('populated');
-  const [verifierFeedback, setVerifierFeedback] = useState<string | null>(null);
+  const [verifierFeedback, setVerifierFeedback] =
+    useState<Stage4VerifierFeedback | null>(null);
+  const [retryHydrationBusy, setRetryHydrationBusy] = useState(false);
+  const persistenceBadge = useMemo(
+    () =>
+      resolveAppStudioPersistenceBadge({
+        sqlitePersistenceStatus,
+        isRoomUnsaved,
+        sqliteSaveError,
+        sqliteReadOnlyMode,
+      }),
+    [
+      sqlitePersistenceStatus,
+      isRoomUnsaved,
+      sqliteSaveError,
+      sqliteReadOnlyMode,
+    ]
+  );
+  const handleRetryLocalHydration = async () => {
+    if (retryHydrationBusy) return;
+    setRetryHydrationBusy(true);
+    try {
+      const outcome = await executeAppStudioHydrationRetry(
+        onRetrySqlitePersistence
+      );
+      if (outcome.recovered) {
+        setUiStateMode('populated');
+      }
+      setVerifierFeedback(outcome.feedback);
+    } finally {
+      setRetryHydrationBusy(false);
+    }
+  };
   const [previewActiveMenu, setPreviewActiveMenu] = useState<
     'nav_workspace' | 'nav_inventory' | 'nav_settings'
   >('nav_workspace');
@@ -1126,7 +1430,11 @@ export function AppWebStudioWorkspace({
                           },
                         ]);
                         setVerifierFeedback(
-                          'Added a persisted prototype checklist record to SQLite room state.'
+                          buildStage4PersistenceFeedback(
+                            { kind: 'add_first' },
+                            persistenceBadge,
+                            sqliteSaveError
+                          )
                         );
                       }}
                       className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
@@ -1143,7 +1451,15 @@ export function AppWebStudioWorkspace({
                           onClick={() => {
                             togglePrototypeTask(item.id);
                             setVerifierFeedback(
-                              `Marked "${item.title}" ${item.done ? 'open' : 'complete'} in persisted room state.`
+                              buildStage4PersistenceFeedback(
+                                {
+                                  kind: 'toggle',
+                                  title: item.title,
+                                  nextDone: !item.done,
+                                },
+                                persistenceBadge,
+                                sqliteSaveError
+                              )
                             );
                           }}
                           className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--color-surface-high)] hover:border-[var(--border-hairline-hover)] text-xs text-[var(--color-ink-primary)] flex items-center justify-between gap-2.5 text-left studio-focus-ring"
@@ -1182,7 +1498,16 @@ export function AppWebStudioWorkspace({
                     type="button"
                     onClick={() =>
                       setVerifierFeedback(
-                        `Triggered "${room.appPrimaryCta}" with ${completedTasksCount}/${prototypeTasks.length} persisted checklist items complete.`
+                        buildStage4PersistenceFeedback(
+                          {
+                            kind: 'trigger_cta',
+                            ctaLabel: room.appPrimaryCta,
+                            completedCount: completedTasksCount,
+                            totalCount: prototypeTasks.length,
+                          },
+                          persistenceBadge,
+                          sqliteSaveError
+                        )
                       )
                     }
                     style={{ backgroundColor: safeAccentHex }}
@@ -1215,7 +1540,11 @@ export function AppWebStudioWorkspace({
                     ]);
                     setUiStateMode('populated');
                     setVerifierFeedback(
-                      'Added starter verification check and switched preview to Populated.'
+                      buildStage4PersistenceFeedback(
+                        { kind: 'add_from_empty' },
+                        persistenceBadge,
+                        sqliteSaveError
+                      )
                     );
                   }}
                   className="min-h-[44px] px-4 rounded-lg bg-[#F59E0B] text-[#09090B] text-xs font-bold studio-focus-ring"
@@ -1250,15 +1579,15 @@ export function AppWebStudioWorkspace({
                 </p>
                 <button
                   type="button"
+                  disabled={retryHydrationBusy}
                   onClick={() => {
-                    setUiStateMode('populated');
-                    setVerifierFeedback(
-                      'Recovered preview from local SQLite room state.'
-                    );
+                    void handleRetryLocalHydration();
                   }}
-                  className="min-h-[44px] px-3.5 rounded-lg border border-[var(--color-status-danger)]/60 bg-[var(--color-surface-low)] text-[var(--color-status-danger-ink)] text-xs font-semibold studio-focus-ring"
+                  className="min-h-[44px] px-3.5 rounded-lg border border-[var(--color-status-danger)]/60 bg-[var(--color-surface-low)] text-[var(--color-status-danger-ink)] text-xs font-semibold studio-focus-ring disabled:opacity-60"
                 >
-                  Retry Local Hydration
+                  {retryHydrationBusy
+                    ? 'Retrying SQLite…'
+                    : 'Retry Local Hydration'}
                 </button>
               </div>
             )}
@@ -1266,9 +1595,15 @@ export function AppWebStudioWorkspace({
             <StatusRegion
               variant="status"
               collapseWhenEmpty
-              className="text-xs text-[var(--color-status-ok-ink)]"
+              className={`text-xs ${
+                verifierFeedback?.tone === 'danger'
+                  ? 'text-[var(--color-status-danger-ink)]'
+                  : verifierFeedback?.tone === 'warn'
+                    ? 'text-[var(--color-accent-amber-ink)]'
+                    : 'text-[var(--color-status-ok-ink)]'
+              }`}
             >
-              {verifierFeedback}
+              {verifierFeedback?.text ?? null}
             </StatusRegion>
           </div>
         </section>
@@ -1285,12 +1620,17 @@ export function AppWebStudioWorkspace({
             <h2 className="font-display text-base font-semibold text-[var(--color-ink-primary)]">
               Persisted Prototype Checklist — Test Connected Menus &amp; Records
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--color-surface-high)] px-2.5 py-1 font-mono text-[11px] text-[var(--color-text-muted)]">
+            <span
+              data-testid="app-stage5-sqlite-badge"
+              data-sqlite-health={persistenceBadge.health}
+              title={sqliteSaveError ?? undefined}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] ${persistenceBadge.pillClass}`}
+            >
               <span
-                className="h-1.5 w-1.5 rounded-full bg-[var(--color-status-emerald)]"
+                className={`h-1.5 w-1.5 rounded-full ${persistenceBadge.dotClass}`}
                 aria-hidden="true"
               />
-              Saved to SQLite
+              {persistenceBadge.label}
             </span>
           </div>
           <form
