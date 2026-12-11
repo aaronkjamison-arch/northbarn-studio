@@ -640,9 +640,10 @@ function TeaRideStemHighwayCanvas({
 
     lanes.forEach((lane, idx) => {
       const yTop = idx * 32 + 8;
-      ctx.fillStyle = lane.gain <= 0 ? '#52525B' : '#A1A1AA';
+      const isMuted = lane.gain <= 0;
+      ctx.fillStyle = isMuted ? '#8E8E93' : '#A1A1AA';
       ctx.font = '10px monospace';
-      ctx.fillText(lane.label, 10, yTop + 16);
+      ctx.fillText(isMuted ? `${lane.label} (MUTE)` : lane.label, 10, yTop + 16, 72);
 
       const barCount = Math.min(44, lane.env.length);
       for (let b = 0; b < barCount; b += 1) {

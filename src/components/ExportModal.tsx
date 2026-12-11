@@ -270,7 +270,7 @@ export function ExportModal({
             type="button"
             onClick={handleAnimatedGLB}
             disabled={busyFormat !== null}
-            className="flex items-center justify-between px-4 py-3 rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors text-left cursor-pointer disabled:opacity-60"
+            className="flex items-center justify-between px-4 py-3 rounded-xl bg-blue-700 text-white hover:bg-blue-800 transition-colors text-left cursor-pointer disabled:opacity-60"
           >
             <div>
               <div className="text-sm font-medium">
@@ -278,7 +278,7 @@ export function ExportModal({
                   ? 'Baking Armature & Loops...'
                   : 'Download Animated Rigged GLB'}
               </div>
-              <div className="text-xs text-blue-100">
+              <div className="text-xs text-blue-50">
                 Auto-weighted Skeleton + Walk, Flight, Breathe &amp; Surge clips
               </div>
             </div>
@@ -303,7 +303,7 @@ export function ExportModal({
           <button
             type="button"
             onClick={handleOBJ}
-            className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors text-left cursor-pointer"
+            className="flex items-center justify-between px-4 py-3 rounded-xl border border-border-control hover:bg-slate-50 transition-colors text-left cursor-pointer"
           >
             <div>
               <div className="text-sm font-medium text-slate-900">Download Wavefront OBJ</div>
@@ -317,7 +317,7 @@ export function ExportModal({
           <button
             type="button"
             onClick={handleSTL}
-            className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors text-left cursor-pointer"
+            className="flex items-center justify-between px-4 py-3 rounded-xl border border-border-control hover:bg-slate-50 transition-colors text-left cursor-pointer"
           >
             <div>
               <div className="text-sm font-medium text-slate-900">Download STL</div>
@@ -331,7 +331,7 @@ export function ExportModal({
           <button
             type="button"
             onClick={handleSMG}
-            className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors text-left cursor-pointer"
+            className="flex items-center justify-between px-4 py-3 rounded-xl border border-border-control hover:bg-slate-50 transition-colors text-left cursor-pointer"
           >
             <div>
               <div className="text-sm font-medium text-slate-900">

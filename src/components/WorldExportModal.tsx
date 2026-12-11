@@ -216,7 +216,7 @@ export function WorldExportModal({
               type="button"
               disabled={recording || recordingVaceClip}
               onClick={() => onCaptureShotPack()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border-control bg-white hover:bg-slate-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <Camera className="w-3.5 h-3.5" />
               <span>Snap PNGs</span>
@@ -346,7 +346,7 @@ export function WorldExportModal({
                 <button
                   type="button"
                   onClick={() => handleDownloadShotPackJson(latestShotPack)}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-border-control bg-white hover:bg-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Shot Pack (.JSON)</span>
@@ -371,7 +371,7 @@ export function WorldExportModal({
             <div
               role="group"
               aria-label="Blocking render pass"
-              className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-200"
+              className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-border-control"
             >
               {PASS_OPTIONS.map((opt) => (
                 <button
@@ -406,7 +406,7 @@ export function WorldExportModal({
                   className={`px-2 py-1 rounded-md text-xs font-mono-tabular border cursor-pointer ${
                     durationSec === sec
                       ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                      : 'bg-white text-slate-700 border-border-control hover:border-slate-900'
                   }`}
                 >
                   {sec}s
@@ -419,7 +419,7 @@ export function WorldExportModal({
             type="button"
             disabled={recording || busy}
             onClick={handleRecordWebM}
-            className="mt-2.5 w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer text-left"
+            className="mt-2.5 w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-60 transition-colors cursor-pointer text-left"
           >
             <div>
               <div className="text-sm font-semibold">
@@ -429,7 +429,7 @@ export function WorldExportModal({
                       PASS_OPTIONS.find((p) => p.id === passMode)?.label ?? ''
                     } (.WebM)`}
               </div>
-              <div className="text-xs text-blue-100">
+              <div className="text-xs text-blue-50">
                 Sweeps active camera rail cleanly for Wan 2.2 VACE control_video
               </div>
             </div>
@@ -492,7 +492,7 @@ export function WorldExportModal({
               type="button"
               disabled={recording}
               onClick={() => downloadWorldHeightmapPNG(compiled, `${slug}_heightmap.png`)}
-              className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition-colors cursor-pointer text-left"
+              className="flex items-center justify-between px-3 py-2 rounded-xl border border-border-control hover:border-slate-900 hover:bg-slate-50 transition-colors cursor-pointer text-left"
             >
               <span className="text-xs font-medium">Heightmap (.PNG)</span>
               <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -502,7 +502,7 @@ export function WorldExportModal({
               type="button"
               disabled={recording}
               onClick={() => downloadWorldBlueprintJSON(world, compiled, `${slug}.swg.json`)}
-              className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition-colors cursor-pointer text-left"
+              className="flex items-center justify-between px-3 py-2 rounded-xl border border-border-control hover:border-slate-900 hover:bg-slate-50 transition-colors cursor-pointer text-left"
             >
               <span className="text-xs font-medium">
                 SWG-Wire ({econ.wireTokens} tok)

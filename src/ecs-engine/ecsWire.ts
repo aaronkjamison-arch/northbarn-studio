@@ -747,7 +747,7 @@ export const ECS_GAME_CARTRIDGES: EcsGameGenome[] = [
         fireCooldown: 1,
         hp: 999,
         primaryColor: '#334155',
-        accentColor: '#64748b',
+        accentColor: '#94a3b8',
       },
       {
         id: 'repair_shard',

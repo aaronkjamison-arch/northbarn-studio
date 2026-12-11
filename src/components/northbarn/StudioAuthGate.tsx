@@ -223,7 +223,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
               <button
                 type="button"
                 onClick={() => void checkStatus()}
-                className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 text-[var(--color-accent-amber-on-fill)] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 Retry Connection
               </button>
@@ -294,7 +294,7 @@ export function StudioAuthGate({ children }: StudioAuthGateProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[#09090B] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
+                className="w-full min-h-[44px] rounded-lg bg-[var(--color-accent-container)] hover:brightness-105 disabled:opacity-60 text-[var(--color-accent-amber-on-fill)] text-sm font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent-sky)]"
               >
                 {submitting ? 'Signing In…' : 'Sign In to Studio'}
               </button>
