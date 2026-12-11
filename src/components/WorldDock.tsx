@@ -726,19 +726,20 @@ export function WorldDock({
                         );
                       })}
 
-                      <button
-                        type="button"
+                      <ToggleButton
+                        pressed={selectedMark.enabled}
                         onClick={() =>
                           updateSelectedMark({ enabled: !selectedMark.enabled })
                         }
-                        className={`px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap ${
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap studio-focus-ring ${
                           selectedMark.enabled
                             ? 'bg-emerald-700 text-white border-emerald-700'
                             : subtleSurface
                         }`}
                       >
-                        {selectedMark.enabled ? 'On Stage' : 'Muted'}
-                      </button>
+                        {selectedMark.enabled && <span aria-hidden="true">✓ </span>}
+                        On Stage
+                      </ToggleButton>
                     </div>
 
                     <button
@@ -1575,17 +1576,18 @@ export function WorldDock({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <ToggleButton
+                    pressed={liveActors}
                     onClick={onToggleLiveActors}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap studio-focus-ring ${
                       liveActors
                         ? 'bg-emerald-700 text-white border-emerald-700'
                         : subtleSurface
                     }`}
                   >
-                    {liveActors ? 'Outdoor Fauna: On' : 'Outdoor Fauna: Off'}
-                  </button>
+                    {liveActors && <span aria-hidden="true">✓ </span>}
+                    Outdoor Fauna
+                  </ToggleButton>
                   <CompactPillButton
                     onClick={onResetOverview}
                     className={`rounded-lg text-xs font-medium hover:underline whitespace-nowrap ${mutedText}`}
@@ -1731,17 +1733,18 @@ export function WorldDock({
                       Walkable {compiled.physics.walkablePct}% · Max Relief {compiled.physics.maxReliefM}m ·
                       Water {compiled.physics.waterPct}% · Vista {compiled.physics.vistaScore}/100
                     </span>
-                    <button
-                      type="button"
+                    <ToggleButton
+                      pressed={showDiagnostics}
                       onClick={onToggleDiagnostics}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap studio-focus-ring ${
                         showDiagnostics
                           ? 'bg-emerald-700 text-white border-emerald-700'
                           : subtleSurface
                       }`}
                     >
-                      {showDiagnostics ? 'NavMesh Overlay: On' : 'NavMesh Overlay: Off'}
-                    </button>
+                      {showDiagnostics && <span aria-hidden="true">✓ </span>}
+                      NavMesh Overlay
+                    </ToggleButton>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1921,17 +1924,18 @@ export function WorldDock({
 
                 <div className="flex items-center gap-2">
                   {stageConfig.mode === 'outdoor_world' && (
-                    <button
-                      type="button"
+                    <ToggleButton
+                      pressed={showDiagnostics}
                       onClick={onToggleDiagnostics}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap studio-focus-ring ${
                         showDiagnostics
                           ? 'bg-emerald-700 text-white border-emerald-700'
                           : subtleSurface
                       }`}
                     >
-                      {showDiagnostics ? 'NavMesh: On' : 'NavMesh: Off'}
-                    </button>
+                      {showDiagnostics && <span aria-hidden="true">✓ </span>}
+                      NavMesh
+                    </ToggleButton>
                   )}
                   <button
                     type="button"

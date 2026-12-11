@@ -2068,17 +2068,18 @@ export function StudioDock({
                   )}
 
                   {onToggleGpuFlowField && activeRendererBackend === 'webgpu' && (
-                    <button
-                      type="button"
+                    <ToggleButton
+                      pressed={Boolean(gpuFlowField)}
                       onClick={onToggleGpuFlowField}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap studio-focus-ring ${
                         gpuFlowField
                           ? 'bg-emerald-700 text-white border-emerald-700'
                           : subtleSurface
                       }`}
                     >
+                      {gpuFlowField && <span aria-hidden="true">✓ </span>}
                       TSL Flow
-                    </button>
+                    </ToggleButton>
                   )}
                 </div>
 

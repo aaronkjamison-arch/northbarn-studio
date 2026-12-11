@@ -21,6 +21,7 @@ import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { ModalDialog } from '../ui/ModalDialog';
 import { IconButton } from '../ui/IconButton';
 import { CompactPillButton } from '../ui/CompactPillButton';
+import { ToggleButton } from '../ui/ToggleButton';
 import { StatusRegion } from '../ui/StatusRegion';
 import { FormField, useFieldValidation } from '../ui/FormField';
 import {
@@ -523,15 +524,15 @@ export function JarvisSideSnapDock({
           </TabList>
 
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              aria-pressed={floating}
+            <ToggleButton
+              pressed={floating}
               onClick={onToggleFloating}
               title="Undock panel to move freely across your screen"
               className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-hairline-hover)] whitespace-nowrap studio-focus-ring"
             >
-              {floating ? 'Snap Right' : 'Move'}
-            </button>
+              {floating && <span aria-hidden="true">✓ </span>}
+              Float Panel
+            </ToggleButton>
             <button
               type="button"
               onClick={onClose}
