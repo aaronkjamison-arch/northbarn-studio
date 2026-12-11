@@ -3117,6 +3117,7 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
   // REAL DISK AUDIO & 4-STEM MEDIA ROUTES (Zero Fake Fallbacks)
   // =========================================================================
   const mediaRootDir = resolveProjectMediaRootDir(sqliteStore.dbPath);
+  const IMMUTABLE_MEDIA_CACHE_CONTROL = 'private, max-age=31536000, immutable';
 
   app.get('/api/media/:projectId/manifest', async (req, res) => {
     try {
@@ -3297,7 +3298,8 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
       res.setHeader('Content-Type', 'video/webm');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.sendFile(resolved.absPath);
+      res.setHeader('Cache-Control', IMMUTABLE_MEDIA_CACHE_CONTROL);
+      res.sendFile(resolved.absPath, { cacheControl: false });
     } catch (err: unknown) {
       const status = err instanceof MediaValidationError ? err.statusCode : 500;
       const msg =
@@ -3714,7 +3716,8 @@ Return JSON matching the schema. Keep fixCoachSentence under 28 plain-English wo
       }
       res.setHeader('Content-Type', resolved.mimeType);
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.sendFile(resolved.absPath);
+      res.setHeader('Cache-Control', IMMUTABLE_MEDIA_CACHE_CONTROL);
+      res.sendFile(resolved.absPath, { cacheControl: false });
     } catch (err: unknown) {
       const status = err instanceof MediaValidationError ? err.statusCode : 500;
       const msg =

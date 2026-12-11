@@ -679,7 +679,7 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     );
     assert.equal(badMimeRes.status, 415);
 
-    // 5. Control-video path traversal rejection -> HTTP 400 JSON
+    // 5. Control-video path traversal rejection -> HTTP 400 JSON (no immutable Cache-Control)
     const traversalGetRes = await fetch(
       `${baseUrl}/api/media/prj_http_test/control-videos/..%2fsecret.webm`
     );
@@ -687,6 +687,10 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     assert.match(
       traversalGetRes.headers.get('content-type') ?? '',
       /application\/json/i
+    );
+    assert.doesNotMatch(
+      traversalGetRes.headers.get('cache-control') ?? '',
+      /immutable/i
     );
 
     const badProjectRes = await fetch(
@@ -699,7 +703,7 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     );
     assert.equal(badProjectRes.status, 400);
 
-    // 6. Valid WebM EBML upload -> HTTP 200 + GET with video/webm & nosniff headers
+    // 6. Valid WebM EBML upload -> HTTP 200 + GET with video/webm, nosniff & immutable Cache-Control
     const validWebmBytes = Buffer.from([
       0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81,
       0x01, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d,
@@ -740,8 +744,104 @@ test('POST /api/media/:projectId/upload returns JSON 415 on invalid magic bytes 
     assert.equal(fetchWebmRes.status, 200);
     assert.equal(fetchWebmRes.headers.get('content-type'), 'video/webm');
     assert.equal(fetchWebmRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      fetchWebmRes.headers.get('cache-control'),
+      'private, max-age=31536000, immutable'
+    );
     const fetchedBuf = Buffer.from(await fetchWebmRes.arrayBuffer());
     assert.deepEqual(fetchedBuf, validWebmBytes);
+
+    // 6b. Missing control video -> HTTP 404 (no immutable Cache-Control)
+    const missingWebmRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/control-videos/cvid_ffffffffffffffffffffffff.webm`
+    );
+    assert.equal(missingWebmRes.status, 404);
+    assert.doesNotMatch(
+      missingWebmRes.headers.get('cache-control') ?? '',
+      /immutable/i
+    );
+
+    // 6c. Valid vault image upload -> HTTP 200 + GET with image/png, nosniff & immutable Cache-Control
+    const uploadVaultRes = await fetch(
+      `${baseUrl}/api/vault/images/upload?studioId=film`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/png' },
+        body: PNG_BYTES,
+      }
+    );
+    assert.equal(uploadVaultRes.status, 200);
+    const uploadVaultJson = (await uploadVaultRes.json()) as {
+      ok?: boolean;
+      image?: {
+        studioId?: string;
+        fileName?: string;
+        url?: string;
+        mimeType?: string;
+      };
+    };
+    assert.equal(uploadVaultJson.ok, true);
+    assert.equal(uploadVaultJson.image?.studioId, 'film');
+    assert.match(
+      uploadVaultJson.image?.fileName ?? '',
+      /^vimg_[a-f0-9]{24}\.png$/
+    );
+
+    const fetchVaultRes = await fetch(`${baseUrl}${uploadVaultJson.image!.url!}`);
+    assert.equal(fetchVaultRes.status, 200);
+    assert.equal(fetchVaultRes.headers.get('content-type'), 'image/png');
+    assert.equal(fetchVaultRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      fetchVaultRes.headers.get('cache-control'),
+      'private, max-age=31536000, immutable'
+    );
+    const fetchedVaultBuf = Buffer.from(await fetchVaultRes.arrayBuffer());
+    assert.deepEqual(fetchedVaultBuf, PNG_BYTES);
+
+    // 6d. Vault image 400 and 404 responses -> no immutable Cache-Control
+    const badVaultRes = await fetch(
+      `${baseUrl}/api/vault/images/film/..%2fsecret.png`
+    );
+    assert.equal(badVaultRes.status, 400);
+    assert.doesNotMatch(
+      badVaultRes.headers.get('cache-control') ?? '',
+      /immutable/i
+    );
+
+    const missingVaultRes = await fetch(
+      `${baseUrl}/api/vault/images/film/vimg_ffffffffffffffffffffffff.png`
+    );
+    assert.equal(missingVaultRes.status, 404);
+    assert.doesNotMatch(
+      missingVaultRes.headers.get('cache-control') ?? '',
+      /immutable/i
+    );
+
+    // 6e. Mutable project audio file route -> must NOT emit immutable Cache-Control
+    const uploadAudioRes = await fetch(
+      `${baseUrl}/api/media/prj_http_test/upload?filename=master.mp3&slot=master`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/mpeg' },
+        body: MP3_ID3_BYTES,
+      }
+    );
+    assert.equal(uploadAudioRes.status, 200);
+    const uploadAudioJson = (await uploadAudioRes.json()) as {
+      ok?: boolean;
+      manifest?: { masterTrack?: { url?: string } };
+    };
+    assert.equal(uploadAudioJson.ok, true);
+    const audioUrl = uploadAudioJson.manifest?.masterTrack?.url;
+    assert.ok(audioUrl && audioUrl.startsWith('/api/media/prj_http_test/file/'));
+
+    const fetchAudioRes = await fetch(`${baseUrl}${audioUrl}`);
+    assert.equal(fetchAudioRes.status, 200);
+    assert.equal(fetchAudioRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.doesNotMatch(
+      fetchAudioRes.headers.get('cache-control') ?? '',
+      /immutable/i
+    );
 
     // 7. NORTHBARN_DB_PATH isolation: control-video writes land in <dirname(dbPath)>/media and never leak into <REPO_ROOT>/data/media
     const expectedScratchWebmPath = path.join(
