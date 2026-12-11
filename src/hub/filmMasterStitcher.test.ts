@@ -534,6 +534,102 @@ test('HTTP routes: /api/jarvis/edit-timeline (Propose-then-Apply), /api/film/:pr
     });
     assert.equal(badScenesRes.status, 400);
 
+    // 1c. POST /api/jarvis/edit-timeline fails closed (400, field="direction") on unrecognized directions and unknown color grades
+    const unsupportedDirectionRes = await fetch(
+      `${baseUrl}/api/jarvis/edit-timeline`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          direction: 'Add a crossfade between clip 2 and clip 3',
+          scenes,
+          durationSec: 10,
+          bpm: 120,
+        }),
+      }
+    );
+    assert.equal(unsupportedDirectionRes.status, 400);
+    const unsupportedDirectionBody = (await unsupportedDirectionRes.json()) as {
+      error: string;
+      field: string;
+    };
+    assert.equal(unsupportedDirectionBody.field, 'direction');
+    assert.equal(typeof unsupportedDirectionBody.error, 'string');
+    assert.ok(unsupportedDirectionBody.error.length > 0);
+
+    const unknownColorDirectionRes = await fetch(
+      `${baseUrl}/api/jarvis/edit-timeline`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          direction: 'Set color grade to Warm Sepia',
+          scenes,
+          durationSec: 10,
+          bpm: 120,
+        }),
+      }
+    );
+    assert.equal(unknownColorDirectionRes.status, 400);
+    const unknownColorDirectionBody =
+      (await unknownColorDirectionRes.json()) as {
+        error: string;
+        field: string;
+        allowedValues?: readonly string[];
+      };
+    assert.equal(unknownColorDirectionBody.field, 'direction');
+    assert.equal(typeof unknownColorDirectionBody.error, 'string');
+    assert.deepEqual(
+      unknownColorDirectionBody.allowedValues,
+      VALID_FILM_COLOR_LOOKS
+    );
+
+    // 1d. Explicit pacing directions and explicit ops ("Auto-Edit Song to Beat") continue returning 200
+    const explicitPacingRes = await fetch(
+      `${baseUrl}/api/jarvis/edit-timeline`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          direction: 'Cut faster when the drums hit',
+          scenes,
+          durationSec: 10,
+          bpm: 120,
+        }),
+      }
+    );
+    assert.equal(explicitPacingRes.status, 200);
+    const explicitPacingData = (await explicitPacingRes.json()) as {
+      ok: boolean;
+      proposal: { ops: Array<{ op: string }> };
+    };
+    assert.equal(explicitPacingData.ok, true);
+    assert.equal(explicitPacingData.proposal.ops[0]?.op, 'pace_to_song_energy');
+
+    const explicitAutoEditRes = await fetch(
+      `${baseUrl}/api/jarvis/edit-timeline`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenes,
+          durationSec: 10,
+          bpm: 120,
+          ops: [{ op: 'pace_to_song_energy', intensity: 'balanced' }],
+        }),
+      }
+    );
+    assert.equal(explicitAutoEditRes.status, 200);
+    const explicitAutoEditData = (await explicitAutoEditRes.json()) as {
+      ok: boolean;
+      proposal: { ops: Array<{ op: string }> };
+    };
+    assert.equal(explicitAutoEditData.ok, true);
+    assert.equal(
+      explicitAutoEditData.proposal.ops[0]?.op,
+      'pace_to_song_energy'
+    );
+
     // 2. POST /api/film/:projectId/stitch-master fails closed (400 on unknown colorLook, 422 when clips are missing)
     const badStitchColorRes = await fetch(
       `${baseUrl}/api/film/prj_http_demo/stitch-master`,

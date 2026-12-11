@@ -401,6 +401,33 @@ export function parseFilmColorLook(
   );
 }
 
+export function resolveDirectionColorLook(
+  raw: string
+): ValidFilmColorLook | null {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+
+  for (const look of VALID_FILM_COLOR_LOOKS) {
+    if (lower.includes(look.toLowerCase())) {
+      return look;
+    }
+  }
+  if (
+    lower.includes('mythic oil') ||
+    lower.includes('kodak') ||
+    lower.includes('2383')
+  ) {
+    return VALID_FILM_COLOR_LOOKS[0];
+  }
+  if (lower.includes('indigo') || lower.includes('birch')) {
+    return VALID_FILM_COLOR_LOOKS[1];
+  }
+  if (lower.includes('silver moonlight') || lower.includes('moonlight')) {
+    return VALID_FILM_COLOR_LOOKS[2];
+  }
+  return null;
+}
+
 export function normalizeColorLook(raw?: string | null): ValidFilmColorLook {
   if (typeof raw !== 'string') return DEFAULT_FILM_COLOR_LOOK;
   const trimmed = raw.trim();
@@ -1009,7 +1036,6 @@ export function compileDirectionToAiEditOps(
   scenes: FilmSceneBlockCard[]
 ): AiTimelineEditOp[] {
   const clean = direction.trim();
-  if (!clean) return [];
   const lower = clean.toLowerCase();
   const ops: AiTimelineEditOp[] = [];
 
@@ -1140,26 +1166,29 @@ export function compileDirectionToAiEditOps(
     }
   }
 
-  // 6. Color look switching
-  if (
-    lower.includes('kodak') ||
-    lower.includes('mythic oil') ||
-    lower.includes('indigo') ||
-    lower.includes('birch') ||
-    lower.includes('silver moonlight') ||
-    lower.includes('color look') ||
-    lower.includes('color grade')
-  ) {
+  // 6. Color look switching (fail-closed on unrecognized color look / color grade)
+  const resolvedColorLook = resolveDirectionColorLook(clean);
+  const mentionsColorLook =
+    lower.includes('color look') || lower.includes('color grade');
+  if (resolvedColorLook) {
     ops.push({
       op: 'set_color_look',
-      colorLook: normalizeColorLook(clean),
+      colorLook: resolvedColorLook,
     });
+  } else if (mentionsColorLook) {
+    throw new DomainValidationError(
+      'direction',
+      `Unrecognized color look in direction. Allowed color looks: ${VALID_FILM_COLOR_LOOKS.join(', ')}.`,
+      {
+        received: clean,
+        allowedValues: VALID_FILM_COLOR_LOOKS,
+      }
+    );
   }
 
-  // 7. Auto-edit / pace to song energy / drums / beat
+  // 7. Explicit auto-edit / pace to song energy / drums / beat
   if (
-    ops.length === 0 ||
-    /(?:auto[- ]?edit|pace\s+to|drums?\s+hit|drum\s+drop|chorus|cut\s+faster|beat[- ]?sync|song\s+energy)/.test(
+    /(?:auto[- ]?edit|pace\s+to|drums?\s+hit|drum\s+drop|cut\s+faster|beat[- ]?sync|song\s+energy)/.test(
       lower
     )
   ) {
@@ -1172,17 +1201,18 @@ export function compileDirectionToAiEditOps(
       lower.includes('slower') ||
       lower.includes('gentle') ||
       lower.includes('calm');
-    if (
-      ops.length === 0 ||
-      /(?:auto[- ]?edit|pace\s+to|drums?\s+hit|drum\s+drop|cut\s+faster|song\s+energy)/.test(
-        lower
-      )
-    ) {
-      ops.unshift({
-        op: 'pace_to_song_energy',
-        intensity: isPunchy ? 'punchy' : isGentle ? 'gentle' : 'balanced',
-      });
-    }
+    ops.unshift({
+      op: 'pace_to_song_energy',
+      intensity: isPunchy ? 'punchy' : isGentle ? 'gentle' : 'balanced',
+    });
+  }
+
+  if (ops.length === 0) {
+    throw new DomainValidationError(
+      'direction',
+      'Unsupported timeline direction. Try commands like "Cut faster when the drums hit", "Use Take 2 on clip 5", "Split clip 3", "Merge clip 2 and 3", "Hold longer on the opening scene", "Swap beat 3 and 5", or "Set color look to Silver Moonlight".',
+      { received: clean }
+    );
   }
 
   return ops;

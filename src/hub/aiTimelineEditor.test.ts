@@ -16,6 +16,7 @@ import {
   parseAiTimelineEditOps,
   parseFilmColorLook,
   parseTimelineScenesInput,
+  resolveDirectionColorLook,
   restoreAiTimelineUndoSnapshot,
   type StemEnvelopeMap,
 } from './aiTimelineEditor';
@@ -563,7 +564,7 @@ test('parseFilmColorLook, parseAiTimelineEditOps, and applyAiTimelineEditOps fai
     `Expected skipped note for unknown takeId, got ${JSON.stringify(badTakeRes.skippedNotes)}`
   );
 
-  // 5. normalizeColorLook remains available for UI hydration and NL direction parsing
+  // 5. normalizeColorLook remains available for UI hydration
   assert.equal(normalizeColorLook('indigo birch split'), VALID_FILM_COLOR_LOOKS[1]);
   assert.equal(normalizeColorLook(undefined), DEFAULT_FILM_COLOR_LOOK);
   const nlColorOps = compileDirectionToAiEditOps(
@@ -573,4 +574,96 @@ test('parseFilmColorLook, parseAiTimelineEditOps, and applyAiTimelineEditOps fai
   assert.deepEqual(nlColorOps, [
     { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[2] },
   ]);
+});
+
+test('resolveDirectionColorLook and compileDirectionToAiEditOps fail closed on unrecognized directions and color grades', () => {
+  const base = createDefaultWhereStarlightFallsScenes();
+
+  // 1. Canonical color look names and explicit keywords resolve strictly
+  for (const look of VALID_FILM_COLOR_LOOKS) {
+    assert.equal(resolveDirectionColorLook(look), look);
+    assert.equal(resolveDirectionColorLook(`Set color look to ${look}`), look);
+  }
+  assert.equal(resolveDirectionColorLook('Use Kodak 2383'), VALID_FILM_COLOR_LOOKS[0]);
+  assert.equal(resolveDirectionColorLook('Switch to Mythic Oil'), VALID_FILM_COLOR_LOOKS[0]);
+  assert.equal(resolveDirectionColorLook('Try Indigo'), VALID_FILM_COLOR_LOOKS[1]);
+  assert.equal(resolveDirectionColorLook('Warm Birch grade'), VALID_FILM_COLOR_LOOKS[1]);
+  assert.equal(resolveDirectionColorLook('Silver Moonlight'), VALID_FILM_COLOR_LOOKS[2]);
+  assert.equal(resolveDirectionColorLook('Set color grade to Warm Sepia'), null);
+  assert.equal(resolveDirectionColorLook('   '), null);
+
+  // 2. Explicit canonical color prompts compile to set_color_look
+  assert.deepEqual(compileDirectionToAiEditOps('Use Kodak look', base), [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[0] },
+  ]);
+  assert.deepEqual(compileDirectionToAiEditOps('Switch to Mythic Oil', base), [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[0] },
+  ]);
+  assert.deepEqual(compileDirectionToAiEditOps('Set color look to Indigo', base), [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[1] },
+  ]);
+  assert.deepEqual(compileDirectionToAiEditOps('Set color grade to Warm Birch', base), [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[1] },
+  ]);
+  assert.deepEqual(compileDirectionToAiEditOps('Use Silver Moonlight', base), [
+    { op: 'set_color_look', colorLook: VALID_FILM_COLOR_LOOKS[2] },
+  ]);
+
+  // 3. Unrecognized color look / color grade throws DomainValidationError(400, field="direction", allowedValues)
+  for (const badColorPrompt of [
+    'Set color grade to Warm Sepia',
+    'Switch color look to Neon Cyber',
+    'Change the color look',
+  ]) {
+    assert.throws(
+      () => compileDirectionToAiEditOps(badColorPrompt, base),
+      (err: unknown) => {
+        if (!(err instanceof DomainValidationError)) return false;
+        assert.equal(err.statusCode, 400);
+        assert.equal(err.field, 'direction');
+        assert.deepEqual(err.allowedValues, VALID_FILM_COLOR_LOOKS);
+        for (const look of VALID_FILM_COLOR_LOOKS) {
+          assert.ok(err.message.includes(look));
+        }
+        return true;
+      }
+    );
+  }
+
+  // 4. Unrecognized plain-English directions throw DomainValidationError(400, field="direction") instead of falling back to pace_to_song_energy
+  for (const unsupportedPrompt of [
+    'Add a crossfade between clip 2 and 3',
+    'Add a crossfade between clip 2 and clip 3',
+    'Apply slow zoom on the chorus',
+    '   ',
+  ]) {
+    assert.throws(
+      () => compileDirectionToAiEditOps(unsupportedPrompt, base),
+      (err: unknown) => {
+        if (!(err instanceof DomainValidationError)) return false;
+        assert.equal(err.statusCode, 400);
+        assert.equal(err.field, 'direction');
+        assert.match(err.message, /Cut faster when the drums hit/i);
+        return true;
+      }
+    );
+  }
+
+  // 5. Explicit pacing prompts still compile to pace_to_song_energy, and explicit ops remain unchanged
+  assert.deepEqual(
+    compileDirectionToAiEditOps('Cut faster when the drums hit', base),
+    [{ op: 'pace_to_song_energy', intensity: 'punchy' }]
+  );
+  assert.deepEqual(
+    compileDirectionToAiEditOps('Auto-edit to song energy', base),
+    [{ op: 'pace_to_song_energy', intensity: 'balanced' }]
+  );
+  const explicitAutoEditProposal = buildAiTimelineEditProposal({
+    direction: '',
+    scenes: base,
+    durationSec: 180,
+    bpm: 120,
+    ops: [{ op: 'pace_to_song_energy', intensity: 'balanced' }],
+  });
+  assert.equal(explicitAutoEditProposal.ops[0]?.op, 'pace_to_song_energy');
 });
